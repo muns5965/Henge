@@ -126,7 +126,7 @@ jobs:
           cp turnip-dl/out/libvulkan_freedreno.so "$D/libvulkan_freedreno.so"
           CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-tu
           cp build-lagfx-clone-tu/ui_runner_vm_clone "$D/libg7cloneboot_tu.so"
-          "$T/llvm-readelf" -d "$D/libg7cloneboot_tu.so" | grep NEEDED
+          "$T/llvm-readelf" -d "$D/libg7cloneboot_tu.so" | grep -E "NEEDED|RUNPATH|RPATH"
           echo "- Turnip runner (libg7cloneboot_tu.so): Mesa turnip from-source build + libadrenotools $ADRENOTOOLS_SHA, linked with generated Vulkan stubs (no libvulkan), safety check passed, NOT run; libvulkan_freedreno.so sha256 $(sha256sum "$D/libvulkan_freedreno.so" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the no-VM GPU pipeline repro tool (examples/pipeline-repro.c; link only, NOT run)
         run: |

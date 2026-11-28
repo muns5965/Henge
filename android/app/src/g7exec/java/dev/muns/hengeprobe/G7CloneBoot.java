@@ -98,6 +98,8 @@ public final class G7CloneBoot {
     private static final Spawner REAL = c -> {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
         lagfxEnv(pb.environment(), c);
+        // The Turnip runner needs libadrenotools.so from its own folder; a process started with exec does not search the app's native library directory (device log: CANNOT LINK EXECUTABLE ... libadrenotools.so not found).
+        if (!c.isEmpty() && c.get(0).endsWith("/" + LIB_NAME_TU)) pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
         return pb.start();
     };
 

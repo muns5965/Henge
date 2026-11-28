@@ -644,3 +644,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - CI(런 46155678675) 성공: libadrenotools+훅 4종 빌드, 스텁 105개, 안전 검사 사본(libadrenotools.so만 추가 허용) 통과, APK 빌드·검사 통과. APK sha256 4867490935a40afd83159319e441f2b76dae54995a98dd5c237421fafabe58e1(Henge d0ae2df, lagfx 86c41fe). Java 시험 전체 통과.
 - 리뷰 6c69ca6a 반영: 확장 함수는 vkGet*ProcAddr 스텁을 거쳐 Turnip 로더가 돌려주는 주소를 쓰므로 "core 105개라 확장 문제 없음"은 부정확했음(실제 반환 주소는 기기에서 확인 필요). probe는 이제 driverID==MESA_TURNIP(18)일 때만 성공, 아니면 "NOT the Turnip driver"로 실패. nativeLibraryDir 직접 로드는 files 경로와 달라 기기 시험 필요. 기존 Pipeline 재현 도구(libg7pipelinerepro)는 Turnip에 연결하지 않음.
 - 미검증: S8에서 Turnip이 실제로 뜨는지(adrenotools 훅이 이 기기·Android 버전에서 동작하는지, KGSL ioctl 허용 여부), 확장 목록, Pipeline -13 변화, 화면. 문서에 쓴 사실은 모두 로드 성공 이후의 기기 로그로 확인해야 함.
+
+## follow-up 34 (Henge — 첫 Turnip 기기 시험 결과: 링크 오류, 수정 반영; 아직 재시험 전)
+- 기기 로그 g7_cboot_1795877570837(빌드 d0ae2df, vk_driver=turnip): `CANNOT LINK EXECUTABLE ... libg7cloneboot_tu.so: library "libadrenotools.so" not found: needed by main executable`, 종료 코드 1. Turnip 로드 이전 단계에서 실행 파일 링크가 실패 — S8 Turnip 동작 여부와는 아직 무관한 결과. CI는 링크만 확인했고 실행 시 라이브러리 검색 경로는 확인하지 못했음.
+- 원인: exec로 시작한 프로세스는 앱 nativeLibraryDir를 라이브러리 검색 경로로 쓰지 않음. 수정: 런너를 -Wl,-rpath,$ORIGIN으로 링크 + Turnip 런너 실행 시 LD_LIBRARY_PATH=런너 폴더(둘 다, 어느 쪽이 먹는지 기기에서 확인).
+- 같은 시험의 부수 확인: 기존 시스템 드라이버 로그(g7_lagfx_1795874047209)가 다시 올라왔으나 이전과 동일한 파일.

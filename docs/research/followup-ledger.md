@@ -604,3 +604,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 호스트 검증(lavapipe, tests/planar422-unit.c): 라운드트립 바이트 일치(홀수 폭 7), plane 독립(Y만 업로드해도 CbCr 유지), dirty 게이팅, CbCr 0/255 인터리브, 재매핑 후 새 offset/pitch로 write-back, 재크기, 거부된 remap 후 상태 유지, 실패한 write-back의 dirty 유지. 변이 2종(dirty 검사 제거, padding 1바이트 덮어쓰기)이 모두 시험을 실패시킴.
 - 미연결/미확인: 게스트 descriptor의 plane 필드, mapped texture(type 11) 경로 연결, 'plane별 텍스처로 쓰는가' 여부, Adreno의 R8/R8G8 지원(코드는 sampled+transfer 미지원 시 생성 거부로 안전하게 빠짐), storage 지원은 plane별로 보고만 함. 이번 항목은 '모듈 구현 완료, 게스트 연결 미완료'로 집계.
 - Texture View mip/layer: 기존 texview 시험은 전체 mip chain/전체 layer 샘플링의 픽셀 검증까지만 있고, base mip / level count / base layer / layer count가 다른 부분 view의 픽셀 검증은 아직 없음(미착수, 정직하게 미완료). Linear Texture 회귀 시험도 미착수.
+
+## follow-up 29 (lagfx 8b11eb1 — 새 기기 로그 분석(빌드 a8cce14) + 진단 코드 + 호스트 시험; 화면 개선 아님)
+- 리뷰(6c0f8a95) 수용: 우선순위를 '검은 화면 제거'로 전환. 이번 로그(g7_lagfx_1795874047209, lagfx a8cce14)가 대체 경로/OpSwitch 수정이 들어간 첫 기기 로그.
+- 기기에서 확인된 것: storage_img_unsupported 24→0, Tile 파이프라인 6개 failed=0, resume_failed=0, vk_submit_failed=0, 디스플레이 swap 223회 모두 게스트 write-back(written_back=223, unwritten=0).
+- 화면을 막는 지점(로그 사실): draws=1116 실행 / draws_skipped=1901, 전부 no_pipeline(build 실패). pipeline built=39, build_failed=17. 실패 (VS,FS) 8쌍 중 6쌍이 같은 VS ade84f52…(2312B, 정점 속성 4개 stride 48), 그중 5쌍이 color_format=97(RGBA16F = 디스플레이 표면과 같은 형식). 이 VS는 실패 상태에서 가짜 FS와 조합해도 실패(M11a) → FS가 아니라 VS 또는 정점 입력/렌더 상태 쪽. M12(half4→float4)·OpUndef 변형도 실패. 원인은 미확정.
+- 최종 표면: 1920x1080 RGBA16F의 write-back 검증 해시가 swap 0/2/100/221에서 동일(6b01942564bcb383), swap 161/205에서만 달라지고 그때 거의 모든 픽셀(≈2.07M/2.07M)이 음수 half. 표본 6개뿐이며 이 해시가 무엇의 해시인지(순색 후보 3종과 불일치)는 미확인.
+- 기각한 가설: half 정점 입력으로 인한 storageInputOutput16 필요(io16은 기기에서 missing). 번역기는 이미 half 인터페이스를 32비트로 선언하므로 근거 약함 — 실제 SPIR-V 없이는 판정 불가.
+- 진단 코드(실제 구현이 아님, 호스트 검증): 실패한 VS/FS SPIR-V 전체를 로그에 'pipeline-build-fail-spv:' hex 줄로 남김(해시별 1회, ≤40000B, 12모듈). scripts/spv-from-log.py로 .spv 복원. arm64-pipefail-unit이 바이트 일치·중복 없음을 검증, 일부러 마지막 줄을 빼면 시험 실패.
+- 호스트 구현/검증: lagfx_a64_res_make_sub_view(부분 mip/layer view, 범위·타입 검증, 부모 이미지 별칭, 호출자 소유). arm64-exec-texview-unit이 실제 draw 경로로 4개 범위의 픽셀을 CPU 모델과 대조, 부모 갱신은 범위 안에서만 보임, view 해제 후 부모 정상, 11개 잘못된 범위 거부. baseMip를 0으로 바꾼 변형은 시험 실패. 게스트 경로(texture-view 객체 7/8/0x1b)에는 연결되지 않음 — 기기 효과 없음.
+- 미착수: Linear Texture 회귀 시험, 독립 compute 공통 계층.

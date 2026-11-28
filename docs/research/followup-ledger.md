@@ -614,3 +614,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 진단 코드(실제 구현이 아님, 호스트 검증): 실패한 VS/FS SPIR-V 전체를 로그에 'pipeline-build-fail-spv:' hex 줄로 남김(해시별 1회, ≤40000B, 12모듈). scripts/spv-from-log.py로 .spv 복원. arm64-pipefail-unit이 바이트 일치·중복 없음을 검증, 일부러 마지막 줄을 빼면 시험 실패.
 - 호스트 구현/검증: lagfx_a64_res_make_sub_view(부분 mip/layer view, 범위·타입 검증, 부모 이미지 별칭, 호출자 소유). arm64-exec-texview-unit이 실제 draw 경로로 4개 범위의 픽셀을 CPU 모델과 대조, 부모 갱신은 범위 안에서만 보임, view 해제 후 부모 정상, 11개 잘못된 범위 거부. baseMip를 0으로 바꾼 변형은 시험 실패. 게스트 경로(texture-view 객체 7/8/0x1b)에는 연결되지 않음 — 기기 효과 없음.
 - 미착수: Linear Texture 회귀 시험, 독립 compute 공통 계층.
+
+## follow-up 30 (lagfx 86c41fe — 리뷰 badee708 대조 검증 + 진단 필드 1개; 화면 개선 없음)
+- 리뷰 수치 대조(로그 f19ff1fb 직접 확인): AIR 쌍 vs=43d3b13b/fs=4cd952bb의 no_pipeline = 1115건(전체 실패 1901의 58.65%), RT 2184x1344 fmt=97 — 일치. 다만 이 vs/fs는 게스트 셰이더(AIR) 해시이고 pipeline-build-fail 줄의 해시는 SPIR-V 해시라서, 두 쌍이 같은 pipeline이라는 것은 로그만으로 증명되지 않음(큰 FS 512968B 쌍 704550c5/378cd59c와의 대응은 추정). 그래서 실패 줄에 air[vs= fs=]를 추가(진단, 호스트 시험).
+- GPU 이미지 읽기(g7-gpu-image): swap 8~128에서 nonblack 344~345px(0.0166%), bbox (0,0)-(20,20), 그중 332px이 밝기>=0.25(최대 1.0), 알파는 전 픽셀 비영. 즉 나머지는 불투명 검정. 작은 영역에는 실제 밝은 내용이 있음(swap 1~2는 bbox (19,15)-(42,52)). 합성 draw 누락과 일치하나 인과는 미증명.
+- swap 정체: swap 223에서 약 150s 이후 멈춤. cboot 로그의 vCPU 실행 블록 증가율이 180s 전후로 약 16k/s → 약 1.5k/s로 급감하고 GPU 명령도 더 오지 않음(last_cmd_age 87s). 제출 실패/대기 실패/cq_pending 모두 0 → Vulkan 대기가 원인이 아님. 게스트가 유휴(정적 화면 또는 무언가를 기다림)일 가능성과 멈춤 가능성을 로그로 구분하지 못함. 메모리 압박(rss≈2.5GB, swap 435MiB, majflt 증가)은 180s 이후 증가분이 일정(+4053/30s)이라 정체의 직접 원인으로는 보지 않음.
+- 422f: descriptor 512x512 row=512 alloc=524288 = Y(262144)+CbCr(262144) — plane 연속 배치 가설과 크기만 일치. plane offset은 확정 아님. 게스트가 plane을 다중 렌더타깃 출력으로 쓰므로 단일 텍스처 샘플이 아니라 렌더 대상일 가능성이 커서 연결 설계가 큼 — 미착수.
+- 해결 불가 사유: 실패한 VS/FS의 SPIR-V(pipefail_* 번들)가 없어 Pipeline -13 원인 수정안을 만들지 못함. 이번 코드 변경은 진단뿐이며 완료 실적으로 집계하지 않음.

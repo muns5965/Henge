@@ -656,3 +656,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 남은 no_pipeline: pso218/219(AIR vs=43d3b13b fs=4cd952bb) 1424+341, pso221/222(fs=30c631b5) 38+10, none_set 119. 이 4개 pso는 '빌드 실패'가 아니라 LAGFX 자체 거부로 보임: 로그에 `pipeline-build: vertex input location 0 ... source buffer -1 offset 0: source offset unknown while other inputs have one (the descriptor decoded 2 attributes); pipeline not built` 4건(pso 4개와 개수 일치, 시각 대응은 추정). 즉 드라이버가 아닌 공통 LAGFX 문제 후보.
 - 화면: swap 1784회(이전 223회), 약 150s 정체 없음. 그러나 1920x1080 RGBA16F 이미지는 여전히 거의 검정(nonblack 1324~1326px, bbox 0..40), write-back 해시 6b01942564bcb383이 Qualcomm 실행과 동일. 새로 swap 1416 근처에서 3840x2160 표면 write-back이 나타남(해시 0f7752776a1bc383) — g7-gpu-image는 mapping=5(1920x1080)만 읽으므로 이 4K 표면의 내용은 아직 보지 못함.
 - 판정 제한: 화면 개선은 확인되지 않음. 'Turnip이 S8에서 뜬다 / 기능이 모두 켜진다 / 빌드 실패가 사라졌다'까지만 확인.
+
+## follow-up 36 (lagfx 0ab5cd3 — Local Read를 Vulkan 1.4 core 기준으로 활성화; 호스트 시험 통과, 기기 미검증)
+- 리뷰 0f999d00 수용. 로그 확인: g7-gpu-feat local_read_enabled=0 dynamicRenderingLocalRead=1(core1.4=1 ext=0), 확장 목록에 VK_KHR_dynamic_rendering_local_read 없음, fbfetch 11개 no_local_read.
+- 원인(소스 확인, src/vulkan/instance.c): 활성화 조건이 'ext_lr(확장 이름 존재) && 기능=1'이라 core 1.4 장치(Turnip)에서는 기능이 1이어도 꺼졌음. 수정: '(ext_lr || lr_core) && 기능=1'. 같은 feature 구조체(1000232000)를 한 번만 연결하고, 확장 이름은 장치가 목록에 둘 때만 요청.
+- 한계: 인스턴스 apiVersion은 1.3으로 유지(변경 안 함). LAGFX는 새 local-read 명령을 이름으로 호출하지 않지만, Turnip이 인스턴스 1.3에서 이 기능을 실제로 받아 fbfetch 파이프라인이 만들어지는지는 기기 로그로만 확인 가능. 호스트(lavapipe)는 확장 경로라 이 core 분기를 실행하지 않음 — 새 분기의 호스트 검증 없음. 전체 스위트 200 통과/0 실패/1 skip.
+- 이 APK의 다른 변경 없음(S26·Qualcomm runner 무변경, 다른 기능 추가 안 함).

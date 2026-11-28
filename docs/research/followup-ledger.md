@@ -628,3 +628,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 호스트 검증: tests/java/G7AirCaptureExportTest 12항목 통과(개수 규칙, 로그 시간 매칭, 원본 불변, 이름 규칙). 전체 tools/g7-exec-launcher-test.sh 통과.
 - 미검증: G7ExecActivity의 UI 연결(안드로이드 SDK 없이 컴파일 불가), 실제 APK 빌드, 기기 동작. xlatereject_* 폴더는 기존 폴더 규칙(기타 파일)으로 들어가지만 별도 집계는 하지 않음.
 - 이후 방향(리뷰 8c10ec31/ece7c42d 수용): S8 Qualcomm 전용 호환 개발은 Turnip 시험 결과가 나올 때까지 보류. 다음 단계는 Turnip 선택 APK.
+
+## follow-up 32 (Henge — Turnip 소스 빌드 CI; 리뷰 ece7c42d/8c10ec31 수용 — 아직 APK에 연결 안 됨, 기기 미검증)
+- 방향 전환 수용: S8 Qualcomm 전용 호환 개발(Pipeline -13, 422f, texview, linear)은 Turnip 시험 결과가 나올 때까지 보류. 기존 코드는 유지.
+- 한 일: .github/workflows/android-turnip-build.yml — Mesa mesa-26.0.0(c10cba7e)을 NDK r27c/API34로 소스에서 빌드(-Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dandroid-stub=true). 서드파티 선빌드는 받지 않음. 3번 만에 성공(meson>=1.4 필요, NDK clang의 C++11 narrowing 오류 때문에 -Wno-c++11-narrowing 추가).
+- 결과(CI 로그 사실): libvulkan_freedreno.so 14,791,048 B, sha256 a5a73b31…749e, NEEDED = libcutils, libhardware, liblog, libnativewindow, libsync, libm, libz, libdl, libc. vk_icdGetInstanceProcAddr는 export하지 않음(안드로이드 HAL 방식 — libadrenotools 경로 필요).
+- 알게 된 제약(libadrenotools 헤더 확인): ① 훅 라이브러리를 nativeLibraryDir에 두어야 하고 useLegacyPackaging=true 필요 ② 커스텀 드라이버는 앱 내부 files 경로(sdcard 불가)에 둬야 함 ③ adrenotools_open_libvulkan은 '새 libvulkan 핸들'을 돌려주므로, 현재처럼 libvulkan을 정적 링크한 runner는 그대로는 Turnip을 쓰지 못함 — 핸들에서 dlsym으로 vk* 함수를 받는 점프 스텁(또는 함수 테이블)이 필요 ④ Turnip의 gen7(Adreno 730) 지원은 성숙하나 이 빌드가 S8에서 실제로 뜨는지는 미확인.
+- 미완료(다음 단계): libadrenotools를 NDK로 빌드해 runner에 연결, 드라이버 선택 UI(기본/Turnip/자동), Vulkan 버전·확장·driverName 기록, 실패 시 기본 드라이버로 되돌리기, APK 패키징(.so 14.8MB 포함). 호스트에서 검증할 수 없는 부분이 대부분이라 APK 로그로 확인해야 함.

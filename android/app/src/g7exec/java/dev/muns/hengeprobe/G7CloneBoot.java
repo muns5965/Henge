@@ -28,7 +28,11 @@ public final class G7CloneBoot {
     /** The Mesa Turnip variant of the same runner (tools/lagfx-clone-build.sh TURNIP=1): every Vulkan call goes to libvulkan_freedreno.so through libadrenotools. A separate binary, so the normal runner and the S26 path are untouched. */
     static final String LIB_NAME_TU = "libg7cloneboot_tu.so";
     /** Chosen on the start dialog (never remembered, default OFF = the system driver). ON starts LIB_NAME_TU; if Turnip cannot load, the run stops and says so: there is NO fallback to the system driver. */
-    static volatile boolean vkTurnip = false;
+    static volatile int vkDriver = 0;
+    /** Start-dialog choices of the Vulkan driver, index = vkDriver. 0 = the system (Qualcomm) driver; 1 = Mesa 26.0.0 Turnip for Adreno 6xx/7xx (Tab S8); 2 = Mesa main + A8xx stack for Adreno 8xx (S26 Ultra, experimental). */
+    static final String[] VK_DRIVER_LABELS = { "Qualcomm 기본 드라이버", "Mesa Turnip 26.0.0 (Adreno 6xx/7xx, 탭 S8)", "Mesa Turnip A8xx (Adreno 8xx, S26, 실험)" };
+    static final String[] VK_DRIVER_FILES = { null, "libvulkan_freedreno.so", "libvulkan_freedreno_a8.so" };
+    static String vkDriverName(int v) { return v == 1 ? "turnip" : v == 2 ? "turnip-a8xx" : "system"; }
     static final int RUN_SECONDS = 900;
     /** The run times a person may choose (seconds; 0 = no limit, the run then ends by the stop button, a guest end, a fatal engine error or the app closing). Anything else is refused. The stop, quiesce and flush path is the same for all of them. */
     public static final int[] RUN_SECONDS_CHOICES = {180, 900, 1800, 3600, 0};
@@ -99,7 +103,10 @@ public final class G7CloneBoot {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
         lagfxEnv(pb.environment(), c);
         // The Turnip runner needs libadrenotools.so from its own folder; a process started with exec does not search the app's native library directory (device log: CANNOT LINK EXECUTABLE ... libadrenotools.so not found).
-        if (!c.isEmpty() && c.get(0).endsWith("/" + LIB_NAME_TU)) pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
+        if (!c.isEmpty() && c.get(0).endsWith("/" + LIB_NAME_TU)) {
+            pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
+            int vd = vkDriver; if (vd >= 1 && vd < VK_DRIVER_FILES.length) pb.environment().put("G7_TURNIP_DRIVER", VK_DRIVER_FILES[vd]);   // a fixed name from the list above; the runner validates it again
+        }
         return pb.start();
     };
 
@@ -273,9 +280,9 @@ public final class G7CloneBoot {
 
     public static boolean isPackaged(File nativeLibDir) { return nativeLibDir != null && new File(nativeLibDir, LIB_NAME).isFile(); }
     /** The Turnip runner AND every file it loads from the same folder (driver, libadrenotools, its hook libraries). Returns the name of the first missing file, or null. */
-    static String missingTurnipFile(File nativeLibDir) {
-        if (nativeLibDir == null) return LIB_NAME_TU;
-        for (String n : new String[] { LIB_NAME_TU, "libvulkan_freedreno.so", "libadrenotools.so", "libhook_impl.so", "libmain_hook.so" }) if (!new File(nativeLibDir, n).isFile()) return n;
+    static String missingTurnipFile(File nativeLibDir, int vk) {
+        if (nativeLibDir == null || vk < 1 || vk >= VK_DRIVER_FILES.length) return LIB_NAME_TU;
+        for (String n : new String[] { LIB_NAME_TU, VK_DRIVER_FILES[vk], "libadrenotools.so", "libhook_impl.so", "libmain_hook.so" }) if (!new File(nativeLibDir, n).isFile()) return n;
         return null;
     }
 
@@ -439,8 +446,10 @@ public final class G7CloneBoot {
             if (!consent) return new Start(false, direct ? "원본 직접 부팅 동의가 체크되지 않아 시작하지 않았습니다." : "동의가 체크되지 않아 복제본 부팅을 시작하지 않았습니다.", null);
             if (G7Isolation.pending(priv)) return new Start(false, "끝나지 않은 격리가 있어 부팅하지 않았습니다.", null);
             if (!isPackaged(nativeLibDir)) return new Start(false, "복제본 부팅 실행 파일(" + LIB_NAME + ")이 이 빌드에 없어 시작하지 않았습니다.", null);
-            final boolean tu = vkTurnip;   // one read: the check, the command line and the log use this value
-            if (tu) { String mf = missingTurnipFile(nativeLibDir); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
+            final int vkd = vkDriver;   // one read: the check, the command line and the log use this value
+            if (vkd < 0 || vkd >= VK_DRIVER_FILES.length) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
+            final boolean tu = vkd != 0;
+            if (tu) { String mf = missingTurnipFile(nativeLibDir, vkd); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
             File rom = roms.find(extVmDir, priv);
             long ecid = G7ProbeLauncher.readEcid(priv);
             if (rom == null || ecid <= 0) return new Start(false, "ROM 또는 ECID를 확인하지 못해 시작하지 않았습니다.", null);
@@ -462,7 +471,7 @@ public final class G7CloneBoot {
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
             cmd.add("--ram-mb"); cmd.add("2048"); cmd.add("--cpus"); cmd.add("2"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
-            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; usb_mode=" + usbMode + "; vk_driver=" + (tu ? "turnip" : "system");   // log text only: lets the export read the run's own options
+            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; usb_mode=" + usbMode + "; vk_driver=" + vkDriverName(vkd);   // log text only: lets the export read the run's own options
             Process p;
             try { p = sp.spawn(cmd); }
             catch (IOException e) { try { logOut.close(); } catch (IOException ignored) { } return new Start(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }

@@ -35,8 +35,10 @@ env:
 jobs:
   turnip:
     uses: ./.github/workflows/android-turnip-build.yml
+  turnip-a8xx:
+    uses: ./.github/workflows/android-turnip-a8xx-build.yml
   apk:
-    needs: turnip
+    needs: [turnip, turnip-a8xx]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -49,6 +51,10 @@ jobs:
         with:
           name: turnip-mesa-from-source
           path: turnip-dl
+      - uses: actions/download-artifact@v4
+        with:
+          name: turnip-a8xx-from-source
+          path: turnip-a8-dl
       - name: Install the Android NDK
         run: |
           curl -fsSL -o ndk.zip "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
@@ -124,6 +130,8 @@ jobs:
             cp "$F" "$D/$f"; "$T/llvm-readelf" -d "$D/$f" | grep NEEDED | tr '\n' ' '; echo " <- $f"
           done
           cp turnip-dl/out/libvulkan_freedreno.so "$D/libvulkan_freedreno.so"
+          cp turnip-a8-dl/out/libvulkan_freedreno_a8.so "$D/libvulkan_freedreno_a8.so"
+          echo "- A8xx Turnip (libvulkan_freedreno_a8.so, EXPERIMENTAL, Mesa main $(cat turnip-a8-dl/out/mesa-sha.txt)): $(stat -c %s "$D/libvulkan_freedreno_a8.so") bytes, sha256 $(sha256sum "$D/libvulkan_freedreno_a8.so" | cut -d' ' -f1), NEEDED: $("$T/llvm-readelf" -d "$D/libvulkan_freedreno_a8.so" | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
           CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-tu
           cp build-lagfx-clone-tu/ui_runner_vm_clone "$D/libg7cloneboot_tu.so"
           "$T/llvm-readelf" -d "$D/libg7cloneboot_tu.so" | grep -E "NEEDED|RUNPATH|RPATH"

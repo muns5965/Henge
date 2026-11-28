@@ -667,3 +667,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 로그 g7_cboot_1795880632464(빌드 09342f5, sdk 37, clone-003, vk_driver=turnip)는 S26 Ultra(Adreno 840)에서의 실행. 드라이버 로드·105/105 해석은 성공, 'physical devices: 0', probe -2, runner가 TURNIP PROBE FAILED로 VM 시작 없이 종료(코드 3). 기본 드라이버로 대체하지 않음(설계대로).
 - 해석(제한적): Mesa 26.0.0 Turnip(gen8, KGSL)이 이 기기에서 장치를 만들지 못함. 원인(KGSL ioctl 차단/gen8 미지원/훅)은 로그에 없어 미확정. 이전 조사(oss-turnip-validation.md)의 '8xx+KGSL 미검증'과 일치.
 - 결론: S26은 기존 시스템 드라이버 경로 유지, Turnip은 S8 전용 시험. 0개 원인 진단(열거 반환값, /dev/kgsl-3d0 접근 errno)은 추가하지 않음(지시 대기).
+
+## follow-up 38 (Henge — S26용 A8xx Turnip 후보 + 드라이버 3택 메뉴 + 0개 진단; CI 빌드만, S26 미검증)
+- 리뷰 48bef2ee 수용(S26 장치 0개는 Mesa 26.0.0이 Adreno 840을 만들지 못한 결과로 보임; KGSL 접근/GPU ID 중 무엇인지는 아직 미확정).
+- 소스 확인 한계: Mesa gitlab은 이 환경에서 차단. 대신 Banners-Turnip 레시피 저장소(핀 275e2d56)를 읽음 — Mesa main 커밋 674c54fd(mesa_hash.txt) 위에 patches/a8xx_gen8.patch(A840/A830 등 GPU ID 항목 포함)와 a825_entry/a8xx_shared_mem/a8xx_no_double_threadsize 스크립트를 적용하는 방식. 이 patch가 840을 올바르게 다루는지는 소스 읽기가 아니라 기기 로그로 확인해야 함.
+- CI(android-turnip-a8xx-build.yml, 런 46161897792 성공): 위 레시피를 핀된 커밋으로 실행해 libvulkan_freedreno_a8.so 12,349,016 B, sha256 9d145f7f…55e3 생성. 레시피 파일은 저장소에 복사·배포하지 않고 빌드 도구로만 사용(라이선스 GPL-3 스크립트, 산출물은 Mesa 기반). 실험용, 빌드 성공은 동작을 뜻하지 않음.
+- 앱: 시작 대화상자 'Vulkan 드라이버'를 3택(Qualcomm 기본 / Mesa Turnip 26.0.0 / Mesa Turnip A8xx 실험)으로 변경. 선택은 기억하지 않음, 기본 Qualcomm. Turnip 선택 시 파일이 없거나 로드 실패면 시작하지 않고 기본으로 바꾸지 않음. runner는 환경변수 G7_TURNIP_DRIVER를 고정 목록 두 이름과만 대조해 받음. S26 기존 runner·S8 26.0.0 드라이버는 그대로.
+- 진단 추가: 장치 0개일 때 vkEnumeratePhysicalDevices 개수와 /dev/kgsl-3d0, /dev/kgsl open 결과(ok 또는 errno 문구)를 'g7-turnip:' 줄로 남김.
+- 미검증: A8xx 드라이버가 S26에서 장치를 만드는지, 3택 UI의 실제 동작(Java 테스트와 CI 컴파일까지만).

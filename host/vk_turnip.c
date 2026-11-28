@@ -1,6 +1,8 @@
 /* G7 TURNIP VARIANT ONLY. See host/vk_turnip.h. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,12 +16,15 @@ extern const char *const g7_vk_names[];
 extern const unsigned g7_vk_count;
 extern void *g7_vk_tbl[];
 
-#define DRV_NAME "libvulkan_freedreno.so"
+#define DRV_NAME "libvulkan_freedreno.so"        /* Mesa 26.0.0: Adreno 6xx/7xx (Tab S8) */
+#define DRV_NAME_A8 "libvulkan_freedreno_a8.so"  /* Mesa main + A8xx stack: Adreno 8xx (S26 Ultra), experimental */
 
 static void set_why(char *w, unsigned n, const char *fmt, const char *a) { if (w && n) snprintf(w, n, fmt, a ? a : ""); }
 
-int hv_turnip_init(char *why, unsigned why_sz)
+int hv_turnip_init(const char *drv, char *why, unsigned why_sz)
 {
+    if (!drv || !*drv) drv = DRV_NAME;
+    if (strcmp(drv, DRV_NAME) != 0 && strcmp(drv, DRV_NAME_A8) != 0) { set_why(why, why_sz, "driver name not allowed: %s", drv); return -5; }
     char self[PATH_MAX], dir[PATH_MAX + 2], p[PATH_MAX + 64];
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (n <= 0) { set_why(why, why_sz, "cannot read /proc/self/exe", NULL); return -1; }
@@ -29,19 +34,19 @@ int hv_turnip_init(char *why, unsigned why_sz)
     *sl = 0;
     snprintf(dir, sizeof dir, "%s/", self);
     /* the driver and all hook libraries sit next to this executable (the APK is packaged with extracted native libraries) */
-    static const char *const need[] = { DRV_NAME, "libhook_impl.so", "libmain_hook.so", NULL };
+    const char *const need[] = { drv, "libhook_impl.so", "libmain_hook.so", NULL };
     for (int i = 0; need[i]; i++) {
         snprintf(p, sizeof p, "%s%s", dir, need[i]);
         if (access(p, R_OK) != 0) { set_why(why, why_sz, "missing next to the runner: %s", need[i]); return -2; }
     }
-    void *h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, NULL, dir, dir, DRV_NAME, NULL, NULL);
+    void *h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, NULL, dir, dir, drv, NULL, NULL);
     if (!h) { set_why(why, why_sz, "adrenotools_open_libvulkan returned NULL (%s)", dlerror()); return -3; }
     unsigned missing = 0; char first[64] = "";
     for (unsigned i = 0; i < g7_vk_count; i++) {
         g7_vk_tbl[i] = dlsym(h, g7_vk_names[i]);
         if (!g7_vk_tbl[i]) { if (!missing) snprintf(first, sizeof first, "%s", g7_vk_names[i]); missing++; }
     }
-    printf("g7-turnip: driver %s%s loaded through libadrenotools; %u of %u Vulkan entry points resolved from it\n", dir, DRV_NAME, g7_vk_count - missing, g7_vk_count);
+    printf("g7-turnip: driver %s%s loaded through libadrenotools; %u of %u Vulkan entry points resolved from it\n", dir, drv, g7_vk_count - missing, g7_vk_count);
     if (missing) { set_why(why, why_sz, "entry point(s) not found in the custom loader, first: %s", first); return -4; }
     return 0;
 }
@@ -64,6 +69,11 @@ int hv_turnip_probe(void)
     if (r != VK_SUCCESS) { printf("g7-turnip: probe vkCreateInstance failed vk=%d\n", (int)r); return -1; }
     uint32_t np = 0;
     vkEnumeratePhysicalDevices(inst, &np, NULL);
+    printf("g7-turnip: vkEnumeratePhysicalDevices count=%u\n", np);
+    if (np == 0) {   /* say WHY as far as the process can tell: the kernel node a Turnip KGSL driver must open */
+        static const char *const nodes[] = { "/dev/kgsl-3d0", "/dev/kgsl", NULL };
+        for (int i = 0; nodes[i]; i++) { int fd = open(nodes[i], O_RDWR | O_CLOEXEC); printf("g7-turnip: open(%s) -> %s%s\n", nodes[i], fd >= 0 ? "ok" : "errno ", fd >= 0 ? "" : strerror(errno)); if (fd >= 0) close(fd); }
+    }
     printf("g7-turnip: physical devices: %u\n", np);
     if (np > 4) np = 4;
     VkPhysicalDevice pd[4];

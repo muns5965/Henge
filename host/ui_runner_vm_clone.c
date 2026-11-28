@@ -364,7 +364,9 @@ int main(int argc, char **argv) {
        or the GPU device exists. No fallback to the system driver: if Turnip cannot be loaded the runner stops here and says why, so a Turnip test is never silently a Qualcomm test. */
     {
         char twhy[200] = "";
-        int tr = hv_turnip_init(twhy, sizeof twhy);
+        const char *tdrv = getenv("G7_TURNIP_DRIVER");   /* set by the app from the start dialog (not an HV_* name); validated against a fixed list inside hv_turnip_init */
+        printf("ui_runner_vm_clone: Turnip driver requested: %s\n", tdrv && *tdrv ? tdrv : "(default)");
+        int tr = hv_turnip_init(tdrv, twhy, sizeof twhy);
         if (tr != 0) {
             fprintf(stderr, "ui_runner_vm_clone: Turnip could not be loaded: %s\n", twhy);
             printf("ui_runner_vm_clone RESULT: FAILED, TURNIP INIT FAILED (%d): %s; the machine was not started and the system driver was NOT used\n", tr, twhy);

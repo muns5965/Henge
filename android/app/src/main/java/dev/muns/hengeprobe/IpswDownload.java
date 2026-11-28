@@ -26,6 +26,9 @@ final class IpswDownload {
     private final File exe;
     private final File dir;
     private volatile Process proc;
+    private int parallel = 1;   // connections for --full runs (1, 2, 4 or 8; the program refuses anything else)
+
+    void setParallel(int n) { parallel = (n == 2 || n == 4 || n == 8) ? n : 1; }
 
     IpswDownload(File exe, File dir) {
         this.exe = exe;
@@ -38,7 +41,10 @@ final class IpswDownload {
         cmd.add(exe.getAbsolutePath());
         cmd.add("--dir"); cmd.add(dir.getAbsolutePath());
         if (stopAfter > 0) { cmd.add("--stop-after"); cmd.add(Long.toString(stopAfter)); }
-        else cmd.add("--full");   // to the end; the program then checks the SHA-256 and installs the file only if it matches
+        else {
+            cmd.add("--full");   // to the end; the program then checks the SHA-256 and installs the file only if it matches
+            cmd.add("--parallel"); cmd.add(Integer.toString(parallel));
+        }
         return exec(cmd, l);
     }
 

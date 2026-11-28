@@ -2185,7 +2185,7 @@ public class MainActivity extends Activity {
                 watchRunningIpsw(exe);
                 return;
             }
-            if (fin > 0) { dlDialogOpen = false; runOnUiThread(() -> runIpswDownload(exe, 0, true)); return; }   // a finished file: the program only verifies it, no network
+            if (fin > 0) { dlDialogOpen = false; runOnUiThread(() -> runIpswDownload(exe, 0, true, 1)); return; }   // a finished file: the program only verifies it, no network
             boolean fresh = metaNone && part <= 0;                                           // nothing on disk
             boolean consistent = metaOk && (part >= committed || committed == 0);            // the program cuts a longer .part, refuses a shorter one
             if (!fresh && !consistent) {
@@ -2267,7 +2267,17 @@ public class MainActivity extends Activity {
             .setNegativeButton("취소", null)
             .setOnDismissListener(d -> dlDialogOpen = false);   // cancel, back, tap outside or start: the dialog is gone, the guard is released
         if (net.equals("NONE")) { b.show(); return; }
-        b.setPositiveButton(wifi ? "받기 시작" : "그래도 받기", (d, w) -> runIpswDownload(exe, have, false));
+        // connection count: 1, 2, 4 or 8; 4 is preselected, the user can change it (the program lowers it by itself on 429/503)
+        final android.widget.Spinner sp = new android.widget.Spinner(this);
+        final String[] opts = {"연결 1개 (순차)", "연결 2개", "연결 4개 (기본)", "연결 8개"};
+        final int[] vals = {1, 2, 4, 8};
+        sp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, opts));
+        sp.setSelection(2);
+        b.setView(sp);
+        b.setPositiveButton(wifi ? "받기 시작" : "그래도 받기", (d, w) -> {
+            int pos = sp.getSelectedItemPosition();
+            runIpswDownload(exe, have, false, vals[pos >= 0 && pos < vals.length ? pos : 2]);
+        });
         b.show();
     }
 
@@ -2277,7 +2287,7 @@ public class MainActivity extends Activity {
         return s >= 3600 ? (s / 3600) + "시간 " + ((s % 3600) / 60) + "분" : s >= 60 ? (s / 60) + "분 " + (s % 60) + "초" : s + "초";
     }
 
-    private void runIpswDownload(final File exe, final long have, final boolean verifyOnly) {
+    private void runIpswDownload(final File exe, final long have, final boolean verifyOnly, final int parallel) {
         if (running) return;
         running = true;
         setButtons(false);
@@ -2287,13 +2297,16 @@ public class MainActivity extends Activity {
         });
         new Thread(() -> {
             final IpswDownload d = new IpswDownload(exe, ipswDir());
+            d.setParallel(parallel);
             ipswDl = d;
             final StringBuilder log = new StringBuilder();
             final String head = verifyOnly ? "이미 받은 최종 파일을 검증하는 중… (SHA-256 계산, 네트워크 없음)\n" : "IPSW 다운로드 중 (화면 켜짐 유지, 앱을 앞에 두세요)…\n";
             show(head);
             final long t0 = System.currentTimeMillis();
-            final long[] last = {t0, -1};
+            final long[] last = {t0, -1, -1};
             final double[] ema = {0};
+            final long[] sp = {-1, 0, 0};   // last SPEED bytes/s, active connections, allowed connections
+            final String[] shown = {""};
             IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
                 @Override public void onProgress(long done, long total) {
                     long now = System.currentTimeMillis();
@@ -2303,10 +2316,30 @@ public class MainActivity extends Activity {
                     }
                     last[0] = now; last[1] = done;
                     String eta = ema[0] > 1 ? hms((total - done) / ema[0]) : "계산 중";
-                    show(head + String.format(java.util.Locale.US, "받은 양: %.2f GiB / 전체 %.2f GiB (%.2f%%)\n속도: %.1f MB/s   남은 시간: %s\n경과: %s\n",
-                            done / 1073741824.0, total / 1073741824.0, 100.0 * done / total, ema[0] / 1048576.0, eta, hms((now - t0) / 1000.0)) + log);
+                    // average = bytes received in this run / elapsed (resume start offset excluded); the program's PROGRESS is bytes received (parallel: not necessarily contiguous)
+                    if (last[2] < 0) last[2] = done;
+                    double avg = now > t0 ? (done - last[2]) / ((now - t0) / 1000.0) : 0;
+                    String conn = sp[0] >= 0 ? String.format(java.util.Locale.US, "연결: 사용 중 %d / 허용 %d (선택 %d)\n순간 속도: %.1f MB/s\n", sp[1], sp[2], parallel, sp[0] / 1048576.0) : "";
+                    String eta2 = avg > 1 ? hms((total - done) / avg) : "계산 중";
+                    shown[0] = head + String.format(java.util.Locale.US, "받은 양(수신 기준, 확정 아님): %.2f GiB / 전체 %.2f GiB (%.2f%%)\n", done / 1073741824.0, total / 1073741824.0, 100.0 * done / total)
+                            + conn + String.format(java.util.Locale.US, "평균 속도: %.1f MB/s   이동평균: %.1f MB/s\n남은 시간(평균 기준): %s (이동평균 기준: %s)\n경과: %s\n",
+                            avg / 1048576.0, ema[0] / 1048576.0, eta2, eta, hms((now - t0) / 1000.0));
+                    show(shown[0] + log);
                 }
-                @Override public void onLine(String line) { if (!line.startsWith("dl: PROGRESS") && !line.startsWith("dl: SPEED")) log.append("   ").append(line).append('\n'); }
+                @Override public void onLine(String line) {
+                    if (line.startsWith("dl: SPEED ")) {   // "dl: SPEED <bytes/s> conns=<n> allowed=<n>"
+                        try {
+                            String[] f = line.substring(10).trim().split(" ");
+                            sp[0] = Long.parseLong(f[0]);
+                            for (int i = 1; i < f.length; i++) {
+                                if (f[i].startsWith("conns=")) sp[1] = Long.parseLong(f[i].substring(6));
+                                else if (f[i].startsWith("allowed=")) sp[2] = Long.parseLong(f[i].substring(8));
+                            }
+                        } catch (RuntimeException ignored) { }
+                        return;
+                    }
+                    if (!line.startsWith("dl: PROGRESS")) log.append("   ").append(line).append('\n');   // THROTTLE (429/503 reductions), PARALLEL, TIME, retries stay in the log
+                }
             });
             String verdict;
             switch (r.code) {

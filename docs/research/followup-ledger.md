@@ -675,3 +675,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 앱: 시작 대화상자 'Vulkan 드라이버'를 3택(Qualcomm 기본 / Mesa Turnip 26.0.0 / Mesa Turnip A8xx 실험)으로 변경. 선택은 기억하지 않음, 기본 Qualcomm. Turnip 선택 시 파일이 없거나 로드 실패면 시작하지 않고 기본으로 바꾸지 않음. runner는 환경변수 G7_TURNIP_DRIVER를 고정 목록 두 이름과만 대조해 받음. S26 기존 runner·S8 26.0.0 드라이버는 그대로.
 - 진단 추가: 장치 0개일 때 vkEnumeratePhysicalDevices 개수와 /dev/kgsl-3d0, /dev/kgsl open 결과(ok 또는 errno 문구)를 'g7-turnip:' 줄로 남김.
 - 미검증: A8xx 드라이버가 S26에서 장치를 만드는지, 3택 UI의 실제 동작(Java 테스트와 CI 컴파일까지만).
+
+## 후속 39 — IPSW 병렬 다운로드를 앱 UI에 연결 (af799115)
+- 이미 구현·테스트된 병렬 Range 엔진(host/ipsw_dl.c, `--parallel 1|2|4|8`)을 앱에서 쓸 수 있게 연결. 엔진 자체는 변경 없음.
+- IpswDownload: `setParallel(n)`, `--full` 실행에만 `--parallel N` 전달(허용값 외에는 1).
+- 다운로드 대화상자: 연결 수 선택(1/2/4/8), 기본 4 미리 선택, 사용자가 변경 가능.
+- 진행 표시: `dl: SPEED <B/s> conns=<n> allowed=<n>` 줄을 파싱해 사용 중/허용 연결 수와 순간 속도를 표시, 평균 속도·이동평균·ETA(평균 기준/이동평균 기준) 표시. THROTTLE(429/503 감소)·PARALLEL·TIME 줄은 로그에 그대로 남김.
+- 주의: 병렬 중 PROGRESS는 "수신한 바이트"(연속 확정 아님). 화면 문구를 '수신 기준, 확정 아님'으로 표기. 연속 확정량은 종료 시 마지막 PROGRESS/STATUS에서만 나옴. 재개·SHA-256 검증은 엔진 그대로.
+- 검증: tools/ipswdl-test.sh 통과(엔진). Java UI는 CI gradle 컴파일까지만. 1/2/4/8 속도 비교는 기기 실행 필요 — 미검증.

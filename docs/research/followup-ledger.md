@@ -662,3 +662,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 원인(소스 확인, src/vulkan/instance.c): 활성화 조건이 'ext_lr(확장 이름 존재) && 기능=1'이라 core 1.4 장치(Turnip)에서는 기능이 1이어도 꺼졌음. 수정: '(ext_lr || lr_core) && 기능=1'. 같은 feature 구조체(1000232000)를 한 번만 연결하고, 확장 이름은 장치가 목록에 둘 때만 요청.
 - 한계: 인스턴스 apiVersion은 1.3으로 유지(변경 안 함). LAGFX는 새 local-read 명령을 이름으로 호출하지 않지만, Turnip이 인스턴스 1.3에서 이 기능을 실제로 받아 fbfetch 파이프라인이 만들어지는지는 기기 로그로만 확인 가능. 호스트(lavapipe)는 확장 경로라 이 core 분기를 실행하지 않음 — 새 분기의 호스트 검증 없음. 전체 스위트 200 통과/0 실패/1 skip.
 - 이 APK의 다른 변경 없음(S26·Qualcomm runner 무변경, 다른 기능 추가 안 함).
+
+## follow-up 37 (S26 Ultra에서 Turnip 시험: 장치 0개 — 사용자 확인으로 기기 확정)
+- 로그 g7_cboot_1795880632464(빌드 09342f5, sdk 37, clone-003, vk_driver=turnip)는 S26 Ultra(Adreno 840)에서의 실행. 드라이버 로드·105/105 해석은 성공, 'physical devices: 0', probe -2, runner가 TURNIP PROBE FAILED로 VM 시작 없이 종료(코드 3). 기본 드라이버로 대체하지 않음(설계대로).
+- 해석(제한적): Mesa 26.0.0 Turnip(gen8, KGSL)이 이 기기에서 장치를 만들지 못함. 원인(KGSL ioctl 차단/gen8 미지원/훅)은 로그에 없어 미확정. 이전 조사(oss-turnip-validation.md)의 '8xx+KGSL 미검증'과 일치.
+- 결론: S26은 기존 시스템 드라이버 경로 유지, Turnip은 S8 전용 시험. 0개 원인 진단(열거 반환값, /dev/kgsl-3d0 접근 errno)은 추가하지 않음(지시 대기).

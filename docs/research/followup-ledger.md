@@ -649,3 +649,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 기기 로그 g7_cboot_1795877570837(빌드 d0ae2df, vk_driver=turnip): `CANNOT LINK EXECUTABLE ... libg7cloneboot_tu.so: library "libadrenotools.so" not found: needed by main executable`, 종료 코드 1. Turnip 로드 이전 단계에서 실행 파일 링크가 실패 — S8 Turnip 동작 여부와는 아직 무관한 결과. CI는 링크만 확인했고 실행 시 라이브러리 검색 경로는 확인하지 못했음.
 - 원인: exec로 시작한 프로세스는 앱 nativeLibraryDir를 라이브러리 검색 경로로 쓰지 않음. 수정: 런너를 -Wl,-rpath,$ORIGIN으로 링크 + Turnip 런너 실행 시 LD_LIBRARY_PATH=런너 폴더(둘 다, 어느 쪽이 먹는지 기기에서 확인).
 - 같은 시험의 부수 확인: 기존 시스템 드라이버 로그(g7_lagfx_1795874047209)가 다시 올라왔으나 이전과 동일한 파일.
+
+## follow-up 35 (기기 로그 g7_cboot_1795878563933 / g7_lagfx_1795878563934, 빌드 eb20749, vk_driver=turnip — S8에서 Turnip 실제 구동)
+- 로드 확인(로그 사실): 105/105 진입점 해석, 장치 'Turnip Adreno (TM) 730' api=1.4.335, driverName 'turnip Mesa driver', driverID=18(IS_MESA_TURNIP=1), driverInfo 'Mesa 26.0.0 (git-c10cba7efa)', 확장 144개. 기능: shaderInt64=1, Float16=1, Int8=1, dynamicRendering=1, dynamicRenderingLocalRead=1(기능 구조체), synchronization2=1, 포맷 44/9/16/97 모두 storage·sampled·color_att=1(BGRA8 storage 지원). 단, 확장 목록의 VK_KHR_dynamic_rendering_local_read=0으로 찍힘(기능 구조체와 불일치 — 확인 필요).
+- 실행 결과: runner 정상 종료(시간 제한 180s, 디스크 쓰기 거부 0). pipeline-build-fail 0건(이전 17건). 그러나 draws 8229 중 ok 5506(66.9%), no_pipeline 2723. 이전 실행은 draws 3017 중 ok 1116(37%)로 실행 길이가 달라 직접 비교는 불가.
+- 남은 no_pipeline: pso218/219(AIR vs=43d3b13b fs=4cd952bb) 1424+341, pso221/222(fs=30c631b5) 38+10, none_set 119. 이 4개 pso는 '빌드 실패'가 아니라 LAGFX 자체 거부로 보임: 로그에 `pipeline-build: vertex input location 0 ... source buffer -1 offset 0: source offset unknown while other inputs have one (the descriptor decoded 2 attributes); pipeline not built` 4건(pso 4개와 개수 일치, 시각 대응은 추정). 즉 드라이버가 아닌 공통 LAGFX 문제 후보.
+- 화면: swap 1784회(이전 223회), 약 150s 정체 없음. 그러나 1920x1080 RGBA16F 이미지는 여전히 거의 검정(nonblack 1324~1326px, bbox 0..40), write-back 해시 6b01942564bcb383이 Qualcomm 실행과 동일. 새로 swap 1416 근처에서 3840x2160 표면 write-back이 나타남(해시 0f7752776a1bc383) — g7-gpu-image는 mapping=5(1920x1080)만 읽으므로 이 4K 표면의 내용은 아직 보지 못함.
+- 판정 제한: 화면 개선은 확인되지 않음. 'Turnip이 S8에서 뜬다 / 기능이 모두 켜진다 / 빌드 실패가 사라졌다'까지만 확인.

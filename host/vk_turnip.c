@@ -51,6 +51,10 @@ int hv_turnip_init(char *why, unsigned why_sz)
 #endif
 typedef struct { VkStructureType sType; void *pNext; VkBool32 dynamicRenderingLocalRead; } g7_drlr_t;
 
+#ifndef G7_DRIVER_ID_MESA_TURNIP
+#define G7_DRIVER_ID_MESA_TURNIP 18   /* VK_DRIVER_ID_MESA_TURNIP */
+#endif
+
 int hv_turnip_probe(void)
 {
     VkApplicationInfo ai = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "g7-turnip-probe", .apiVersion = VK_API_VERSION_1_1 };
@@ -63,7 +67,7 @@ int hv_turnip_probe(void)
     printf("g7-turnip: physical devices: %u\n", np);
     if (np > 4) np = 4;
     VkPhysicalDevice pd[4];
-    int probed = 0;
+    int probed = 0, is_tu = 0;
     if (np && vkEnumeratePhysicalDevices(inst, &np, pd) >= 0) {
         for (uint32_t d = 0; d < np; d++) {
             VkPhysicalDeviceDriverProperties drv = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
@@ -71,6 +75,9 @@ int hv_turnip_probe(void)
             VkPhysicalDeviceProperties2 pr = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &sg };
             vkGetPhysicalDeviceProperties2(pd[d], &pr);
             printf("g7-turnip: dev%u name='%s' api=%u.%u.%u driverVersion=0x%x\n", d, pr.properties.deviceName, VK_VERSION_MAJOR(pr.properties.apiVersion), VK_VERSION_MINOR(pr.properties.apiVersion), VK_VERSION_PATCH(pr.properties.apiVersion), pr.properties.driverVersion);
+            int tu_id = (int)drv.driverID == G7_DRIVER_ID_MESA_TURNIP;
+            printf("g7-turnip: dev%u IS_MESA_TURNIP=%d (driverID must be %d; a device name alone proves nothing)\n", d, tu_id, G7_DRIVER_ID_MESA_TURNIP);
+            if (tu_id) is_tu = 1;
             printf("g7-turnip: dev%u driverName='%s' driverID=%d driverInfo='%s'\n", d, drv.driverName, (int)drv.driverID, drv.driverInfo);
             printf("g7-turnip: dev%u subgroup size=%u stages=0x%x ops=0x%x\n", d, sg.subgroupSize, (unsigned)sg.supportedStages, (unsigned)sg.supportedOperations);
             g7_drlr_t lr = { .sType = G7_STYPE_DRLR_FEATURES };
@@ -101,5 +108,6 @@ int hv_turnip_probe(void)
     }
     vkDestroyInstance(inst, NULL);
     fflush(stdout);
+    if (probed && !is_tu) { printf("g7-turnip: probe FAILED: no physical device reports driverID MESA_TURNIP; this is NOT the Turnip driver\n"); return -3; }
     return probed ? 0 : -2;
 }

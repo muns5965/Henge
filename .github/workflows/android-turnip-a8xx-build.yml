@@ -1,0 +1,69 @@
+# .github/workflows/android-turnip-a8xx-build.yml
+#
+# Mesa Turnip for Adreno 8xx (Snapdragon 8 Elite / Elite Gen 5: S26 Ultra = Adreno 840), built FROM SOURCE in CI: Mesa main at a pinned commit plus the community A8xx stack
+# (whitebelyash turnip/gen8, carried as patches by The412Banner/Banners-Turnip). The stock Mesa 26.0.0 build (android-turnip-build.yml, used for the Tab S8) finds NO device on the S26 Ultra.
+# Third-party build recipe, pinned by commit and run here as build tooling only; none of its files are copied into this repository or shipped. The resulting driver is EXPERIMENTAL and
+# UNVERIFIED on an S26: "it builds" says nothing about "it runs".
+name: Android Turnip A8xx build (Mesa main + A8xx stack, from source)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches:
+      - research/g7-integ-apk
+    paths:
+      - .github/workflows/android-turnip-a8xx-build.yml
+
+env:
+  RECIPE_REPO: https://github.com/The412Banner/Banners-Turnip
+  RECIPE_SHA: 275e2d56b0cfa95f7968cc7265316cd2b6250795
+
+jobs:
+  turnip-a8xx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Host build tools
+        run: |
+          sudo apt-get update -q || { sleep 15; sudo apt-get update -q; }
+          sudo apt-get install -y -q --no-install-recommends ninja-build patchelf unzip flex bison git perl python3-pip glslang-tools curl zip patch
+          pip3 install --break-system-packages 'meson>=1.5' mako pyyaml
+      - name: Fetch the recipe at the pinned commit
+        run: |
+          git clone -q "$RECIPE_REPO" recipe
+          git -C recipe checkout -q "$RECIPE_SHA"
+          test "$(git -C recipe rev-parse HEAD)" = "$RECIPE_SHA"
+          echo "MESA_COMMIT=$(cat recipe/mesa_hash.txt | tr -d '[:space:]')" >> "$GITHUB_ENV"
+      - name: Build (their build_turnip.sh with the A8xx patch stack of their combined A8xx leg)
+        working-directory: recipe
+        run: |
+          chmod +x build_turnip.sh
+          export BUILD_VERSION=1
+          export EXTRA_PATCH="patches/a8xx_gen8.patch"
+          export EXTRA_SCRIPT="patches/a825_entry.py:patches/a8xx_shared_mem.py:patches/a8xx_no_double_threadsize.py"
+          ./build_turnip.sh > ../build.log 2>&1 || { grep -nE "error|Error|FAILED|did not apply|aborting" ../build.log | head -30; tail -15 ../build.log; exit 1; }
+          tail -3 ../build.log
+      - name: Inspect
+        run: |
+          S=$(find recipe/turnip_workdir -name libvulkan_freedreno.so -type f | head -1)
+          test -n "$S" || { echo "no libvulkan_freedreno.so"; ls recipe/turnip_workdir | head; exit 1; }
+          mkdir -p out && cp "$S" out/libvulkan_freedreno_a8.so
+          R=$(find recipe/turnip_workdir -name llvm-readelf -type f | head -1)
+          MV=$(git -C recipe/turnip_workdir/mesa rev-parse HEAD)
+          {
+            echo "- Mesa main commit $MV (pinned by recipe $RECIPE_SHA), A8xx stack: patches/a8xx_gen8.patch + a825_entry/a8xx_shared_mem/a8xx_no_double_threadsize"
+            echo "- size: $(stat -c %s out/libvulkan_freedreno_a8.so) bytes, sha256 $(sha256sum out/libvulkan_freedreno_a8.so | cut -d' ' -f1)"
+            echo "- NEEDED: $($R -d out/libvulkan_freedreno_a8.so | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')"
+            echo "- SONAME: $($R -d out/libvulkan_freedreno_a8.so | grep SONAME | sed 's/.*\[\(.*\)\]/\1/')"
+            echo "- mentions Adreno 840 / A840 strings: $(strings out/libvulkan_freedreno_a8.so | grep -ciE 'a840|adreno.*840')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$MV" > out/mesa-sha.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turnip-a8xx-from-source
+          path: |
+            out/libvulkan_freedreno_a8.so
+            out/mesa-sha.txt
+            build.log
+          retention-days: 14

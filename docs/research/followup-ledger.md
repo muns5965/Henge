@@ -635,3 +635,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 결과(CI 로그 사실): libvulkan_freedreno.so 14,791,048 B, sha256 a5a73b31…749e, NEEDED = libcutils, libhardware, liblog, libnativewindow, libsync, libm, libz, libdl, libc. vk_icdGetInstanceProcAddr는 export하지 않음(안드로이드 HAL 방식 — libadrenotools 경로 필요).
 - 알게 된 제약(libadrenotools 헤더 확인): ① 훅 라이브러리를 nativeLibraryDir에 두어야 하고 useLegacyPackaging=true 필요 ② 커스텀 드라이버는 앱 내부 files 경로(sdcard 불가)에 둬야 함 ③ adrenotools_open_libvulkan은 '새 libvulkan 핸들'을 돌려주므로, 현재처럼 libvulkan을 정적 링크한 runner는 그대로는 Turnip을 쓰지 못함 — 핸들에서 dlsym으로 vk* 함수를 받는 점프 스텁(또는 함수 테이블)이 필요 ④ Turnip의 gen7(Adreno 730) 지원은 성숙하나 이 빌드가 S8에서 실제로 뜨는지는 미확인.
 - 미완료(다음 단계): libadrenotools를 NDK로 빌드해 runner에 연결, 드라이버 선택 UI(기본/Turnip/자동), Vulkan 버전·확장·driverName 기록, 실패 시 기본 드라이버로 되돌리기, APK 패키징(.so 14.8MB 포함). 호스트에서 검증할 수 없는 부분이 대부분이라 APK 로그로 확인해야 함.
+
+## follow-up 33 (Henge d0ae2df — Turnip 선택 runner + APK 포함; CI 빌드·링크·정적검사만 통과, 기기 미검증)
+- 리뷰 f674b2f6 수용. 정정: NDK -lvulkan은 동적 링크가 맞음. 문제는 LAGFX가 vk* 심볼에 직접 연결돼 있어 별도로 연 드라이버 함수로 자동 전환되지 않는 점.
+- 방식: Volk 대신 tools/gen-vk-stubs.py가 정적 라이브러리가 import하는 vk* 105개(nm -u)를 읽어 arm64 점프 스텁(adrp/ldr/br, 인자 무관)과 이름표를 자동 생성. host/vk_turnip.c가 libadrenotools(adrenotools_open_libvulkan, 핀 8fae8ce)로 libvulkan_freedreno.so(Mesa 26.0.0 소스 빌드)를 열어 dlsym으로 표를 채움. Turnip runner는 libvulkan을 링크하지 않아(NEEDED: liblog, libadrenotools, libm, libdl, libc) 스텁이 빠진 함수가 있으면 링크 오류가 남. 이번 라이브러리는 확장 함수를 직접 import하지 않음(105개 모두 core).
+- 별도 바이너리 libg7cloneboot_tu.so(기존 libg7cloneboot.so·S26 경로 무변경). 시작 대화상자 'Vulkan 드라이버: Mesa Turnip' 체크(기본 꺼짐, 기억 안 함). Turnip 로드·probe 실패 시 RESULT: FAILED, TURNIP INIT FAILED로 VM을 시작하지 않고 시스템 드라이버로 바꾸지 않음. 필요한 파일(드라이버, libadrenotools, 훅 라이브러리)이 없으면 앱이 시작 전에 거부.
+- 기록(runner 표준출력 'g7-turnip:' 줄): 로드된 진입점 수, 장치 이름/apiVersion/driverVersion, driverName·driverID·driverInfo, subgroup, shaderInt64·Float16·Int8·dynamicRendering·dynamicRenderingLocalRead·synchronization2, B8G8R8A8/R8/R8G8/RGBA16F 포맷 지원, 주요 확장 유무.
+- CI(런 46155678675) 성공: libadrenotools+훅 4종 빌드, 스텁 105개, 안전 검사 사본(libadrenotools.so만 추가 허용) 통과, APK 빌드·검사 통과. APK sha256 4867490935a40afd83159319e441f2b76dae54995a98dd5c237421fafabe58e1(Henge d0ae2df, lagfx 86c41fe). Java 시험 전체 통과.
+- 미검증: S8에서 Turnip이 실제로 뜨는지(adrenotools 훅이 이 기기·Android 버전에서 동작하는지, KGSL ioctl 허용 여부), 확장 목록, Pipeline -13 변화, 화면. 문서에 쓴 사실은 모두 로드 성공 이후의 기기 로그로 확인해야 함.

@@ -155,6 +155,8 @@ public class G7ExecActivity extends Activity {
         });
         cbDump = new Button(this); cbDump.setText("GPU 덤프 + 로그 ZIP 내보내기(최신 실행 기본, 이전 실행 선택 가능)"); root.addView(cbDump);
         cbDump.setOnClickListener(v -> chooseDumpExport());
+        Button airExp = new Button(this); airExp.setText("분석 번들 ZIP 내보내기(pipefail·segdump + 같은 실행의 로그, 최신 실행 기본)"); root.addView(airExp);
+        airExp.setOnClickListener(v -> chooseAirExport());
         Button pipeRepro = new Button(this); pipeRepro.setText("GPU 파이프라인 재현 시험(VM 부팅 없음)"); root.addView(pipeRepro);
         pipeRepro.setOnClickListener(v -> choosePipeRepro());
         cbCopy = new Button(this); cbCopy.setText("복제본 부팅 로그 끝부분 복사"); root.addView(cbCopy);
@@ -962,6 +964,46 @@ public class G7ExecActivity extends Activity {
                 .setPositiveButton("공유", (d, w) -> buildExport(runs.get(pick[0]), false)).show();
     }
 
+    private File airCaptureRoot() { File xd = getExternalFilesDir(null); return new File(xd != null ? xd : getFilesDir(), "g7_aircapture"); }
+
+    /** The air-capture runs (pipeline failure bundles pipefail_*, segment dumps segdump_*.bin; on whenever GPU execution is on) with the logs of the same run in one ZIP. Only after the run has ended; nothing is deleted. */
+    private void chooseAirExport() {
+        if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 실행이 끝난 뒤에 내보낼 수 있습니다(번들과 로그가 아직 쓰이는 중)."); return; }
+        final List<G7ExecDumpExport.DumpRun> runs = G7AirCaptureExport.listRuns(airCaptureRoot());
+        if (runs.isEmpty()) { status.setText("내보낼 분석 번들이 없습니다(" + airCaptureRoot() + " 에 run-* 폴더 없음). GPU 실행을 켜고 부팅한 뒤 다시 시도하세요."); return; }
+        final String[] names = new String[runs.size()];
+        for (int i = 0; i < names.length; i++) names[i] = (i == 0 ? "[최신] " : "[이전] ") + G7AirCaptureExport.describe(runs.get(i));
+        final int[] pick = {0};
+        new AlertDialog.Builder(this).setTitle("내보낼 분석 번들 선택").setSingleChoiceItems(names, 0, (d, w) -> pick[0] = w)
+                .setNegativeButton("취소", null)
+                .setNeutralButton("파일로 저장", (d, w) -> buildAirExport(runs.get(pick[0]), true))
+                .setPositiveButton("공유", (d, w) -> buildAirExport(runs.get(pick[0]), false)).show();
+    }
+
+    private void buildAirExport(final G7ExecDumpExport.DumpRun dr, final boolean save) {
+        if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅이 실행 중입니다. 실행이 끝난 뒤에 내보낼 수 있습니다."); return; }
+        status.setText("분석 번들 ZIP을 만드는 중… (" + dr.id + ")");
+        final String ver = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", SDK " + android.os.Build.VERSION.SDK_INT;
+        new Thread(() -> {
+            String msg; File zip = null;
+            try {
+                if (G7CloneBoot.hasLive()) throw new IOException("a boot started while the export was being prepared");
+                G7ExecDumpExport.Result r = G7AirCaptureExport.export(getFilesDir(), dr, getPackageName() + " " + BuildConfig.G7_BUILD_KIND, G7ExecLauncher.HENGE_SHA, G7ExecLauncher.LAGFX_SHA, ver);
+                zip = r.zip; msg = "분석 번들 ZIP 완료: " + r.message;
+            } catch (IOException | RuntimeException e) { msg = "분석 번들 내보내기 실패: " + e.getClass().getSimpleName() + " " + e.getMessage(); }
+            final String m = msg; final File z = zip;
+            runOnUiThread(() -> {
+                status.setText(m);
+                if (z == null) return;
+                if (!save) { try { shareZip(z); } catch (RuntimeException e) { status.setText(m + " / 공유 실패: " + e.getClass().getSimpleName()); } return; }
+                pendingExport = z;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/zip"); i.putExtra(Intent.EXTRA_TITLE, z.getName());
+                try { startActivityForResult(i, REQ_SAVE_ZIP); } catch (RuntimeException e) { status.setText(m + " / 저장 창을 열 수 없습니다: " + e.getClass().getSimpleName()); }
+            });
+        }, "g7-aircap-export").start();
+    }
+
     private void buildExport(final G7ExecDumpExport.DumpRun dr, final boolean save) {
         // the dialog may have stayed open while a boot started: a run in progress is still writing its logs and dump, so re-check right now, not only when the dialog opened
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅이 실행 중입니다. 실행이 끝난 뒤에 내보낼 수 있습니다."); return; }
@@ -994,7 +1036,7 @@ public class G7ExecActivity extends Activity {
         i.putExtra(Intent.EXTRA_STREAM, u);
         i.setClipData(ClipData.newRawUri("g7 export", u));
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivity(Intent.createChooser(i, "GPU 덤프 ZIP 공유"));
+        startActivity(Intent.createChooser(i, "ZIP 공유"));
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {

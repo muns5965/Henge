@@ -126,7 +126,7 @@ final class G7ExecDumpExport {
         return out;
     }
 
-    private static void walk(File root, File d, List<File> into, long[] st) {
+    static void walk(File root, File d, List<File> into, long[] st) {
         File[] k = d.listFiles();
         if (k == null) return;
         Arrays.sort(k);
@@ -137,7 +137,7 @@ final class G7ExecDumpExport {
         }
     }
 
-    private static long logTime(File f) { Matcher m = Pattern.compile("_(\\d{13})\\.txt").matcher(f.getName()); return m.find() ? Long.parseLong(m.group(1)) : -1; }
+    static long logTime(File f) { Matcher m = Pattern.compile("_(\\d{13})\\.txt").matcher(f.getName()); return m.find() ? Long.parseLong(m.group(1)) : -1; }
 
     /** Closest log of this prefix whose time lies in [runMs - before, runMs + after]; null if none. */
     static File matchLog(File filesDir, String prefix, long runMs, long before, long after) {
@@ -247,9 +247,9 @@ final class G7ExecDumpExport {
         return r;
     }
 
-    private static void put(ZipOutputStream z, String name, byte[] b) throws IOException { z.putNextEntry(new ZipEntry(name)); z.write(b); z.closeEntry(); }
+    static void put(ZipOutputStream z, String name, byte[] b) throws IOException { z.putNextEntry(new ZipEntry(name)); z.write(b); z.closeEntry(); }
 
-    private static void putFile(ZipOutputStream z, String name, File f) throws IOException {
+    static void putFile(ZipOutputStream z, String name, File f) throws IOException {
         z.putNextEntry(new ZipEntry(name));
         try (InputStream in = Files.newInputStream(f.toPath())) {
             byte[] b = new byte[64 * 1024]; int n;

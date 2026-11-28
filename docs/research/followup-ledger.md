@@ -621,3 +621,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - swap 정체: swap 223에서 약 150s 이후 멈춤. cboot 로그의 vCPU 실행 블록 증가율이 180s 전후로 약 16k/s → 약 1.5k/s로 급감하고 GPU 명령도 더 오지 않음(last_cmd_age 87s). 제출 실패/대기 실패/cq_pending 모두 0 → Vulkan 대기가 원인이 아님. 게스트가 유휴(정적 화면 또는 무언가를 기다림)일 가능성과 멈춤 가능성을 로그로 구분하지 못함. 메모리 압박(rss≈2.5GB, swap 435MiB, majflt 증가)은 180s 이후 증가분이 일정(+4053/30s)이라 정체의 직접 원인으로는 보지 않음.
 - 422f: descriptor 512x512 row=512 alloc=524288 = Y(262144)+CbCr(262144) — plane 연속 배치 가설과 크기만 일치. plane offset은 확정 아님. 게스트가 plane을 다중 렌더타깃 출력으로 쓰므로 단일 텍스처 샘플이 아니라 렌더 대상일 가능성이 커서 연결 설계가 큼 — 미착수.
 - 해결 불가 사유: 실패한 VS/FS의 SPIR-V(pipefail_* 번들)가 없어 Pipeline -13 원인 수정안을 만들지 못함. 이번 코드 변경은 진단뿐이며 완료 실적으로 집계하지 않음.
+
+## follow-up 31 (Henge — 분석 번들 ZIP 내보내기 버튼; Java 로직만 호스트 검증, APK/UI 미검증)
+- 요청 수용: 로그 내보내기처럼 g7_aircapture 실행 폴더(pipefail_*, segdump_*, 기타)와 같은 실행의 g7_lagfx_/g7_cboot_ 로그를 ZIP 하나로 내보내는 버튼(G7ExecActivity '분석 번들 ZIP 내보내기'). 공유/파일로 저장 선택, 최신·이전 실행 선택, 실행 중에는 막음.
+- ZIP은 파일별 스트리밍(전체를 메모리에 올리지 않음), 이미 있는 ZIP은 덮어쓰지 않음(CREATE_NEW), 실패 시 반쯤 쓴 ZIP 삭제, export-info.txt에 실행 ID·개수·로그 이름·커밋·기기 기록. SPIR-V 40000B 로그 제한과 무관하게 pipefail_* 파일 원본이 들어감.
+- 호스트 검증: tests/java/G7AirCaptureExportTest 12항목 통과(개수 규칙, 로그 시간 매칭, 원본 불변, 이름 규칙). 전체 tools/g7-exec-launcher-test.sh 통과.
+- 미검증: G7ExecActivity의 UI 연결(안드로이드 SDK 없이 컴파일 불가), 실제 APK 빌드, 기기 동작. xlatereject_* 폴더는 기존 폴더 규칙(기타 파일)으로 들어가지만 별도 집계는 하지 않음.
+- 이후 방향(리뷰 8c10ec31/ece7c42d 수용): S8 Qualcomm 전용 호환 개발은 Turnip 시험 결과가 나올 때까지 보류. 다음 단계는 Turnip 선택 APK.

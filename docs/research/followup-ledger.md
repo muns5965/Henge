@@ -598,3 +598,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - Linear Texture: '기존 구현 존재, 기기 실행 미검증'으로 분류(완료 아님; linear_stale=0은 경로가 호출되지 않았을 가능성과 구분 불가).
 - Texture View mip/layer: 코드 점검 결과 descriptor의 mip chain / array layer를 샘플 view로 쓰는 경로와 호스트 시험(arm64-exec-texview-unit)은 있음(g7-texview). 게스트가 만드는 '텍스처 view 객체'(타입 7, 8(linear 별칭), 0x1b)는 census O05 기준 0건 관측, obj_unsupported=0 이라 필요성 증거가 없고 레코드 형식도 코드/문서에 없어 추측 구현하지 않음. 기기에서 view 객체가 나타나면 그때 착수.
 - 이번 단계는 신규 GPU 기능 구현으로 집계하지 않음. 독립 compute/Information segment/Pipeline -13은 각 자료(segdump_*.bin, pipefail_*) 대기이며 별도 관리.
+
+## follow-up 28 (lagfx 403840f — 호스트 검증만, 기기 미검증, 아직 게스트 경로에 연결되지 않음)
+- 리뷰(c6c973ef) 수용. 실제 코드: src/vulkan/planar422.{h,c} 신규 — 422f(2-plane 4:2:2) surface를 R8(Y) + R8G8(CbCr, 폭 ceil(w/2)) 기기 이미지 2장으로 미러. plane별 offset/pitch/크기는 입력(lagfx_p422_layout_t), 게스트 메모리는 오프셋 콜백이라 descriptor 해석부를 나중에 붙이면 됨. 함수: layout_check(홀수 폭, pitch, 경계(overflow 검사), plane 겹침), xfer_plane(행 단위 payload만; padding/간격은 읽지도 쓰지도 않음), create/free, upload(plane 지정, dirty 해제), download(dirty plane만, 실패 시 dirty 유지), mark_gpu_written, fill(GPU 쓰기 대용), remap(같은 크기: 레이아웃만 교체 / 다른 크기: 이미지 재생성 / 거부 시 이전 상태 유지).
+- 호스트 검증(lavapipe, tests/planar422-unit.c): 라운드트립 바이트 일치(홀수 폭 7), plane 독립(Y만 업로드해도 CbCr 유지), dirty 게이팅, CbCr 0/255 인터리브, 재매핑 후 새 offset/pitch로 write-back, 재크기, 거부된 remap 후 상태 유지, 실패한 write-back의 dirty 유지. 변이 2종(dirty 검사 제거, padding 1바이트 덮어쓰기)이 모두 시험을 실패시킴.
+- 미연결/미확인: 게스트 descriptor의 plane 필드, mapped texture(type 11) 경로 연결, 'plane별 텍스처로 쓰는가' 여부, Adreno의 R8/R8G8 지원(코드는 sampled+transfer 미지원 시 생성 거부로 안전하게 빠짐), storage 지원은 plane별로 보고만 함. 이번 항목은 '모듈 구현 완료, 게스트 연결 미완료'로 집계.
+- Texture View mip/layer: 기존 texview 시험은 전체 mip chain/전체 layer 샘플링의 픽셀 검증까지만 있고, base mip / level count / base layer / layer count가 다른 부분 view의 픽셀 검증은 아직 없음(미착수, 정직하게 미완료). Linear Texture 회귀 시험도 미착수.

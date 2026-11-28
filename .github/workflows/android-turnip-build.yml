@@ -47,7 +47,7 @@ jobs:
           [binaries]
           ar = '$T/llvm-ar'
           c = ['$T/aarch64-linux-android${API}-clang']
-          cpp = ['$T/aarch64-linux-android${API}-clang++', '-fno-exceptions', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-static-libstdc++']
+          cpp = ['$T/aarch64-linux-android${API}-clang++', '-fno-exceptions', '-Wno-c++11-narrowing', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-static-libstdc++']
           strip = '$T/llvm-strip'
           pkg-config = ['/bin/false']
           [host_machine]

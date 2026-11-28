@@ -6,6 +6,7 @@
 name: Android Turnip build (Mesa, from source)
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches:

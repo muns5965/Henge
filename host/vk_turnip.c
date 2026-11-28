@@ -1,0 +1,105 @@
+/* G7 TURNIP VARIANT ONLY. See host/vk_turnip.h. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <vulkan/vulkan.h>
+#include "adrenotools/driver.h"
+#include "vk_turnip.h"
+
+extern const char *const g7_vk_names[];
+extern const unsigned g7_vk_count;
+extern void *g7_vk_tbl[];
+
+#define DRV_NAME "libvulkan_freedreno.so"
+
+static void set_why(char *w, unsigned n, const char *fmt, const char *a) { if (w && n) snprintf(w, n, fmt, a ? a : ""); }
+
+int hv_turnip_init(char *why, unsigned why_sz)
+{
+    char self[PATH_MAX], dir[PATH_MAX + 2], p[PATH_MAX + 64];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n <= 0) { set_why(why, why_sz, "cannot read /proc/self/exe", NULL); return -1; }
+    self[n] = 0;
+    char *sl = strrchr(self, '/');
+    if (!sl) { set_why(why, why_sz, "odd executable path %s", self); return -1; }
+    *sl = 0;
+    snprintf(dir, sizeof dir, "%s/", self);
+    /* the driver and all hook libraries sit next to this executable (the APK is packaged with extracted native libraries) */
+    static const char *const need[] = { DRV_NAME, "libhook_impl.so", "libmain_hook.so", NULL };
+    for (int i = 0; need[i]; i++) {
+        snprintf(p, sizeof p, "%s%s", dir, need[i]);
+        if (access(p, R_OK) != 0) { set_why(why, why_sz, "missing next to the runner: %s", need[i]); return -2; }
+    }
+    void *h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, NULL, dir, dir, DRV_NAME, NULL, NULL);
+    if (!h) { set_why(why, why_sz, "adrenotools_open_libvulkan returned NULL (%s)", dlerror()); return -3; }
+    unsigned missing = 0; char first[64] = "";
+    for (unsigned i = 0; i < g7_vk_count; i++) {
+        g7_vk_tbl[i] = dlsym(h, g7_vk_names[i]);
+        if (!g7_vk_tbl[i]) { if (!missing) snprintf(first, sizeof first, "%s", g7_vk_names[i]); missing++; }
+    }
+    printf("g7-turnip: driver %s%s loaded through libadrenotools; %u of %u Vulkan entry points resolved from it\n", dir, DRV_NAME, g7_vk_count - missing, g7_vk_count);
+    if (missing) { set_why(why, why_sz, "entry point(s) not found in the custom loader, first: %s", first); return -4; }
+    return 0;
+}
+
+#ifndef G7_STYPE_DRLR_FEATURES
+#define G7_STYPE_DRLR_FEATURES 1000232000
+#endif
+typedef struct { VkStructureType sType; void *pNext; VkBool32 dynamicRenderingLocalRead; } g7_drlr_t;
+
+int hv_turnip_probe(void)
+{
+    VkApplicationInfo ai = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "g7-turnip-probe", .apiVersion = VK_API_VERSION_1_1 };
+    VkInstanceCreateInfo ici = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &ai };
+    VkInstance inst = VK_NULL_HANDLE;
+    VkResult r = vkCreateInstance(&ici, NULL, &inst);
+    if (r != VK_SUCCESS) { printf("g7-turnip: probe vkCreateInstance failed vk=%d\n", (int)r); return -1; }
+    uint32_t np = 0;
+    vkEnumeratePhysicalDevices(inst, &np, NULL);
+    printf("g7-turnip: physical devices: %u\n", np);
+    if (np > 4) np = 4;
+    VkPhysicalDevice pd[4];
+    int probed = 0;
+    if (np && vkEnumeratePhysicalDevices(inst, &np, pd) >= 0) {
+        for (uint32_t d = 0; d < np; d++) {
+            VkPhysicalDeviceDriverProperties drv = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+            VkPhysicalDeviceSubgroupProperties sg = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES, .pNext = &drv };
+            VkPhysicalDeviceProperties2 pr = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &sg };
+            vkGetPhysicalDeviceProperties2(pd[d], &pr);
+            printf("g7-turnip: dev%u name='%s' api=%u.%u.%u driverVersion=0x%x\n", d, pr.properties.deviceName, VK_VERSION_MAJOR(pr.properties.apiVersion), VK_VERSION_MINOR(pr.properties.apiVersion), VK_VERSION_PATCH(pr.properties.apiVersion), pr.properties.driverVersion);
+            printf("g7-turnip: dev%u driverName='%s' driverID=%d driverInfo='%s'\n", d, drv.driverName, (int)drv.driverID, drv.driverInfo);
+            printf("g7-turnip: dev%u subgroup size=%u stages=0x%x ops=0x%x\n", d, sg.subgroupSize, (unsigned)sg.supportedStages, (unsigned)sg.supportedOperations);
+            g7_drlr_t lr = { .sType = G7_STYPE_DRLR_FEATURES };
+            VkPhysicalDeviceVulkan13Features f13 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &lr };
+            VkPhysicalDeviceVulkan12Features f12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13 };
+            VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12 };
+            vkGetPhysicalDeviceFeatures2(pd[d], &f2);
+            printf("g7-turnip: dev%u features shaderInt64=%u shaderFloat16=%u shaderInt8=%u dynamicRendering=%u dynamicRenderingLocalRead=%u synchronization2=%u storageImageExtendedFormats=%u\n", d,
+                   f2.features.shaderInt64, f12.shaderFloat16, f12.shaderInt8, f13.dynamicRendering, lr.dynamicRenderingLocalRead, f13.synchronization2, f2.features.shaderStorageImageExtendedFormats);
+            static const VkFormat fm[] = { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT };
+            for (unsigned i = 0; i < sizeof fm / sizeof fm[0]; i++) {
+                VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(pd[d], fm[i], &fp);
+                printf("g7-turnip: dev%u format %d optimal=0x%x (storage=%d sampled=%d color_att=%d)\n", d, (int)fm[i], (unsigned)fp.optimalTilingFeatures,
+                       !!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT), !!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT), !!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT));
+            }
+            uint32_t ne = 0; vkEnumerateDeviceExtensionProperties(pd[d], NULL, &ne, NULL);
+            VkExtensionProperties *ep = ne ? calloc(ne, sizeof *ep) : NULL;
+            if (ep && vkEnumerateDeviceExtensionProperties(pd[d], NULL, &ne, ep) >= 0) {
+                static const char *const want[] = { "VK_KHR_dynamic_rendering", "VK_KHR_dynamic_rendering_local_read", "VK_EXT_rasterization_order_attachment_access", "VK_KHR_synchronization2",
+                    "VK_KHR_shader_float16_int8", "VK_KHR_16bit_storage", "VK_KHR_pipeline_executable_properties", "VK_EXT_subgroup_size_control", "VK_KHR_shader_subgroup_extended_types", NULL };
+                printf("g7-turnip: dev%u device extensions: %u", d, ne);
+                for (int w = 0; want[w]; w++) { int has = 0; for (uint32_t k = 0; k < ne; k++) if (!strcmp(ep[k].extensionName, want[w])) has = 1; printf(" %s=%d", want[w] + 3, has); }
+                printf("\n");
+            }
+            free(ep);
+            probed++;
+        }
+    }
+    vkDestroyInstance(inst, NULL);
+    fflush(stdout);
+    return probed ? 0 : -2;
+}

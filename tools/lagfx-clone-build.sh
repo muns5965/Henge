@@ -25,6 +25,21 @@ done
 bad=$(${NM:-nm} "$A" 2>/dev/null | grep -E ' U (system|popen|fork|vfork|execv|execve|execvp|execl|execlp|socket|connect|dlopen)$' || true)
 [ -z "$bad" ] || { echo "FAILED  the static library still imports a process-start or network symbol:"; echo "$bad"; exit 1; }
 echo "ok      the static library imports no system/popen/fork/exec/socket/connect/dlopen"
+if [ "${TURNIP:-0}" = 1 ]; then
+  # TURNIP VARIANT: no libvulkan at all. Every vk* symbol the library imports is defined by a generated jump stub (tools/gen-vk-stubs.py); host/vk_turnip.c fills the table from the
+  # libadrenotools custom loader. A function the library imports but the stubs lack is a LINK ERROR here, never a silent call into the system driver.
+  AD_INC=${ADRENO_INC:?ADRENO_INC (libadrenotools include dir)}; AD_LIB=${ADRENO_LIBDIR:?ADRENO_LIBDIR (dir with libadrenotools.so)}; VK_INC=${VULKAN_INC:?VULKAN_INC}
+  [ -f "$AD_LIB/libadrenotools.so" ] || { echo "FAILED  no libadrenotools.so in $AD_LIB"; exit 1; }
+  ${NM:-nm} "$A" | grep -E ' U vk' | awk '{print $2}' | sort -u > "$OUT/vk_used.txt"
+  python3 tools/gen-vk-stubs.py "$OUT/vk_used.txt" "$OUT/vk_stubs.S" "$OUT/vk_names.c" || exit 1
+  $CC -c "$OUT/vk_stubs.S" -o "$OUT/eng/vk_stubs.o" || { echo "FAILED  assembling the stubs"; exit 1; }
+  $CC -std=gnu11 -O2 -Wall -Wextra -Werror -c "$OUT/vk_names.c" -o "$OUT/eng/vk_names.o" || exit 1
+  $CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -I"$AD_INC" -I"$VK_INC" -c host/vk_turnip.c -o "$OUT/eng/vk_turnip.o" 2> "$OUT/vk_turnip.log" || { echo "FAILED  host/vk_turnip.c"; head -30 "$OUT/vk_turnip.log"; exit 1; }
+  echo "ok      Turnip stubs + shim ($(wc -l < "$OUT/vk_used.txt") Vulkan entry points)"
+  CC="$CC" EXTRA_CFLAGS="-DHV_WITH_TURNIP" EXTRA_LIBS="${EXTRA_LIBS:--llog} $A $OUT/eng/vk_turnip.o $OUT/eng/vk_stubs.o $OUT/eng/vk_names.o -L$AD_LIB -ladrenotools" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=tools/check-runner-vm-clone-turnip-safe.sh \
+    tools/ui-runner-vm-clone-build.sh "$OUT/eng" "$OUT" || exit 1
+else
 CC="$CC" EXTRA_LIBS="${EXTRA_LIBS:--llog} $A -L$VL -lvulkan" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=tools/check-runner-vm-clone-lagfx-safe.sh \
   tools/ui-runner-vm-clone-build.sh "$OUT/eng" "$OUT" || exit 1
+fi
 strings "$OUT/ui_runner_vm_clone" | grep -q "libapplegfx-vulkan" && echo "ok      the binary names libapplegfx-vulkan" || { echo "FAILED  the binary does not mention libapplegfx-vulkan (hook not linked in?)"; exit 1; }

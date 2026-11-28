@@ -31,6 +31,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef HV_WITH_TURNIP
+#include "vk_turnip.h"
+#endif
 #include "clone_dir.h"
 #include "frame_shm.h"
 #include "g7_frame_file.h"
@@ -356,6 +359,22 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+#ifdef HV_WITH_TURNIP
+    /* TURNIP VARIANT ONLY (tools/lagfx-clone-build.sh with TURNIP=1; the normal runners never contain this): route every Vulkan call to the Mesa Turnip driver BEFORE the machine
+       or the GPU device exists. No fallback to the system driver: if Turnip cannot be loaded the runner stops here and says why, so a Turnip test is never silently a Qualcomm test. */
+    {
+        char twhy[200] = "";
+        int tr = hv_turnip_init(twhy, sizeof twhy);
+        if (tr != 0) {
+            fprintf(stderr, "ui_runner_vm_clone: Turnip could not be loaded: %s\n", twhy);
+            printf("ui_runner_vm_clone RESULT: FAILED, TURNIP INIT FAILED (%d): %s; the machine was not started and the system driver was NOT used\n", tr, twhy);
+            return 3;
+        }
+        int pr = hv_turnip_probe();
+        printf("ui_runner_vm_clone: Turnip driver active (probe %s)\n", pr == 0 ? "ok" : "FAILED");
+        if (pr != 0) { printf("ui_runner_vm_clone RESULT: FAILED, TURNIP PROBE FAILED (%d); the machine was not started\n", pr); return 3; }
+    }
+#endif
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

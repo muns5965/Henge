@@ -29,9 +29,14 @@ env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
   LAGFX_SHA: 86c41fe526501857c342217486739062741c4a16
+  ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
+  ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
 jobs:
+  turnip:
+    uses: ./.github/workflows/android-turnip-build.yml
   apk:
+    needs: turnip
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -40,6 +45,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: turnip-mesa-from-source
+          path: turnip-dl
       - name: Install the Android NDK
         run: |
           curl -fsSL -o ndk.zip "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
@@ -99,6 +108,26 @@ jobs:
           cp build-lagfx-clone/ui_runner_vm_clone android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot.so
           "$T/llvm-readelf" -d android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot.so | grep NEEDED
           echo "- lagfx clone runner: linked with libapplegfx-vulkan $LAGFX_SHA (static, LAGFX_NO_PROCESS), NEEDED listed above, lagfx static check passed, NOT run" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build libadrenotools (pinned, shared) and the Turnip clone-boot runner (link + static check; NOT run)
+        run: |
+          T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          D=android/app/src/g7exec/jniLibs/arm64-v8a
+          git clone -q --recurse-submodules "$ADRENOTOOLS_REPO" adrenotools
+          git -C adrenotools checkout -q "$ADRENOTOOLS_SHA"
+          git -C adrenotools submodule update -q --init --recursive
+          test "$(git -C adrenotools rev-parse HEAD)" = "$ADRENOTOOLS_SHA"
+          cmake -S adrenotools -B build-adrenotools -DCMAKE_TOOLCHAIN_FILE="$NDK_ROOT/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release > build-adrenotools.log 2>&1 || { tail -30 build-adrenotools.log; exit 1; }
+          cmake --build build-adrenotools -j4 > build-adrenotools-b.log 2>&1 || { grep -E "error|Error" build-adrenotools-b.log | head -20; exit 1; }
+          ADL=$(dirname "$(find build-adrenotools -name libadrenotools.so | head -1)")
+          for f in libadrenotools.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so; do
+            F=$(find build-adrenotools -name "$f" | head -1); test -n "$F" || { echo "missing $f"; find build-adrenotools -name '*.so'; exit 1; }
+            cp "$F" "$D/$f"; "$T/llvm-readelf" -d "$D/$f" | grep NEEDED | tr '\n' ' '; echo " <- $f"
+          done
+          cp turnip-dl/out/libvulkan_freedreno.so "$D/libvulkan_freedreno.so"
+          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-tu
+          cp build-lagfx-clone-tu/ui_runner_vm_clone "$D/libg7cloneboot_tu.so"
+          "$T/llvm-readelf" -d "$D/libg7cloneboot_tu.so" | grep NEEDED
+          echo "- Turnip runner (libg7cloneboot_tu.so): Mesa turnip from-source build + libadrenotools $ADRENOTOOLS_SHA, linked with generated Vulkan stubs (no libvulkan), safety check passed, NOT run; libvulkan_freedreno.so sha256 $(sha256sum "$D/libvulkan_freedreno.so" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the no-VM GPU pipeline repro tool (examples/pipeline-repro.c; link only, NOT run)
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"

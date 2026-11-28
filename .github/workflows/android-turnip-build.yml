@@ -70,7 +70,8 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          ninja -C build src/freedreno/vulkan/libvulkan_freedreno.so 2>&1 | tail -40
+          ninja -C build src/freedreno/vulkan/libvulkan_freedreno.so > build.log 2>&1 || { grep -E -B2 -A8 ' error:|FAILED:' build.log | grep -v warning | head -80; exit 1; }
+          tail -3 build.log
       - name: Inspect
         run: |
           S=$(find build -name 'libvulkan_freedreno.so' -type f | head -1)

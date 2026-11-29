@@ -17,6 +17,7 @@ static const char *const g7ph_step_names[G7PH_STEPS] = {"DETECT", "PREPARE", "UP
 
 typedef struct {
     int64_t t0_ms, step_t0_ms[G7PH_STEPS], last_print_ms; /* t0 = reset; per-step first-seen time (-1: not seen) */
+    int64_t total_ms[G7PH_STEPS], visit_t0_ms; int visits[G7PH_STEPS]; /* time summed over every visit of a step (a step can be re-entered: FUD, UPLOAD_IMG); start of the current visit */
     int cur_step, last_pct, last_print_pct;
     FILE *out;                                      /* NULL = stdout */
     int64_t (*clock_ms)(void);                      /* NULL = CLOCK_MONOTONIC */
@@ -27,7 +28,8 @@ static inline int64_t g7ph_now(const G7Ph *p) { return p->clock_ms ? p->clock_ms
 static inline const char *g7ph_name(int step) { return step >= 0 && step < G7PH_STEPS ? g7ph_step_names[step] : "?"; }
 static inline void g7ph_reset(G7Ph *p) {
     for (int i = 0; i < G7PH_STEPS; i++) p->step_t0_ms[i] = -1;
-    p->t0_ms = g7ph_now(p); p->cur_step = -1; p->last_pct = p->last_print_pct = -1; p->last_print_ms = p->t0_ms;
+    for (int i = 0; i < G7PH_STEPS; i++) { p->total_ms[i] = 0; p->visits[i] = 0; }
+    p->t0_ms = g7ph_now(p); p->visit_t0_ms = p->t0_ms; p->cur_step = -1; p->last_pct = p->last_print_pct = -1; p->last_print_ms = p->t0_ms;
 }
 static inline void g7ph_emit(const G7Ph *p, const char *line) { FILE *o = p->out ? p->out : stdout; fputs(line, o); fflush(o); }
 
@@ -40,9 +42,10 @@ static inline int g7ph_step(G7Ph *p, int step, double progress) {
     char line[256]; int n;
     if (change) {
         if (p->step_t0_ms[step] < 0) p->step_t0_ms[step] = now;
-        if (p->cur_step >= 0) n = snprintf(line, sizeof line, "g7-step: step=%d name=%s pct=%d t=%.1f prev=%s prev_secs=%.1f\n", step, g7ph_name(step), pct, (now - p->t0_ms) / 1000.0, g7ph_name(p->cur_step), (now - p->step_t0_ms[p->cur_step]) / 1000.0);
+        if (p->cur_step >= 0) n = snprintf(line, sizeof line, "g7-step: step=%d name=%s pct=%d t=%.1f prev=%s prev_secs=%.1f\n", step, g7ph_name(step), pct, (now - p->t0_ms) / 1000.0, g7ph_name(p->cur_step), (now - p->visit_t0_ms) / 1000.0);
         else n = snprintf(line, sizeof line, "g7-step: step=%d name=%s pct=%d t=%.1f\n", step, g7ph_name(step), pct, (now - p->t0_ms) / 1000.0);
-        p->cur_step = step;
+        if (p->cur_step >= 0) p->total_ms[p->cur_step] += now - p->visit_t0_ms;
+        p->visit_t0_ms = now; p->visits[step]++; p->cur_step = step;
     } else {
         if (pct == p->last_print_pct) { p->last_pct = pct; return 0; }
         if (!(pct >= p->last_print_pct + 5 || pct < p->last_print_pct || now - p->last_print_ms >= 30000)) { p->last_pct = pct; return 0; }
@@ -53,15 +56,15 @@ static inline int g7ph_step(G7Ph *p, int step, double progress) {
     return 1;
 }
 
-/* Seconds in each step seen (a step lasts until the next one's first report; the last one until `now`). */
+/* Seconds in each step seen, summed over all its visits (a re-entered step shows "(Nx)"); the current visit runs until now. */
 static inline void g7ph_times(const G7Ph *p, char *buf, size_t cap) {
     size_t at = 0; int64_t now = g7ph_now(p); int first = 1;
     if (cap) buf[0] = 0;
     for (int i = 0; i < G7PH_STEPS && at + 1 < cap; i++) {
         if (p->step_t0_ms[i] < 0) continue;
-        int64_t end = now;
-        for (int j = 0; j < G7PH_STEPS; j++) if (p->step_t0_ms[j] > p->step_t0_ms[i] && p->step_t0_ms[j] < end) end = p->step_t0_ms[j];
-        int w = snprintf(buf + at, cap - at, "%s%s=%.1f", first ? "" : " ", g7ph_name(i), (end - p->step_t0_ms[i]) / 1000.0);
+        int64_t ms = p->total_ms[i] + (i == p->cur_step ? now - p->visit_t0_ms : 0);
+        int w = p->visits[i] > 1 ? snprintf(buf + at, cap - at, "%s%s=%.1f(%dx)", first ? "" : " ", g7ph_name(i), ms / 1000.0, p->visits[i])
+                                 : snprintf(buf + at, cap - at, "%s%s=%.1f", first ? "" : " ", g7ph_name(i), ms / 1000.0);
         if (w < 0 || (size_t)w >= cap - at) break;
         at += (size_t)w; first = 0;
     }

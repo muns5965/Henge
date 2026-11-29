@@ -356,6 +356,35 @@ static void many_refused(void) {
     hv_vusb_set_online(g_u, 0);
 }
 #endif
+#ifdef VIRTQ
+/* The sequence check on what is written to the guest: mux v2 packets numbered 5,6,7,7,9 (a repeat and a hole) must count two anomalies; 0,1,2 after a setup packet none. Device level. */
+static void mux_pkt(uint8_t *b, uint32_t proto, uint16_t seq) {
+    memset(b, 0, 40);
+    b[0] = (uint8_t)(proto >> 24); b[1] = (uint8_t)(proto >> 16); b[2] = (uint8_t)(proto >> 8); b[3] = (uint8_t)proto;
+    b[7] = 40; b[8] = 0xfe; b[9] = 0xed; b[10] = 0xfa; b[11] = 0xce; b[12] = (uint8_t)(seq >> 8); b[13] = (uint8_t)seq;
+}
+static void seq_check(void) {
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
+    g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
+    g_u->vio.status = 4;
+    gq_setup(0, 0x100000, 0x200000);
+    gq_setup(1, 0x180000, 0x300000);
+    for (int i = 0; i < 40; i++) gq_post(0, (uint16_t)i, gq[0].buf + (uint64_t)i * 256, 256, 1);
+    for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(2000); }
+    uint8_t b[40];
+    uint16_t seqs[] = {5, 6, 7, 7, 9};
+    for (int i = 0; i < 5; i++) { mux_pkt(b, 6, seqs[i]); hv_vusb_send(g_u, HV_VUSB_REQ_DATA, 4, b, 40); }
+    for (int i = 0; i < 50; i++) hv_virtio_usb_poll(g_u);
+    EXPECT(g_u->seq_anom == 2, "seq_check: 5,6,7,7,9 -> the repeat and the hole are counted (%u anomalies)", g_u->seq_anom);
+    uint32_t before = g_u->seq_anom;
+    mux_pkt(b, 2, 0); hv_vusb_send(g_u, HV_VUSB_REQ_DATA, 4, b, 40);
+    for (int s = 1; s <= 2; s++) { mux_pkt(b, 6, (uint16_t)s); hv_vusb_send(g_u, HV_VUSB_REQ_DATA, 4, b, 40); }
+    for (int i = 0; i < 50; i++) hv_virtio_usb_poll(g_u);
+    EXPECT(g_u->seq_anom == before, "seq_check: a setup packet restarts the numbering, 0,1,2 are clean (%u anomalies)", g_u->seq_anom);
+    hv_vusb_set_online(g_u, 0);
+}
+#endif
 static void scenario(const char *sc);
 static void run(const char *name, int stall_pct) {
     run_body(name, stall_pct);
@@ -378,6 +407,9 @@ static int scenario_one(const char *sc) {
     else if (!strcmp(sc, "exact_buf")) { setenv("HV_VQ_BUF", "16390", 1); run("exact_buf", 3); }   /* the smallest buffer that holds a 16 KiB piece and its 6-byte header */
     else if (!strcmp(sc, "small_buf")) { setenv("HV_VQ_BUF", "16384", 1); g_expect_cut = 1; run("small_buf", 3); }
     else if (!strcmp(sc, "many_refused")) many_refused();
+#ifdef VIRTQ
+    else if (!strcmp(sc, "seq_check")) seq_check();
+#endif
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
     else return -1;
@@ -385,7 +417,7 @@ static int scenario_one(const char *sc) {
 }
 static const char *const ALL[] = {"stream", "single", "stall_heavy",
 #ifdef VIRTQ
-    "exact_buf", "small_buf", "big_buf", "many_refused",
+    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check",
 #endif
     NULL};
 static int scenario_run(const char *sc) {

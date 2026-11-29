@@ -19,6 +19,7 @@ static void drop_all_locked(HvVirtioUsb *d) {
     while (d->out_head != d->out_tail) msg_free(&d->out[d->out_head++ % HV_VUSB_RING]);
     while (d->in_head != d->in_tail) msg_free(&d->in[d->in_head++ % HV_VUSB_RING]);
     d->lost_eps = 0;   /* whatever was lost belonged to the connection that is now gone */
+    d->seq_last = -1;  /* a new connection's first packet is a setup packet */
 }
 
 static uint32_t ep_bit(uint8_t ep) { return 1u << ((ep & 0x0f) | (ep & 0x80 ? 16 : 0)); }
@@ -96,6 +97,7 @@ static void drain_responses(HvVirtioUsb *d) {
     HvVirtio *v = &d->vio;
     static HvVirtqElem e;
     int any = 0;
+    pthread_mutex_lock(&d->rsp_mu);   /* the notify (vCPU thread) and the poll tick may both be here: the ring pops and the shared element must not interleave */
     while (hv_virtq_pop(v, RSPQ, &e) > 0) {
         uint32_t total = 0;
         for (int s = 0; s < e.nseg; s++)
@@ -112,7 +114,30 @@ static void drain_responses(HvVirtioUsb *d) {
         hv_virtq_push(v, RSPQ, &e, 0);
         any = 1;
     }
+    pthread_mutex_unlock(&d->rsp_mu);
     if (any) hv_virtio_interrupt(v);
+}
+
+/* What is written to the guest is checked for the usbmuxd packet sequence: a mux v2 packet starts with protocol, length, magic 0xfeedface and a 16-bit tx_seq (all big endian), and every
+   packet must carry the previous one's number + 1 (a setup packet, protocol 2, restarts it at 0). The guest's restore side logs "detected duplicate packet. Expected N received M" when
+   that is broken; this tells whether the host side ALREADY wrote a repeated or skipped number into the guest's buffer (then the fault is in the host: usbmuxd, the shim or this ring)
+   or wrote a clean sequence (then a packet was repeated or lost on the way through the guest). Only the first anomalies are printed; nothing is changed. Called with d->mu held. */
+static void check_seq(HvVirtioUsb *d, const HvVusbMsg *m, uint32_t payload) {
+    if (payload < 16 || !m->data || (m->ep & 0x80)) return;
+    const uint8_t *p = m->data;
+    uint32_t magic = (uint32_t)p[8] << 24 | (uint32_t)p[9] << 16 | (uint32_t)p[10] << 8 | p[11];
+    if (magic != 0xfeedface) return;
+    uint32_t proto = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    uint16_t seq = (uint16_t)(p[12] << 8 | p[13]);
+    if (proto == 2) d->seq_last = -1;   /* setup: the sender restarts at 0 */
+    else if (d->seq_last >= 0 && seq != (uint16_t)(d->seq_last + 1)) {
+        if (++d->seq_anom <= 8)
+            fprintf(stderr, "virtio-usb: SEQUENCE written to the guest broke: after %u came %u (len %u, ep %#x); the 8 before: %u %u %u %u %u %u %u %u (anomaly %u)\n", (unsigned)d->seq_last, seq, m->len, m->ep,
+                    d->seq_hist[(d->seq_hist_n - 8) & 7], d->seq_hist[(d->seq_hist_n - 7) & 7], d->seq_hist[(d->seq_hist_n - 6) & 7], d->seq_hist[(d->seq_hist_n - 5) & 7],
+                    d->seq_hist[(d->seq_hist_n - 4) & 7], d->seq_hist[(d->seq_hist_n - 3) & 7], d->seq_hist[(d->seq_hist_n - 2) & 7], d->seq_hist[(d->seq_hist_n - 1) & 7], d->seq_anom);
+    }
+    d->seq_last = seq;
+    d->seq_hist[d->seq_hist_n++ & 7] = seq;
 }
 
 static void deliver_requests(HvVirtioUsb *d) {
@@ -147,6 +172,7 @@ static void deliver_requests(HvVirtioUsb *d) {
         uint32_t n = hv_virtq_write(v, &e, 0, hdr, 6);
         if (payload) n += hv_virtq_write(v, &e, 6, m->data, payload);
         if (d->log) fprintf(stderr, "virtio-usb: request type %u ep %#x len %u\n", m->type, m->ep, m->len);
+        check_seq(d, m, payload);
         hv_virtq_push(v, REQQ, &e, n);
         msg_free(m);
         d->out_head++;
@@ -199,6 +225,8 @@ HvVirtioUsb *hv_virtio_usb_create(HvMachine *m, HvPcie *bus) {
     d->vio.notify = notify;
     d->log = getenv("HV_VUSB_LOG") != NULL;
     pthread_mutex_init(&d->mu, NULL);
+    pthread_mutex_init(&d->rsp_mu, NULL);
+    d->seq_last = -1;
     hv_vusb_cv_init(d);
     int slot = hv_pcie_attach(bus, &d->vio.pci);
     if (slot < 0) {

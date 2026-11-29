@@ -51,6 +51,10 @@ typedef struct HvVirtioUsb {
     HvVusbMsg in[HV_VUSB_RING];    /* responses waiting for the host */
     uint32_t in_head, in_tail;
     uint32_t session;              /* bumps on every connect and disconnect */
+    pthread_mutex_t rsp_mu;        /* the response drain runs from the queue notify (a vCPU thread) and from the poll tick (CPU 0's thread): one at a time */
+    int32_t seq_last;              /* the mux sequence number of the last packet written to the guest (-1: none yet / a setup packet restarts it) */
+    uint32_t seq_anom;             /* packets whose sequence was not last+1 when written to the guest (see deliver_requests) */
+    uint16_t seq_hist[8]; uint32_t seq_hist_n;
     uint32_t lost_eps;             /* bit per endpoint index (see hv_vusb_take_lost): a response for it was dropped because the response ring was full */
     uint32_t out_truncated;        /* requests that did not fit the guest buffer and were refused (never reset): see hv_vusb_truncated_total */
     uint32_t in_lost;              /* responses dropped for that reason, in total (never reset) */

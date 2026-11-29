@@ -183,6 +183,29 @@ static int get_next_device_id(void)
 	}
 }
 
+/* Henge: the last packets built by send_packet (sequence number, total length, protocol, whether the USB layer took it), kept so that when the device reports "detected duplicate
+   packet" the log shows what THIS side sent around that number: a number used twice or skipped here, versus a clean sequence here (then the damage is further down). */
+#define HV_TXRING 64
+static struct { uint32_t n; uint16_t seq; int total, proto, queued; } hv_txring[HV_TXRING];
+static uint32_t hv_txring_n;
+static int hv_has_text(const char *h, int hl, const char *n)
+{
+	int nl = (int)strlen(n);
+	for (int i = 0; i + nl <= hl; i++) if (!memcmp(h + i, n, (size_t)nl)) return 1;
+	return 0;
+}
+static void hv_txring_dump(const char *why)
+{
+	static int dumps;
+	if (dumps++ >= 3) return;
+	usbmuxd_log(LL_WARNING, "tx-ring (%s): the last %d packets handed to the USB layer, oldest first (n, seq, total length, protocol, queued)", why, hv_txring_n < HV_TXRING ? (int)hv_txring_n : HV_TXRING);
+	uint32_t first = hv_txring_n < HV_TXRING ? 0 : hv_txring_n - HV_TXRING;
+	for (uint32_t i = first; i < hv_txring_n; i++) {
+		int k = i % HV_TXRING;
+		usbmuxd_log(LL_WARNING, "tx-ring: n=%u seq=%u len=%d proto=%d queued=%d", hv_txring[k].n, hv_txring[k].seq, hv_txring[k].total, hv_txring[k].proto, hv_txring[k].queued);
+	}
+}
+
 static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *header, const void *data, int length)
 {
 	unsigned char *buffer;
@@ -235,6 +258,7 @@ static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *he
 	   hole the device reports as "detected duplicate packet. Expected N received M". The number is never forged: a packet that was queued keeps the one it was built with. */
 	int queued = 0;
 	res = usb_send_ex(dev->usbdev, buffer, total, &queued);
+	{ int k = hv_txring_n % HV_TXRING; hv_txring[k].n = hv_txring_n; hv_txring[k].seq = dev->version >= 2 ? ntohs(((struct mux_header *)buffer)->tx_seq) : 0; hv_txring[k].total = total; hv_txring[k].proto = (int)proto; hv_txring[k].queued = queued; hv_txring_n++; }
 	if (dev->version >= 2 && queued) dev->tx_seq++;
 	if (res < 0) {
 		usbmuxd_log(LL_ERROR, "usb_send failed while sending packet (len %d) to device %d: %d%s", total, dev->id, res, queued ? " (queued; the zero-length packet after it failed)" : " (not queued; its sequence number was not used)");
@@ -624,6 +648,7 @@ static void device_control_input(struct mux_device *dev, unsigned char *payload,
 			break;
 		default:
 			usbmuxd_log(LL_WARNING, "%s: Device %d: Got unhandled payload type %d: %.*s", __func__, dev->id, payload[0], payload_length-1, payload+1);
+			if (payload_length > 1 && hv_has_text((const char *)payload + 1, payload_length - 1, "duplicate packet")) hv_txring_dump("device reported a sequence problem");
 			break;
 		}
 	} else {

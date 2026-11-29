@@ -19,6 +19,13 @@ int main(void) {
     EXPECT(g7ph_step(&p, 9, 0.5) == 0 && g7ph_step(&p, -1, 0.5) == 0, "steps outside 0..7 are ignored");
     T += 20000; char tm[300]; g7ph_times(&p, tm, sizeof tm);
     char *t = slurp(o);
+    { /* Y700 order: steps re-entered; each visit counted on its own */
+        FILE *o2 = tmpfile(); G7Ph q; memset(&q, 0, sizeof q); q.out = o2; q.clock_ms = clk; T = 0; g7ph_reset(&q);
+        g7ph_step(&q, 6, 0); T += 10000; g7ph_step(&q, 7, 0); T += 3000; g7ph_step(&q, 6, 0); T += 5000; g7ph_step(&q, 2, 0); T += 100000;
+        g7ph_step(&q, 3, 0); T += 86000; g7ph_step(&q, 7, 0); T += 40000; char t2[300]; g7ph_times(&q, t2, sizeof t2);
+        EXPECT(strstr(t2, "UPLOAD_FS=100.0") && strstr(t2, "VERIFY_FS=86.0") && strstr(t2, "FUD=15.0(2x)") && strstr(t2, "UPLOAD_IMG=43.0(2x)"), "re-entered steps: %s", t2);
+        char *l = slurp(o2); EXPECT(strstr(l, "name=FUD pct=0 t=13.0 prev=UPLOAD_IMG prev_secs=3.0") != NULL, "prev_secs is the visit just ended"); free(l); fclose(o2);
+    }
     EXPECT(strstr(t, "g7-step: step=1 name=PREPARE pct=0 t=2.0\n") != NULL, "first line: PREPARE at t=2.0 s, no prev");
     EXPECT(strstr(t, "step=2 name=UPLOAD_FS pct=0 t=9.0 prev=PREPARE prev_secs=7.0") != NULL, "UPLOAD_FS line carries prev=PREPARE prev_secs=7.0");
     EXPECT(count(t, "step=2 name=UPLOAD_FS") <= 25, "a 400 s step with 100 percent reports prints at most 25 lines (%d)", count(t, "step=2 name=UPLOAD_FS"));

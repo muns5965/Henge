@@ -964,3 +964,7 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **완료 큐 반환 실패 후 상태**: `hv_virtq_push`가 실패하는 경우는 used 링에 닿지 못할 때뿐이고(큐 미설정/재설정 중), 이때 head는 outstanding으로 남는다. 가상 장치 재설정(`reset()`)이 모든 큐를 통째로 초기화하므로 그 상태는 재설정과 함께 사라진다. 같은 메시지를 다시 처리하는 경로는 없다(pop이 이미 항목을 소비). 별도 복구 큐는 만들지 않았다.
 - **`stale_dropped`**: 락 해제 뒤 증가시키던 것을 락 안으로 옮김(다른 신규 카운터는 각자 락 아래: out_*는 d->mu, rsp_pushfail은 rsp_mu).
 - **JIT 정정**: 앞 보고의 'LDAR/STLR/LDAXR은 acquire로 번역'은 부정확한 표현이었다. 실제로는 ORDERED 종류(LDAR/STLR/LDLAR/STLLR, LDAPUR/STLUR)는 **같은 명령어를 주소 레지스터만 바꿔 그대로 내보낸다**(`translate.c:1161`, imm9만 제거): LDAR은 LDAR(acquire), STLR은 STLR(release). LDAXR은 acquire를 유지하도록 별도 처리(`translate.c:917`). 멀티 vCPU에서 Virtqueue 데이터·인덱스·완료·인터럽트 순서를 실제로 검증한 것은 아직 없다.
+81. **검토 80 반영: 설명 정정과 멀티스레드 Virtqueue 순서 시험**
+- **정정(원장 80)**: `hv_virtq_push`가 `-1`을 돌려주는 경우는 세 가지다: head가 큐 범위를 벗어남, head가 outstanding이 아님(이미 완료됐거나 준 적 없음), used 링에 닿지 못함. '재설정 중에만 실패'라는 설명은 마지막 경우에만 맞다. 앞의 둘은 장치의 로직 오류나 게스트의 잘못된 완료 요청에서도 생길 수 있고, 그때 요청 쪽 호출자는 ABORT로 끝낸다(응답 쪽은 이미 읽은 메시지를 전달하고 카운트).
+- **중복 디스크립터 1초 대기는 임시 대응이다**(근본 해결로 분류하지 않음): Y700에서 실제로 중복이 일어나는지는 아직 모르며, 새 APK 로그의 `skipped as a repeat`/`leaving it for later` 줄이 있어야 판단할 수 있다.
+- **새 시험 `ring_order`(호스트)**: poll 틱·vCPU식 notify·송신 스레드 3개 + 드라이버(release store로 게시, used는 acquire로 읽음)로 150000개 요청(16비트 인덱스 2회 순환)을 256칸 링에 흘려, 모든 요청이 정확히 한 번·순서대로·자기 바이트로 도착하는지 확인(통과; 중복/짧은 기록/완료 실패/잘림 0). 호스트 쪽 순서 보장의 시험이며 게스트 JIT 코드나 실제 Apple 드라이버의 메모리 순서를 증명하지 않는다.

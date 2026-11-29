@@ -12,7 +12,7 @@ for vq in 0 1; do
 for mode in ${MODES:-plain asan}; do
   F="-O1"; [ $mode = asan ] && F="-O1 -fsanitize=address,undefined -fno-sanitize=alignment -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
   VQ=""; SCS="stream stall_heavy single"; EXTRA=""; tag="$mode"
-  if [ $vq = 1 ]; then VQ="-DVIRTQ"; EXTRA="$SRC/devices/virtio.c"; SCS="stream stall_heavy single exact_buf small_buf big_buf many_refused seq_check short_session dup_head"; tag="${mode}_vq"; fi
+  if [ $vq = 1 ]; then VQ="-DVIRTQ"; EXTRA="$SRC/devices/virtio.c"; SCS="stream stall_heavy single exact_buf small_buf big_buf many_refused seq_check short_session dup_head ring_order"; tag="${mode}_vq"; fi
   $CC $W $F -DHAS_LOST $VQ $EXTRA "$SRC/devices/virtio_usb.c" "$SRC/host/usb_host.c" "$SRC/host/libusb_shim.c" tests/test_usb_stream.c -lpthread -o "$OUT/test_usb_stream_$tag" 2> "$OUT/us_$tag.log" || { echo "FAILED build ($tag)"; head -30 "$OUT/us_$tag.log"; rc=1; continue; }
   echo "=== usb stream ($tag: $([ $vq = 1 ] && echo 'real virtq rings' || echo 'fake ring guest'))"
   for sc in $SCS; do

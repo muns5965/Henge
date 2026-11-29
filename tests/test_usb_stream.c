@@ -360,6 +360,47 @@ static void many_refused(void) {
 #ifdef VIRTQ
 /* A guest buffer whose second part is not mapped: header written, payload not. The request must NOT complete as good (ABORT for the endpoint, buffer back empty), and a connection
    change must keep a transfer of the old connection out of the new one (send_bound / recv_ex by session). Device level. */
+/* The driver side of a virtqueue against the device from several host threads at once: the poll tick, a vCPU-style queue notify, and a sender, with a driver thread (this one) posting buffers
+   with release stores and reading used entries after an acquire load. 150000 requests through a 256-entry ring wrap the 16-bit indexes twice. Every request must arrive exactly once, in
+   order, with its own bytes; nothing may be refused, cut or skipped. This is the host side of the ordering guarantees (data, used index, completion); it says nothing about guest JIT code. */
+static void *ro_poll(void *a) { (void)a; while (!RD(g_stop)) { hv_virtio_usb_poll(g_u); usleep(20); } return NULL; }
+static void *ro_notify(void *a) { (void)a; while (!RD(g_stop)) { g_u->vio.notify(&g_u->vio, 0); usleep(3); } return NULL; }
+#define RO_N 150000u
+static void *ro_send(void *a) {
+    (void)a;
+    for (uint64_t s = 0; s < RO_N && !RD(g_stop); ) {
+        int r = hv_vusb_send(g_u, HV_VUSB_REQ_DATA, 2, &s, 8);
+        if (r == 0) s++; else usleep(20);
+    }
+    return NULL;
+}
+static void ring_order(void) {
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
+    g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
+    g_u->vio.status = 4;
+    gq_setup(0, 0x100000, 0x200000);
+    gq_setup(1, 0x180000, 0x300000);
+    enum { NB = 64, BSZ = 64 };
+    for (int i = 0; i < NB; i++) gq_post(0, (uint16_t)i, gq[0].buf + (uint64_t)i * BSZ, BSZ, 1);
+    for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(1000); }
+    pthread_t a, b, c; pthread_create(&a, NULL, ro_poll, NULL); pthread_create(&b, NULL, ro_notify, NULL); pthread_create(&c, NULL, ro_send, NULL);
+    uint64_t expect = 0, wrong = 0, badlen = 0; int64_t t0 = (int64_t)time(NULL);
+    while (expect < RO_N && (int64_t)time(NULL) - t0 < 100) {
+        uint16_t id; uint32_t written;
+        if (!gq_next_used(0, &id, &written)) { usleep(5); continue; }
+        uint8_t *p = GM + gq[0].buf + (uint64_t)id * BSZ;
+        uint32_t len; memcpy(&len, p, 4); uint64_t seq; memcpy(&seq, p + 6, 8);
+        if (written != 14 || len != 8 || p[4] != 2) badlen++;
+        if (seq != expect) { if (wrong++ < 3) printf("note: ring_order: expected %llu got %llu\n", (unsigned long long)expect, (unsigned long long)seq); expect = seq; }
+        expect++;
+        gq_post(0, id, gq[0].buf + (uint64_t)id * BSZ, BSZ, 1);
+    }
+    ST(g_stop, 1); pthread_join(c, NULL); pthread_join(b, NULL); pthread_join(a, NULL);
+    EXPECT(expect == RO_N && wrong == 0 && badlen == 0, "ring_order: %llu requests, each once, in order, with its own bytes (out of order %llu, wrong length/endpoint %llu)", (unsigned long long)expect, (unsigned long long)wrong, (unsigned long long)badlen);
+    EXPECT(g_u->vio.q[0].dup_skipped == 0 && g_u->out_short == 0 && g_u->out_pushfail == 0 && hv_vusb_truncated_total(g_u) == 0, "ring_order: nothing skipped, cut, refused or lost (dup %u short %u pushfail %u cut %u)", g_u->vio.q[0].dup_skipped, g_u->out_short, g_u->out_pushfail, hv_vusb_truncated_total(g_u));
+    hv_vusb_set_online(g_u, 0);
+}
 static void dup_head(void) {
     g_u = hv_virtio_usb_create(NULL, NULL);
     if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
@@ -461,6 +502,7 @@ static int scenario_one(const char *sc) {
     else if (!strcmp(sc, "seq_check")) seq_check();
     else if (!strcmp(sc, "short_session")) short_and_session();
     else if (!strcmp(sc, "dup_head")) dup_head();
+    else if (!strcmp(sc, "ring_order")) ring_order();
 #endif
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
@@ -469,7 +511,7 @@ static int scenario_one(const char *sc) {
 }
 static const char *const ALL[] = {"stream", "single", "stall_heavy",
 #ifdef VIRTQ
-    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session", "dup_head",
+    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session", "dup_head", "ring_order",
 #endif
     NULL};
 static int scenario_run(const char *sc) {

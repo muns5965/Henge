@@ -31,6 +31,19 @@ public class G7ProgressTest {
             q.feed("g7-step: name=UPLOAD_IMG pct=1", 9500);
             ok(q.rows().equals(java.util.Arrays.asList("이미지 전송|run:1")), "a new run forgets the name: " + q.rows());
         }
+        {   // the real restore-tool lines: "Sending NAME now (N bytes)..." comes BEFORE the step line, "NAME:  x%" while it is sent; several images in a row each show their own name, size and percent
+            G7Progress q = new G7Progress(); q.begin(0);
+            q.feed("19:24:01 <Info> Sending Ap,SystemVolumeCanonicalMetadata now (64489841 bytes)...", 500);
+            q.feed("Ap,SystemVolumeCanonicalMetadata:   0.0%", 600);
+            q.feed("g7-step: step=7 name=UPLOAD_IMG pct=1", 700);
+            q.feed("Ap,SystemVolumeCanonicalMetadata:  50.1%", 800);
+            ok(q.rows().get(0).startsWith("이미지 전송") && String.join("\n", q.stageLines(false, false)).contains("이미지: Ap,SystemVolumeCanonicalMetadata (61.5 MB) 50.1%"), "image name, size and its own percent: " + String.join("\n", q.stageLines(false, false)));
+            q.feed("Uploading:  70.0%", 900);
+            ok(String.join("\n", q.stageLines(false, false)).contains("50.1%") && !String.join("\n", q.stageLines(false, false)).contains("Uploading"), "the unnamed 'Uploading' lines are not taken for an image: " + String.join("\n", q.stageLines(false, false)));
+            q.feed("Sending Cryptex1,SystemOS now (5000000000 bytes)...", 1000);
+            q.feed("Cryptex1,SystemOS:   3.0%", 1100);
+            ok(String.join("\n", q.stageLines(false, false)).contains("이미지: Cryptex1,SystemOS (4768.4 MB) 3.0%"), "the next image replaces the name, size and percent: " + String.join("\n", q.stageLines(false, false)));
+        }
 {   // the step rows: only reported steps, in report order, earlier ones done, the current one with ITS percent
             G7Progress q = new G7Progress();
             ok(q.rows().isEmpty() && !q.started() && !q.hasStep() && q.currentPct() == -1 && q.elapsed(5).isEmpty(), "nothing before begin()");

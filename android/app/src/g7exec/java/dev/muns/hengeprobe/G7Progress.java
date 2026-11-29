@@ -16,7 +16,7 @@ final class G7Progress {
     private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); visits.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
+    synchronized void begin(long nowMs) { imgBytes.clear(); imgPct = ""; startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); visits.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -41,6 +41,11 @@ final class G7Progress {
 
     private String xferName = ""; private long xferDone = -1, xferTotal = -1, xferFirstDone, xferFirstMs, xferLastMs;   // the newest "(sent a/b)" report of the restore tool and the first one of the same file (for the average rate)
     private void clearXfer() { xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
+    /* the restore tool's own lines for one image: "Sending NAME now (N bytes)..." / "Sending NAME (N bytes)..." (before the step line), then "NAME:  50.1%" while it is sent */
+    private static final java.util.regex.Pattern IMG_SIZE = java.util.regex.Pattern.compile("Sending (\\S+?)(?: now)? \\((\\d+) bytes\\)");
+    private static final java.util.regex.Pattern IMG_PCT = java.util.regex.Pattern.compile("^(\\S+?):\\s+(\\d{1,3}(?:\\.\\d)?)%\\s*$");
+    private final java.util.Map<String, Long> imgBytes = new java.util.HashMap<>();
+    private String imgPct = "";
     private static final java.util.regex.Pattern SENT = java.util.regex.Pattern.compile("\\(sent (\\d+)/(\\d+)\\)");
 
     private String failReason = "", failDetail = "", usbNote = "", imageName = "";   // imageName: the file the restore tool is sending now (its own "Sending <kind> for <name>..." line)
@@ -55,7 +60,7 @@ final class G7Progress {
             if (!n.equals(step)) {
                 if (!step.isEmpty()) { spentMs.merge(step, Math.max(0, nowMs - stepStartMs), Long::sum); if (!visits.isEmpty()) visits.get(visits.size() - 1).ms = Math.max(0, nowMs - stepStartMs); }   // the step left (a step may be entered again later: its time adds up)
                 step = n; stepStartMs = nowMs; if (!seen.contains(n)) seen.add(n); visits.add(new Visit(n));
-                imageName = ""; clearXfer();   // the file name and the byte counters belong to the step they were reported in
+                imageName = ""; imgPct = ""; clearXfer();   // the file name and the byte counters belong to the step they were reported in
             }
             try { pct = p == null ? -1 : Integer.parseInt(p); } catch (NumberFormatException e) { pct = -1; }
             return true;
@@ -83,6 +88,13 @@ final class G7Progress {
         }
         { int a = line.indexOf("Sending "), f = a < 0 ? -1 : line.indexOf(" for ", a), e = f < 0 ? -1 : line.lastIndexOf("...");
           if (f > a && e > f && line.indexOf("Sending file data for ") < 0) { String nm = line.substring(f + 5, e).trim(); if (!nm.isEmpty() && nm.length() < 120) { imageName = nm; if (!visits.isEmpty()) visits.get(visits.size() - 1).img = nm; } } }
+        { java.util.regex.Matcher m = IMG_SIZE.matcher(line);
+          if (m.find() && line.indexOf("Sending file data for ") < 0) { try { imgBytes.put(m.group(1), Long.parseLong(m.group(2))); } catch (NumberFormatException e) { /* ignored */ } } }
+        { java.util.regex.Matcher m = IMG_PCT.matcher(line.trim());
+          if (m.matches() && !"Uploading".equals(m.group(1)) && m.group(1).length() < 120) {
+              if (!m.group(1).equals(imageName)) imgPct = "";
+              imageName = m.group(1); imgPct = m.group(2) + "%"; if (!visits.isEmpty()) visits.get(visits.size() - 1).img = imageName;
+              return true; } }
         if (line.startsWith("g7-steptimes:")) { stepTimes = line.substring("g7-steptimes:".length()).trim(); return true; }
         return false;
     }
@@ -124,7 +136,7 @@ final class G7Progress {
             if (i == cur) {
                 r.add("RUN|" + lab + (pct >= 0 ? " " + pct + "%" : ""));
                 if ("UPLOAD_IMG".equals(ORDER[i])) {
-                    if (!imageName.isEmpty()) r.add("  이미지: " + imageName);
+                    if (!imageName.isEmpty()) { Long ib = imgBytes.get(imageName); r.add("  이미지: " + imageName + (ib != null ? String.format(java.util.Locale.ROOT, " (%.1f MB)", ib / 1048576.0) : "") + (imgPct.isEmpty() ? "" : " " + imgPct)); }
                     String xt = transferText(); if (!xt.isEmpty()) r.add("  " + xt);
                 }
             } else r.add((i <= max ? "OK|" : "WAIT|") + lab);

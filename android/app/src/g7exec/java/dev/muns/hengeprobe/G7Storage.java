@@ -122,6 +122,7 @@ public final class G7Storage {
     /** false when some size behind reclaimable() could not be measured (the sum is then a minimum). */
     public static boolean reclaimableExact(File priv, Sizer sizer) {
         for (Item it : list(priv, sizer)) if (it.deletable && !it.measured) return false;
+        for (Item it : listClones(priv, sizer)) if (it.deletable && !it.measured) return false;
         return true;
     }
 
@@ -135,11 +136,13 @@ public final class G7Storage {
         return out;
     }
 
+    private static final String IDENT_FAILED = "?ident-unreadable";
+
     private static String identOf(File f) {
         try {
             java.nio.file.attribute.BasicFileAttributes a = Files.readAttributes(f.toPath(), java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             return f.getName() + ":" + a.lastModifiedTime().toMillis() + ":" + a.fileKey();
-        } catch (IOException | RuntimeException e) { return f.getName() + ":?"; }
+        } catch (IOException | RuntimeException e) { return f.getName() + ":" + IDENT_FAILED; }
     }
 
     private static Item inspect(File d, Sizer sizer) {
@@ -158,11 +161,13 @@ public final class G7Storage {
             if (f.getName().equals("ISOLATION_DONE.txt") || f.getName().equals("ISOLATION_RECOVERED.txt")) created = f.lastModified();
         }
         String detail = det.length() == 0 ? "\n  (파일 없음)" : det.toString();
+        final boolean identOk = !idn.toString().contains(IDENT_FAILED);   // a file whose identity cannot be read cannot be confirmed: no forced deletion
         File st = new File(d, "g7_state.txt");
         boolean hasState = exists(st.toPath());
         String state = hasState ? stateOf(st) : "unknown";
         if (unknown != null) return new Item(d.getName(), created, alloc, state, false, "알 수 없는 항목(" + unknown + ")이 있어 삭제 대상에서 제외", detail, measured, false, "foreign_entry", idn.toString());
         if (state.equals("done")) return new Item(d.getName(), created, alloc, state, false, "정상 설치가 끝난 디스크라 삭제 대상에서 제외", detail, measured, false, "done", idn.toString());
+        if (state.equals("unknown") && payload && !identOk) return new Item(d.getName(), created, alloc, state, false, "파일 식별 정보(수정 시각·파일 키)를 읽지 못해 확인 삭제를 할 수 없음", detail, measured, false, "ident_unreadable", idn.toString());
         if (state.equals("unknown") && payload) return new Item(d.getName(), created, alloc, state, false,
                 "상태를 확인할 수 없어(상태 파일 " + (hasState ? "내용이 state=in_progress/done이 아님" : "없음") + ") 디스크 데이터가 남아 있어 일반 삭제에서 제외 — 내역을 확인한 뒤 '내역 확인 후 삭제'로만 지울 수 있음", detail, measured, true, "unknown_state_with_data", idn.toString());
         // in_progress, or unknown state with NO data (only a state file / notes / zero-length images): nothing worth protecting, deletable
@@ -288,9 +293,10 @@ public final class G7Storage {
         Arrays.sort(k);
         for (File d : k) {
             if (!CLONE_NAME.matcher(d.getName()).matches() || !Files.isDirectory(d.toPath(), LinkOption.NOFOLLOW_LINKS)) continue;
-            long alloc = 0; File[] in = d.listFiles();
-            if (in != null) for (File f : in) { try { alloc += sizer.allocated(f); } catch (IOException | RuntimeException e) { /* shown as less than it is */ } }
-            out.add(new Item(d.getName(), d.lastModified(), alloc, "clone", true, ""));
+            long alloc = 0; boolean measured = true; File[] in = d.listFiles();
+            if (in == null) measured = false;
+            else for (File f : in) { try { alloc += sizer.allocated(f); } catch (IOException | RuntimeException e) { measured = false; /* the sum is then a minimum */ } }
+            out.add(new Item(d.getName(), d.lastModified(), alloc, "clone", true, "", "", measured, false, "clone", ""));
         }
         return out;
     }

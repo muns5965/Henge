@@ -266,6 +266,8 @@ public class G7ExecStorageTest {
             File f11 = archive(v, "g7-archive-011", "state=in_progress", 100);
             check("reclaimableExact: true while every deletable folder was measured", G7Storage.reclaimableExact(v, SZ));
             check("reclaimableExact: false when a size query fails (the sum is a minimum)", !G7Storage.reclaimableExact(v, f -> { if (f.getName().equals("macos_aux.img")) throw new IOException("x"); return f.length(); }));
+            File cv = vm(); File ck = new File(new File(cv, "clones"), "clone-001"); ck.mkdirs(); put(ck, "x.img", 10);
+            check("reclaimableExact covers the clones too: a clone whose size query fails makes it a minimum", !G7Storage.reclaimableExact(cv, f -> { if (f.getName().equals("x.img")) throw new IOException("x"); return f.length(); }) && G7Storage.reclaimableExact(cv, SZ));
             // sizes that cannot be measured are not shown as 0
             List<G7Storage.Item> mi = G7Storage.list(v, f -> { throw new IOException("no stat"); });
             check("size query failure: measured=false and the list says \"측정 불가\"", !mi.isEmpty() && !mi.get(0).measured && mi.get(0).detail.contains("측정 불가"));

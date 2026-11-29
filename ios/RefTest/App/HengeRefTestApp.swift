@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct HengeRefTestApp: App {
@@ -20,8 +21,11 @@ struct ContentView: View {
         .init(title: "USB 정체·버퍼 포화 (256 MiB × 3)", detail: "게스트가 무작위로 멈춤", scenario: "stall_heavy", mb: 256),
         .init(title: "USB 전체 시나리오 (버퍼 크기 변형 포함, 64 MiB)", detail: "16390 / 70000 바이트 버퍼, 16384 바이트(잘림 계수 확인)", scenario: "all", mb: 64),
     ]
-    @State private var log = "범위: USB 시험은 libusb 대체 계층 + virtio 링(실제 코드) + 시험용 게스트 드라이버입니다. usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않습니다. Metal 시험은 일반 셰이더만 실행하며 게스트 AIR는 실행하지 않습니다.\n"
+    @State private var log = "범위: USB 시험은 libusb 대체 계층 + virtio 링(실제 코드) + 시험용 게스트 드라이버입니다. usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않습니다. Metal 시험은 일반 셰이더와 고정 MSL 목록을 실행하며, 가져온 번들의 AIR는 metallib 형태일 때만 실행합니다.\n"
     @State private var running = false
+    @State private var imported: FailureImport? = nil
+    @State private var showPicker = false
+    @State private var zipURL: URL? = nil
 
     var body: some View {
         NavigationStack {
@@ -34,12 +38,19 @@ struct ContentView: View {
                 Section("Metal 그래픽") {
                     Button("Metal 기본 (ColorFill, 셰이더 그리기, RGBA16Float)") { runMetal() }.disabled(running)
                 }
+                Section("Android GPU 실패 번들 (2단계)") {
+                    Button("번들 ZIP 가져오기 (g7_aircap_*.zip)") { showPicker = true }.disabled(running)
+                    if let imp = imported { Text("\(imp.sourceName): 번들 \(imp.bundles.count)개, segdump \(imp.segdumpCount)개").font(.caption) }
+                    Button("Metal로 실행 (고정 셰이더 목록 + 번들)") { runStage2() }.disabled(running)
+                    if let u = zipURL { ShareLink(item: u) { Label("결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
+                }
                 Section("결과") {
                     Text(log).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                     ShareLink(item: log) { Label("결과 텍스트 공유", systemImage: "square.and.arrow.up") }
                 }
             }
             .navigationTitle("Henge Reference Test")
+            .fileImporter(isPresented: $showPicker, allowedContentTypes: [.zip, .data]) { res in importZip(res) }
         }
     }
 
@@ -65,6 +76,32 @@ struct ContentView: View {
             let r = MetalCheck.run()
             append(r.text + (r.ok ? "Metal 기본: 모두 통과\n" : "Metal 기본: 실패 있음\n"))
             DispatchQueue.main.async { running = false }
+        }
+    }
+
+    func importZip(_ res: Result<URL, Error>) {
+        switch res {
+        case .failure(let e): append("\n가져오기 실패: \(e.localizedDescription)\n")
+        case .success(let url):
+            let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let d = try Data(contentsOf: url, options: .mappedIfSafe)
+                let imp = try FailureImport(zip: d, sourceName: url.lastPathComponent)
+                imported = imp
+                append("\n=== 가져오기 \(url.lastPathComponent): 번들 \(imp.bundles.count)개, segdump \(imp.segdumpCount)개\n")
+                for b in imp.bundles { append("  \(b.dir)  vs_fn=\(b.vsFn) fs_fn=\(b.fsFn) result=\(b.result)\n") }
+            } catch { append("\n가져오기 실패: \(error.localizedDescription)\n") }
+        }
+    }
+
+    func runStage2() {
+        running = true
+        append("\n=== Metal 2단계 (고정 셰이더 + 번들) · \(Date().formatted(date: .omitted, time: .standard))\n")
+        let imp = imported
+        DispatchQueue.global(qos: .userInitiated).async {
+            let o = RunSession.run(imp: imp)
+            append(o.log)
+            DispatchQueue.main.async { zipURL = o.zipURL; running = false }
         }
     }
 }

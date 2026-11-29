@@ -1,3 +1,4 @@
+# Stage 2 adds the import of an Android GPU failure bundle ZIP (Core/rt_bundle.c, host tests in tests/run.sh), Metal runs of the stock MSL catalog (App/Shaders) and a results ZIP.
 # Henge Reference Test: a small separate app (no macOS install, no VM, no JIT, no IPSW/ROM/ECID) that runs the virtual USB stream tests (tests/test_usb_stream.c, built as a
 # library) and a basic Metal check on an Apple GPU, for comparison with the Android implementation. Generate with xcodegen in this directory.
 name: HengeRefTest
@@ -18,12 +19,15 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: Core
       - path: ../../tests/test_usb_stream.c
         compilerFlags: ["-DREFTEST_LIB", "-DVIRTQ", "-DHAS_LOST", "-D_GNU_SOURCE", "-Wno-unused-function", "-Wno-unused-parameter"]
       - path: ../../devices/virtio.c
       - path: ../../devices/virtio_usb.c
       - path: ../../host/usb_host.c
       - path: ../../host/libusb_shim.c
+    dependencies:
+      - sdk: libz.tbd
     info:
       path: App/Info.plist
       properties:
@@ -39,6 +43,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
         HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Core"
           - "$(SRCROOT)/../../core"
           - "$(SRCROOT)/../../host"
           - "$(SRCROOT)/../../devices"

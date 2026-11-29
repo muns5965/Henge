@@ -43,9 +43,9 @@ public class G7ProgressTest {
             q.feed("g7-step: step=2 name=UPLOAD_FS pct=oops", 9500);
             ok(q.rows().size() == 2 && q.currentPct() == -1, "a malformed percent shows as unknown, rows unchanged");
             q.feed("g7-step: step=1 name=PREPARE pct=5 t=20.0", 19500);   // re-entry of an earlier step: it becomes current again, the time of both visits adds up later
-            ok(q.rows().equals(java.util.Arrays.asList("준비|run:5", "파일시스템 전송|done:00:10")), "re-entry: " + q.rows());
+            ok(q.rows().equals(java.util.Arrays.asList("준비 1차|done:00:08", "파일시스템 전송|done:00:10", "준비 2차|run:5")), "re-entry is its own row (2nd visit), the first row stays as it was: " + q.rows());
             q.feed("g7-step: step=2 name=UPLOAD_FS pct=1 t=25.0", 24500);
-            ok(q.rows().get(0).equals("준비|done:00:13"), "time of a re-entered step is summed: " + q.rows());
+            ok(q.rows().get(0).equals("준비 1차|done:00:08") && q.rows().get(2).equals("준비 2차|done:00:05"), "each visit keeps its own time: " + q.rows());
             q.begin(20000);
             ok(q.rows().isEmpty() && !q.hasStep(), "begin() clears the rows");
         }
@@ -60,14 +60,23 @@ public class G7ProgressTest {
             q.begin(10);
             ok(q.failure().isEmpty(), "begin() clears the failure text");
         }
-        {   // (1) the file name belongs to its step; (2) byte counters and MB/s
+                {   // regression (Y700): the image step comes back after the file-system steps; that is a NEW row, the percent must not appear on the first one
+            G7Progress q = new G7Progress(); q.begin(0);
+            String[] seq = {"DETECT", "PREPARE", "FW", "FUD", "UPLOAD_IMG", "UPLOAD_FS", "VERIFY_FS", "UPLOAD_IMG"};
+            for (int i = 0; i < seq.length; i++) q.feed("g7-step: name=" + seq[i] + " pct=" + (i == 7 ? 11 : 100), 1000L * (i + 1));
+            java.util.List<String> rr = q.rows();
+            ok(rr.size() == 8, "eight visits, eight rows: " + rr);
+            ok(rr.get(4).startsWith("이미지 전송 1차|done") && rr.get(7).equals("이미지 전송 2차|run:11"), "the 11% is on the second image row, the first one is done: " + rr);
+            ok(rr.indexOf("파일시스템 전송|done:00:01") > 4 - 1 && rr.get(5).startsWith("파일시스템 전송|done"), "order is the order the runner reported: " + rr);
+        }
+{   // (1) the file name belongs to its step; (2) byte counters and MB/s
             G7Progress q = new G7Progress(); q.begin(0);
             q.feed("g7-step: name=UPLOAD_IMG pct=3", 1000);
             q.feed("Sending Cryptex1,SystemOS for Cryptex1,SystemOS...", 2000);
             ok(q.rows().get(0).contains("Cryptex1,SystemOS"), "name set");
             q.feed("g7-step: name=VERIFY_FS pct=0", 3000);
             q.feed("g7-step: name=UPLOAD_IMG pct=9", 4000);
-            ok(q.rows().get(0).equals("이미지 전송|run:9"), "the name is reset when the step changes (also when the same step comes back): " + q.rows());
+            ok(q.rows().get(2).equals("이미지 전송 2차|run:9") && q.rows().get(0).equals("이미지 전송 1차 · Cryptex1,SystemOS|done:00:02"), "the first image row keeps its name and time, the second starts clean: " + q.rows());
             ok(q.transferText().isEmpty() && q.xferMibPerSec() < 0, "no transfer report yet");
             ok(!q.feed("Sending file data for a.dmg (sent 1048576/4294967296)", 10000) && q.transferText().equals("1.0 MB / 4.00 GB (0%)"), "one report: bytes and percent, no rate yet: " + q.transferText());
             q.feed("Sending file data for a.dmg (sent 105906176/4294967296)", 12000);

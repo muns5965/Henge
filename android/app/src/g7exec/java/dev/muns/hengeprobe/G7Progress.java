@@ -11,10 +11,12 @@ final class G7Progress {
     private int pct = -1;
     private final List<String> phases = new ArrayList<>();
     private final java.util.Map<String, Long> spentMs = new java.util.HashMap<>();   // time spent in each step, summed over re-entries
+    private static final class Visit { final String name; long ms; String img = ""; Visit(String n) { name = n; } }
+    private final List<Visit> visits = new ArrayList<>();   // ONE entry per time a step was entered, in report order: a step the restore tool uses again is a new row, not an update of the first one
     private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
+    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); visits.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -51,8 +53,8 @@ final class G7Progress {
             String n = field(line, "name"), p = field(line, "pct");
             if (n == null) return true;
             if (!n.equals(step)) {
-                if (!step.isEmpty()) spentMs.merge(step, Math.max(0, nowMs - stepStartMs), Long::sum);   // the step left (a step may be entered again later: its time adds up)
-                step = n; stepStartMs = nowMs; if (!seen.contains(n)) seen.add(n);
+                if (!step.isEmpty()) { spentMs.merge(step, Math.max(0, nowMs - stepStartMs), Long::sum); if (!visits.isEmpty()) visits.get(visits.size() - 1).ms = Math.max(0, nowMs - stepStartMs); }   // the step left (a step may be entered again later: its time adds up)
+                step = n; stepStartMs = nowMs; if (!seen.contains(n)) seen.add(n); visits.add(new Visit(n));
                 imageName = ""; clearXfer();   // the file name and the byte counters belong to the step they were reported in
             }
             try { pct = p == null ? -1 : Integer.parseInt(p); } catch (NumberFormatException e) { pct = -1; }
@@ -80,7 +82,7 @@ final class G7Progress {
             }
         }
         { int a = line.indexOf("Sending "), f = a < 0 ? -1 : line.indexOf(" for ", a), e = f < 0 ? -1 : line.lastIndexOf("...");
-          if (f > a && e > f && line.indexOf("Sending file data for ") < 0) { String nm = line.substring(f + 5, e).trim(); if (!nm.isEmpty() && nm.length() < 120) imageName = nm; } }
+          if (f > a && e > f && line.indexOf("Sending file data for ") < 0) { String nm = line.substring(f + 5, e).trim(); if (!nm.isEmpty() && nm.length() < 120) { imageName = nm; if (!visits.isEmpty()) visits.get(visits.size() - 1).img = nm; } } }
         if (line.startsWith("g7-steptimes:")) { stepTimes = line.substring("g7-steptimes:".length()).trim(); return true; }
         return false;
     }
@@ -168,9 +170,13 @@ final class G7Progress {
     /** As {@link #rows()} with the time spent: "done:MM:SS" for a step that was left (re-entries summed), and "run:N" for the current one. */
     synchronized List<String> rows(long nowMs) {
         List<String> r = new ArrayList<>();
-        for (String n : seen) {
-            if (n.equals(step)) r.add(stepLabel(n) + ("UPLOAD_IMG".equals(n) && !imageName.isEmpty() ? " · " + imageName : "") + "|run:" + pct);
-            else r.add(stepLabel(n) + "|done:" + clock(spentMs.getOrDefault(n, 0L)));
+        for (int i = 0; i < visits.size(); i++) {
+            Visit v = visits.get(i);
+            int total = 0, ord = 0;
+            for (int k = 0; k < visits.size(); k++) if (visits.get(k).name.equals(v.name)) { total++; if (k <= i) ord++; }
+            String label = stepLabel(v.name) + (total > 1 ? " " + ord + "차" : "") + (v.img.isEmpty() ? "" : " · " + v.img);
+            if (i == visits.size() - 1 && !step.isEmpty()) r.add(label + "|run:" + pct);
+            else r.add(label + "|done:" + clock(v.ms));
         }
         return r;
     }

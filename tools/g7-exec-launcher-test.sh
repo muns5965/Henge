@@ -60,4 +60,6 @@ javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RunV
 java -cp "$O9" dev.muns.hengeprobe.G7RunVerdictTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7Progress.java tests/java/G7ProgressTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (progress)"; head -30 "$O9/javac.log"; exit 1; }
 java -cp "$O9" dev.muns.hengeprobe.G7ProgressTest || R10=1
+javac -encoding UTF-8 -d "$O9" $X/G7UiPolicy.java tests/java/G7UiPolicyTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (uipolicy)"; head -30 "$O9/javac.log"; exit 1; }
+java -cp "$O9" dev.muns.hengeprobe.G7UiPolicyTest || R10=1
 [ $R1 = 0 ] && [ $R2 = 0 ] && [ $R3 = 0 ] && [ $R4 = 0 ] && [ $R5 = 0 ] && [ $R6 = 0 ] && [ $R7 = 0 ] && [ $R8 = 0 ] && [ $R9 = 0 ] && [ $R10 = 0 ]

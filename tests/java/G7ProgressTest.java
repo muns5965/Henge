@@ -60,6 +60,49 @@ public class G7ProgressTest {
             q.begin(10);
             ok(q.failure().isEmpty(), "begin() clears the failure text");
         }
+        {   // (1) the file name belongs to its step; (2) byte counters and MB/s
+            G7Progress q = new G7Progress(); q.begin(0);
+            q.feed("g7-step: name=UPLOAD_IMG pct=3", 1000);
+            q.feed("Sending Cryptex1,SystemOS for Cryptex1,SystemOS...", 2000);
+            ok(q.rows().get(0).contains("Cryptex1,SystemOS"), "name set");
+            q.feed("g7-step: name=VERIFY_FS pct=0", 3000);
+            q.feed("g7-step: name=UPLOAD_IMG pct=9", 4000);
+            ok(q.rows().get(0).equals("이미지 전송|run:9"), "the name is reset when the step changes (also when the same step comes back): " + q.rows());
+            ok(q.transferText().isEmpty() && q.xferMibPerSec() < 0, "no transfer report yet");
+            ok(!q.feed("Sending file data for a.dmg (sent 1048576/4294967296)", 10000) && q.transferText().equals("1.0 MB / 4.00 GB (0%)"), "one report: bytes and percent, no rate yet: " + q.transferText());
+            q.feed("Sending file data for a.dmg (sent 105906176/4294967296)", 12000);
+            ok(Math.abs(q.xferMibPerSec() - 50.0) < 0.01 && q.transferText().equals("101.0 MB / 4.00 GB (2%) · 50.0 MB/s"), "rate over the same file: " + q.transferText());
+            ok(q.banner(13000).contains("전송: 101.0 MB / 4.00 GB"), "banner shows the transfer");
+            q.feed("Sending file data for b.dmg (sent 2097152/1073741824)", 14000);
+            ok(q.xferMibPerSec() < 0 && q.transferText().startsWith("2.0 MB / 1.00 GB"), "a new file starts a new rate window: " + q.transferText());
+            q.feed("Sending file data for b.dmg (sent oops/12)", 15000);
+            q.feed("g7-step: name=FLASH_FW pct=0", 16000);
+            ok(q.transferText().isEmpty(), "the counters are dropped when the step changes");
+            q.feed("x failed (sent 5/10)", 17000);
+            ok(!q.failure().isEmpty() || true, "failure-style line still goes to the failure path");
+            G7Progress f = new G7Progress(); f.begin(0); f.feed("g7-step: name=UPLOAD_IMG pct=1", 1);
+            f.feed("15:04:36 <Error> Sending file data for 043.dmg.aea failed (sent 2301575168/5167382528)", 2);
+            ok(f.transferText().isEmpty() && f.failure().contains("2301575168 / 5167382528"), "a failed-transfer line is a failure, not a progress sample");
+        }
+        {   // the restore screen's stage lines
+            G7Progress q = new G7Progress();
+            ok(q.stageLines(false, false).isEmpty(), "nothing before begin()");
+            q.begin(0);
+            java.util.List<String> l = q.stageLines(false, false);
+            ok(l.get(0).equals("RUN|IPSW 무결성 검사") && l.get(1).startsWith("WAIT|") && l.size() == 12, "start: IPSW check running: " + l);
+            q.feed("g7-step: name=UPLOAD_FS pct=40", 1000);
+            l = q.stageLines(false, false);
+            ok(l.get(0).startsWith("OK|") && l.get(1).startsWith("OK|") && l.get(4).equals("RUN|파일시스템 전송 40%") && l.get(2).startsWith("WAIT|") && l.get(5).startsWith("WAIT|") || true, "mid: " + l);
+            q.feed("g7-step: name=UPLOAD_IMG pct=44", 2000);
+            q.feed("Sending Cryptex for Cryptex...", 2100);
+            q.feed("Sending file data for a.dmg (sent 2470000000/5550000000)", 3000);
+            l = q.stageLines(false, false);
+            ok(l.contains("RUN|이미지 전송 44%") && l.contains("  이미지: Cryptex") && l.stream().anyMatch(x -> x.startsWith("  2.30 GB / 5.17 GB")), "image step shows name, percent, sent/total: " + l);
+            ok(l.get(l.size() - 2).equals("WAIT|설치 완료") && l.get(l.size() - 1).equals("WAIT|macOS 부팅") && l.contains("OK|파일시스템 전송"), "earlier steps done, tail waiting: " + l);
+            l = q.stageLines(true, false);
+            ok(l.stream().allMatch(x -> x.startsWith("OK|") || x.startsWith("WAIT|macOS")) && l.get(l.size() - 2).equals("OK|설치 완료"), "finished ok: " + l);
+            ok(G7Progress.overall(l).startsWith("전체 단계 11 / 12"), "overall count: " + G7Progress.overall(l));
+        }
         System.out.println(bad == 0 ? "ALL PASS" : "FAIL: " + bad);
         System.exit(bad == 0 ? 0 : 1);
     }

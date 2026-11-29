@@ -935,3 +935,7 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - S26 로그: 디스크 완료 수가 4698에서 멈추고 RSS 1547→50 MiB, 스왑 ≈2 GiB인데도 `g7-alive`는 guest_blocks가 늘어 `progress=yes`였다. `g7-alive` 줄 끝에 `io_quiet=<s>s`(디스크 완료·USB 명령이 마지막으로 움직인 뒤 초)를 추가했다. `progress`의 의미·`g7-stall` 조건은 그대로, Java 모니터 정규식(`.*$`)과 호환.
 - 시험: 호스트 `test_g7_watch`(ASan/UBSan) 통과. 기기 미검증.
 - **미착수(증거 필요)**: 자식 프로세스 CPU 제한(limit=25), 스왑 밀림, foreground service/프로세스 중요도, SHA-256 속도 차는 코드만으로 원인 확정 불가. 서브에이전트(격리 작업 트리)는 권한 거부로 못 돌려 E2는 여기까지만 했다.
+76. **E1 use-after-free 수정, E2 복원 경로 서비스 보호 (검토 74·75 반영)**
+- **E1 (확인된 소스 결함)**: `send_packet()`이 `usb_send_ex()`에 버퍼를 넘긴 *뒤* 그 버퍼에서 `tx_seq`를 읽었다(큐에 들어간 버퍼의 소유권은 전송에 있고 완료 콜백이 먼저 free할 수 있음). 이제 넘기기 전에 값을 확보한다. 시험 8 추가: 제출 안에서 즉시 완료(콜백이 free)하는 mock. 예전 순서로 되돌리면 ASan이 `heap-use-after-free device.c:263`로 실패, 수정본은 통과(plain+ASan/LSan). 이 결함이 Y700 순번 오류의 원인이라는 증거는 없다(진단 줄 자체의 읽기였고 동작 경로는 아니었음).
+- **E2 (소스에서 확정)**: 포그라운드 서비스·WakeLock(`G7RunService`)은 복제본 부팅 경로(`G7CloneBoot`) 세 곳에서만 시작됐고, **복원 경로(`G7ExecLauncher.start`)는 시작하지 않았다.** 두 기기 로그에도 `foreground service`/`wakelock` 줄이 없다. 복원 시작 시 서비스를 시작하도록 하고, 서비스의 '실행 중' 판단을 `G7ExecLauncher.hasLiveRun()`(복원+복제본)으로, 상태 줄(`runner_oom_score_adj` 등)과 `g7-service:` 로그 줄을 복원 실행에도 쓰게 했다. 알림 제목을 "Henge 실행 중"으로 일반화.
+- **검증**: usbmuxd 시험 plain+ASan 통과, G7ExecLauncher Java 시험·소스 규칙 두 가지 통과. `G7RunService`/`G7ExecActivity`는 Android 클래스라 호스트에서 컴파일 못 함 → CI APK 빌드로 확인 필요. 서비스가 S26의 스왑·child CPU 제한을 실제로 막는지는 기기 미검증(서비스 보호는 cached 상태/freeze 방지이며, OS의 자식 프로세스 CPU 정책까지 면제하는지는 모름).

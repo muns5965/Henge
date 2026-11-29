@@ -257,8 +257,10 @@ static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *he
 	/* Henge: a packet takes its sequence number only once it was handed to the USB layer. Before, tx_seq moved first, so a packet that never left (usb_send refused it) left a
 	   hole the device reports as "detected duplicate packet. Expected N received M". The number is never forged: a packet that was queued keeps the one it was built with. */
 	int queued = 0;
+	/* read everything the diagnostics need BEFORE the hand-over: a queued buffer belongs to the transfer and its completion may free it at any time */
+	const uint16_t hv_seq_sent = dev->version >= 2 ? ntohs(((struct mux_header *)buffer)->tx_seq) : 0;
 	res = usb_send_ex(dev->usbdev, buffer, total, &queued);
-	{ int k = hv_txring_n % HV_TXRING; hv_txring[k].n = hv_txring_n; hv_txring[k].seq = dev->version >= 2 ? ntohs(((struct mux_header *)buffer)->tx_seq) : 0; hv_txring[k].total = total; hv_txring[k].proto = (int)proto; hv_txring[k].queued = queued; hv_txring_n++; }
+	{ int k = hv_txring_n % HV_TXRING; hv_txring[k].n = hv_txring_n; hv_txring[k].seq = hv_seq_sent; hv_txring[k].total = total; hv_txring[k].proto = (int)proto; hv_txring[k].queued = queued; hv_txring_n++; }
 	if (dev->version >= 2 && queued) dev->tx_seq++;
 	if (res < 0) {
 		usbmuxd_log(LL_ERROR, "usb_send failed while sending packet (len %d) to device %d: %d%s", total, dev->id, res, queued ? " (queued; the zero-length packet after it failed)" : " (not queued; its sequence number was not used)");

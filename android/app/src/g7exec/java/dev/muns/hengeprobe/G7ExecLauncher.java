@@ -137,6 +137,8 @@ public final class G7ExecLauncher {
         Run(Process p, long ecid) { this.proc = p; this.ecid = ecid; progress.begin(System.currentTimeMillis()); }
         public String logName() { return logName; }
         public boolean finished() { return exit != Integer.MIN_VALUE; }
+        /** The runner's pid (Process.pid() needs API 33 / Java 9: asked by name, 0 when it is not there). */
+        int pid() { try { return (int) (long) (Long) Process.class.getMethod("pid").invoke(proc); } catch (ReflectiveOperationException | RuntimeException e) { return 0; } }
         public int exitCode() { return exit; }
         /** SIGKILL was requested: the app is about to call destroyForcibly() (not yet a statement that it was sent or that the process ended). */
         public boolean killRequested() { return killRequested; }

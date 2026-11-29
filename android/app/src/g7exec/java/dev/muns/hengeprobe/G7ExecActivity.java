@@ -278,7 +278,7 @@ public class G7ExecActivity extends Activity {
             G7ExecLauncher.Start s = G7ExecLauncher.start(nativeDir, ext, priv, getFilesDir(), consent.isChecked());
             status.setText(s.message);
             consent.setChecked(false);   // every start needs a fresh consent
-            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); runScreenWanted = true; poll(); refreshSteps(); }
+            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); runScreenWanted = true; startRestoreService(); poll(); refreshSteps(); }
         });
         cancel.setOnClickListener(v -> { cloneCancel = true; G7ExecLauncher.Run r = G7ExecLauncher.current(); if (r != null) { r.cancel(); status.setText("취소를 요청했습니다(복원을 멈추고 쌍은 in_progress로 보존)."); } });
         refresh.setOnClickListener(v -> { G7ExecLauncher.Run r = G7ExecLauncher.current(); log.setText(r != null ? r.tail() : G7ExecLauncher.readLogTail(getFilesDir(), 6000)); showSummary(); });
@@ -753,6 +753,14 @@ public class G7ExecActivity extends Activity {
             + "동의: 선택한 복제본의 디스크·AUX에 부팅 중 쓰기가 일어나는 것에 동의(원본은 쓰지 않음).";
     private void wireHelp(AlertDialog dlg) {
         dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("옵션 설명").setMessage(HELP_TEXT).setPositiveButton("닫기", null).show()));
+    }
+
+    /** The restore run gets the same protection as a clone boot (foreground service + partial wake lock); the outcome of the request goes into the restore log. */
+    private void startRestoreService() {
+        boolean ok = G7RunService.start(this);
+        G7ExecLauncher.Run r = G7ExecLauncher.current();
+        if (r != null) r.note("g7-service: restore service start requested, accepted by the system=" + ok);
+        if (!ok) status.setText(status.getText() + "\n(포그라운드 서비스 시작 요청이 거부됐습니다. 실행은 보호 없이 계속됩니다.)");
     }
 
     /** Starts the foreground service for a run that just started and writes the outcome of the request into that run's log. */

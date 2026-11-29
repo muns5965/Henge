@@ -43,7 +43,9 @@ public final class G7RunService extends Service {
     /** One line to the live run's log (if there is one) so the device log shows whether the protection was really on. */
     private static void note(String text) {
         G7CloneBoot.Run r = G7CloneBoot.current();
-        if (r != null && !r.finished()) r.note(text);
+        if (r != null && !r.finished()) { r.note(text); return; }
+        G7ExecLauncher.Run x = G7ExecLauncher.current();   // a restore run (not a clone boot) is protected by the same service
+        if (x != null && !x.finished()) x.note("g7-service: " + text);
     }
 
     /** /proc/<pid>/<file> first line, or "?" (a process of another uid, a dead pid and a refused read all give "?"). */
@@ -58,7 +60,8 @@ public final class G7RunService extends Service {
     /** The app process and the runner process are different processes: the runner's own state is read by its pid. oom_score_adj 0..200 = foreground-like, 900+ = cached (what compaction and the freezer act on). */
     private String statusLine() {
         G7CloneBoot.Run r = G7CloneBoot.current();
-        int pid = r == null ? 0 : r.runnerPid;
+        int pid = r != null && !r.finished() ? r.runnerPid : 0;
+        if (pid == 0) { G7ExecLauncher.Run x = G7ExecLauncher.current(); if (x != null && !x.finished()) pid = x.pid(); }
         String stat = proc(pid, "stat");
         String state = stat.indexOf(')') >= 0 && stat.length() > stat.indexOf(')') + 2 ? stat.substring(stat.indexOf(')') + 2, stat.indexOf(')') + 3) : "?";
         return "status: app_foreground_service=" + (foreground ? 1 : 0) + " wakelock_held=" + (lock != null && lock.isHeld() ? 1 : 0)
@@ -85,7 +88,7 @@ public final class G7RunService extends Service {
         Intent open = new Intent(this, G7ExecActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        Notification n = nb.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Henge 복제본 부팅 실행 중")
+        Notification n = nb.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Henge 실행 중")
                 .setContentText("앱이 백그라운드로 가도 실행이 느려지지 않게 유지합니다.").setContentIntent(pi).setOngoing(true).build();
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -110,7 +113,7 @@ public final class G7RunService extends Service {
 
     private final Runnable poll = new Runnable() {
         @Override public void run() {
-            if (G7CloneBoot.hasLive()) {
+            if (G7ExecLauncher.hasLiveRun()) {   // a restore run or a clone boot
                 idleMs = 0;
                 if (lock != null) lock.acquire(LOCK_MAX_MS);   // renewed: a run without a time limit is not cut off by the lock's own timeout
                 sinceNoteMs += POLL_MS;

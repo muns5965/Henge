@@ -25,12 +25,13 @@ static int bad;
 /* ---- mock libusb ---- */
 static int g_script[8], g_nscript, g_si;   /* results the next submits return (0 = accept); past the end: accept */
 static struct libusb_transfer *g_x[32]; static int g_nx;   /* accepted, not yet completed */
-static int g_allocs, g_frees, g_submits;
+static int g_allocs, g_frees, g_submits, g_sync;   /* g_sync: a submit completes inside the call (the completion frees the buffer before send_packet returns) */
 struct libusb_transfer *libusb_alloc_transfer(int n) { (void)n; g_allocs++; return calloc(1, sizeof(struct libusb_transfer)); }
 void libusb_free_transfer(struct libusb_transfer *t) { g_frees++; free(t); }
 int libusb_submit_transfer(struct libusb_transfer *t) {
     g_submits++;
     int r = g_si < g_nscript ? g_script[g_si++] : 0;
+    if (r == 0 && g_sync) { t->status = LIBUSB_TRANSFER_COMPLETED; t->actual_length = t->length; t->callback(t); return 0; }
     if (r == 0) g_x[g_nx++] = t;
     return r;
 }
@@ -120,6 +121,11 @@ int main(void) {
       r = hv_t_send(d, PROTO_TCP, hdr, data, 20000);
       EXPECT(r < 0 && g_submits == 0 && g_allocs == 0 && hv_t_txseq(d) == 3, "7 a packet over the 16384-byte MTU is refused before anything is submitted (r %d, submits %d)", r, g_submits);
       hv_t_freeusb(u); free(d); }
+    /* ---- 8. the completion runs inside the submit (buffer freed before send_packet returns): nothing may touch the buffer afterwards (ASan: use-after-free) ---- */
+    { reset_counts(); g_sync = 1; struct usb_device *u = hv_t_mkusb(512); struct mux_device *d = hv_t_mkdev(u, 2); hv_t_settx(d, 7);
+      int r = hv_t_send(d, PROTO_SETUP, hdr, "abc", 3);
+      EXPECT(r > 0 && g_allocs == g_frees && g_nx == 0, "8 immediate completion: send ok, every buffer and transfer freed (allocs %d frees %d)", g_allocs, g_frees);
+      g_sync = 0; hv_t_freeusb(u); free(d); }
     printf(bad ? "FAILED %d\n" : "ALL PASSED\n", bad);
     return bad != 0;
 }

@@ -119,6 +119,7 @@ static void deliver_requests(HvVirtioUsb *d) {
     HvVirtio *v = &d->vio;
     static HvVirtqElem e;
     int any = 0;
+    uint8_t refused[16]; int nref = 0;
     pthread_mutex_lock(&d->mu);
     while (d->out_head != d->out_tail) {
         HvVusbMsg *m = &d->out[d->out_head % HV_VUSB_RING];
@@ -126,10 +127,18 @@ static void deliver_requests(HvVirtioUsb *d) {
         if (r <= 0) break;
         uint32_t room = hv_virtq_writable(&e), payload = m->data ? m->len : 0;
         if (room < 6 + payload) {
-            /* The guest sizes its buffers for the largest transfer it takes;
-               a request that does not fit would be cut, so say so loudly. */
+            /* The guest sized this buffer too small for the request. Cutting it would hand the guest a damaged message while the host sees a finished transfer, so the data is NOT
+               written: the buffer goes back to the guest empty (written = 0), the request is dropped, and the host's transfer is answered with an ABORT for that endpoint, so it
+               ends with an error instead of COMPLETED. The link has no way to split one request over several guest buffers (the header carries the whole length), so a refusal is
+               the only honest answer. */
             if (++d->out_truncated == 1 || d->out_truncated % 1024 == 0)
-                fprintf(stderr, "virtio-usb: request ep %#x len %u does not fit a %u-byte buffer (cut; %u so far)\n", m->ep, m->len, room, d->out_truncated);
+                fprintf(stderr, "virtio-usb: request ep %#x len %u does not fit a %u-byte guest buffer: refused, not delivered (%u so far)\n", m->ep, m->len, room, d->out_truncated);
+            if (nref < (int)sizeof refused) refused[nref++] = m->ep;
+            hv_virtq_push(v, REQQ, &e, 0);
+            msg_free(m);
+            d->out_head++;
+            any = 1;
+            continue;
         }
         uint8_t hdr[6];
         memcpy(hdr, &m->len, 4);
@@ -144,6 +153,7 @@ static void deliver_requests(HvVirtioUsb *d) {
         any = 1;
     }
     pthread_mutex_unlock(&d->mu);
+    for (int i = 0; i < nref; i++) { HvVusbMsg a = {.type = HV_VUSB_RSP_ABORT, .ep = refused[i], .len = 0, .data = NULL}; put_msg(d, &a); }   /* outside the lock: put_msg takes it */
     if (any) hv_virtio_interrupt(v);
 }
 

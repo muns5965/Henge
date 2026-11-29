@@ -186,6 +186,7 @@ static void *guest(void *arg) {
         if (g_stall_pct && rnd(&r) % 100 < (uint32_t)g_stall_pct) { usleep(200 + rnd(&r) % 3000); continue; }   /* the driver does not look at its queue for a moment: buffers stay with the device or unposted */
         uint16_t id; uint32_t written;
         if (!gq_next_used(0, &id, &written)) { usleep(50); continue; }
+        if (written == 0) { gq_post(0, id, gq[0].buf + (uint64_t)id * (uint64_t)g_bufsz, (uint32_t)g_bufsz, 1); continue; }   /* the device refused to deliver into this buffer: nothing arrived, nothing to read */
         uint8_t *b = GM + gq[0].buf + (uint64_t)id * (uint64_t)g_bufsz;
         uint32_t len; memcpy(&len, b, 4);
         HvVusbMsg m = {.type = b[5], .ep = b[4], .len = len, .data = NULL};
@@ -224,7 +225,7 @@ static void submit_out(Stream *st, Slot *sl) {
 static void out_cb(struct libusb_transfer *t) {
     Slot *sl = t->user_data; Stream *st = NULL;
     for (int k = 0; k < 2; k++) if (&g_s[k].slot[0] <= sl && sl < &g_s[k].slot[WIN]) st = &g_s[k];
-    if (t->status != LIBUSB_TRANSFER_COMPLETED) st->bad_status++;
+    if (t->status != LIBUSB_TRANSFER_COMPLETED) { st->bad_status++; st->queued = st->target; }   /* an error ends that stream: nothing more is sent on it */
     else if (t->actual_length != t->length) st->short_xfer++;
     st->done += (uint64_t)t->length;
     submit_out(st, sl);
@@ -290,13 +291,18 @@ static void run_body(const char *name, int stall_pct) {
     ST(g_stop, 1); pthread_join(g_th, NULL);
     struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n);
     printf("note: %s: %llu MiB per stream, OUT0 %u packets, OUT1 %u packets, %.1f s\n", name, (unsigned long long)mb, g_s[0].packets, g_s[1].packets, (double)(n.tv_sec - t0.tv_sec) + (double)(n.tv_nsec - t0.tv_nsec) / 1e9);
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < 2 && !g_expect_cut; k++) {
         EXPECT(g_s[k].done == g_s[k].target && g_got[k] == g_s[k].target, "%s: OUT 0x%02x delivered %llu of %llu bytes, guest saw %llu", name, g_s[k].ep, (unsigned long long)g_s[k].done, (unsigned long long)g_s[k].target, (unsigned long long)g_got[k]);
         EXPECT(g_s[k].bad_status == 0 && g_s[k].short_xfer == 0, "%s: OUT 0x%02x every transfer completed in full (bad %d, short %d)", name, g_s[k].ep, g_s[k].bad_status, g_s[k].short_xfer);
     }
     if (g_expect_cut) {
+        /* The buffer is deliberately too small for a full piece. Passing here means: the device REFUSED the request (counted), the host's transfer ended with an ERROR (not COMPLETED), and the
+           guest was never handed a damaged message. It does NOT mean the data arrived: the stream stops at the refusal. */
 #ifdef VIRTQ
-        EXPECT(hv_vusb_truncated_total(g_u) > 0 && hv_vusb_truncated_total(g_u) == RD(g_truncated_seen), "%s: every cut request is counted by the device (%u) and matches what the driver saw (%llu)", name, hv_vusb_truncated_total(g_u), (unsigned long long)RD(g_truncated_seen));
+        EXPECT(hv_vusb_truncated_total(g_u) > 0, "%s: EXPECTED REFUSAL: the device refused %u request(s) that did not fit the guest buffer, none cut", name, hv_vusb_truncated_total(g_u));
+        EXPECT(g_s[0].bad_status + g_s[1].bad_status > 0, "%s: EXPECTED REFUSAL: the host's transfer ended with an error (OUT 0x02: %d, OUT 0x04: %d), never COMPLETED for data that was not delivered", name, g_s[0].bad_status, g_s[1].bad_status);
+        EXPECT(RD(g_truncated_seen) == 0, "%s: the guest driver never saw a damaged (short) message (%llu)", name, (unsigned long long)RD(g_truncated_seen));
+        EXPECT(g_s[0].done < g_s[0].target || g_s[1].done < g_s[1].target, "%s: the stream did NOT complete (done %llu / %llu MiB): this scenario is not a data-transfer success", name, (unsigned long long)(g_s[0].done >> 20), (unsigned long long)(g_s[0].target >> 20));
 #endif
         return;
     }
@@ -325,6 +331,8 @@ static void run(const char *name, int stall_pct) {
         for (int k = 0; k < 3; k++) for (int i = 0; i < WIN; i++) { if (g_s[k].slot[i].t) libusb_free_transfer(g_s[k].slot[i].t); free(g_s[k].slot[i].buf); g_s[k].slot[i].t = NULL; g_s[k].slot[i].buf = NULL; }
         libusb_close(g_h); g_h = NULL;
     }
+    /* end this scenario's connection so the shim forgets its per-endpoint state (answers still owed, requests it believes outstanding) before the next scenario */
+    if (g_u) { hv_vusb_set_online(g_u, 0); libusb_device **l = NULL; ssize_t n = libusb_get_device_list(NULL, &l); if (n >= 0 && l) libusb_free_device_list(l, 1); }
 }
 
 /* 0 = ran, -1 = unknown scenario. "all" runs every scenario of this build one after the other in this process. */

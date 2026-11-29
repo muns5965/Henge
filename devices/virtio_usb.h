@@ -52,7 +52,7 @@ typedef struct HvVirtioUsb {
     uint32_t in_head, in_tail;
     uint32_t session;              /* bumps on every connect and disconnect */
     uint32_t lost_eps;             /* bit per endpoint index (see hv_vusb_take_lost): a response for it was dropped because the response ring was full */
-    uint32_t out_truncated;        /* requests that did not fit the guest buffer and were cut (never reset; the guest then sees a damaged message): see hv_vusb_truncated_total */
+    uint32_t out_truncated;        /* requests that did not fit the guest buffer and were refused (never reset): see hv_vusb_truncated_total */
     uint32_t in_lost;              /* responses dropped for that reason, in total (never reset) */
     int online;                    /* a front-end is connected */
     int pci_on;                    /* the PCI front-end saw DRIVER_OK */
@@ -98,7 +98,7 @@ int hv_vusb_recv_ex(HvVirtioUsb *d, uint8_t ep, int reset_only, HvVusbMsg *m, in
    for ever. Returns 1 once per drop burst (and forgets it), else 0. `ep` is the endpoint address as in the message (bit 7 = IN). A reconnect forgets it too. */
 int hv_vusb_take_lost(HvVirtioUsb *d, uint8_t ep);
 uint32_t hv_vusb_lost_total(HvVirtioUsb *d);
-/* Requests cut because the guest buffer was smaller than the 6-byte header plus the payload (data lost on the way to the guest). Should always be 0. */
+/* Requests REFUSED because the guest buffer was smaller than the 6-byte header plus the payload: not delivered, answered to the host as an ABORT (a transfer error). Should always be 0. */
 uint32_t hv_vusb_truncated_total(HvVirtioUsb *d);
 /* Drop queued requests and responses (after a reset or reconnect). */
 void hv_vusb_flush(HvVirtioUsb *d);

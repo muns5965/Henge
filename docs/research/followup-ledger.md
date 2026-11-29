@@ -1069,3 +1069,19 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **상태**: 구현 없음(분석만). 호스트시험·CI 해당 없음. 기기 검증: 수정 효과 증거 아님. 이 빌드에는 `g7-mapdesc-undecoded`·ROM 해시가 없다(0건).
 
 **다음(호스트 가능)**: 번들(`pipeline-repro`)로 lavapipe에서 같은 쌍을 재빌드해 fs 255588 B 모듈이 SPIR-V 검증·최적화(spirv-val/opt) 단계에서 문제를 일으키는지, 그리고 SPIR-V 크기 축소(미사용 함수 제거) 시 두 드라이버 증상이 바뀌는지 시험할 후보를 설계.
+
+## 125. clone-003 A8xx Turnip, async ON 비교 실행 분석 (빌드 1f55cd3 / lagfx bea9e5c)
+
+**관측**: clone-003, turnip-a8xx(Mesa 27.0.0-devel, Adreno 840), `pipe_async=ON`, gpu_exec=ON, 180 s 시간제한 정상 종료(`vm_stop_confirmed=1`, `disk_flush=ok`). 느린 빌드는 1건: `g7-pipe-slow-vk: vkCreateGraphicsPipelines alone took 53932 ms (VkResult 0) vs_spirv=7628 B hash=832025a0… fs_spirv=255588 B hash=42efc320…`(pipe_ref=40, framebuffer_fetch=1, n_bind=32, `async=1`, build_ms=53938). 그 파이프라인을 쓰는 exec 직후 `VK_ERROR_DEVICE_LOST` → 이후 `exec FAILED(submit or fence wait error)` 번들 6건(`fence NOT signalled` 문구 아님), 그 뒤 무관한 파이프라인(fs 364 B, 3404 B, 1272 B 등)도 장치 상실 상태라 줄줄이 실패. `DEVICE_LOST` 16줄. 다른 빌드는 21~25 ms 수준.
+
+**대조(원장 123·124와 함께)**: 같은 셰이더 쌍(vs 7628 B / fs 255588 B)에 대해
+- Qualcomm 시스템 드라이버: 즉시 `VK_ERROR_UNKNOWN(-13)` (원장 124)
+- Turnip A8xx async OFF: 36 s 컴파일 후 fence 미신호 (원장 123)
+- Turnip A8xx async ON: 54 s 컴파일(워커에서) 후 제출 시 DEVICE_LOST (이번)
+세 실행 모두 이 쌍에서 실패한다. async는 컴파일 대기를 호스트 스레드에서 떼어 냈을 뿐 결과를 바꾸지 못했다(예상대로 — 원장 120).
+
+**해석(가설)**: 실패의 중심은 이 파이프라인 입력(fs 255588 B, framebuffer-fetch, n_bind=32)이며 드라이버 하나의 문제로 보기 어렵다. 다만 증명은 아니다. 다음 질문은 "fs 255588 B가 왜 이렇게 큰가"(air2spirv 산출물 크기·미사용 코드·framebuffer-fetch 변환 방식)이다.
+
+**상태**: 구현 없음(분석만). 호스트시험·CI 해당 없음. 기기 검증: async ON이 DEVICE_LOST를 막는다는 가설은 **기각**(막지 못함). 이 빌드에는 `g7-mapdesc-undecoded`·ROM 해시가 없다(0건). 이 실행 번들 7건 중 `pipefail_554e60…`·`e56c99…`이 문제 쌍(fs.bc 해시 접두 220d1096).
+
+**다음(호스트)**: 번들의 fs.spv(255588 B)를 spirv-dis/stats로 분해해 크기의 주 원인(함수 수·인라인·switch/phi 규모)을 파악하고, 줄일 수 있는 변환 단계를 찾는다. 줄인 결과로 lavapipe 정확성 시험을 유지한 채 후보를 만든다.

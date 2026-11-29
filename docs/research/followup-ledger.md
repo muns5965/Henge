@@ -931,3 +931,7 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **추가한 진단**: `devices/virtio_usb.c`가 게스트로 쓰는 OUT 페이로드의 mux tx_seq 단조성을 검사하고 어긋나면 `virtio-usb: SEQUENCE written to the guest broke: after A came B`와 최근 이력을 남긴다; `drain_responses`를 `rsp_mu`로 잠금(이전엔 잠금 없는 static 요소 사용); usbmuxd `device.c`에 최근 송신 64개 링과 "duplicate packet" 수신 시 덤프. 시험: `seq_check` 시나리오(일반+ASan 통과).
 - **단계 시간 집계 버그(네이티브)**: `g7ph_times`가 단계의 *처음 본 시각*부터 '다음으로 처음 본 단계'까지로 계산해, 재진입(FUD/UPLOAD_IMG)이 있으면 VERIFY_FS=847.6, UPLOAD_IMG=2.6처럼 틀렸다(실제 VERIFY_FS ≈ 86 s). 이제 방문마다 합산하고 재진입 단계는 `(2x)`로 표시, `prev_secs`는 방금 끝난 방문 기준. Y700 순서 회귀 시험 추가(ASan/UBSan 통과).
 - **미해결**: 원인 미확정(다음 Y700 실행 로그의 SEQUENCE/tx-ring 줄 필요), 호스트 시험만 했고 기기 미검증.
+75. **S26 E2(1차): 정체 판정 보강 — `io_quiet`**
+- S26 로그: 디스크 완료 수가 4698에서 멈추고 RSS 1547→50 MiB, 스왑 ≈2 GiB인데도 `g7-alive`는 guest_blocks가 늘어 `progress=yes`였다. `g7-alive` 줄 끝에 `io_quiet=<s>s`(디스크 완료·USB 명령이 마지막으로 움직인 뒤 초)를 추가했다. `progress`의 의미·`g7-stall` 조건은 그대로, Java 모니터 정규식(`.*$`)과 호환.
+- 시험: 호스트 `test_g7_watch`(ASan/UBSan) 통과. 기기 미검증.
+- **미착수(증거 필요)**: 자식 프로세스 CPU 제한(limit=25), 스왑 밀림, foreground service/프로세스 중요도, SHA-256 속도 차는 코드만으로 원인 확정 불가. 서브에이전트(격리 작업 트리)는 권한 거부로 못 돌려 E2는 여기까지만 했다.

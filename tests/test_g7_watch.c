@@ -29,6 +29,11 @@ int main(void) {
     CHECK(hv_g7w_step(&st, &g, l, sizeof l) == 0 && strstr(l, "progress=yes"), "a USB command counts as progress");
     HvG7WatchSample h = S(240, 100, 11, 6, 0, 0, 0, 4);
     CHECK(hv_g7w_step(&st, &h, l, sizeof l) == 0 && strstr(l, "progress=yes"), "a finished disk request counts as progress");
+    { HvG7WatchState q; memset(&q, 0, sizeof q); HvG7WatchSample x = S(30, 1, 1, 50, 0, 0, 0, 9); hv_g7w_step(&q, &x, l, sizeof l);
+      x = S(60, 500, 500, 50, 0, 0, 0, 9); hv_g7w_step(&q, &x, l, sizeof l);
+      CHECK(strstr(l, "progress=yes") && strstr(l, "io_quiet=30s"), "only guest_blocks moved: progress=yes but io_quiet counts the quiet disk/USB");
+      x = S(90, 900, 900, 50, 0, 0, 0, 9); hv_g7w_step(&q, &x, l, sizeof l); CHECK(strstr(l, "io_quiet=60s") != NULL, "io_quiet keeps growing while only the CPUs run");
+      x = S(120, 901, 900, 51, 0, 0, 0, 9); hv_g7w_step(&q, &x, l, sizeof l); CHECK(strstr(l, "io_quiet=0s") != NULL, "a finished disk request resets io_quiet"); }
     HvG7WatchSample z = S(300, 7, 8, 9, 0, 0, 77, 1);
     memset(&st, 0, sizeof st); hv_g7w_step(&st, &z, l, sizeof l); z.t_s = 330; hv_g7w_step(&st, &z, l, sizeof l); z.t_s = 360; hv_g7w_step(&st, &z, l, 40);
     CHECK(strlen(l) < 40 && l[strlen(l) - 1] != '\0', "a small buffer is cut off, never overrun");

@@ -2,7 +2,7 @@
 #define HENGEVM_G7_WATCH_H
 /* The G7 runner's watchdog lines (compiled into host/g7_runner_real.c only; header-only so that tests/test_g7_watch.c can include the same code).
    Every 30 s while the restore runs the runner writes ONE line to stderr, built from a sample of read-only counters:
-     g7-alive: t=<s>s guest_blocks=cpu0:<n>,cpu1:<n> disk_done=<n> disk_inflight=<n> usb_cmds=<n> progress=yes|no
+     g7-alive: t=<s>s guest_blocks=cpu0:<n>,cpu1:<n> disk_done=<n> disk_inflight=<n> usb_cmds=<n> progress=yes|no io_quiet=<s>s   (progress=yes also when only guest_blocks moved; io_quiet = seconds since disk_done or usb_cmds last moved)
    and when the counters have not moved for two samples in a row (60 s or more) the line is
      g7-stall: quiet=<s>s guest_blocks=... disk_done=... disk_inflight=<n> disk_last=<read|write|flush|other>@<s>s usb_cmds=... hint=<text>
    The hint is a direction to investigate, not a verdict: a disk request that started long ago and never finished points at the storage path; with nothing in flight the cause is still open
@@ -22,7 +22,7 @@ typedef struct {
     uint64_t usb_cmds;
 } HvG7WatchSample;
 
-typedef struct { int have_prev; HvG7WatchSample prev; unsigned quiet_ticks; uint64_t quiet_since_s; } HvG7WatchState;
+typedef struct { int have_prev; HvG7WatchSample prev; unsigned quiet_ticks; uint64_t quiet_since_s, io_since_s; } HvG7WatchState; /* io_since_s: last time the disk or USB counters moved (guest_blocks alone is only 'the CPUs run') */
 
 static inline const char *hv_g7w_type(int t) { return t == 0 ? "read" : t == 1 ? "write" : t == 4 ? "flush" : "other"; }
 
@@ -30,13 +30,14 @@ static inline const char *hv_g7w_type(int t) { return t == 0 ? "read" : t == 1 ?
 static inline int hv_g7w_step(HvG7WatchState *st, const HvG7WatchSample *s, char *line, size_t cap) {
     int moved = !st->have_prev || s->blocks[0] != st->prev.blocks[0] || s->blocks[1] != st->prev.blocks[1] || s->disk_done != st->prev.disk_done ||
                 s->usb_cmds != st->prev.usb_cmds;
+    if (!st->have_prev || s->disk_done != st->prev.disk_done || s->usb_cmds != st->prev.usb_cmds) st->io_since_s = s->t_s;
     if (moved) { st->quiet_ticks = 0; st->quiet_since_s = s->t_s; }
     else st->quiet_ticks++;
     st->prev = *s; st->have_prev = 1;
     if (st->quiet_ticks < HV_G7W_STALL_TICKS) {
-        snprintf(line, cap, "g7-alive: t=%llus guest_blocks=cpu0:%llu,cpu1:%llu disk_done=%llu disk_inflight=%llu usb_cmds=%llu progress=%s\n",
+        snprintf(line, cap, "g7-alive: t=%llus guest_blocks=cpu0:%llu,cpu1:%llu disk_done=%llu disk_inflight=%llu usb_cmds=%llu progress=%s io_quiet=%llus\n",
                  (unsigned long long)s->t_s, (unsigned long long)s->blocks[0], (unsigned long long)s->blocks[1], (unsigned long long)s->disk_done,
-                 (unsigned long long)s->disk_inflight, (unsigned long long)s->usb_cmds, moved ? "yes" : "no");
+                 (unsigned long long)s->disk_inflight, (unsigned long long)s->usb_cmds, moved ? "yes" : "no", (unsigned long long)(s->t_s - st->io_since_s));
         return 0;
     }
     uint64_t quiet = s->t_s - st->quiet_since_s;

@@ -58,6 +58,15 @@ public class G7ProgressTest {
             h = q.imageHistory();
             ok(h.size() == 3 && h.get(2).startsWith("A ") && h.get(2).contains("재전송") && h.get(1).contains("중단"), "A sent again is a NEW record marked as a resend; B stays as it was: " + h);
         }
+        {   // a repeated 100% line is not a resend; a new "Sending NAME" line is
+            G7Progress q = new G7Progress(); q.begin(0); q.feed("Sending A now (104857600 bytes)...", 1); q.feed("g7-step: name=UPLOAD_IMG pct=1", 2);
+            q.feed("A:  99.0%", 100); q.feed("A: 100.0%", 200); q.feed("A: 100.0%", 300);
+            ok(q.imageHistory().size() == 1 && !q.imageHistory().get(0).contains("재전송"), "the same 100% twice is one record, not a resend: " + q.imageHistory());
+            q.feed("Sending A now (104857600 bytes)...", 400); q.feed("A:   0.0%", 500);
+            ok(q.imageHistory().size() == 2 && q.imageHistory().get(1).contains("재전송"), "a new Sending line for A starts a resend record: " + q.imageHistory());
+            G7Progress e = new G7Progress(); e.begin(0); e.feed("Sending A now (104857600 bytes)...", 1); e.feed("g7-step: name=UPLOAD_IMG pct=1", 2); e.feed("A:   0.0%", 1000); e.feed("A:  50.0%", 3000);
+            ok(e.imageHistory().get(0).contains("추정"), "the speed is marked as an estimate from the percent: " + e.imageHistory());
+        }
 {   // the step rows: only reported steps, in report order, earlier ones done, the current one with ITS percent
             G7Progress q = new G7Progress();
             ok(q.rows().isEmpty() && !q.started() && !q.hasStep() && q.currentPct() == -1 && q.elapsed(5).isEmpty(), "nothing before begin()");

@@ -16,7 +16,7 @@ final class G7Progress {
     private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { imgBytes.clear(); imgs.clear(); imgPct = ""; startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); visits.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
+    synchronized void begin(long nowMs) { imgBytes.clear(); imgs.clear(); sendSeen.clear(); imgPct = ""; startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); visits.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -47,6 +47,7 @@ final class G7Progress {
     /** One transfer of one image: its own start, last report, percent and state. A name that is sent again (or whose percent falls back) is a NEW record marked as a resend. */
     private static final class ImgRec { final String name; final long bytes; final long t0; long t1; double pct; boolean resend; ImgRec(String n, long b, long t, boolean r) { name = n; bytes = b; t0 = t; t1 = t; resend = r; } }
     private final List<ImgRec> imgs = new ArrayList<>();
+    private final java.util.Set<String> sendSeen = new java.util.HashSet<>();   // names whose "Sending NAME (N bytes)" line came after their last record started
     private final java.util.Map<String, Long> imgBytes = new java.util.HashMap<>();
     private String imgPct = "";
     private static final java.util.regex.Pattern SENT = java.util.regex.Pattern.compile("\\(sent (\\d+)/(\\d+)\\)");
@@ -92,14 +93,15 @@ final class G7Progress {
         { int a = line.indexOf("Sending "), f = a < 0 ? -1 : line.indexOf(" for ", a), e = f < 0 ? -1 : line.lastIndexOf("...");
           if (f > a && e > f && line.indexOf("Sending file data for ") < 0) { String nm = line.substring(f + 5, e).trim(); if (!nm.isEmpty() && nm.length() < 120) { imageName = nm; if (!visits.isEmpty()) visits.get(visits.size() - 1).img = nm; } } }
         { java.util.regex.Matcher m = IMG_SIZE.matcher(line);
-          if (m.find() && line.indexOf("Sending file data for ") < 0) { try { imgBytes.put(m.group(1), Long.parseLong(m.group(2))); } catch (NumberFormatException e) { /* ignored */ } } }
+          if (m.find() && line.indexOf("Sending file data for ") < 0) { try { imgBytes.put(m.group(1), Long.parseLong(m.group(2))); sendSeen.add(m.group(1)); } catch (NumberFormatException e) { /* ignored */ } } }
         { java.util.regex.Matcher m = IMG_PCT.matcher(line.trim());
           if (m.matches() && !"Uploading".equals(m.group(1)) && m.group(1).length() < 120) {
               if (!m.group(1).equals(imageName)) imgPct = "";
               { String nm = m.group(1); double pv; try { pv = Double.parseDouble(m.group(2)); } catch (NumberFormatException e) { pv = 0; }
                 ImgRec cur = imgs.isEmpty() ? null : imgs.get(imgs.size() - 1);
-                if (cur == null || !cur.name.equals(nm) || pv < cur.pct - 0.05 || (cur.pct >= 100 && pv <= cur.pct)) {   // another image, or the same one starting over
+                if (cur == null || !cur.name.equals(nm) || pv < cur.pct - 0.05 || sendSeen.contains(nm)) {   // another image, or the same one starting over
                     boolean again = false; for (ImgRec r0 : imgs) if (r0.name.equals(nm)) again = true;
+                    sendSeen.remove(nm);   // a new "Sending NAME" line starts a new record exactly once; repeated 100% lines do not
                     Long b = imgBytes.get(nm); cur = new ImgRec(nm, b == null ? -1 : b, nowMs, again); imgs.add(cur); if (imgs.size() > 40) imgs.remove(0);
                 }
                 cur.pct = pv; cur.t1 = nowMs; }
@@ -119,7 +121,7 @@ final class G7Progress {
             StringBuilder b = new StringBuilder(r.name);
             if (r.bytes >= 0) b.append(String.format(java.util.Locale.ROOT, " (%.1f MiB)", r.bytes / 1048576.0));
             b.append(String.format(java.util.Locale.ROOT, " %.1f%% ", r.pct)).append(clock(ms));
-            if (r.bytes >= 0 && ms >= 1000 && r.pct > 0) b.append(String.format(java.util.Locale.ROOT, " %.1f MiB/s", r.bytes * (r.pct / 100.0) / 1048576.0 / (ms / 1000.0)));
+            if (r.bytes >= 0 && ms >= 1000 && r.pct > 0) b.append(String.format(java.util.Locale.ROOT, " ≈%.1f MiB/s(진행률 기준 추정)", r.bytes * (r.pct / 100.0) / 1048576.0 / (ms / 1000.0)));
             b.append(done ? (r.pct >= 100 ? " 완료" : " 중단·다음 이미지로") : " 진행 중");
             if (r.resend) b.append(" · 재전송");
             out.add(b.toString());

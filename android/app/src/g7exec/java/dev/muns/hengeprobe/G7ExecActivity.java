@@ -42,6 +42,8 @@ public class G7ExecActivity extends Activity {
     private TextView auxOut;
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
     private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
+    // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
+    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button advToggle; private LinearLayout adv, dockView;
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
@@ -79,8 +81,8 @@ public class G7ExecActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         int p = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16, getResources().getDisplayMetrics());
         root.setPadding(p, p, p, p);
-        add(root, "[G7-EXEC] G7 실제 복원 실행 (별도 빌드)", 18);
-        add(root, "시작하면: 128 GiB 희소 설치 디스크와 AUX를 이 앱의 개인 저장소에 만들고, 쓰기 가능한 가상 머신을 띄워 Apple 서명 서버(gs.apple.com 등)에 요청하며 복원을 진행합니다. 수 시간이 걸릴 수 있습니다. "
+        final TextView titleV = add(root, "Henge G7 — macOS 설치", 20);
+        final TextView descV = add(root, "시작하면: 128 GiB 희소 설치 디스크와 AUX를 이 앱의 개인 저장소에 만들고, 쓰기 가능한 가상 머신을 띄워 Apple 서명 서버(gs.apple.com 등)에 요청하며 복원을 진행합니다. 수 시간이 걸릴 수 있습니다. "
                 + "화면을 켠 채 이 앱을 앞에 두세요. 취소하거나 시스템이 앱을 끝내도 미완성 쌍은 in_progress로 남고, 자동으로 재개·삭제·덮어쓰지 않습니다.", 13);
         summary = new TextView(this);
         summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
@@ -92,7 +94,7 @@ public class G7ExecActivity extends Activity {
         status.setText(G7ExecLauncher.preflight(nativeDir, ext, priv).text);
         root.addView(status);
         cloneBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); cloneBar.setMax(100); cloneBar.setVisibility(View.GONE); root.addView(cloneBar);
-        add(root, "IPSW: macOS 15.6.1 (24G90)\nSHA-256 무결성 검사: 자동. 시작할 때 앱이 파일의 SHA-256을 계산해 내장 참조값과 비교하고, 다르면 아무것도 만들지 않고 차단합니다(계산값과 참조값을 화면에 표시).", 13);
+        final TextView ipswV = add(root, "IPSW: macOS 15.6.1 (24G90)\nSHA-256 무결성 검사: 자동. 시작할 때 앱이 파일의 SHA-256을 계산해 내장 참조값과 비교하고, 다르면 아무것도 만들지 않고 차단합니다(계산값과 참조값을 화면에 표시).", 13);
         consent = new CheckBox(this);
         consent.setText("설치 디스크·AUX 생성, 저장소 쓰기, Apple 서버 요청을 포함하는 실제 복원 실행에 동의합니다.");
         consent.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -269,7 +271,7 @@ public class G7ExecActivity extends Activity {
             G7ExecLauncher.Start s = G7ExecLauncher.start(nativeDir, ext, priv, getFilesDir(), consent.isChecked());
             status.setText(s.message);
             consent.setChecked(false);   // every start needs a fresh consent
-            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); poll(); }
+            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); poll(); refreshSteps(); }
         });
         cancel.setOnClickListener(v -> { cloneCancel = true; G7ExecLauncher.Run r = G7ExecLauncher.current(); if (r != null) { r.cancel(); status.setText("취소를 요청했습니다(복원을 멈추고 쌍은 in_progress로 보존)."); } });
         refresh.setOnClickListener(v -> { G7ExecLauncher.Run r = G7ExecLauncher.current(); log.setText(r != null ? r.tail() : G7ExecLauncher.readLogTail(getFilesDir(), 6000)); showSummary(); });
@@ -280,11 +282,33 @@ public class G7ExecActivity extends Activity {
             ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("g7 log", t));
             status.setText("로그 끝부분 " + t.length() + "자를 복사했습니다.");
         });
+        {   // step card on top; everything that is not needed to install goes under one fold (nothing is removed: the same views, the same listeners)
+            final float dpx = getResources().getDisplayMetrics().density;
+            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(0, 0, 0, (int) (12 * dpx));
+            stepsText = new TextView(this); stepsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); card.addView(stepsText);
+            stepBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); stepBar.setMax(100); stepBar.setVisibility(View.GONE); card.addView(stepBar);
+            adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
+            java.util.List<View> keep = java.util.Arrays.asList(titleV, status, cloneBar, consent, start, cancel);
+            java.util.List<View> move = new ArrayList<>();
+            for (int i = 0; i < root.getChildCount(); i++) { View v = root.getChildAt(i); if (!keep.contains(v)) move.add(v); }
+            for (View v : move) { root.removeView(v); adv.addView(v); }
+            root.addView(card, root.indexOfChild(titleV) + 1);
+            advToggle = new Button(this); advToggle.setAllCaps(false);
+            root.addView(advToggle, root.indexOfChild(cancel) + 1);
+            root.addView(adv, root.indexOfChild(advToggle) + 1);
+            start.setText("macOS 복원 시작");
+            advToggle.setOnClickListener(v -> setAdvanced(adv.getVisibility() != View.VISIBLE));
+            setAdvanced(false);
+            if (descV == null || ipswV == null) throw new IllegalStateException();   // (both are folded into adv above; kept referenced so a future edit cannot lose them silently)
+            refreshSteps();
+        }
         ScrollView sv = new ScrollView(this);
         sv.addView(root);
         LinearLayout frame = new LinearLayout(this); frame.setOrientation(LinearLayout.VERTICAL);
         frame.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        frame.addView(buildInputDock(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));   // fixed at the bottom: never scrolls away
+        dockView = buildInputDock();
+        frame.addView(dockView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));   // fixed at the bottom: never scrolls away
+        updateDock();   // hidden unless a clone boot is running
         setContentView(frame);
     }
 
@@ -748,6 +772,7 @@ public class G7ExecActivity extends Activity {
     private void cbootPoll() {
         final G7CloneBoot.Run r = G7CloneBoot.current();
         if (r == null) return;
+        updateDock();
         if (!uiPaused || r.finished()) refreshCloneView(r);   // paused: the run state below is still polled, only the text and picture stay frozen
         if (r.finished()) {
             cbtn.setEnabled(true); directBtn.setEnabled(true); cbStop.setEnabled(false);
@@ -826,8 +851,9 @@ public class G7ExecActivity extends Activity {
         log.postDelayed(() -> {
             G7ExecLauncher.Run r = G7ExecLauncher.current();
             if (r == null) return;
-            if (!uiPaused || r.finished()) { String t = r.tail(); if (!t.equals(logShown)) { logShown = t; log.setText(t); } showSummary(); }
-            if (r.finished()) { status.setText(G7ExecLauncher.meaning(r.exitCode())); cancel.setEnabled(false); } else poll();
+            if (!uiPaused || r.finished()) { String t = r.tail(); if (!t.equals(logShown)) { logShown = t; log.setText(t); } if (r.finished() || adv.getVisibility() == View.VISIBLE) showSummary(); }
+            refreshSteps();
+            if (r.finished()) { status.setText(G7ExecLauncher.meaning(r.exitCode())); cancel.setEnabled(false); if (r.exitCode() != 0) setAdvanced(true); /* a failure opens the details */ } else poll();
         }, 2000);
     }
 
@@ -1216,11 +1242,60 @@ public class G7ExecActivity extends Activity {
     /** Input feedback goes to the page's status line and also to the fixed dock (the page may be scrolled far away from the status line). */
     private void injNote(String m) { status.setText(m); if (injMsg != null) injMsg.setText(m); }
 
-    private void add(LinearLayout root, String s, int sp) {
+    private TextView add(LinearLayout root, String s, int sp) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setPadding(0, 0, 0, 24);
         root.addView(t);
+        return t;
+    }
+
+    private static String mark(boolean ok) { return ok ? "✔ " : "✖ "; }
+
+    /** The step card: what is ready (the same file checks as the preflight text) and, while or after a restore ran, the steps the RUNNER reported with the current step's own percent and the total elapsed time. No overall percent exists and none is made up. Only changed text is set (no flicker). */
+    private void refreshSteps() {
+        if (stepsText == null) return;
+        G7ExecLauncher.Preflight pf = G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir);
+        G7ExecLauncher.Run r = G7ExecLauncher.current();
+        long now = System.currentTimeMillis();
+        StringBuilder b = new StringBuilder("macOS Sequoia 15.6.1 (24G90)\n");
+        b.append(mark(pf.ipsw)).append("IPSW ").append(pf.ipsw ? "준비됨" : "없음").append('\n');
+        b.append(mark(pf.rom)).append("ROM ").append(pf.rom ? "준비됨" : "없음").append('\n');
+        b.append(mark(pf.ecid)).append("VM 고유 ECID ").append(pf.ecid ? "준비됨" : "없음").append('\n');
+        b.append(pf.pending ? "✖ 설치 디스크·AUX: 끝나지 않은 격리가 있음(자세히 보기에서 복구)\n" : pf.clean ? "✔ 설치 디스크·AUX: 새로 만들 수 있음\n" : "• 설치 디스크·AUX: 이미 있음(자동 재개·덮어쓰기 없음)\n");
+        if (!(pf.ipsw && pf.rom && pf.ecid)) b.append("※ 없는 항목은 지금은 'Henge JIT Probe'에서 준비합니다.\n");
+        boolean live = r != null && !r.finished();
+        if (r != null && r.progress.started()) {
+            b.append("\n복원 진행").append(live ? "" : " (마지막 실행, 끝남)").append('\n');
+            java.util.List<String> rows = r.progress.rows(now);
+            boolean failed = !live && r.exitCode() != 0;
+            if (rows.isEmpty()) b.append(failed ? "✖ 단계 보고 없이 끝남\n" : "▶ 복원 도구의 단계 보고를 기다리는 중\n");
+            for (String row : rows) {
+                int k = row.indexOf('|'); String label = row.substring(0, k), st = row.substring(k + 1);
+                if (st.startsWith("done:")) b.append("✔ ").append(label).append("  ").append(st.substring(5)).append('\n');
+                else { int pc = Integer.parseInt(st.substring(4)); b.append(live ? "▶ " : failed ? "✖ 중단됨: " : "• 마지막 단계: ").append(label).append(pc >= 0 ? " " + pc + "%" : "").append('\n'); }
+            }
+            b.append("전체 경과 ").append(r.progress.elapsed(now)).append("\n※ 퍼센트는 현재 단계 기준입니다(전체 진행률은 제공되지 않음).");
+        }
+        String t = b.toString();
+        if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
+        int vis = live && r.progress.hasStep() ? View.VISIBLE : View.GONE;
+        if (stepBar.getVisibility() != vis) stepBar.setVisibility(vis);
+        if (vis == View.VISIBLE) {
+            int pc = r.progress.currentPct();
+            if (pc < 0) { if (!stepBar.isIndeterminate()) stepBar.setIndeterminate(true); }
+            else { if (stepBar.isIndeterminate()) stepBar.setIndeterminate(false); if (stepBar.getProgress() != pc) stepBar.setProgress(pc); }
+        }
+    }
+
+    private void setAdvanced(boolean open) { adv.setVisibility(open ? View.VISIBLE : View.GONE); advToggle.setText(open ? "자세히 보기 / 고급 설정 ▲ 접기" : "자세히 보기 / 고급 설정 ▼"); if (open) showSummary(); }
+
+    /** The keyboard / mouse dock exists only while a clone boot runs (never during a restore or when nothing runs). */
+    private void updateDock() {
+        if (dockView == null) return;
+        G7CloneBoot.Run c = G7CloneBoot.current();
+        int vis = c != null && !c.finished() ? View.VISIBLE : View.GONE;
+        if (dockView.getVisibility() != vis) dockView.setVisibility(vis);
     }
 }

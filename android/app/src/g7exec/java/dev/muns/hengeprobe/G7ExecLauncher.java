@@ -62,7 +62,12 @@ public final class G7ExecLauncher {
     public static final class Preflight {
         public final boolean ready;
         public final String text;
-        Preflight(boolean ready, String text) { this.ready = ready; this.text = text; }
+        /** Per-item results behind {@link #text} (the same checks, so the step card and the text can never disagree). */
+        public final boolean binary, rom, ecid, ipsw, clean, pending;
+        Preflight(boolean ready, String text) { this(ready, text, false, false, false, false, false, false); }
+        Preflight(boolean ready, String text, boolean binary, boolean rom, boolean ecid, boolean ipsw, boolean clean, boolean pending) {
+            this.ready = ready; this.text = text; this.binary = binary; this.rom = rom; this.ecid = ecid; this.ipsw = ipsw; this.clean = clean; this.pending = pending;
+        }
     }
 
     /** Looks at files only. The binary is never executed here; nothing is created. */
@@ -89,7 +94,7 @@ public final class G7ExecLauncher {
         if (pend) s.append("격리: 끝나지 않았습니다 — 복구(마저 옮기기)가 필요합니다. 그 전에는 시작할 수 없습니다\n");
         ok &= !pend;
         s.append("시작 스위치: ").append(START_ENABLED ? "켜짐(시험 빌드: 동의 상자를 체크하면 실제로 시작합니다)" : "꺼짐(이 빌드는 시작할 수 없습니다)");
-        return new Preflight(ok, s.toString());
+        return new Preflight(ok, s.toString(), pk, rom != null, ec, ip, clean, pend);
     }
 
     /** The result of start(). */

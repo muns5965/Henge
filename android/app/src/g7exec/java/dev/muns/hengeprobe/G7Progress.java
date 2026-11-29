@@ -10,9 +10,11 @@ final class G7Progress {
     private String step = "";
     private int pct = -1;
     private final List<String> phases = new ArrayList<>();
+    private final java.util.Map<String, Long> spentMs = new java.util.HashMap<>();   // time spent in each step, summed over re-entries
+    private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); stepTimes = ""; }
+    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -40,7 +42,10 @@ final class G7Progress {
         if (line.startsWith("g7-step:")) {
             String n = field(line, "name"), p = field(line, "pct");
             if (n == null) return true;
-            if (!n.equals(step)) { step = n; stepStartMs = nowMs; }
+            if (!n.equals(step)) {
+                if (!step.isEmpty()) spentMs.merge(step, Math.max(0, nowMs - stepStartMs), Long::sum);   // the step left (a step may be entered again later: its time adds up)
+                step = n; stepStartMs = nowMs; if (!seen.contains(n)) seen.add(n);
+            }
             try { pct = p == null ? -1 : Integer.parseInt(p); } catch (NumberFormatException e) { pct = -1; }
             return true;
         }
@@ -72,4 +77,23 @@ final class G7Progress {
         if (!stepTimes.isEmpty()) b.append("\n단계별 소요(초): ").append(stepTimes);
         return b.toString();
     }
+
+    /** One row per step the runner has REPORTED so far, in report order: "label|state" where state is "done" (a later step has been reported), "run:N" (current, N = its own percent, -1 = none reported) . Steps not reported yet are not listed and no overall percent exists. Empty before begin() or before the first step line. */
+    synchronized List<String> rows() { return rows(0); }
+
+    /** As {@link #rows()} with the time spent: "done:MM:SS" for a step that was left (re-entries summed), and "run:N" for the current one. */
+    synchronized List<String> rows(long nowMs) {
+        List<String> r = new ArrayList<>();
+        for (String n : seen) {
+            if (n.equals(step)) r.add(stepLabel(n) + "|run:" + pct);
+            else r.add(stepLabel(n) + "|done:" + clock(spentMs.getOrDefault(n, 0L)));
+        }
+        return r;
+    }
+
+    /** Percent of the CURRENT step (-1 = none reported / no step). */
+    synchronized int currentPct() { return step.isEmpty() ? -1 : pct; }
+    synchronized boolean hasStep() { return !step.isEmpty(); }
+    synchronized boolean started() { return startMs >= 0; }
+    synchronized String elapsed(long nowMs) { return startMs < 0 ? "" : clock(nowMs - startMs); }
 }

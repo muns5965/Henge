@@ -19,6 +19,24 @@ public class G7ProgressTest {
         ok(!p.feed("g7: something else", 1) && !p.feed("g7-result: x", 1), "other lines are not progress lines");
         ok(p.feed("g7-step: step=2 pct=oops", 1), "a malformed step line is swallowed without a crash");
         ok(G7Progress.clock(3_725_000).equals("1:02:05") && G7Progress.clock(-5).equals("00:00"), "clock format");
+        {   // the step rows: only reported steps, in report order, earlier ones done, the current one with ITS percent
+            G7Progress q = new G7Progress();
+            ok(q.rows().isEmpty() && !q.started() && !q.hasStep() && q.currentPct() == -1 && q.elapsed(5).isEmpty(), "nothing before begin()");
+            q.begin(0);
+            ok(q.started() && q.rows().isEmpty() && !q.hasStep() && q.elapsed(65000).equals("01:05"), "begun, no step reported yet: no rows, elapsed clock runs");
+            q.feed("g7-step: step=1 name=PREPARE pct=70 t=1.0", 1000);
+            ok(q.rows().equals(java.util.Arrays.asList("준비|run:70")) && q.currentPct() == 70, "first step current with its own percent: " + q.rows());
+            q.feed("g7-step: step=2 name=UPLOAD_FS pct=0 t=9.0", 9000);
+            ok(q.rows().equals(java.util.Arrays.asList("준비|done:00:08", "파일시스템 전송|run:0")), "the earlier step is done, the new one current: " + q.rows());
+            q.feed("g7-step: step=2 name=UPLOAD_FS pct=oops", 9500);
+            ok(q.rows().size() == 2 && q.currentPct() == -1, "a malformed percent shows as unknown, rows unchanged");
+            q.feed("g7-step: step=1 name=PREPARE pct=5 t=20.0", 19500);   // re-entry of an earlier step: it becomes current again, the time of both visits adds up later
+            ok(q.rows().equals(java.util.Arrays.asList("준비|run:5", "파일시스템 전송|done:00:10")), "re-entry: " + q.rows());
+            q.feed("g7-step: step=2 name=UPLOAD_FS pct=1 t=25.0", 24500);
+            ok(q.rows().get(0).equals("준비|done:00:13"), "time of a re-entered step is summed: " + q.rows());
+            q.begin(20000);
+            ok(q.rows().isEmpty() && !q.hasStep(), "begin() clears the rows");
+        }
         System.out.println(bad == 0 ? "ALL PASS" : "FAIL: " + bad);
         System.exit(bad == 0 ? 0 : 1);
     }

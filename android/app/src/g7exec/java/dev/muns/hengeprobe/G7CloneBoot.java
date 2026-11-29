@@ -125,6 +125,7 @@ public final class G7CloneBoot {
     static volatile int gpuWritebackMode = 0;
     /** integ7b T7: independent readback (LAGFX_GPU_READBACK=1) and write-back verify (LAGFX_WB_VERIFY=1) of the library. Default OFF, never remembered, only set when exactly asked (otherwise the variable is removed, never "0"); logged in g7-gpu-options. WB_VERIFY alone does not enable the readback sync. */
     static volatile boolean gpuReadback = false, wbVerify = false, gammaApply = false, msLocalReadForce = false;   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
+    static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
     static volatile boolean spvSsa = false;   // spvSsa: LAGFX_SPV_SSA=3 + LAGFX_SPV_SSA_MAXPHI=8 (experiment: promote the shader's Function variables to SSA values; default OFF, never remembered)   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
     static volatile boolean captureData = false;   // LAGFX_ARM64_DUMP_DATA=1 (Render Replay capture: buffers/textures/attachments of up to 256 draws, 128 MiB total; needs the dump + GPU execution)
     /** Per-draw diagnostics of the library (G7_DRAW_DIAG; not an HV_ name, so the runner's scrub leaves it alone). Default ON: the library's own default is on, the dialog always sends an explicit 1 or 0. Independent of captureData (Render Replay). */
@@ -170,6 +171,9 @@ public final class G7CloneBoot {
         if (gammaApply) env.put("LAGFX_GAMMA_APPLY", "1");
         if (msLocalReadForce) env.put("LAGFX_VK_FORCE_MS_LOCAL_READ", "1");
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
+        env.remove("LAGFX_PIPE_ASYNC");   // an inherited value must not switch the experiment on
+        if (pipeAsync) env.put("LAGFX_PIPE_ASYNC", "1");
+        note.append("pipe_async=" + (pipeAsync ? "ON (LAGFX_PIPE_ASYNC=1; experiment, device behaviour not verified)" : "OFF (unset)") + "; ");
         if (spvSsa) { env.put("LAGFX_SPV_SSA", "3"); env.put("LAGFX_SPV_SSA_MAXPHI", "8"); }
         note.append("spv_ssa=" + (spvSsa ? "ON (LAGFX_SPV_SSA=3 LAGFX_SPV_SSA_MAXPHI=8; experiment, equivalence not proven for the large shader)" : "OFF (unset)") + "; ");
         note.append("gamma_apply=" + (gammaApply ? "ON (LAGFX_GAMMA_APPLY=1; plane order R,G,B and colour space ASSUMED)" : "OFF (unset)") + "; ms_local_read_force=" + (msLocalReadForce ? "ON (LAGFX_VK_FORCE_MS_LOCAL_READ=1; outside the Vulkan spec when the device reports 0)" : "OFF (unset)") + "; ");

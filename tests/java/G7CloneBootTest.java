@@ -65,6 +65,10 @@ public class G7CloneBootTest {
             check("the stalled write finishes after release", !w.isAlive());
           }
           { java.util.List<String> cmd = java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r");
+            java.util.Map<String, String> pa0 = new java.util.HashMap<>(); pa0.put("LAGFX_PIPE_ASYNC", "1"); G7CloneBoot.pipeAsync = false; G7CloneBoot.lagfxEnv(pa0, cmd);
+            check("pipe_async OFF removes an inherited LAGFX_PIPE_ASYNC and says OFF", !pa0.containsKey("LAGFX_PIPE_ASYNC") && G7CloneBoot.lastGpuNote.contains("pipe_async=OFF"));
+            java.util.Map<String, String> pa1 = new java.util.HashMap<>(); G7CloneBoot.pipeAsync = true; G7CloneBoot.lagfxEnv(pa1, cmd); G7CloneBoot.pipeAsync = false;
+            check("pipe_async ON sets LAGFX_PIPE_ASYNC=1 and says ON (not verified on a device)", "1".equals(pa1.get("LAGFX_PIPE_ASYNC")) && G7CloneBoot.lastGpuNote.contains("pipe_async=ON"));
             java.util.Map<String, String> s0 = new java.util.HashMap<>(); s0.put("LAGFX_SPV_SSA", "4"); s0.put("LAGFX_SPV_SSA_MAXPHI", "99"); G7CloneBoot.spvSsa = false; G7CloneBoot.lagfxEnv(s0, cmd);
             check("spv_ssa OFF removes an inherited LAGFX_SPV_SSA / MAXPHI and says OFF", !s0.containsKey("LAGFX_SPV_SSA") && !s0.containsKey("LAGFX_SPV_SSA_MAXPHI") && G7CloneBoot.lastGpuNote.contains("spv_ssa=OFF"));
             java.util.Map<String, String> s1 = new java.util.HashMap<>(); G7CloneBoot.spvSsa = true; G7CloneBoot.lagfxEnv(s1, cmd);

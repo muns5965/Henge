@@ -686,7 +686,14 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 
 ## 후속 40 — 검토 af 후속: IPSW 표시 보완 + S8 정체 재분류 (66bb)
 - IPSW: 속도 단위를 MiB/s로 수정(두 곳), 평균 속도 기준을 시작 오프셋(have)으로 변경(첫 PROGRESS 값 사용 제거), android/** · host/ipsw_dl.c · tests/ipsw_dl_tool.c 변경 시 APK 워크플로 자동 실행.
-- S8 정체 재분류(로그 직접 확인): "게스트가 느림"이 아님. exec #11(fbfetch draw 1건 포함, 직전까지 fbfetch 4건은 정상 완료)의 fence가 2초 대기 후 180초 내내 신호되지 않음 → ch1 rp 0x338 고정, ch4 barrier 40000회 보류 후 2회 통과(submitted 0xb00은 이 pending exec 때문에 전진 못 함). 즉 barrier 시간 초과는 원인이 아니라 결과.
+- S8 정체 재분류(로그 직접 확인): "게스트가 느림"이 아님. exec #11(자원 8개; fbfetch draw가 이 exec에 있었는지는 로그 스냅샷 간격 때문에 확정 못 함 — 직전 스냅샷 draws=4, 이후 5)의 fence가 2초 대기 후 180초 내내 신호되지 않음 → ch1 rp 0x338 고정, ch4 barrier 40000회 보류 후 2회 통과(submitted 0xb00은 이 pending exec 때문에 전진 못 함). 즉 barrier 시간 초과는 원인이 아니라 결과.
 - 원인 미확정: GPU 정지인지 신호 누락인지 로그만으로 구분 못 함(device lost 없음). 추가: exec가 대기 후에도 미완료일 때 draws/fetch_draws/마지막 pipeline ref/타깃 크기·샘플 수를 'g7-gpu-pending:' WARN으로 기록(lagfx 3e364a45464ae1c7cb405cc3cda8ef8eb183f154).
 - 보류: LAGFX_GPU_HARD_TIMEOUT_MS 기본 off 유지(FAULT 전환은 이후 exec를 모두 거부하므로 근거 없이 켜지 않음).
 - 미검증: 새 진단 줄은 기기 실행 필요. Vertex Input offset unknown, 4K 읽기, 단계별 픽셀 비교는 이번 변경에 포함하지 않음.
+
+## 후속 41 — 실행 시간 5분·10분 추가, S26 A8xx Turnip 첫 결과
+- 실행 시간 선택지 {3분, 5분, 10분, 15분, 30분, 1시간, 제한 없음}. 선택값은 기존과 같은 경로(RUN_SECONDS_CHOICES 인덱스 → --seconds)로 Runner 제한에 반영. 기본 선택은 두 대화상자 모두 유지(복제본 부팅 3분, 다른 대화상자 15분 — 인덱스 대신 값으로 찾음). 3택 드라이버 설정과 무관하게 동일 적용.
+- S26(Adreno 840) + libvulkan_freedreno_a8.so: 장치 1개 인식(name 'Adreno (TM) 840', api 1.4.368, driverID 18, Mesa 27.0.0-devel git 674c54fd), KHR_dynamic_rendering_local_read ext=1 core=1, Local Read 활성. 105개 진입점 해석 성공.
+- 실행 결과: draw 185 중 23 ok, 162는 no_target. execs 51 중 submit_failed 39. 원인: exec #12가 fence 2초 대기 초과(vk wait timeout) 후 VK_ERROR_DEVICE_LOST(로그 20563행) → 이후 모든 제출 -4로 실패. 화면 쪽은 surface_resolved=3, gpu_content=3, written_back=2까지는 진행.
+- 해석: S8(fence 미신호 정체)과 S26(DEVICE_LOST)은 모두 '여러 번 정상 실행 후 자원이 많은 exec에서 GPU 정지' 형태. 같은 원인이라고는 아직 말할 수 없음. dummy_vb 경고는 마지막 draw마다가 아니라 한 번만 찍히므로 구별 요인으로 쓰지 않음(검토 후 철회). 새 진단(g7-gpu-pending)은 이번 로그의 APK(a807d4b)에 없어서 두 로그 모두 draws/fetch_draws 정보가 없음.
+- 미검증: 5/10분 메뉴의 실제 동작(Java 로직 테스트·CI 컴파일까지).

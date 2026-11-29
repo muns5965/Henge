@@ -42,6 +42,7 @@ public class G7ExecActivity extends Activity {
     private TextView auxOut;
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
     private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
+    private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
     // integ7b T9: the live picture is the runner's full-resolution file (G7FrameFile), read into ONE reused Bitmap; the hex FRAME line is only a diagnostic text
@@ -452,7 +453,7 @@ public class G7ExecActivity extends Activity {
         final String[] lm = new String[G7CloneBoot.RUN_SECONDS_CHOICES.length];
         for (int i = 0; i < lm.length; i++) { int sec = G7CloneBoot.RUN_SECONDS_CHOICES[i]; lm[i] = sec == 0 ? "제한 없음" : (sec % 60 == 0 ? (sec / 60) + "분" : sec + "초"); }
         final android.widget.Spinner limSp = new android.widget.Spinner(this); limSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lm));
-        limSp.setSelection(1);
+        limSp.setSelection(indexOfSeconds(G7CloneBoot.RUN_SECONDS));   // default stays 15 min (RUN_SECONDS)
         final TextView info = new TextView(this); info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         info.setText("복원이 끝난 원본 디스크·AUX(state=done)를 복사본 없이 그대로 부팅합니다. macOS는 일반 부팅에서도 디스크와 AUX에 기록하므로, 이 실행은 원본을 바꿉니다. 되돌릴 깨끗한 복사본은 없습니다(저장공간이 부족한 기기용). 같은 시간에 다른 실행·복제·복원은 시작되지 않고, 러너가 파일을 잠가 두 번째 실행도 막습니다. 아직 검증되지 않은 기능입니다.");
         final CheckBox ok = shortBox("원본 디스크·AUX에 기록되고 되돌릴 복사본이 없다는 점을 이해하고 동의합니다");
@@ -510,7 +511,8 @@ public class G7ExecActivity extends Activity {
         final int[] pick = {0};
         final int pad = (int) (8 * getResources().getDisplayMetrics().density);
         final String[] um = {"A. USB 없음", "B. USB 포트만", "C. 포트 + 초기 열거", "D. C + getenv 조회", "E. D + auto-boot 저장"};
-        final String[] lm = {"3분", "15분", "30분", "1시간", "제한 없음"};
+        final String[] lm = new String[G7CloneBoot.RUN_SECONDS_CHOICES.length];
+        for (int i = 0; i < lm.length; i++) { int sec = G7CloneBoot.RUN_SECONDS_CHOICES[i]; lm[i] = sec == 0 ? "제한 없음" : sec == 3600 ? "1시간" : (sec % 60 == 0 ? (sec / 60) + "분" : sec + "초"); }
         final android.widget.Spinner cloneSp = new android.widget.Spinner(this); cloneSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
         cloneSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { pick[0] = i; }
@@ -630,7 +632,7 @@ public class G7ExecActivity extends Activity {
     /** The long descriptions that used to sit under every option; the button does not close the boot dialog. */
     private static final String HELP_TEXT =
             "USB 모드: A 없음(기존 복제본 부팅) / B USB 장치 포트만 / C 포트 + 초기 열거(일반 VM과 같은 조건) / D C + 복구 환경변수 5개 읽기 전용 조회(getenv) / E D + auto-boot를 true로 저장(clone-001 전용, 값을 바꿈)\n\n"
-            + "실행 시간: 3분(GPU 시험용), 15분, 30분, 1시간, 제한 없음(중지 버튼으로 끝냄)\n\n"
+            + "실행 시간: 3분(GPU 시험용), 5분, 10분, 15분, 30분, 1시간, 제한 없음(중지 버튼으로 끝냄)\n\n"
             + "GPU 실제 실행: Render/Blit 명령을 Vulkan으로 실행(LAGFX_ARM64_EXEC). 끄면 해석만 함.\n\n"
             + "화면 되쓰기(GPU 실행을 켰을 때만 의미 있음, LAGFX_ARM64_MAPPED_WRITEBACK): 끔 = flag 4·동기화 때만 / 즉시 = 그린 exec마다 되쓰기(=1) / 지연 = 디스플레이 명령 직전에 한 번(=swap, 실험)\n\n"
             + "화면 시험 패턴: 게스트 swap마다 색 막대를 surface에 씀. GPU 렌더링 없이 화면 전달 경로만 확인.\n\n"

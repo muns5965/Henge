@@ -12,11 +12,12 @@ SRC="$LAGFX_DIR/tools/gpu-compat"
 [ -f "$SRC/gpucompat.c" ] && [ -f "$SRC/spv.h" ] || { echo "FAILED  $SRC/gpucompat.c or spv.h missing (library revision too old)"; exit 1; }
 [ -f "$ADRENO_LIBDIR/libadrenotools.so" ] || { echo "FAILED  no libadrenotools.so in $ADRENO_LIBDIR"; exit 1; }
 $CC -std=gnu11 -O2 -w -Dmain=gc_main -I"$VULKAN_INC" -I"$SRC" -c "$SRC/gpucompat.c" -o "$OUT/gpucompat_main.o"
-$NM "$OUT/gpucompat_main.o" 2>/dev/null | grep -E ' U vk' | awk '{print $2}' | sort -u > "$OUT/vk_used.txt"
+$CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -I"$ADRENO_INC" -I"$VULKAN_INC" -c host/vk_turnip.c -o "$OUT/vk_turnip.o"
+# the stubs must cover what the probe AND host/vk_turnip.c (hv_turnip_probe) import
+$NM "$OUT/gpucompat_main.o" "$OUT/vk_turnip.o" 2>/dev/null | grep -E ' U vk' | awk '{print $2}' | sort -u > "$OUT/vk_used.txt"
 python3 tools/gen-vk-stubs.py "$OUT/vk_used.txt" "$OUT/vk_stubs.S" "$OUT/vk_names.c"
 $CC -c "$OUT/vk_stubs.S" -o "$OUT/vk_stubs.o"
 $CC -std=gnu11 -O2 -Wall -Wextra -Werror -c "$OUT/vk_names.c" -o "$OUT/vk_names.o"
-$CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -I"$ADRENO_INC" -I"$VULKAN_INC" -c host/vk_turnip.c -o "$OUT/vk_turnip.o"
 $CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -c host/gpucompat_turnip.c -o "$OUT/gpucompat_turnip.o"
 echo "ok      Turnip stubs for the GPU compat probe ($(wc -l < "$OUT/vk_used.txt") Vulkan entry points)"
 $CC -pie -o "$OUT/gpucompat_tu" "$OUT/gpucompat_turnip.o" "$OUT/gpucompat_main.o" "$OUT/vk_turnip.o" "$OUT/vk_stubs.o" "$OUT/vk_names.o" -L"$ADRENO_LIBDIR" -ladrenotools -llog -lm -Wl,-rpath,'$ORIGIN'

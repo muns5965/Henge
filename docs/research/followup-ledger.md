@@ -785,3 +785,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 실패 exec 구성: A는 [fetch 없음 pipe12 → fetch pipe30], B는 [fetch pipe39 ×2 draw → fetch 없음 pipe36]. 공통점은 둘 다 이 큰 FS를 쓰는 framebuffer-fetch 파이프라인 draw가 그 exec에 있다는 것. 아직 '그 draw가 원인'이라고 확정하지 않음(같은 exec의 다른 draw·barrier·layout 포함).
 - 결론: SSA 승격은 SPIR-V 크기만 줄이는 기능이고 이 증상의 해결이 아니므로 기본 꺼짐 유지, 제품 적용 안 함. 실행 결과 동일성도 미증명. 원인 후보에서 '셰이더 크기'는 약화됨(-23%로 변화 없음), 남은 후보는 FS의 fbfetch/input-attachment 사용 방식, Turnip A8xx의 해당 경로, 동기화(local read·barrier), 큰 FS의 레지스터·스택 사용 등(모두 미검증).
 - 다음: (1) 이 파이프라인을 fetch 없는 변형으로 만들어 같은 draw를 실행하는 비교(원인 격리용, Local Read 우회를 정상 구현으로 분류하지 않음), (2) 재현 러너에서 실제 draw 실행. 두 작업 모두 해당 AIR/pipeline 번들과 draw 입력이 필요함.
+
+## 후속 53 — 검토(8a316315) 수용: dummy_vb 소스 확인, 느린 파이프라인 번들, AIR Capture ZIP의 빈 내용 설명
+- AIR Capture ZIP(e23c7458/1eb1df2d): pipefail_bundles=0, segdump 0. 번들은 '파이프라인 생성이 실패(-13)할 때만' 쓰였는데 Turnip에서는 생성이 성공(VkResult 0)해서 재현 입력이 하나도 남지 않았음. 그래서 Turnip 재현 러너(후속 46)를 쓸 수 있는 번들이 없었음. 수정: 1초 이상 걸린 '성공한' 빌드도 같은 형식의 번들(pipefail_*, state/vs.spv/fs.spv + 가능하면 AIR)로 저장, state에 slow-build 표기(고정 문구라 파이프라인당 1개). 다음 AIR Capture ON 실행의 내보내기에 들어옴.
+- dummy_vb 소스 확인(render_encoder.c 479/518): arm64 exec의 draw도 이 함수(lagfx_translate_render_draw_indexed)를 거치며, external_vb가 없으면 vkCmdBindVertexBuffers로 256 B 더미 버퍼를 binding 0에 실제로 바인딩함(공통 진단 문구가 아니라 실제 바인딩). 이번 로그에서는 실패 exec의 draw 3건 중 앞의 2건(fetch 파이프라인 pipe 39)에서 찍히고 3번째(pipe 36)에서는 안 찍힘. 파이프라인이 정점 입력 상태를 갖는지(n_vtx_inputs>0)에 따라 더미 256 B를 실제로 읽을 수 있음: 정점 입력이 없으면 무해, 있으면 stride×정점수가 256 B를 넘는 경우 범위 밖 읽기. 지금 로그로는 pipe 39가 어느 쪽인지 모름 → 원인 확정 불가. 이전 기록('한 번만 찍힌다')은 틀렸고(후속 49에서 정정), 9dda9568 로그는 dummy_vb 0건인데도 DEVICE_LOST였으므로 필요조건은 아님.
+- 추가 진단: 새로 빌드되는 파이프라인마다 'g7-pipe-built: pipe_ref, vtx_inputs, pso_attrs, vtx_stride, vertex_reads_buffer, framebuffer_fetch, n_bind, build_ms' 한 줄(파이프라인당 1회). dummy_vb 메시지의 서식 오류('20%' 뒤 공백이 서식으로 해석돼 'Stage 20vertex'로 찍힘)를 수정.
+- 검토 수치 정정: 'SSA ON이 컴파일을 +108% 늦춘다'는 단정 불가. 이전 SSA OFF 실행들이 26/28.6/36.5/17.5 s로 흔들렸고 ON은 36.4 s 1회뿐. 부수 지적(OFF 변수 3,171은 OpVariable 전체라 기준이 같음; 검토문의 '기준 다름' 주석은 해당 없음).
+- 미해결 유지: DEVICE_LOST, -13, 컴파일 지연. 하지 않은 것: Vertex Input 수정(정점 입력이 있는 파이프라인이 더미를 읽는지 확인된 뒤에), 4K readback, 픽셀 비교.

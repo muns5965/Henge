@@ -59,7 +59,7 @@ public class G7ExecActivity extends Activity {
     // No run state lives in this Activity: G7ExecLauncher.current() is the one source, so a recreated screen (rotation, back and forth) sees and can cancel the same process.
 
     @Override
-    protected void onDestroy() { stopUiWatchdog(); G7PipeRepro.cancelActive("activity destroyed"); if (cloneDlg != null) { try { cloneDlg.dismiss(); } catch (RuntimeException ignored) { } cloneDlg = null; } super.onDestroy(); }
+    protected void onDestroy() { stopUiWatchdog(); cbFrameExec.shutdownNow(); G7PipeRepro.cancelActive("activity destroyed"); if (cloneDlg != null) { try { cloneDlg.dismiss(); } catch (RuntimeException ignored) { } cloneDlg = null; } super.onDestroy(); }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -325,11 +325,13 @@ public class G7ExecActivity extends Activity {
     /** The picture file (8 MB at 1080p, 33 MB at 4K) is read and decoded on a worker thread into the bitmap that is NOT on screen; the screen thread only swaps the two bitmaps.
      *  One read at a time: while one is running the next poll asks again and gets the newest file. The flag is cleared on the screen thread, after the swap. */
     private final java.util.concurrent.atomic.AtomicBoolean cbFrameBusy = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.ExecutorService cbFrameExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "g7-frame-load"); t.setDaemon(true); return t; });   // one reused worker, not a thread per frame
     private android.graphics.Bitmap cbBack;   // worker-owned while cbFrameBusy is set, screen-thread-owned otherwise
     private void loadFullFrameAsync(final G7FrameFile.Info fi0) {
         if (!cbFrameBusy.compareAndSet(false, true)) return;
         final File ff = new File(getFilesDir(), G7FrameFile.NAME);
-        new Thread(() -> {
+        final G7CloneBoot.Run reqRun = G7CloneBoot.current();   // a result that arrives after the run changed (new VM run) or the activity went away is dropped
+        try { cbFrameExec.execute(() -> {
             G7FrameFile.Info fi = fi0; android.graphics.Bitmap done = null; String note = null; G7FrameFile.Info shownInfo = null; int dw = 0, dh = 0;
             try {
                 for (int attempt = 0; attempt < 2; attempt++) {
@@ -347,6 +349,7 @@ public class G7ExecActivity extends Activity {
             final android.graphics.Bitmap fdone = done; final String fnote = note; final G7FrameFile.Info finfo = shownInfo; final int fw = dw, fh = dh;
             runOnUiThread(() -> {
                 try {
+                    if (isFinishing() || isDestroyed() || G7CloneBoot.current() != reqRun) return;
                     if (fnote != null) cbFileNote = fnote;
                     if (fdone != null) {
                         android.graphics.Bitmap old = cbBitmap;
@@ -357,7 +360,7 @@ public class G7ExecActivity extends Activity {
                     }
                 } finally { cbFrameBusy.set(false); }
             });
-        }, "g7-frame-load").start();
+        }); } catch (java.util.concurrent.RejectedExecutionException e) { cbFrameBusy.set(false); }   // the activity is gone (executor shut down)
     }
 
     /** UI watchdog: a worker posts a tick to the screen thread every second; if the tick has not run after 2 s the screen thread's stack is sampled once and, when the tick finally runs, one
@@ -378,11 +381,11 @@ public class G7ExecActivity extends Activity {
                     while (ran.get() == 0 && wdRun) {
                         Thread.sleep(250);
                         long waited = android.os.SystemClock.uptimeMillis() - t0;
-                        if (stack == null && waited >= 2000) { StringBuilder b = new StringBuilder(); StackTraceElement[] st = mainT.getStackTrace(); for (int k = 0; k < st.length && k < 14; k++) b.append(k == 0 ? "" : " <- ").append(st[k].getClassName().replaceFirst("^.*\\.", "")).append('.').append(st[k].getMethodName()).append(':').append(st[k].getLineNumber()); stack = b.toString(); }
+                        if (stack == null && waited >= 2000) { StringBuilder b = new StringBuilder(); StackTraceElement[] st = mainT.getStackTrace(); for (int k = 0; k < st.length && k < 14; k++) b.append(k == 0 ? "" : " <- ").append(st[k].getClassName().replaceFirst("^.*\\.", "")).append('.').append(st[k].getMethodName()).append(':').append(st[k].getLineNumber()); stack = b.toString(); if (logged < 20) { G7CloneBoot.Run r0 = G7CloneBoot.current(); if (r0 != null) r0.uiStall("begin: screen thread has not run a posted task for 2000 ms (input ANR limit 5000 ms); its stack now: " + stack); } }   // written NOW from this thread, so it is on disk even if the screen thread never recovers
                         if (waited >= 300000) break;
                     }
                     long d = ran.get() == 0 ? -1 : ran.get() - t0;
-                    if (d >= 2000 && logged < 20) { logged++; G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null) r.uiStall("screen thread did not run a posted task for " + d + " ms (input ANR limit 5000 ms); its stack ~2 s into the stall: " + stack); }
+                    if (d >= 2000 && logged < 20) { logged++; G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null) r.uiStall("end: screen thread was blocked " + d + " ms (stack at 2 s is in the begin line above)"); }
                     long rest = 1000 - (android.os.SystemClock.uptimeMillis() - t0); if (rest > 0) Thread.sleep(rest);
                 } catch (InterruptedException e) { return; }
             }

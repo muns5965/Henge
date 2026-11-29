@@ -26,6 +26,12 @@ on:
       - devices/pvg_lagfx.*
       - android/**
       - host/ipsw_dl.c
+      - host/g7_*
+      - host/usb_host.*
+      - host/libusb_shim.c
+      - host/install*.c
+      - devices/virtio*
+      - third_party/usbmuxd/**
       - tests/ipsw_dl_tool.c
 
 env:

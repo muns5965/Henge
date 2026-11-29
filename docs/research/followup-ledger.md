@@ -799,3 +799,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 'resources leaked'(arm64_resources.c): fence 대기가 DEVICE_LOST 등으로 실패한 exec의 자원은 일부러 해제하지 않음(GPU 작업 상태를 알 수 없음). DEVICE_LOST 이후에는 새 제출이 막혀(sticky) 누수는 그 exec 1건으로 한정됨. Vulkan 명세상 손실된 장치의 객체 파괴는 허용되나, Turnip A8xx에서 안전한지 기기 시험 없이 바꾸지 않음. 누수는 설계상 선택이며 미해결 오류 목록에는 넣지 않음.
 - ANR 감시: 맞는 지적 — 'g7-ui-stall 0건'은 화면 스레드가 응답했다는 뜻일 뿐 로그 화면이 실제로 갱신됐다는 증거는 아님. 화면 갱신 예약·마지막 갱신 시각 검증은 하지 않았음(미착수).
 - 두 ZIP이 같은 실행의 같은 로그라는 점은 확인(같은 run_id 20261129-131523, 로그 동일).
+
+## 후속 55 — S8 Turnip 26.0.0 새 로그(cce5d9e5/182867d3, APK 9b4f604, lagfx fc3f99d, 180 s)
+- 기기 'Turnip Adreno (TM) 730', Mesa 26.0.0, clone-001, spv_ssa=OFF. 같은 FS 880f6031205e078a(354,024 B, 기기 g7-spv-stats 구성은 S26과 동일: 88,506 words, 56 함수, switch 14)가 pipe_ref=70(fbfetch)으로 34.4 s 빌드(VkResult 0).
+- 직후 exec: draw 2건 [seq0 pipe74 fetch 없음 → seq1 pipe70 fetch], 같은 pass 1920x1080. fence 2 s 대기 시간 초과 → 'g7-gpu-pending … fence NOT signalled'(DEVICE_LOST는 없음). 이 형태(fetch 없는 draw 뒤에 이 FS의 fetch draw)는 S26 시험 A와 같음.
+- 이후: cq_pending=2, barrier_holds=19999 / barrier_drains=20000 / barrier_timeouts=1, vk_wait_timeouts=1 — 완료 큐가 정지한 exec 뒤에서 막힘(후속 38~40의 구조와 동일). submits=120 submit_failed=0 submit_pending=1, draws 30건 모두 ok.
+- 지금까지 기록 정리(원인 확정 아님): 같은 해시의 FS를 쓰는 fbfetch 파이프라인 draw가 든 exec가 S8(Turnip 26.0.0)에서는 fence 미신호, S26(Turnip A8xx)에서는 DEVICE_LOST로 끝남. 컴파일 17~36 s는 두 기기 모두 같은 파이프라인에서 관측. 공통 변수는 이 FS(+fetch)이며, SSA로 크기를 23% 줄여도 S26 결과는 같았음(후속 52).
+- 이 APK에는 g7-pipe-built와 느린 빌드 번들이 아직 없음. 최신 APK(CI 46226132060)에서 AIR Capture ON으로 실행하면 이 파이프라인의 번들이 export에 들어와 Turnip 재현 러너에 쓸 수 있음.

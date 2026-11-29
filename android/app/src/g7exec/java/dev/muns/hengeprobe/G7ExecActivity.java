@@ -1248,7 +1248,7 @@ public class G7ExecActivity extends Activity {
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         String name = G7InputMap.keyNameForAndroid(e.getKeyCode());
         G7CloneBoot.Run r = G7CloneBoot.current();
-        if (name == null || injKeys == null || !injKeys.isChecked() || r == null || r.finished() || getCurrentFocus() instanceof android.widget.EditText) return super.dispatchKeyEvent(e);
+        if (name == null || injKeys == null || !injKeys.isChecked() || r == null || r.finished()) return super.dispatchKeyEvent(e);
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {   // one press = one runner key job (down, 40 ms, up); Android's repeats are not forwarded
             String why = r.sendInject(G7InputMap.key(name));
             injNote(why == null ? "키 " + name + " 를 러너 입력에 썼습니다(전달 확인 아님)" : "키 보내기 실패: " + why);

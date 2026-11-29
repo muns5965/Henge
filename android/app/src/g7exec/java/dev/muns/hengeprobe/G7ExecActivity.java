@@ -761,6 +761,13 @@ public class G7ExecActivity extends Activity {
         G7ExecLauncher.Run r = G7ExecLauncher.current();
         if (r != null) r.note("g7-service: restore service start requested, accepted by the system=" + ok);
         if (!ok) status.setText(status.getText() + "\n(포그라운드 서비스 시작 요청이 거부됐습니다. 실행은 보호 없이 계속됩니다.)");
+        // a request that was accepted is not yet a service that is running: look again after the system had time to call onStartCommand, and write what is true into the log
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            G7ExecLauncher.Run x = G7ExecLauncher.current();
+            boolean on = G7RunService.isActive(), lk = G7RunService.lockHeld();
+            if (x != null && !x.finished()) x.note("g7-service: after 3 s: foreground_active=" + (on ? 1 : 0) + " wakelock_held=" + (lk ? 1 : 0));
+            if (!on || !lk) status.setText(status.getText() + "\n(주의: 포그라운드 서비스" + (on ? "" : " 미활성") + (lk ? "" : " · WakeLock 미획득") + " — 이 실행은 Android가 늦추거나 종료할 수 있습니다.)");
+        }, 3000);
     }
 
     /** Starts the foreground service for a run that just started and writes the outcome of the request into that run's log. */

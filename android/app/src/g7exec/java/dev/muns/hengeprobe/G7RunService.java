@@ -39,6 +39,10 @@ public final class G7RunService extends Service {
     private PowerManager.WakeLock lock;
     private long idleMs, sinceNoteMs;
     private boolean foreground;
+    /** True from startForeground() until onDestroy(): what the system really did, as opposed to start()'s 'request accepted'. */
+    private static volatile boolean ACTIVE, LOCK_HELD;
+    public static boolean isActive() { return ACTIVE; }
+    public static boolean lockHeld() { return LOCK_HELD; }
 
     /** One line to the live run's log (if there is one) so the device log shows whether the protection was really on. */
     private static void note(String text) {
@@ -93,7 +97,7 @@ public final class G7RunService extends Service {
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTE_ID, n);
-            foreground = true;
+            foreground = true; ACTIVE = true;
             note("foreground service active (type specialUse, sdk " + Build.VERSION.SDK_INT + ")");
         } catch (RuntimeException e) { note("foreground service FAILED: " + e.getClass().getSimpleName() + " " + e.getMessage()); stopSelf(); return START_NOT_STICKY; }
         if (lock == null) {
@@ -104,6 +108,7 @@ public final class G7RunService extends Service {
                 lock.acquire(LOCK_MAX_MS);
             }
         }
+        LOCK_HELD = lock != null && lock.isHeld();
         note("wakelock " + (lock != null && lock.isHeld() ? "held (max " + LOCK_MAX_MS / 3600_000L + " h, renewed while a run is live)" : "NOT held"));
         handler.removeCallbacks(poll);
         idleMs = 0;
@@ -126,6 +131,7 @@ public final class G7RunService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(poll);
+        ACTIVE = false; LOCK_HELD = false;
         boolean was = lock != null && lock.isHeld();
         if (was) lock.release();
         lock = null;

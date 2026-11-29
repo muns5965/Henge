@@ -1063,14 +1063,20 @@ public class G7ExecActivity extends Activity {
         final int[] pick = { 0 };
         final android.widget.CheckBox mx = new android.widget.CheckBox(this); mx.setText("변형 시험(Matrix) 포함: 진단 전용, 각 변형은 원본에서 따로 시작, 정상 실행에는 적용되지 않음");
         final android.widget.CheckBox rd = new android.widget.CheckBox(this); rd.setText("축소 사다리(Reduce): A2Xghfc 프래그먼트 셰이더를 단계별로 줄여 -13 원인 좁히기(행마다 별도 프로세스, 진단 전용)");
-        final android.widget.LinearLayout opts = new android.widget.LinearLayout(this); opts.setOrientation(android.widget.LinearLayout.VERTICAL); final android.widget.CheckBox dr = new android.widget.CheckBox(this); dr.setText("그리기(Draw): 파이프라인이 만들어지면 합성 draw 1회 실행(--draw, 펜스 10초 제한, 마지막에 실행). 기본 꺼짐"); dr.setChecked(false);
-        opts.addView(mx); opts.addView(rd); opts.addView(dr);
+        final android.widget.LinearLayout opts = new android.widget.LinearLayout(this); opts.setOrientation(android.widget.LinearLayout.VERTICAL); final android.widget.CheckBox dr = new android.widget.CheckBox(this); dr.setText("그리기(Draw): 파이프라인이 만들어지면 합성 draw 1회 실행(--draw, 펜스 제한은 아래에서 선택, 마지막에 실행). 기본 꺼짐"); dr.setChecked(false);
+        final android.widget.Spinner dts = new android.widget.Spinner(this);   // draw fence timeout: the library accepts 1-120 s; these are the choices
+        final int[] dtMs = { 5000, 10000, 30000, 60000, 120000 };
+        dts.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "Draw 펜스 제한 5초", "Draw 펜스 제한 10초(기본)", "Draw 펜스 제한 30초", "Draw 펜스 제한 60초", "Draw 펜스 제한 120초" })); dts.setSelection(1);
+        final android.widget.CheckBox nr = new android.widget.CheckBox(this); nr.setText("실험 조건: Raster-order 끄기(LAGFX_VK_NO_RASTER_ORDER=1). 기본 꺼짐. 켜면 보고서 머리에 env=로 기록. 그 밖의 LAGFX_* 환경변수는 항상 제거");
+        opts.addView(mx); opts.addView(rd); opts.addView(dr); opts.addView(dts); opts.addView(nr);
+        rd.setText(rd.getText() + " [Reduce를 켜면 Draw는 실행되지 않음: 행마다 프로세스를 따로 띄우기 때문]");
         final android.widget.Spinner dsp = new android.widget.Spinner(this);   // the same three drivers as the VM start dialog; same bundle, different driver = comparable VkResult / time
         dsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.VK_DRIVER_LABELS));
         opts.addView(dsp);
         new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> pick[0] = w).setView(opts)
             .setNegativeButton("취소", null).setPositiveButton("재현 시작", (d, w) -> {
                 final File b = bundles.get(pick[0]); final boolean matrix = mx.isChecked(); final boolean reduce = rd.isChecked(); final boolean draw = dr.isChecked() && !reduce;   // draw is a single-run option: the ladder runs one process per row
+                pipeDrawTimeoutMs = dtMs[Math.max(0, Math.min(dtMs.length - 1, dts.getSelectedItemPosition()))]; pipeNoRaster = nr.isChecked();
                 G7PipeRepro.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, dsp.getSelectedItemPosition()));
                 if (!G7PipeRepro.isPackaged(nativeDirRef)) { status.setText("선택한 드라이버의 재현 실행 파일 또는 드라이버 파일이 이 APK에 없습니다(" + G7CloneBoot.vkDriverName(G7PipeRepro.vkDriver) + ")."); G7PipeRepro.vkDriver = 0; return; }
                 if (!reduce) { startPipeRepro(b, matrix, false, null, false, draw); return; }
@@ -1090,6 +1096,7 @@ public class G7ExecActivity extends Activity {
             }).show();
     }
 
+    private int pipeDrawTimeoutMs = 10000; private boolean pipeNoRaster;   // chosen in the repro dialog
     private G7PipeRepro.Options pipeOptions() {
         String vk = "";
         try { for (android.content.pm.FeatureInfo fi : getPackageManager().getSystemAvailableFeatures()) if (android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(fi.name)) vk = " vkhw=0x" + Integer.toHexString(fi.version); } catch (RuntimeException ignored) {}
@@ -1129,7 +1136,7 @@ public class G7ExecActivity extends Activity {
         pd.show();
         pd.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancel.cancel("user"); prog.setText("취소하는 중: 자식 프로세스 트리를 종료하고 확인합니다…"); v.setEnabled(false); });
         status.setText("재현 중: " + b.getName() + (matrix ? " (Matrix 포함)" : "") + (draw ? " (Draw)" : "") + (reduce ? " (Reduce)" : ""));
-        final G7PipeRepro.Options opt = pipeOptions().draw(draw).cancel(cancel).groups(groups).resume(resume).listener(p -> { final String t = "진행: 완료 " + p.done + "/" + p.selected + " (이어받음 " + p.resumed + ", BUILT " + p.built + ", 실패 " + p.failed + ", n/a " + p.na + "), 남음 " + p.remaining + (p.current.isEmpty() ? "" : "\n지금: " + p.current); runOnUiThread(() -> { if (!cancel.isCancelled()) prog.setText(t); }); });
+        final G7PipeRepro.Options opt = pipeOptions().draw(draw).drawTimeoutMs(pipeDrawTimeoutMs).noRasterOrder(pipeNoRaster).cancel(cancel).groups(groups).resume(resume).listener(p -> { final String t = "진행: 완료 " + p.done + "/" + p.selected + " (이어받음 " + p.resumed + ", BUILT " + p.built + ", 실패 " + p.failed + ", n/a " + p.na + "), 남음 " + p.remaining + (p.current.isEmpty() ? "" : "\n지금: " + p.current); runOnUiThread(() -> { if (!cancel.isCancelled()) prog.setText(t); }); });
         new Thread(() -> {
             G7PipeRepro.Result rr;
             try { rr = G7PipeRepro.run(nativeDirRef, b, matrix, reduce, getAssets(), getFilesDir(), opt); }
@@ -1189,7 +1196,6 @@ public class G7ExecActivity extends Activity {
                 .setPositiveButton("공유", (d, w) -> buildExport(runs.get(pick[0]), false)).show();
     }
 
-    private File airCaptureRoot() { File xd = getExternalFilesDir(null); return new File(xd != null ? xd : getFilesDir(), "g7_aircapture"); }
 
     private void buildExport(final G7ExecDumpExport.DumpRun dr, final boolean save) {
         // the dialog may have stayed open while a boot started: a run in progress is still writing its logs and dump, so re-check right now, not only when the dialog opened

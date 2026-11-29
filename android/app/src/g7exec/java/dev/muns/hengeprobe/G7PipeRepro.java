@@ -49,10 +49,12 @@ final class G7PipeRepro {
         String deviceId = "";             // what the app knows about the device/driver (Build.* + the Vulkan driver version when the app has it); part of the identity
         boolean draw;                     // --draw (single run only; never combined with the ladder): after the build, one synthetic draw with fence wait + readback, last in the report
         int drawTimeoutMs = DRAW_TIMEOUT_MS;   // --draw-timeout
+        boolean noRasterOrder;            // explicit experiment choice: LAGFX_VK_NO_RASTER_ORDER=1 (the only LAGFX_* variable a run may carry besides its own; recorded in the report header)
         String libId = "";                // the library revision the APK was built with (G7ExecLauncher.LAGFX_SHA); part of the identity
         Options resume(boolean r) { resume = r; return this; }
         Options draw(boolean d) { draw = d; return this; }
         Options drawTimeoutMs(int ms) { drawTimeoutMs = ms; return this; }
+        Options noRasterOrder(boolean b) { noRasterOrder = b; return this; }
         Options ids(String device, String lib) { deviceId = device == null ? "" : device; libId = lib == null ? "" : lib; return this; }
         Options cancel(Cancel c) { cancel = c; return this; }
         Options groups(java.util.Set<String> g) { groups = g; return this; }
@@ -379,8 +381,12 @@ final class G7PipeRepro {
 
     /** The environment of the child: every LAGFX_* variable inherited from the app process is removed (LAGFX_REPRO_DRAW, LAGFX_PIPELINE_MATRIX, log switches ... must never change what a run does behind the dialog's back;
      *  draw is switched on by --draw only), then the one variable this tool sets itself and the Turnip driver choice (same fixed names as G7CloneBoot). */
-    static void prepareEnv(java.util.Map<String, String> env, String exe, File redDir, int driver) {
+    static volatile boolean runNoRaster;   // set by the run for its duration (single UI worker); recorded in the header
+    static void prepareEnv(java.util.Map<String, String> env, String exe, File redDir, int driver) { prepareEnv(env, exe, redDir, driver, false); }
+    /** noRasterOrder = an explicit, recorded experiment choice: the only inherited-name variable that is set again after the cleaning. */
+    static void prepareEnv(java.util.Map<String, String> env, String exe, File redDir, int driver, boolean noRasterOrder) {
         env.keySet().removeIf(k -> k.startsWith("LAGFX_"));
+        if (noRasterOrder) env.put("LAGFX_VK_NO_RASTER_ORDER", "1");
         env.remove("G7_TURNIP_DRIVER");
         if (exe.endsWith("/" + LIB_NAME_TU)) {   // the Turnip build: its libraries are in its own folder (exec does not search the app's native library directory)
             env.put("LD_LIBRARY_PATH", new File(exe).getParent());
@@ -398,6 +404,24 @@ final class G7PipeRepro {
         if (opt.draw && !reduce) { cmd.add("--draw"); cmd.add("--draw-timeout"); cmd.add(String.valueOf(Math.max(1000, Math.min(opt.drawTimeoutMs, 120_000)))); }
         return cmd;
     }
+    /** One verdict word per stage the draw reached, from the DRAW: lines: NONE (no DRAW line), BUILD_FAILED, SKIPPED, SUBMIT_FAILED, FENCE_TIMEOUT, DEVICE_LOST, COMPLETED_OUTPUT_CHANGED, COMPLETED_NOT_PROVEN, COMPLETED_UNKNOWN.
+     *  A completed draw is never called a rendering success unless a colour output differs from the clear colour; SYNTHETIC inputs are appended as a flag (not a reproduction of the recorded failure). */
+    static String drawVerdict(String out) {
+        String v = "NONE"; boolean changed = false, notProven = false, unknown = false, completed = false, syn = false;
+        for (String ln : out.split("\n")) {
+            int k = ln.indexOf("DRAW:"); if (k < 0) { if (ln.contains("DRAW INPUTS:") && ln.contains("SYNTHETIC")) syn = true; continue; }
+            String t = ln.substring(k);
+            if (t.contains("NOT RUN")) v = "BUILD_FAILED";
+            else if (t.contains("SUBMIT FAILED")) v = t.contains("DEVICE_LOST") ? "DEVICE_LOST" : "SUBMIT_FAILED";
+            else if (t.contains("FENCE NOT SIGNALLED")) v = "FENCE_TIMEOUT";
+            else if (t.contains("FENCE WAIT FAILED")) v = "DEVICE_LOST";
+            else if (t.contains("SKIPPED")) v = "SKIPPED";
+            else if (t.contains("COMPLETED")) completed = true;
+            else if (t.contains("FRAGMENT OUTPUT")) { if (t.contains(": CHANGED")) changed = true; else if (t.contains("NOT PROVEN")) notProven = true; else if (t.contains("UNKNOWN")) unknown = true; }
+        }
+        if (v.equals("NONE") && completed) v = changed ? "COMPLETED_OUTPUT_CHANGED" : notProven ? "COMPLETED_NOT_PROVEN" : unknown ? "COMPLETED_UNKNOWN" : "COMPLETED_NOT_PROVEN";
+        return v + (syn ? " (SYNTHETIC inputs: not a reproduction)" : "");
+    }
     /** The "DRAW:" result lines of the report (verdict lines the library prints last), or a note that there are none. */
     static String drawSummary(String out) {
         StringBuilder sb = new StringBuilder();
@@ -410,7 +434,7 @@ final class G7PipeRepro {
     /** exitOut[0]: exit value, -2 timeout (tree killed), -6 cancelled (tree killed). killOut[0] gets the kill report when the tree was killed. */
     private static String runOne(List<String> c, File redDir, int timeoutS, int[] exitOut, int maxBytes, Cancel cancel, String[] killOut) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
-        prepareEnv(pb.environment(), c.isEmpty() ? "" : c.get(0), redDir, vkDriver);
+        prepareEnv(pb.environment(), c.isEmpty() ? "" : c.get(0), redDir, vkDriver, runNoRaster);
         if (cancel != null && cancel.isCancelled()) { if (exitOut != null) exitOut[0] = -6; return ""; }
         Process p = pb.start();
         if (cancel != null) cancel.attach(p);
@@ -472,13 +496,14 @@ final class G7PipeRepro {
     private static Result run0(File nativeLibDir, File bundle, boolean matrix, boolean reduce, android.content.res.AssetManager assets, File logDir, Options opt) {
         if (!isPackaged(nativeLibDir)) return new Result(false, -1, "재현 실행 파일(" + exeName() + ") 또는 선택한 Turnip 드라이버 파일이 이 APK에 없습니다.", null);
         if (bundle == null || !bundle.isDirectory()) return new Result(false, -1, "번들 폴더가 없습니다.", null);
+        runNoRaster = opt.noRasterOrder;
         final boolean draw = opt.draw && !reduce;
         List<String> cmd = buildCommand(nativeLibDir, bundle, matrix, reduce, opt);
         File redDir = null; String redNote = "";
         if (reduce) { redDir = new File(logDir, "red-assets"); redNote = stageRedAssets(assets, redDir); }   // --reduce: the A2Xghfc reduction ladder (library f486810), crash-isolated per row
         StringBuilder head = new StringBuilder();
         head.append("g7-pipelinerepro: bundle=").append(bundle.getName()).append(" run=").append(bundle.getParentFile() == null ? "?" : bundle.getParentFile().getName())
-            .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" draw=").append(draw ? "on(timeout " + cmd.get(cmd.size() - 1) + " ms)" : opt.draw ? "OFF(not available in ladder mode)" : "off").append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
+            .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" env=").append(opt.noRasterOrder ? "LAGFX_VK_NO_RASTER_ORDER=1" : "(none: all LAGFX_* removed)").append(" draw=").append(draw ? "on(timeout " + cmd.get(cmd.size() - 1) + " ms)" : opt.draw ? "OFF(not available in ladder mode)" : "off").append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
         head.append("g7-pipelinerepro-vk-driver: ").append(G7CloneBoot.vkDriverName(vkDriver)).append(" (exe ").append(exeName()).append(")\n");
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         int code = -1; String note = "";
@@ -512,7 +537,7 @@ final class G7PipeRepro {
     private static Result finish(StringBuilder head, int code, ByteArrayOutputStream buf, String note, File logDir, boolean draw) {
         String verdict = code == 0 ? "재현됨(기록된 실패가 같은 결과로 다시 발생)" : code == 1 ? "재현되지 않음(생성 성공 또는 다른 결과)" : code == 2 ? "재현 도구 오류(사용법·번들·Vulkan)" : code == -2 ? "시간 초과" : code == -3 ? "중단(예외): 그때까지의 결과만 표시" : code == -5 || code == -6 ? "사용자 취소: 그때까지의 결과만 표시" : code == -4 ? "실행 오류" : "비정상 종료(코드 " + code + ", 신호 종료는 128 이상일 수 있음)";
         String outS = new String(buf.toByteArray(), StandardCharsets.UTF_8);
-        String text = head + "g7-pipelinerepro: exit=" + code + " -> " + verdict + "\n" + (draw ? "g7-pipelinerepro-draw (exit code is about the BUILD; the draw verdict is below):\n" + drawSummary(outS) : "") + outS + note;
+        String text = head + "g7-pipelinerepro: exit=" + code + " -> " + verdict + "\n" + (draw ? "g7-pipelinerepro-draw-verdict: " + drawVerdict(outS) + "\ng7-pipelinerepro-draw (exit code is about the BUILD; the draw lines are below):\n" + drawSummary(outS) : "") + outS + note;
         File f = null;
         try {
             f = new File(logDir, LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");

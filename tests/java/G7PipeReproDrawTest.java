@@ -97,6 +97,26 @@ public class G7PipeReproDrawTest {
             G7PipeRepro.Result rc = G7PipeRepro.run(d3.toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true).cancel(cn));
             check("cancel: exit -6 promptly", rc.exitCode == -6 && System.currentTimeMillis() - t0 < 15_000);
 
+            // ---- stage verdicts and the explicit experiment choice
+            check("verdict none", G7PipeRepro.drawVerdict("hello\n").equals("NONE"));
+            check("verdict build failed", G7PipeRepro.drawVerdict("DRAW: NOT RUN: the pipeline did not build (VkResult -13)").equals("BUILD_FAILED"));
+            check("verdict submit failed", G7PipeRepro.drawVerdict("DRAW: SUBMIT FAILED (VkResult -4 VK_ERROR_DEVICE_LOST): x").equals("DEVICE_LOST"));
+            check("verdict submit failed other", G7PipeRepro.drawVerdict("DRAW: SUBMIT FAILED (VkResult -1 VK_ERROR_OUT_OF_HOST_MEMORY): x").equals("SUBMIT_FAILED"));
+            check("verdict fence timeout", G7PipeRepro.drawVerdict("DRAW: FENCE NOT SIGNALLED within 10000 ms").equals("FENCE_TIMEOUT"));
+            check("verdict fence wait failed", G7PipeRepro.drawVerdict("DRAW: FENCE WAIT FAILED: x").equals("DEVICE_LOST"));
+            check("verdict completed + changed", G7PipeRepro.drawVerdict("DRAW: COMPLETED (x)\nDRAW: FRAGMENT OUTPUT colour 0: CHANGED (3 of 4)\nDRAW: FRAGMENT OUTPUT colour 1: NOT PROVEN - x").equals("COMPLETED_OUTPUT_CHANGED"));
+            check("verdict completed, not proven", G7PipeRepro.drawVerdict("DRAW: COMPLETED (x)\nDRAW: FRAGMENT OUTPUT colour 0: NOT PROVEN - x").equals("COMPLETED_NOT_PROVEN"));
+            check("verdict completed, unknown format", G7PipeRepro.drawVerdict("DRAW: COMPLETED (x)\nDRAW: FRAGMENT OUTPUT colour 0: UNKNOWN (VkFormat 9)").equals("COMPLETED_UNKNOWN"));
+            check("verdict flags synthetic inputs", G7PipeRepro.drawVerdict("DRAW INPUTS: 3 SYNTHETIC of 5: this is NOT a reproduction\nDRAW: FENCE NOT SIGNALLED within 1 ms").contains("SYNTHETIC"));
+            java.util.Map<String, String> envA = new HashMap<>(); envA.put("LAGFX_VK_NO_RASTER_ORDER", "1"); envA.put("LAGFX_X", "y");
+            G7PipeRepro.prepareEnv(envA, "/x/libg7pipelinerepro.so", null, 0, false);
+            check("env: inherited LAGFX_* removed by default", !envA.containsKey("LAGFX_VK_NO_RASTER_ORDER") && !envA.containsKey("LAGFX_X"));
+            java.util.Map<String, String> envB = new HashMap<>(); envB.put("LAGFX_X", "y");
+            G7PipeRepro.prepareEnv(envB, "/x/libg7pipelinerepro.so", null, 0, true);
+            check("env: explicit raster-order choice set, nothing else survives", "1".equals(envB.get("LAGFX_VK_NO_RASTER_ORDER")) && !envB.containsKey("LAGFX_X"));
+            G7PipeRepro.Result rv = G7PipeRepro.run(d1.toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true).noRasterOrder(true));
+            check("report header records env and draw verdict", rv.text.contains("env=LAGFX_VK_NO_RASTER_ORDER=1") && rv.text.contains("g7-pipelinerepro-draw-verdict:"));
+
             // ---- missing runner / bundle
             G7PipeRepro.Result rm = G7PipeRepro.run(root.resolve("none").toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true));
             check("no runner in the APK: not started", !rm.started && rm.file == null);

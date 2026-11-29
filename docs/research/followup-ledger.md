@@ -1213,3 +1213,12 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 에이전트 B(27d9485)를 research/g7-integ-apk에 병합. 기존 앱의 VM 없는 pipeline repro 대화상자에 Draw 옵션(기본 꺼짐, 1–120 s 타임아웃, Reduce와 동시 사용 불가), 환경 정리(`LAGFX_*` 전부 제거 후 드라이버 변수 재설정), 보고서의 `DRAW:` 요약 블록, 번들 목록 확장(`g7_pipefail_import` 드롭인 폴더) 추가. runner 바이너리·CI는 기존 것 그대로.
 - 호스트: `tools/g7-exec-launcher-test.sh` ALL PASS(신규 `G7PipeReproDrawTest` 포함). 미검증: `G7ExecActivity` 컴파일(CI Gradle에서만 확인 가능), APK 생성, 세 드라이버의 기기 `--draw` 실행. runner 종료코드는 빌드 재현 여부이며 draw 판정은 `DRAW:` 줄로만 확인.
 - 항목 9: 구현 중 → 구현 완료·검증 대기(CI APK·기기 확인 전).
+
+## 138. APK CI 실패 수정 + Draw 판정·타임아웃·실험 조건 + 관리 목록 분리
+
+- **정정**: 병합 6917e3b의 Android APK CI가 실패했다(`G7ExecActivity.airCaptureRoot()` 중복 정의, 에이전트 B 병합 시 발생; 보고에서 "CI 진행 중"으로만 적고 결과를 놓침). 중복 1줄 제거로 수정. 호스트 JVM 시험은 Android 클래스를 컴파일하지 않아 이 오류를 못 잡는다 → 재현 방지 시험은 없음(CI Gradle만이 확인).
+- Draw 단계 판정(`G7PipeRepro.drawVerdict`): NONE / BUILD_FAILED / SKIPPED / SUBMIT_FAILED / FENCE_TIMEOUT / DEVICE_LOST / COMPLETED_OUTPUT_CHANGED / COMPLETED_NOT_PROVEN / COMPLETED_UNKNOWN, SYNTHETIC 입력이면 "재현 아님" 표시. 보고서에 `g7-pipelinerepro-draw-verdict:` 줄.
+- Draw 펜스 제한을 대화상자에서 5/10/30/60/120 s 중 선택(이전: 내부 지원만, UI는 10 s 고정). Reduce 체크 문구에 Draw 불가 안내.
+- 실험 조건 명시 선택: Raster-order 끄기 체크박스(기본 꺼짐) → `LAGFX_VK_NO_RASTER_ORDER=1`만 재설정, 보고서 머리 `env=`에 기록. 그 밖의 `LAGFX_*`는 계속 제거(SSA 등 다른 조건은 아직 선택 불가).
+- 호스트: `G7PipeReproDrawTest`에 판정 9건·환경 2건·헤더 기록 추가. 기기·APK 미검증.
+- 관리 목록: 관리 항목(M1)과 기술 과제(T 28건)를 분리 집계, 부분 구현 항목(Compute, 422f, 키보드·마우스)은 기존 구현/남은 세부로 구분.

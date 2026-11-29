@@ -173,7 +173,7 @@ public final class G7CloneBoot {
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
         env.remove("LAGFX_PIPE_ASYNC");   // an inherited value must not switch the experiment on
         if (pipeAsync) env.put("LAGFX_PIPE_ASYNC", "1");
-        note.append("pipe_async=" + (pipeAsync ? "ON (LAGFX_PIPE_ASYNC=1; experiment, device behaviour not verified)" : "OFF (unset)") + "; ");
+        note.append("pipe_async=" + (pipeAsync ? "ON (LAGFX_PIPE_ASYNC=1; experiment, device behaviour not verified" + (captureData && gpuExec ? "; render_replay capture is ON, so the library compiles synchronously: the option has no effect" : "") + ")" : "OFF (unset)") + "; ");
         if (spvSsa) { env.put("LAGFX_SPV_SSA", "3"); env.put("LAGFX_SPV_SSA_MAXPHI", "8"); }
         note.append("spv_ssa=" + (spvSsa ? "ON (LAGFX_SPV_SSA=3 LAGFX_SPV_SSA_MAXPHI=8; experiment, equivalence not proven for the large shader)" : "OFF (unset)") + "; ");
         note.append("gamma_apply=" + (gammaApply ? "ON (LAGFX_GAMMA_APPLY=1; plane order R,G,B and colour space ASSUMED)" : "OFF (unset)") + "; ms_local_read_force=" + (msLocalReadForce ? "ON (LAGFX_VK_FORCE_MS_LOCAL_READ=1; outside the Vulkan spec when the device reports 0)" : "OFF (unset)") + "; ");

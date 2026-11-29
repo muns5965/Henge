@@ -674,7 +674,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox wvc = shortBox("write-back 검증 (LAGFX_WB_VERIFY=1, 기본 꺼짐, 기억 안 함)"); wvc.setChecked(false);
         final CheckBox gac = shortBox("Gamma LUT 적용 (LAGFX_GAMMA_APPLY=1, 기본 꺼짐, 기억 안 함; RGB 평면 순서·색공간 미확정, 항등 테이블은 변화 없음)"); gac.setChecked(false);
         final CheckBox mlc = shortBox("MSAA 페치 강제 (LAGFX_VK_FORCE_MS_LOCAL_READ=1, 기본 꺼짐, 기억 안 함; 기기가 지원 안 함으로 보고해도 실행, 스펙 밖)"); mlc.setChecked(false);
-        final CheckBox pac = shortBox("파이프라인 컴파일 비동기 실험 (LAGFX_PIPE_ASYNC=1, 기본 꺼짐, 기억 안 함; Turnip에서 20~30초 걸리는 컴파일 동안 장치 전체가 멈추지 않게 명령을 링에 보류함, 기기 검증 안 됨)"); pac.setChecked(false);
+        final CheckBox pac = shortBox("파이프라인 컴파일 비동기 실험 (LAGFX_PIPE_ASYNC=1, 기본 꺼짐, 기억 안 함; Turnip에서 20~30초 걸리는 컴파일 동안 장치 전체가 멈추지 않게 명령을 링에 보류함; Render Replay 캡처가 켜져 있으면 이 옵션은 동작하지 않고 동기로 컴파일함; 기기 검증 안 됨)"); pac.setChecked(false);
         final CheckBox ssc = shortBox("SPIR-V SSA 승격 실험 (LAGFX_SPV_SSA=3, MAXPHI=8, 기본 꺼짐, 기억 안 함; 큰 셰이더의 로컬 변수를 값으로 바꿔 크기를 줄임, 동일 결과는 미증명)"); ssc.setChecked(false);
         final CheckBox fb0c = shortBox("초기 프레임버퍼 관찰 (g7-fb0, 60초; 기본 꺼짐, F0 전용 실행에서만 켜고 J0/J1 시간 비교에서는 끔)"); fb0c.setChecked(false);   // default OFF, not remembered
         final CheckBox gd = shortBox("셰이더·파이프라인 저장");

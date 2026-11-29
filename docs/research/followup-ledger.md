@@ -1085,3 +1085,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **상태**: 구현 없음(분석만). 호스트시험·CI 해당 없음. 기기 검증: async ON이 DEVICE_LOST를 막는다는 가설은 **기각**(막지 못함). 이 빌드에는 `g7-mapdesc-undecoded`·ROM 해시가 없다(0건). 이 실행 번들 7건 중 `pipefail_554e60…`·`e56c99…`이 문제 쌍(fs.bc 해시 접두 220d1096).
 
 **다음(호스트)**: 번들의 fs.spv(255588 B)를 spirv-dis/stats로 분해해 크기의 주 원인(함수 수·인라인·switch/phi 규모)을 파악하고, 줄일 수 있는 변환 단계를 찾는다. 줄인 결과로 lavapipe 정확성 시험을 유지한 채 후보를 만든다.
+
+## 126. 문제 셰이더 쌍 fs.spv 호스트 분해 (번들 pipefail_554e6075…, 원장 123~125의 쌍)
+
+**호스트 측정(spirv-dis/opt, 이 번들 한정)**: fs.spv 255588 B, 13819줄, 함수 56개, `OpFunctionCall` 162, 기본 블록(OpLabel) 723, `OpLoopMerge` 14, `OpSwitch` 14, `OpPhi` 0, 이미지 읽기/가져오기/샘플 74, `OpAccessChain` 195, Function 저장소 변수 367, 가장 많은 명령은 OpConstant 1691·OpLoad 1628·OpStore 1506·OpVectorShuffle 921·OpSelect 689. 캡: Int64·Float16·Int8·Int16·InputAttachment·StorageBuffer 8/16bit 등. `spirv-val` 오류 없음. 죽은 함수 없음(`--eliminate-dead-functions` 후 크기 동일). 호출을 모두 인라인하면 447264 B, `spirv-opt -O` 후 9275828 B(약 9.3 MB)로 커진다.
+
+**해석(가설)**: 이 셰이더는 호출 162회·루프 14·switch 14를 가진 큰 함수 묶음이다. 드라이버 컴파일러가 인라인·전개를 하면 크기가 수십 배로 불어날 수 있어, Turnip의 36~54 s 컴파일과 Qualcomm -13이 이 구조와 관련될 **가능성**이 있다. 단 `spirv-opt -O`는 드라이버(ir3 등)의 실제 동작이 아니므로 인과의 증거는 아니다.
+
+**미확인**: 이 fs가 어떤 AIR 함수에서 왔는지(air[fs=a08c83bf]), 루프·switch 14개가 어디서 생기는지(texture 샘플러 상태 분기 같은 것인지), framebuffer-fetch 변환과의 관계.
+
+**상태**: 호스트 분석만, 코드 변경 없음, 기기 검증 없음.

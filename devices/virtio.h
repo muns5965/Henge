@@ -41,6 +41,7 @@ typedef struct HvVirtio {
     uint64_t features, driver_features;
     uint32_t dfsel, gfsel;
     uint8_t status, isr, config_gen;
+    pthread_mutex_t q_mu;     /* the queue state (HvVirtq: sizes, addresses, last_avail, outstanding heads) is changed by the driver's config writes and reset (a vCPU thread) and by pop/push (the poll tick, other vCPUs, completion threads): one at a time */
     pthread_mutex_t isr_mu;   /* the ISR bits and the interrupt line change together: the guest's ISR read (vCPU thread) and the device's interrupt (poll thread or another vCPU) must not interleave, or a read that returned the old bits could clear a bit set meanwhile and drop the line, losing the wake-up */
     uint16_t qsel, nq;
     HvVirtq q[HV_VIRTQ_MAX];

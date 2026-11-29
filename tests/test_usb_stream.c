@@ -418,6 +418,20 @@ static void *rr_send(void *a) {
     ST(g_ro_sender_done, 1);
     return NULL;
 }
+/* The driver writing the queue's configuration registers (the same values again) through the device's MMIO entry while the device processes the queue from other threads: without the queue lock
+   this is a data race on the queue state (TSan reports it) and a 64-bit address written in two halves can be read torn. Not a full virtio reset (the harness driver keeps its ring indexes). */
+static void *rr_cfg(void *a) {
+    (void)a;
+    while (!RD(g_ro_sender_done)) {
+        HvPciDev *p = &g_u->vio.pci;
+        p->bar_write(p, 4, 0x16, 0, 2);                                        /* queue_select = 0 */
+        p->bar_write(p, 4, 0x20, gq[0].desc & 0xffffffffu, 4);  p->bar_write(p, 4, 0x24, gq[0].desc >> 32, 4);
+        p->bar_write(p, 4, 0x28, gq[0].avail & 0xffffffffu, 4); p->bar_write(p, 4, 0x2c, gq[0].avail >> 32, 4);
+        p->bar_write(p, 4, 0x30, gq[0].used & 0xffffffffu, 4);  p->bar_write(p, 4, 0x34, gq[0].used >> 32, 4);
+        usleep(200);
+    }
+    return NULL;
+}
 static void ring_reset(void) {
     if (getenv("HV_RO_N")) RO_N = strtoull(getenv("HV_RO_N"), NULL, 10); else RO_N = 40000;
     g_u = hv_virtio_usb_create(NULL, NULL);
@@ -429,7 +443,7 @@ static void ring_reset(void) {
     enum { NB = 64, BSZ = 64 };
     for (int i = 0; i < NB; i++) gq_post(0, (uint16_t)i, gq[0].buf + (uint64_t)i * BSZ, BSZ, 1);
     for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(1000); }
-    pthread_t a, b, c, r; pthread_create(&a, NULL, ro_poll, NULL); pthread_create(&b, NULL, ro_notify, NULL); pthread_create(&c, NULL, rr_send, NULL); pthread_create(&r, NULL, rr_reset, NULL);
+    pthread_t a, b, c, r, f; pthread_create(&a, NULL, ro_poll, NULL); pthread_create(&b, NULL, ro_notify, NULL); pthread_create(&c, NULL, rr_send, NULL); pthread_create(&r, NULL, rr_reset, NULL); pthread_create(&f, NULL, rr_cfg, NULL);
     int64_t last = -1; uint64_t got = 0, dup = 0, back = 0; int64_t t0 = (int64_t)time(NULL), idle = 0;
     while ((int64_t)time(NULL) - t0 < (int64_t)(60 + RO_N / 5000)) {
         uint16_t id; uint32_t written;
@@ -440,7 +454,7 @@ static void ring_reset(void) {
         gq_post(0, id, gq[0].buf + (uint64_t)id * BSZ, BSZ, 1);
     }
     ST(g_ro_sender_done, 1); ST(g_stop, 1);
-    pthread_join(c, NULL); pthread_join(r, NULL); pthread_join(b, NULL); pthread_join(a, NULL);
+    pthread_join(c, NULL); pthread_join(r, NULL); pthread_join(f, NULL); pthread_join(b, NULL); pthread_join(a, NULL);
     EXPECT(got > 0 && dup == 0 && back == 0, "ring_reset: %llu requests delivered across many connection resets, none twice (%llu), none out of order (%llu)", (unsigned long long)got, (unsigned long long)dup, (unsigned long long)back);
     EXPECT(g_u->out_short == 0 && g_u->vio.q[0].dup_skipped == 0, "ring_reset: no short write and no repeated head (short %u dup %u); responses/ABORTs of ended connections dropped: %u", g_u->out_short, g_u->vio.q[0].dup_skipped, g_u->stale_dropped);
     hv_vusb_set_online(g_u, 0);

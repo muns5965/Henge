@@ -76,7 +76,7 @@ static void set64(uint64_t *f, uint64_t off, uint64_t v, unsigned size) {
     else *f = (*f & ~0xffffffffull) | (uint32_t)v;
 }
 
-static void common_write(HvVirtio *v, uint64_t off, uint64_t val, unsigned size) {
+static void common_write_locked(HvVirtio *v, uint64_t off, uint64_t val, unsigned size) {
     HvVirtq *q = v->qsel < v->nq ? &v->q[v->qsel] : NULL;
     switch (off) {
     case 0x00: v->dfsel = (uint32_t)val; break;
@@ -106,6 +106,11 @@ static void common_write(HvVirtio *v, uint64_t off, uint64_t val, unsigned size)
     case 0x30: case 0x34: if (q) set64(&q->used, off, val, size); break;
     default: break;
     }
+}
+static void common_write(HvVirtio *v, uint64_t off, uint64_t val, unsigned size) {
+    pthread_mutex_lock(&v->q_mu);
+    common_write_locked(v, off, val, size);
+    pthread_mutex_unlock(&v->q_mu);
 }
 
 static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
@@ -150,6 +155,7 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t val, unsigned
 void hv_virtio_init(HvVirtio *v, HvMachine *m, int device_id, uint32_t class_code, int nq, uint64_t features) {
     memset(v, 0, sizeof *v);
     pthread_mutex_init(&v->isr_mu, NULL);
+    pthread_mutex_init(&v->q_mu, NULL);
     v->m = m;
     v->nq = (uint16_t)nq;
     v->features = features | HV_VIRTIO_F_VERSION_1;
@@ -182,7 +188,7 @@ void hv_virtio_config_changed(HvVirtio *v) {
     pthread_mutex_unlock(&v->isr_mu);
 }
 
-int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
+static int virtq_pop_locked(HvVirtio *v, int qi, HvVirtqElem *e) {
     HvVirtq *q = &v->q[qi];
     uint16_t *avail = hv_phys_ptr(v->m, q->avail, 4 + 2u * q->size);
     if (!avail) return 0; /* not set up: nothing taken (-1 means an element was taken but is broken) */
@@ -257,7 +263,7 @@ int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
 
 /* Completes the element: 0 when the used ring now shows it, -1 when it was not outstanding or the used ring cannot be reached. The element stays outstanding when the ring cannot be written (its
    state is not given up before the completion exists), so a caller that gets -1 knows the guest did NOT see this completion. */
-int hv_virtq_push(HvVirtio *v, int qi, const HvVirtqElem *e, uint32_t written) {
+static int virtq_push_locked(HvVirtio *v, int qi, const HvVirtqElem *e, uint32_t written) {
     HvVirtq *q = &v->q[qi];
     if (e->head >= q->size || !q->out[e->head]) {
         /* Not something the driver gave us (or given back already): pushing it
@@ -325,4 +331,17 @@ uint32_t hv_virtq_writable(const HvVirtqElem *e) {
     for (int s = 0; s < e->nseg; s++)
         if (e->seg[s].write) n += e->seg[s].len;
     return n;
+}
+
+int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
+    pthread_mutex_lock(&v->q_mu);
+    int r = virtq_pop_locked(v, qi, e);
+    pthread_mutex_unlock(&v->q_mu);
+    return r;
+}
+int hv_virtq_push(HvVirtio *v, int qi, const HvVirtqElem *e, uint32_t written) {
+    pthread_mutex_lock(&v->q_mu);
+    int r = virtq_push_locked(v, qi, e, written);
+    pthread_mutex_unlock(&v->q_mu);
+    return r;
 }

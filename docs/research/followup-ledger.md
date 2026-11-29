@@ -972,3 +972,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **TSan 발견(실제 결함, 수정함)**: `hv_virtio_interrupt`/`hv_virtio_config_changed`(장치 스레드: poll 틱, 다른 vCPU의 notify)와 게스트의 ISR 읽기(`bar_read`)가 `isr`와 인터럽트 선을 락 없이 바꿨다. 읽기가 옛 값을 돌려준 뒤 그 사이에 설정된 비트를 지우고 선을 내리면 **인터럽트 하나가 사라질 수 있다**(게스트가 used 링을 훑지 않아 완료를 늦게 본다). `isr_mu`로 ISR 비트·인터럽트 선 변경을 묶음(reset 포함). 모든 virtio 장치가 쓰는 공통 코드. 이 경합이 Y700 순번 오류의 원인이라는 증거는 없다(사라지는 것은 완료 통지이지 패킷 중복이 아님).
 - **시험(호스트)**: `ring_order` 300 000건 ASan/UBSan 통과, 3 000 000건(plain -O2) 통과(순서·중복·누락 0), 60 000건 TSan 경고 0(수정 후; 수정 전 2건). 새 `ring_reset`: poll·notify·송신 스레드와 연결을 계속 껐다 켜는 스레드를 동시에 돌려 요청이 두 번 도착하지도 순서가 뒤바뀌지도 않음을 확인(ASan·TSan 경고 0). 
 - **하지 않은 것**: 실제 ARM64 JIT 명령을 거치는 메모리 순서 시험(게스트 코드 실행 포함)은 구현하지 못했다. 호스트 쪽 시험이며 Y700에서 해결됐다는 뜻이 아니다.
+83. **검토 82 반영: 큐 상태 동기화 확인 → 락 추가**
+- **확인 결과**: `reset()`과 드라이버의 큐 설정 쓰기(`common_write`: 크기·주소·enabled)는 vCPU 스레드에서, `hv_virtq_pop/push`는 poll 틱·다른 vCPU·완료 스레드에서 호출되는데 **큐 상태(`HvVirtq`)를 보호하는 락이 없었다**(USB 장치의 `d->mu`는 이 둘을 막지 않는다). 64비트 주소는 반쪽씩 써서 찢어진 값을 읽을 수 있다. 이전 `ring_reset`은 USB **세션 변경**만 포함했고 virtio 장치 reset·설정 쓰기는 포함하지 않았다(정정).
+- **수정**: `HvVirtio.q_mu`로 `common_write`(reset 포함)와 `hv_virtq_pop/push`를 직렬화. reset 때문에 outstanding 상태가 지워진 뒤의 push는 이미 `-1`(ASSERT 아님)로 끝나고 요청 쪽은 ABORT.
+- **시험**: `ring_reset`에 드라이버식 큐 설정 쓰기 스레드(같은 값을 MMIO 경로로 반복)를 추가. 락 제거 상태에서 TSan 경합 3건, 락 적용 후 0건(수정 전후 비교). usb-stream plain·usb-faults 통과. **완전한 virtio reset 후 드라이버 재초기화를 흉내 내는 시험은 만들지 못했다.**
+- **미확인**: 인터럽트 설정 이후의 전체 경로(PCI→GIC→vCPU)의 동기화는 이번에도 증명하지 않았다.

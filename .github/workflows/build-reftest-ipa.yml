@@ -1,4 +1,5 @@
 # Builds HengeReferenceTest.ipa: a small separate app for an Apple M-series iPad (no macOS install, no VM, no JIT, no IPSW/ROM/ECID, no Husk or restore stack).
+# Stage 2: import of an Android GPU failure bundle ZIP, Metal run of the stock MSL catalog (and of captured shaders that are metallibs), results ZIP via the share sheet.
 # It runs the virtual USB stream tests (tests/test_usb_stream.c as a library, real devices/virtio.c rings) and a basic Metal check. Unsigned, ad-hoc signed; install with
 # a sideloader (AltStore, SideStore, Sideloadly), which re-signs it.
 name: Build Henge Reference Test IPA
@@ -18,6 +19,8 @@ on:
       - 'host/usb_host.c'
       - 'host/usb_host.h'
       - 'host/libusb_shim.c'
+      - 'android/app/src/g7exec/java/dev/muns/hengeprobe/G7AirCaptureExport.java'
+      - 'android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExecDumpExport.java'
       - '.github/workflows/build-reftest-ipa.yml'
 
 jobs:
@@ -26,6 +29,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Host test of the bundle import/export core (C, zlib; fixture made by the real Android exporter)
+        run: |
+          if command -v javac >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then ios/RefTest/tests/run.sh "$RUNNER_TEMP/reftest-host"
+          else echo "javac or python3 missing on this runner: host test skipped (NOT verified here)"; fi
       - name: Install xcodegen
         run: brew install xcodegen
       - name: Generate the project

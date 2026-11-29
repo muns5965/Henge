@@ -1,0 +1,10 @@
+# iPad Reference Test, stage 2 (import of an Android GPU failure bundle)
+
+App: `ios/RefTest` (HengeRefTest). Stage 1 = USB stream tests + basic Metal check. Stage 2 adds:
+
+1. **Import** (file picker, ZIP). Accepts the Android `g7_aircap_<run>.zip` (G7AirCaptureExport: `aircapture/pipefail_<hash>/{state,vs.spv,fs.spv,vs.bc,fs.bc,exec-failure.txt}`, `aircapture/segdump_*.bin`, `export-info.txt`, `logs/`), the GPU dump ZIP (`dump/...`) or a ZIP of one `pipefail_*` folder. Parsing is plain C (`Core/rt_bundle.c`, zlib): ZIP central directory, stored/deflate, CRC and size checks, ZIP64/encrypted refused, unsafe names ignored; `state` keys (result, origin, vs_fn/fs_fn, hashes, dev.name, number of desc.* lines); blob kind by magic (MTLB metallib, `BC C0DE` AIR bitcode, `0B17C0DE` wrapper, SPIR-V).
+2. **Metal run**. (a) The stock MSL catalog of libapplegfx-vulkan `src/shaders/msl` (copied to `App/Shaders/*.metal.txt`; clear, color_fill, blit, composite_over, cursor) is compiled and drawn into a 64x64 RGBA8 target; the readback is saved as `.rgba` and PNG and checked against values derived from the shader source. (b) For each imported bundle: a captured blob that is a metallib is loaded and, when it has functions named like the bundle's `vs_fn`/`fs_fn`, drawn once with 3 vertices and no resources bound. **Raw AIR bitcode and SPIR-V are NOT run**: Metal's public API loads only metallib containers. They are reported with that reason (wrap them with `metallib` offline and re-import). The captured descriptor bindings and buffers are not replayed.
+3. **Export**: one ZIP (`summary.json`, `import.json`, `stock/*.png|.rgba`, `bundleN/draw.png|.rgba`) through the share sheet.
+
+Host test (no Apple tools): `ios/RefTest/tests/run.sh <work dir>` builds a fixture with the real `G7AirCaptureExport` (JDK), then runs the C tests under ASan/UBSan (parsing, corruption, truncation, PNG, ZIP writer) and cross-checks the C writers with python `zipfile`/`zlib`.
+Not verified in this environment: Swift compilation, Metal behaviour, anything on a device. CI (`build-reftest-ipa.yml`) compiles; the on-device results are unknown until run.

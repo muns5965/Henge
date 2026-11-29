@@ -12,7 +12,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,11 +34,16 @@ final class G7ExecDumpExport {
     static final long LOG_MATCH_MS = 5_000, CBOOT_BEFORE_MS = 120_000;
 
     static final class DumpRun {
-        final File dir; final String id; final long ms; final int files; final long bytes; final File cboot;   // dir == null: logs-only run (no dump folder), cboot = its own VM log
+        final File dir; final String id; final long ms; final int files; final long bytes; final File cboot;   // dir == null: no GPU dump folder (logs-only run), cboot = its own VM log
+        final File air; final String desc;                                                                   // air: this run's g7_aircapture folder (or null); desc: "clone-003 · Qualcomm ..." for the unified list
         DumpRun(File d, String i, long m, int f, long b) { this(d, i, m, f, b, null); }
-        DumpRun(File d, String i, long m, int f, long b, File c) { dir = d; id = i; ms = m; files = f; bytes = b; cboot = c; }
+        DumpRun(File d, String i, long m, int f, long b, File c) { this(d, i, m, f, b, c, null, null); }
+        DumpRun(File d, String i, long m, int f, long b, File c, File a, String ds) { dir = d; id = i; ms = m; files = f; bytes = b; cboot = c; air = a; desc = ds; }
         boolean noDump() { return dir == null; }
-        String label() { return noDump() ? id + "  (GPU 덤프 없음: GPU data dump was OFF, 로그만)" : id + "  (" + files + " 파일, " + (bytes + 1023) / 1024 + " KiB)"; }
+        String label() {
+            if (desc != null) return desc;
+            return noDump() ? id + "  (GPU 덤프 없음: GPU data dump was OFF, 로그만)" : id + "  (" + files + " 파일, " + (bytes + 1023) / 1024 + " KiB)";
+        }
     }
 
     static final String NO_DUMP_TEXT = "this run has no GPU dump (GPU data dump was OFF); logs only";
@@ -75,7 +82,7 @@ final class G7ExecDumpExport {
 
     /** First line of export-info.txt: which run this is, and whether it is the current one. */
     static String firstLine(DumpRun run, File cboot, File latest, boolean older) {
-        if (run.noDump()) return "export_of=CURRENT RUN " + (cboot == null ? run.id : cboot.getName()) + " - " + NO_DUMP_TEXT;
+        if (run.noDump()) return "export_of=" + (older ? "OLDER RUN (NOT the latest clone-boot run: " + (latest == null ? "?" : latest.getName()) + ") " : "CURRENT RUN ") + (cboot == null ? run.id : cboot.getName()) + " - " + NO_DUMP_TEXT;
         if (!older) return "export_of=CURRENT RUN run_id=" + run.id + " (latest clone-boot run" + (cboot == null ? "" : ", vm log " + cboot.getName()) + ")";
         return "export_of=OLDER RUN run_id=" + run.id + " date=" + when(run.ms) + " - NOT the latest run (latest clone-boot log: " + (latest == null ? "?" : latest.getName() + ", " + when(logTime(latest))) + ")";
     }
@@ -103,6 +110,61 @@ final class G7ExecDumpExport {
     private static String first(String a, String b) { return a != null ? a : b; }
 
     private static String opt(String v, String why) { return v == null ? "UNKNOWN (" + why + ")" : v; }
+
+    /** The lagfx log NAMED by a VM log's "g7-lagfx-log:" header line (exact; never the newest or a time guess), or null when the log names none / the file is gone. */
+    static File lagfxNamed(File filesDir, File cboot) { String n = lagfxName(cboot); return n == null ? null : G7ExecLauncher.logFile(filesDir, n); }
+
+    /** The name written after "g7-lagfx-log:" in a VM log (a file name or a placeholder text), or null when the log has no such line (a run of an older APK). */
+    static String lagfxName(File cboot) {
+        if (cboot == null) return null;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(cboot))) {
+            String ln;
+            for (int i = 0; i < 60 && (ln = r.readLine()) != null; i++) {
+                if (!ln.startsWith("g7-lagfx-log: ")) continue;
+                String v = ln.substring(14); int sp = v.indexOf(' '); String name = sp < 0 ? v : v.substring(0, sp);
+                return name;
+            }
+        } catch (IOException | RuntimeException e) { return null; }
+        return null;
+    }
+
+    /** The VM log that OWNS a run folder made at `ms`: the newest log started at most 2 s after it and at most CBOOT_BEFORE_MS before it. A run that started later never owns it, so the latest
+     *  run (which may have no capture folder at all) can not inherit an older run's folder. */
+    static File ownerCboot(List<File> cboots, long ms, String named) {
+        if (named != null) for (File c : cboots) if (c.getName().equals(named)) return c;
+        File best = null; long bt = -1;
+        for (File c : cboots) { long t = logTime(c), d = ms - t; if (d >= -2_000 && d <= CBOOT_BEFORE_MS && t > bt) { bt = t; best = c; } }
+        return best;
+    }
+
+    private static String clean(String v, String dflt) { return v == null || v.isEmpty() ? dflt : v; }
+
+    /** ONE list for every export: each VM boot log is a run (newest first) - with its own GPU-dump folder and air-capture folder when it has them, with no folder when it has none. Older runs without a dump
+     *  are listed too. A dump / capture folder with no VM log is listed last as its own run ("VM 로그 없음"); it is never attached to a different run. */
+    static List<DumpRun> unified(File filesDir, File dumpRoot, File airRoot) {
+        List<File> cboots = new ArrayList<>();
+        File[] l = filesDir == null ? null : filesDir.listFiles((d, n) -> n.matches("g7_cboot_[0-9]{13}\\.txt"));
+        if (l != null) { Arrays.sort(l, (a, b) -> Long.compare(logTime(b), logTime(a))); cboots.addAll(Arrays.asList(l)); }
+        List<DumpRun> dumps = listRuns(dumpRoot), airs = listRuns(airRoot), out = new ArrayList<>();
+        Set<DumpRun> used = new HashSet<>();
+        for (File c : cboots) {
+            DumpRun dump = null, air = null;
+            for (DumpRun r : dumps) if (!used.contains(r) && ownerCboot(cboots, r.ms, info(r.dir, "vm_log")) == c) { dump = r; used.add(r); break; }
+            for (DumpRun r : airs) if (!used.contains(r) && ownerCboot(cboots, r.ms, null) == c) { air = r; used.add(r); break; }
+            long t = logTime(c);
+            String clone = clean(logOpt(c, "g7-run-config:", "clone=([^;]+)"), "clone ?"), drv = clean(logOpt(c, "g7-run-config:", "vk_driver=([A-Za-z0-9_.\\-]+)"), "드라이버 ?");
+            String build = clean(logOpt(c, "g7-gpu-options:", "build henge=([0-9a-f]{7,40})"), "?");
+            int[] cnt = air == null ? new int[3] : G7AirCaptureExport.count(air.dir);
+            File lg = lagfxNamed(filesDir, c);
+            String d = clone.trim() + " · " + when(t) + " · " + ("system".equals(drv) ? "시스템 기본" : drv) + " · APK " + build.substring(0, Math.min(7, build.length()))
+                + " | VM 로그 O, GPU 로그 " + (lg != null ? "O" : "X") + (dump != null ? ", GPU 덤프 " + dump.files + "파일" : ", GPU 덤프 X")
+                + ", 분석 번들 " + (air != null ? "pipefail " + cnt[0] + "/segdump " + cnt[1] : "X");
+            out.add(new DumpRun(dump != null ? dump.dir : null, newId(t), t, dump != null ? dump.files : 0, dump != null ? dump.bytes : 0, c, air != null ? air.dir : null, d));
+        }
+        for (DumpRun r : dumps) if (!used.contains(r)) out.add(new DumpRun(r.dir, r.id, r.ms, r.files, r.bytes, null, null, r.id + "  (VM 로그 없음: GPU 덤프 " + r.files + "파일)"));
+        for (DumpRun r : airs) if (!used.contains(r)) out.add(new DumpRun(null, r.id, r.ms, 0, 0, null, r.dir, r.id + "  (VM 로그 없음: 분석 번들만)"));
+        return out;
+    }
 
     static long parseId(String id) {
         try { return new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).parse(id).getTime(); } catch (java.text.ParseException e) { return -1; }
@@ -167,19 +229,27 @@ final class G7ExecDumpExport {
     static Result export(File filesDir, DumpRun run, String appVersion, String hengeSha, String lagfxSha, String device) throws IOException {
         Result r = new Result();
         File lagfx = null, cboot = null; String how, vmHow;
-        if (run.noDump()) { cboot = run.cboot; how = "time (logs-only run)"; vmHow = "time"; lagfx = matchLog(filesDir, "g7_lagfx_", run.ms, LOG_MATCH_MS, 60_000); }
+        if (run.noDump()) {
+            cboot = run.cboot; vmHow = cboot != null ? "unified run list (the VM log that owns this run)" : "none";
+            String nm = lagfxName(cboot);
+            if (nm != null) { lagfx = lagfxNamed(filesDir, cboot); how = lagfx != null ? "g7-lagfx-log: line of the VM log (exact name)" : "NOT FOUND: the VM log names " + nm + " but that file is missing; no other lagfx log is substituted"; }
+            else if (cboot != null) { lagfx = matchLog(filesDir, "g7_lagfx_", run.ms, LOG_MATCH_MS, 60_000); how = "time (the VM log has no g7-lagfx-log: line: an older APK)"; }
+            else { how = "none (no VM log)"; }
+        }
         else {
         String named = info(run.dir, "lagfx_log");
         if (named != null) lagfx = G7ExecLauncher.logFile(filesDir, named);
         how = lagfx != null ? "run-info.txt" : "시간 일치(옛 APK의 덤프 또는 run-info 없음)";
-        if (lagfx == null) lagfx = matchLog(filesDir, "g7_lagfx_", run.ms, LOG_MATCH_MS, LOG_MATCH_MS);
         String vmNamed = info(run.dir, "vm_log");
         if (vmNamed != null) cboot = G7ExecLauncher.logFile(filesDir, vmNamed);
-        vmHow = cboot != null ? "run-info.txt" : "time";
+        if (cboot == null) cboot = run.cboot;
+        vmHow = cboot != null ? (vmNamed != null ? "run-info.txt" : "unified run list") : "time";
+        if (lagfx == null && cboot != null && lagfxName(cboot) != null) { lagfx = lagfxNamed(filesDir, cboot); how = lagfx != null ? "g7-lagfx-log: line of the VM log (exact name)" : "NOT FOUND: the VM log names " + lagfxName(cboot) + " but that file is missing; no other lagfx log is substituted"; }
+        else if (lagfx == null) lagfx = matchLog(filesDir, "g7_lagfx_", run.ms, LOG_MATCH_MS, LOG_MATCH_MS);
         if (cboot == null) cboot = matchLog(filesDir, "g7_cboot_", run.ms, CBOOT_BEFORE_MS, 2_000);   // older runs: the VM log is opened just before the runner starts
         }
         File latest = latestCboot(filesDir);
-        boolean older = !run.noDump() && latest != null && (cboot != null ? logTime(latest) > logTime(cboot) : logTime(latest) > run.ms + 2_000);
+        boolean older = latest != null && (cboot != null ? logTime(latest) > logTime(cboot) : logTime(latest) > run.ms + 2_000);
         File zip = null;
         for (int n = 1; n <= 99 && zip == null; n++) {
             File c = new File(filesDir, "g7_export_" + run.id + (n == 1 ? "" : "-" + n) + ".zip");
@@ -188,6 +258,9 @@ final class G7ExecDumpExport {
         if (zip == null) throw new IOException("too many exports of this run");
         List<File> files = new ArrayList<>();
         if (!run.noDump()) walk(run.dir, run.dir, files, new long[2]);
+        List<File> airFiles = new ArrayList<>();
+        if (run.air != null) walk(run.air, run.air, airFiles, new long[2]);
+        int[] airCnt = run.air == null ? new int[3] : G7AirCaptureExport.count(run.air);
         StringBuilder m = new StringBuilder();
         m.append(firstLine(run, cboot, latest, older)).append('\n');
         m.append("Henge GPU dump export\n");
@@ -232,11 +305,17 @@ final class G7ExecDumpExport {
         StringBuilder fr = new StringBuilder(); int nfr = 0;
         for (File f : files) if (f.getName().startsWith("g7_frame_") && f.getName().endsWith(".png")) { nfr++; fr.append(' ').append(f.getName()).append('(').append(f.length()).append(" B)"); }
         m.append("frame_files=").append(nfr).append(run.noDump() ? " (none: " + NO_DUMP_TEXT + ")" : nfr == 0 ? " (none: the dump folder was off, or no frame was seen)" : " (boot_args_* = the framebuffer XNU's boot_args points at; pvg_surface_* = the guest's PVG surface, n = time series, _last_ = newest at stop):" + fr).append('\n');
+        m.append("aircapture_folder=").append(run.air == null ? "NONE (no g7_aircapture folder belongs to this run; an older run's folder is never substituted)" : run.air.getName()).append('\n');
+        m.append("pipefail_bundles=").append(airCnt[0]).append(" segdump_files=").append(airCnt[1]).append(" aircapture_other_files=").append(airCnt[2]).append(" aircapture_total_files=").append(airFiles.size()).append('\n');
         m.append("note=originals are not deleted or changed; the app keeps its own copies\n");
         try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip.toPath(), StandardOpenOption.CREATE_NEW))) {
             put(z, "export-info.txt", m.toString().getBytes(StandardCharsets.UTF_8));
             if (lagfx != null) putFile(z, "logs/" + lagfx.getName(), lagfx);
             if (cboot != null) putFile(z, "logs/" + cboot.getName(), cboot);
+            if (run.air != null) {
+                String ab = run.air.getCanonicalPath() + File.separator;
+                for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f); }
+            }
             String base = run.noDump() ? null : run.dir.getCanonicalPath() + File.separator;
             for (File f : files) {
                 String p = f.getCanonicalPath();

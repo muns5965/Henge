@@ -52,6 +52,10 @@ java -cp "$O9" dev.muns.hengeprobe.G7ExecDumpExportTest || R10=1
 O9b="$OUT-aircap"; rm -rf "$O9b"; mkdir -p "$O9b"
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9b" $X/G7ExecDumpExport.java $X/G7AirCaptureExport.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $X/G7Clone.java $X/G7CloneProgress.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7AirCaptureExportTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2> "$O9b/javac.log" || { echo "FAILED javac (aircap)"; head -30 "$O9b/javac.log"; R10=1; }
 java -cp "$O9b" dev.muns.hengeprobe.G7AirCaptureExportTest || R10=1
+# ONE export for everything a run leaves (VM log + GPU log + GPU dump + analysis bundle): the clone-004-then-003 situations
+O9c="$OUT-runexp"; rm -rf "$O9c"; mkdir -p "$O9c"
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9c" $X/G7ExecDumpExport.java $X/G7AirCaptureExport.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $X/G7Clone.java $X/G7CloneProgress.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7RunExportTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2> "$O9c/javac.log" || { echo "FAILED javac (runexp)"; head -30 "$O9c/javac.log"; R10=1; }
+java -cp "$O9c" dev.muns.hengeprobe.G7RunExportTest || R10=1
 # the pipeline-repro ladder (G7PipeRepro) against a fake runner script; AssetManager is a stub, no Android classes
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7PipeRepro.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/android-stub/android/content/res/AssetManager.java tests/java/G7PipeReproTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (piperepro)"; head -30 "$O9/javac.log"; exit 1; }
 java -cp "$O9" dev.muns.hengeprobe.G7PipeReproTest || R10=1

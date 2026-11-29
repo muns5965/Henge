@@ -53,8 +53,9 @@ final class G7AirCaptureExport {
     static G7ExecDumpExport.Result export(File filesDir, G7ExecDumpExport.DumpRun run, String appVersion, String hengeSha, String lagfxSha, String device) throws IOException {
         if (run == null || run.dir == null) throw new IOException("no air-capture run");
         G7ExecDumpExport.Result r = new G7ExecDumpExport.Result();
-        File lagfx = G7ExecDumpExport.matchLog(filesDir, "g7_lagfx_", run.ms, G7ExecDumpExport.LOG_MATCH_MS, G7ExecDumpExport.LOG_MATCH_MS);
         File cboot = G7ExecDumpExport.matchLog(filesDir, "g7_cboot_", run.ms, G7ExecDumpExport.CBOOT_BEFORE_MS, 2_000);
+        File lagfx = G7ExecDumpExport.lagfxNamed(filesDir, cboot);   // the exact name the VM log wrote; time only when that VM log names none (older APK)
+        if (lagfx == null && (cboot == null || G7ExecDumpExport.lagfxName(cboot) == null)) lagfx = G7ExecDumpExport.matchLog(filesDir, "g7_lagfx_", run.ms, G7ExecDumpExport.LOG_MATCH_MS, G7ExecDumpExport.LOG_MATCH_MS);
         File zip = newZipFile(filesDir, run.id);
         List<File> files = new ArrayList<>();
         G7ExecDumpExport.walk(run.dir, run.dir, files, new long[2]);

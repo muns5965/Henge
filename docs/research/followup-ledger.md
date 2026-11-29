@@ -1147,3 +1147,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **다음 후보(호스트)**: 증상이 raster-order·async·크기와 무관하게 이 FS+fetch 파이프라인에서 반복 → 남은 후보는 ① fetch 읽기(입력 attachment 2개)를 제거한 같은 FS 변형이 Turnip에서 빌드·실행되는가(기기 필요, 번들 변형 도구 `spv-variant` 존재), ② FS 본문 자체. 다음 기기 시험은 IADROP류 변형 1회로 제한.
 
 **lavapipe 정확성(원장 129 이어서)**: `LAGFX_SSA_TEST_BIG=1` 실행은 약 9분 시점에서 login_xgc까지 완료·uber 변형 진행 중(미완료 — 결과 미확정).
+
+## 131. 완료 poll 과다 호출 제한 구현(검토 5의 P1) — 구현, 컴파일 점검만
+
+**관측(로그 `g7-gpu-hold` poll[n=…] 10 s 구간 최댓값)**: Turnip async OFF 18,943 / Qualcomm async ON 5,816 / Turnip async ON 164,823(앞 실행) → 173,343(Raster-order OFF 실행). 즉 Turnip async ON에서만 초당 약 17,000회 `lagfx_device_poll_completions` 호출, 10 s 창 중 약 1.2~1.3 s(12~13 %)를 라이브러리 안에서 보냄. 원인(소스): `hv_pvg_lite_poll`이 CPU0 틱마다 `hv_pvg_lagfx_poll`을 부르고(주석은 "최대 10 ms 간격"이지만 실제 호출 빈도는 훨씬 높음), 완료 대기 stamp가 남아 있는 동안 매 호출이 장치 잠금을 잡고 라이브러리를 호출. async 빌드가 exec를 보류하는 수십 초 동안 `pending_completions != 0`이 유지돼 이 호출이 계속 이어짐.
+
+**구현**(devices/pvg_lagfx.c): `lagfx_device_poll_completions` 호출을 **최소 1 ms 간격**으로 제한(`CLOCK_MONOTONIC`, atomic 시각, 시계 역행·첫 호출 처리). `diag_tick`과 `pending_completions` 확인은 그대로. 영향: fence가 신호된 뒤 stamp 완료·인터럽트가 최대 약 1 ms 늦을 수 있음(기존 상한 10 ms 안). 이 변경이 Barrier timeout 4건·Barrier holds 7만 회와 관련 있는지는 **미확인**(holds는 별도 경로 수치이며 이 변경은 건드리지 않음).
+
+**검증 상태**: `gcc -fsyntax-only -DHV_WITH_LAGFX`로 컴파일 점검만 통과. 호스트 단위시험 없음(`tests/test_pvg.c`는 lite 경로이고 lagfx 연결은 `HV_WITH_LAGFX` 빌드에서만 존재), CI·기기 미검증. 효과(poll 횟수 감소, 로그 용량 감소, 지연 증가 없음)는 다음 기기 로그의 `g7-gpu-hold poll[n=…]`로만 확인 가능.
+
+**lavapipe 정확성(129 이어서)**: `LAGFX_SSA_TEST_BIG=1` 시험은 이 기록 시점에 약 15분 경과, uber 변형 결과 미확정.

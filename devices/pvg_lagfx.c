@@ -11,6 +11,7 @@
 #include "libapplegfx-vulkan.h"
 #include "machine.h"
 
+#define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
 struct HvPvgLagfx {
     HvMachine *m;
     HvGic *gic;
@@ -22,6 +23,7 @@ struct HvPvgLagfx {
     const uint8_t *(*surface_hook)(void *opaque, uint32_t mapping);
     void *surface_opaque;
     atomic_int closing;     /* set once by destroy; checked with sequentially consistent loads */
+    atomic_llong last_completion_poll_ns;   /* CLOCK_MONOTONIC ns of the last lagfx_device_poll_completions() made by the tick (rate limit, see hv_pvg_lagfx_poll) */
     atomic_int inflight;   /* threads currently inside a library call made through this glue (MMIO from a vCPU, the tick, the exit handler) */
 };
 
@@ -262,7 +264,13 @@ void hv_pvg_lagfx_write(HvPvgLagfx *g, uint64_t off, uint64_t value) {
 void hv_pvg_lagfx_poll(HvPvgLagfx *g) {
     if (!g_enter(g)) return;
     lagfx_device_diag_tick(g->dev);   /* statistics must not depend on guest MMIO (idle guest = none) */
-    if (lagfx_device_pending_completions(g->dev) != 0) lagfx_device_poll_completions(g->dev);
+    if (lagfx_device_pending_completions(g->dev) != 0) {
+        /* The tick can arrive far more often than every 10 ms (measured 17,000 calls/s while an async pipeline build held an exec: 12 % of the 10 s window
+           inside the library, device lock taken each time). A fence that signalled is noticed at most 1 ms late; the stamp is only retired at the next call. */
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        const long long now = (long long)ts.tv_sec * 1000000000ll + ts.tv_nsec, last = atomic_load(&g->last_completion_poll_ns);
+        if (last == 0 || now - last >= HV_PVG_LAGFX_POLL_MIN_NS || now < last) { atomic_store(&g->last_completion_poll_ns, now); lagfx_device_poll_completions(g->dev); }
+    }
     g_leave(g);
 }
 #endif /* HV_WITH_LAGFX */

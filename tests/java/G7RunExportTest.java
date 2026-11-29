@@ -51,6 +51,16 @@ public class G7RunExportTest {
         Map<String, String> z3 = read(G7ExecDumpExport.export(fd, l.get(0), "v", "h", "l", "d").zip);
         check("A: the 003 ZIP holds 003's two logs and nothing of 004", z3.containsKey(String.format("logs/g7_cboot_%013d.txt", T3)) && z3.containsKey(String.format("logs/g7_lagfx_%013d.txt", T3 + 1)) && !has004(z3) && z3.keySet().stream().noneMatch(k -> k.startsWith("aircapture/")));
         check("A: the manifest of 003 says there is no capture folder", z3.get("export-info.txt").contains("aircapture_folder=NONE") && z3.get("export-info.txt").contains("run_clone=clone-003"));
+        // the clone facts inside the REAL ZIP's export-info.txt (not only the string builder): origin, copy time, both source_state records and whether they agree, g7_state now
+        File vmDir = new File(fd, "vm"), cq3 = new File(new File(vmDir, "clones"), "clone-003"); cq3.mkdirs();
+        Files.write(new File(vmDir, "clone_origins.txt").toPath(), "clone-003 from=clone-001 source_state=in_progress t=1795900000000\n".getBytes("UTF-8"));
+        Files.write(new File(cq3, "clone_state.txt").toPath(), "state=clone_complete\nsource_state=in_progress\n".getBytes("UTF-8"));
+        Files.write(new File(cq3, "g7_state.txt").toPath(), "state=in_progress\n".getBytes("UTF-8"));
+        String ei = read(G7ExecDumpExport.export(fd, l.get(0), "v", "h", "l", "d").zip).get("export-info.txt");
+        check("A2: the ZIP's export-info.txt carries run_clone_origin / copied_at / both source_state / agree=yes / g7_state_now", ei.contains("run_clone_origin=clone-001") && ei.contains("run_clone_copied_at_ms=1795900000000") && ei.contains("run_clone_source_state_origins_txt=in_progress") && ei.contains("run_clone_source_state_clone_state_txt=in_progress") && ei.contains("run_clone_source_state_agree=yes") && ei.contains("run_clone_g7_state_now=in_progress"));
+        Files.write(new File(cq3, "clone_state.txt").toPath(), "state=clone_complete\nsource_state=done\n".getBytes("UTF-8"));
+        check("A2: records that disagree show agree=NO in the ZIP", read(G7ExecDumpExport.export(fd, l.get(0), "v", "h", "l", "d").zip).get("export-info.txt").contains("run_clone_source_state_agree=NO"));
+        Files.delete(new File(vmDir, "clone_origins.txt").toPath());
         Map<String, String> z4 = read(G7ExecDumpExport.export(fd, l.get(1), "v", "h", "l", "d").zip);
         check("A: an explicitly chosen older run (004) exports ITS logs + bundle, labelled OLDER", z4.containsKey("aircapture/pipefail_aa/fs.spv") && z4.get("aircapture/pipefail_aa/fs.spv").contains("MARK4") && z4.containsKey(String.format("logs/g7_lagfx_%013d.txt", T4 + 1))
               && !z4.containsKey(String.format("logs/g7_lagfx_%013d.txt", T3 + 1)) && z4.get("export-info.txt").startsWith("export_of=OLDER RUN"));

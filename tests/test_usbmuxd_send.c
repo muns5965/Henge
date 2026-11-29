@@ -55,7 +55,9 @@ static void reset_counts(void) { g_nscript = g_si = g_nx = 0; g_allocs = g_frees
 #define PROTO_SETUP 2
 #define PROTO_TCP 6
 
-static void *sender9(void *p) { char hdr[64] = {0}; char b[40] = {0}; for (int i = 0; i < 10000; i++) hv_t_send((struct mux_device *)p, PROTO_TCP, hdr, b, i % 3 ? 36 : 3); return NULL; }
+static char g_big9[16384];
+/* the Y700 case: one thread sends 16259-byte data packets (16 mux + 20 tcp + 16223 payload), the others 36-byte ACKs (headers only) */
+static void *sender9(void *p) { static int who; int me = __atomic_fetch_add(&who, 1, __ATOMIC_RELAXED); char hdr[64] = {0}; for (int i = 0; i < 10000; i++) { if (me == 0) hv_t_send((struct mux_device *)p, PROTO_TCP, hdr, g_big9, 16223); else hv_t_send((struct mux_device *)p, PROTO_TCP, hdr, NULL, 0); } return NULL; }
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);

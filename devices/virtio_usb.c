@@ -24,9 +24,13 @@ static void drop_all_locked(HvVirtioUsb *d) {
 
 static uint32_t ep_bit(uint8_t ep) { return 1u << ((ep & 0x0f) | (ep & 0x80 ? 16 : 0)); }
 
-static void put_msg(HvVirtioUsb *d, HvVusbMsg *m) {
+static void put_msg_s(HvVirtioUsb *d, HvVusbMsg *m, int bound, uint32_t session);
+static void put_msg(HvVirtioUsb *d, HvVusbMsg *m) { put_msg_s(d, m, 0, 0); }
+/* bound: the message belongs to connection `session`; it is registered only while that is still the current one (checked under the same lock), else dropped. */
+static void put_msg_s(HvVirtioUsb *d, HvVusbMsg *m, int bound, uint32_t session) {
     if (d->log) fprintf(stderr, "virtio-usb: response type %u ep %#x len %u\n", m->type, m->ep, m->len);
     pthread_mutex_lock(&d->mu);
+    if (bound && d->session != session) { pthread_mutex_unlock(&d->mu); msg_free(m); d->stale_dropped++; return; }   /* from a connection that has ended */
     uint32_t lost_n = 0;
     if (d->in_tail - d->in_head < HV_VUSB_RING) d->in[d->in_tail++ % HV_VUSB_RING] = *m;
     else {   /* the host is not taking responses: this one cannot be kept. Record it, so the transfer waiting for it can end with an error instead of waiting for ever */
@@ -59,6 +63,17 @@ uint32_t hv_vusb_truncated_total(HvVirtioUsb *d) {
     uint32_t n = d->out_truncated;
     pthread_mutex_unlock(&d->mu);
     return n;
+}
+
+/* A response that belongs to connection `session`: registered only while that is still the current one. */
+void hv_vusb_put_response_session(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len, uint32_t session) {
+    HvVusbMsg m = {.type = type, .ep = ep, .len = len};
+    if (len) {
+        m.data = malloc(len);
+        if (!m.data) return;
+        memcpy(m.data, data, len);
+    }
+    put_msg_s(d, &m, 1, session);
 }
 
 void hv_vusb_put_response(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len) {
@@ -97,6 +112,7 @@ static void drain_responses(HvVirtioUsb *d) {
     HvVirtio *v = &d->vio;
     static HvVirtqElem e;
     int any = 0;
+    pthread_mutex_lock(&d->mu); uint32_t sess = d->session; pthread_mutex_unlock(&d->mu);   /* the connection these responses were posted in */
     pthread_mutex_lock(&d->rsp_mu);   /* the notify (vCPU thread) and the poll tick may both be here: the ring pops and the shared element must not interleave */
     while (hv_virtq_pop(v, RSPQ, &e) > 0) {
         uint32_t total = 0;
@@ -110,8 +126,9 @@ static void drain_responses(HvVirtioUsb *d) {
             if (m.data) hv_virtq_read(v, &e, 2, m.data, m.len);
             else m.len = 0;
         }
-        put_msg(d, &m);
-        hv_virtq_push(v, RSPQ, &e, 0);
+        put_msg_s(d, &m, 1, sess);   /* the guest did send this message: it is delivered to the host even if giving the buffer back fails below */
+        if (hv_virtq_push(v, RSPQ, &e, 0) != 0 && (++d->rsp_pushfail == 1 || d->rsp_pushfail % 1024 == 0))
+            fprintf(stderr, "virtio-usb: a response buffer could not be given back to the guest (%u so far); the message itself was delivered\n", d->rsp_pushfail);
         any = 1;
     }
     pthread_mutex_unlock(&d->rsp_mu);
@@ -146,6 +163,7 @@ static void deliver_requests(HvVirtioUsb *d) {
     int any = 0;
     uint32_t refused = 0;   /* one bit per endpoint (ep_bit): any number of refusals in one pass, one ABORT per endpoint */
     pthread_mutex_lock(&d->mu);
+    uint32_t sess = d->session;   /* refusals below answer requests of THIS connection */
     while (d->out_head != d->out_tail) {
         HvVusbMsg *m = &d->out[d->out_head % HV_VUSB_RING];
         int r = hv_virtq_pop(v, REQQ, &e);
@@ -159,7 +177,7 @@ static void deliver_requests(HvVirtioUsb *d) {
             if (++d->out_truncated == 1 || d->out_truncated % 1024 == 0)
                 fprintf(stderr, "virtio-usb: request ep %#x len %u does not fit a %u-byte guest buffer: refused, not delivered (%u so far)\n", m->ep, m->len, room, d->out_truncated);
             refused |= ep_bit(m->ep);
-            hv_virtq_push(v, REQQ, &e, 0);
+            if (hv_virtq_push(v, REQQ, &e, 0) != 0) d->out_pushfail++;
             msg_free(m);
             d->out_head++;
             any = 1;
@@ -184,7 +202,7 @@ static void deliver_requests(HvVirtioUsb *d) {
         }
         if (bad) {   /* an incomplete or wrong buffer must not become a completed transfer: the guest gets it back empty, the host's transfer ends with ABORT */
             refused |= ep_bit(m->ep);
-            hv_virtq_push(v, REQQ, &e, 0);
+            if (hv_virtq_push(v, REQQ, &e, 0) != 0) d->out_pushfail++;
             msg_free(m);
             d->out_head++;
             any = 1;
@@ -204,7 +222,7 @@ static void deliver_requests(HvVirtioUsb *d) {
     for (int b = 0; b < 32; b++) {   /* outside the lock: put_msg takes it */
         if (!(refused & (1u << b))) continue;
         HvVusbMsg a = {.type = HV_VUSB_RSP_ABORT, .ep = (uint8_t)((b & 0x0f) | (b >= 16 ? 0x80 : 0)), .len = 0, .data = NULL};
-        put_msg(d, &a);
+        put_msg_s(d, &a, 1, sess);   /* only into the connection whose request was refused */
     }
     if (any) hv_virtio_interrupt(v);
 }

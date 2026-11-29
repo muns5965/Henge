@@ -370,7 +370,8 @@ static void run(Xfer *x) {
     uint8_t ep = t->endpoint;
     int in = (ep & 0x80) != 0, ix = ep_index(ep);
     int acks = 1; /* responses that end this transfer */
-    uint32_t epoch = epoch_now();
+    uint32_t epoch;   /* the connection generation this transfer belongs to, taken together with the check that its device IS the current one (a reset between the two would pair an old device with a new epoch) */
+    { pthread_mutex_lock(&g_mu); int cur = d == g_dev && !d->gone; epoch = g_epoch; pthread_mutex_unlock(&g_mu); if (!cur) { complete(x, LIBUSB_TRANSFER_NO_DEVICE, 0); return; } }
     if (!in) {
         /* On a real bus the data goes in packets and fills the device's
            posted reads one after another; here each request is one read,
@@ -430,6 +431,7 @@ static void run(Xfer *x) {
         /* The rest of a device write bigger than the last read: on a bus the
            host reads it in the next transfers, so serve it first. */
         pthread_mutex_lock(&g_mu);
+        if (epoch != g_epoch) { pthread_mutex_unlock(&g_mu); complete(x, LIBUSB_TRANSFER_NO_DEVICE, 0); return; }   /* the connection ended: this transfer must not read or change the next one's state */
         if (g_left_len[ix]) {
             int n = (int)g_left_len[ix] < t->length ? (int)g_left_len[ix] : t->length;
             memcpy(t->buffer, g_left[ix] + g_left_off[ix], (size_t)n);
@@ -440,7 +442,7 @@ static void run(Xfer *x) {
             return;
         }
         int have = g_outstanding[ix] > 0;
-        uint32_t ep_epoch = g_epoch;
+        uint32_t ep_epoch = epoch;   /* equal to g_epoch here: checked above under the same lock */
         if (!have) g_outstanding[ix]++;
         pthread_mutex_unlock(&g_mu);
         /* A request a cancelled transfer left with the guest is still good:
@@ -468,7 +470,7 @@ static void run(Xfer *x) {
         if (r > 0) {
             if (in) {
                 pthread_mutex_lock(&g_mu);
-                if (g_outstanding[ix]) g_outstanding[ix]--;
+                if (epoch == g_epoch && g_outstanding[ix]) g_outstanding[ix]--;   /* only this connection's count */
                 pthread_mutex_unlock(&g_mu);
             }
             int n = 0;
@@ -478,9 +480,11 @@ static void run(Xfer *x) {
                 if (in && n) memcpy(t->buffer, m.data, (size_t)n);
                 if (in && (int)m.len > t->length) { /* keep the rest for the next reads */
                     pthread_mutex_lock(&g_mu);
-                    free(g_left[ix]);
-                    g_left[ix] = m.data, m.data = NULL;
-                    g_left_off[ix] = (uint32_t)n, g_left_len[ix] = m.len - (uint32_t)n;
+                    if (epoch == g_epoch) {   /* the rest belongs to this connection; after a reset it is dropped (m.data is freed below), never handed to the next one */
+                        free(g_left[ix]);
+                        g_left[ix] = m.data, m.data = NULL;
+                        g_left_off[ix] = (uint32_t)n, g_left_len[ix] = m.len - (uint32_t)n;
+                    }
                     pthread_mutex_unlock(&g_mu);
                 }
             } else if (m.type == HV_VUSB_RSP_STALL) {
@@ -501,7 +505,7 @@ static void run(Xfer *x) {
         if (hv_vusb_take_lost(g_usb, ep)) {   /* the answer this transfer waits for was dropped (response ring full): it will never come */
             if (in) {
                 pthread_mutex_lock(&g_mu);
-                g_outstanding[ix] = 0;   /* the guest's request is spent: the next transfer asks again */
+                if (epoch == g_epoch) g_outstanding[ix] = 0;   /* the guest's request is spent: the next transfer asks again (this connection's count only) */
                 pthread_mutex_unlock(&g_mu);
             }
             if (!in) debt_add(ix, epoch, acks);

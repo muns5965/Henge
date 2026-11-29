@@ -360,6 +360,24 @@ static void many_refused(void) {
 #ifdef VIRTQ
 /* A guest buffer whose second part is not mapped: header written, payload not. The request must NOT complete as good (ABORT for the endpoint, buffer back empty), and a connection
    change must keep a transfer of the old connection out of the new one (send_bound / recv_ex by session). Device level. */
+static void dup_head(void) {
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
+    HvVirtio *v = &g_u->vio; v->q[0].enabled = v->q[1].enabled = 1; v->status = 4;
+    gq_setup(0, 0x100000, 0x200000);
+    HvVirtqElem e;
+    gq_post(0, 3, 0x200000, 64, 1);           /* an entry naming head 3 ... */
+    v->q[0].out[3] = 1;                       /* ... which is still outstanding */
+    int taken = 0; for (int i = 0; i < HV_VIRTQ_DUP_WAIT - 1; i++) taken += hv_virtq_pop(v, 0, &e);
+    EXPECT(taken == 0 && v->q[0].last_avail == 0, "dup_head: an entry naming an outstanding head is not handed out again and stays in place for later (taken %d, last_avail %u)", taken, v->q[0].last_avail);
+    v->q[0].out[3] = 0;                       /* the first request completed meanwhile: it was a slot seen too early */
+    EXPECT(hv_virtq_pop(v, 0, &e) == 1 && e.head == 3 && v->q[0].last_avail == 1 && v->q[0].dup_skipped == 0, "dup_head: once the head is free the same entry is taken normally, nothing skipped");
+    v->q[0].out[3] = 0;
+    gq_post(0, 5, 0x200100, 64, 1); v->q[0].out[5] = 1;
+    int r = 0; for (int i = 0; i < HV_VIRTQ_DUP_WAIT; i++) r += hv_virtq_pop(v, 0, &e);
+    EXPECT(r == 0 && v->q[0].dup_skipped == 1 && v->q[0].last_avail == 2 && v->q[0].out[5] == 1, "dup_head: a repeat that does not go away is skipped after %d looks, counted, and the first request keeps its head (skipped %u)", HV_VIRTQ_DUP_WAIT, v->q[0].dup_skipped);
+    hv_vusb_set_online(g_u, 0);
+}
 static void short_and_session(void) {
     g_u = hv_virtio_usb_create(NULL, NULL);
     if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
@@ -384,6 +402,9 @@ static void short_and_session(void) {
     HvVusbMsg n2 = {0};
     EXPECT(hv_vusb_recv_ex(g_u, 1, 0, &n2, 50, s1, NULL) == -1, "session_bind: a transfer of the old connection does not take the new connection's answer");
     EXPECT(hv_vusb_recv_ex(g_u, 1, 0, &n2, 50, s2, NULL) == 1, "session_bind: the new connection's own transfer gets it"); free(n2.data);
+    uint32_t before = g_u->stale_dropped;
+    hv_vusb_put_response_session(g_u, HV_VUSB_RSP_ABORT, 1, NULL, 0, s1);   /* an ABORT / response made for the connection that has ended */
+    EXPECT(g_u->stale_dropped == before + 1 && hv_vusb_recv_ex(g_u, 1, 0, &n2, 50, s2, NULL) == 0, "session_bind: an ABORT made for the old connection is not registered in the new one (dropped %u)", g_u->stale_dropped);
     hv_vusb_set_online(g_u, 0);
 }
 /* The sequence check on what is written to the guest: mux v2 packets numbered 5,6,7,7,9 (a repeat and a hole) must count two anomalies; 0,1,2 after a setup packet none. Device level. */
@@ -439,6 +460,7 @@ static int scenario_one(const char *sc) {
 #ifdef VIRTQ
     else if (!strcmp(sc, "seq_check")) seq_check();
     else if (!strcmp(sc, "short_session")) short_and_session();
+    else if (!strcmp(sc, "dup_head")) dup_head();
 #endif
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
@@ -447,7 +469,7 @@ static int scenario_one(const char *sc) {
 }
 static const char *const ALL[] = {"stream", "single", "stall_heavy",
 #ifdef VIRTQ
-    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session",
+    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session", "dup_head",
 #endif
     NULL};
 static int scenario_run(const char *sc) {

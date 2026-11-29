@@ -57,7 +57,7 @@ typedef struct HvVirtioUsb {
     uint16_t seq_hist[8]; uint32_t seq_hist_n;
     uint32_t lost_eps;             /* bit per endpoint index (see hv_vusb_take_lost): a response for it was dropped because the response ring was full */
     int single, verify;            /* comparison modes from the environment (default off): HV_VUSB_SINGLE=1 = the poll tick alone moves the queues (the notify only returns); HV_VUSB_VERIFY=1 = read every delivered request back from guest memory */
-    uint32_t out_short, out_mismatch, out_pushfail;   /* requests whose write into guest memory was short / read back different: refused with ABORT, never completed as good */
+    uint32_t out_short, out_mismatch, out_pushfail, rsp_pushfail, stale_dropped;   /* stale_dropped: responses / ABORTs of an ended connection that were not registered in the new one */   /* requests whose write into guest memory was short / read back different: refused with ABORT, never completed as good */
     uint32_t out_truncated;        /* requests that did not fit the guest buffer and were refused (never reset): see hv_vusb_truncated_total */
     uint32_t in_lost;              /* responses dropped for that reason, in total (never reset) */
     int online;                    /* a front-end is connected */
@@ -116,6 +116,7 @@ void hv_vusb_flush(HvVirtioUsb *d);
    (1 if there was one; free m->data), hand over a response. */
 void hv_vusb_set_online(HvVirtioUsb *d, int on);
 int hv_vusb_take_request(HvVirtioUsb *d, HvVusbMsg *m);
+void hv_vusb_put_response_session(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len, uint32_t session);
 void hv_vusb_put_response(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len);
 
 #endif

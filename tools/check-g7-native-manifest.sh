@@ -7,7 +7,7 @@
 # Usage: tools/check-g7-native-manifest.sh
 cd "$(dirname "$0")/.."
 SHIPPED="libvmrun.so libromextract.so libipswdl.so libg7runner.so libg7cloneboot.so"
-OPTIONAL="libcurltool.so libg7pipelinerepro.so libg7pipelinerepro_tu.so libnetprobe.so libg7cloneboot_tu.so libvulkan_freedreno.so libvulkan_freedreno_a8.so libadrenotools.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so"
+OPTIONAL="libcurltool.so libg7pipelinerepro.so libg7pipelinerepro_tu.so libg7gpucompat.so libg7gpucompat_tu.so libnetprobe.so libg7cloneboot_tu.so libvulkan_freedreno.so libvulkan_freedreno_a8.so libadrenotools.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libgsl_alloc_hook.so"
 NOT_SHIPPED="libvmrung0.so libvmrung2.so libvmrung3.so libvmrung4.so libvmrung5.so libvmrung6.so libvmrunirecv.so libvmruntss.so libvmruntsslpol.so libvmrunpreflight.so librestoreselftest.so libbmprobe.so libuirunner.so libuirunnervm.so libuirunnervmg4.so libuirunnervmi.so libg7probe.so"
 fail=0
 for n in $(grep -rhoE '"lib[a-z0-9_]+\.so"' android/app/src --include=*.java | tr -d '"' | sort -u); do

@@ -37,6 +37,15 @@ public class G7ProgressTest {
             q.begin(20000);
             ok(q.rows().isEmpty() && !q.hasStep(), "begin() clears the rows");
         }
+        {   // failure reason: the runner's g7-fail line and the restore tool's failed-transfer line
+            G7Progress q = new G7Progress(); q.begin(0);
+            ok(q.failure().isEmpty(), "no failure before a report");
+            q.feed("15:04:36.485   <Error> ipsw_extract_send: Sending file data for 043-18205-098.dmg.aea failed (sent 2301575168/5167382528)", 1);
+            q.feed("g7-fail: reason=restore-FAILED engine_err=-1 last_step=7 last_progress=44%", 2);
+            ok(q.failure().contains("restore-FAILED") && q.failure().contains("043-18205-098.dmg.aea") && q.failure().contains("2301575168 / 5167382528"), "failure text: " + q.failure());
+            q.begin(10);
+            ok(q.failure().isEmpty(), "begin() clears the failure text");
+        }
         System.out.println(bad == 0 ? "ALL PASS" : "FAIL: " + bad);
         System.exit(bad == 0 ? 0 : 1);
     }

@@ -5495,6 +5495,9 @@ static int hv_reverse_proxy_safe_free(reverse_proxy_client_t rproxy)
 }
 #endif
 
+/* Henge: set (once) when the restore loop saw an unrecoverable error; the host can then tell a failed engine from a running one even if the engine's teardown later hangs. */
+int hv_restore_failed_err = 0;
+
 int restore_device(struct idevicerestore_client_t* client, plist_t build_identity)
 {
 	int err = 0;
@@ -5979,6 +5982,7 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
 		// an unrecoverable error, so we need to bail.
 		if (err < 0) {
 			logger(LL_ERROR, "Unable to successfully restore device\n");
+			__atomic_store_n(&hv_restore_failed_err, err, __ATOMIC_SEQ_CST);
 			HV_FLAGS_OR(client, FLAG_QUIT);
 		}
 

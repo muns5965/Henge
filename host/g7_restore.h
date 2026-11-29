@@ -24,6 +24,7 @@ typedef struct {
     void (*cancel)(void *ctx);                            /* ask it to stop; returns at once; may be called more than once */
     void (*sleep_ms)(void *ctx, int ms);
     void *ctx;
+    int (*failed_seen)(void *ctx);   /* optional: nonzero once the tool has seen its own unrecoverable error although its result is not published yet (its teardown may hang) */
 } HvG7RestoreOps;
 
 typedef enum {

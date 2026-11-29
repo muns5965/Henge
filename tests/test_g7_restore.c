@@ -25,9 +25,10 @@ static int f_start(const HvG7RestoreReq *r, void *c) { (void)c; F.started++; F.e
 static int f_poll(void *c) { (void)c; int i = F.polls++; if (F.cancelled && F.after_cancel != 99) return F.after_cancel; return i < F.n ? F.script[i] : 1; }
 static void f_cancel(void *c) { (void)c; F.cancels++; F.cancelled = 1; }
 static void f_sleep(void *c, int ms) { (void)c; (void)ms; F.slept++; }
-static const HvG7RestoreOps OPS = {f_start, f_poll, f_cancel, f_sleep, NULL};
+static const HvG7RestoreOps OPS = {f_start, f_poll, f_cancel, f_sleep, NULL, NULL};
 static const HvG7RestoreReq REQ = {"x.ipsw", "/tmp", ECID};
 static HvG7RestoreLimits L = {.timeout_ms = 1000, .grace_ms = 400, .step_ms = 100};
+static int f_failed(void *c) { (void)c; return F.polls >= 3; }
 static void reset(void) { memset(&F, 0, sizeof F); F.after_cancel = 99; }
 
 static char T[200];
@@ -52,6 +53,11 @@ int main(void) {
     CHECK(hv_g7_restore_run(&REQ, &OPS, &L) == HV_G7R_SUCCESS_SIGNAL && F.started == 1 && F.cancels == 0 && F.ecid == ECID, "success: the signal arrives, one start, no cancel, the request reaches start");
     reset(); F.n = 2; F.script[0] = 1; F.script[1] = -1;
     CHECK(hv_g7_restore_run(&REQ, &OPS, &L) == HV_G7R_FAILED && F.cancels == 0, "failure result -> FAILED");
+    /* the tool reports its own failure but never publishes a result (hung teardown): FAILED after the grace, not a timeout and not a hang */
+    { HvG7RestoreOps o = OPS; o.failed_seen = f_failed; reset();
+      CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_FAILED && F.cancels == 1 && F.polls < 20, "failure seen + no result -> FAILED after the grace, one cancel (polls=%d)", F.polls);
+      reset(); F.n = 5; F.script[0] = F.script[1] = F.script[2] = F.script[3] = 1; F.script[4] = 0;
+      CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_SUCCESS_SIGNAL, "a result that arrives inside the grace still wins"); }
     reset(); F.n = 1; F.script[0] = 7;
     CHECK(hv_g7_restore_run(&REQ, &OPS, &L) == HV_G7R_FAILED, "an answer that is not 1/0/-1 counts as a failure, never as a success");
     reset(); F.start_rc = -1;

@@ -1282,6 +1282,8 @@ public class G7ExecActivity extends Activity {
                 if (st.startsWith("done:")) b.append("✔ ").append(label).append("  ").append(st.substring(5)).append('\n');
                 else { int pc = Integer.parseInt(st.substring(4)); b.append(live ? "▶ " : failed ? "✖ 중단됨: " : "• 마지막 단계: ").append(label).append(pc >= 0 ? " " + pc + "%" : "").append('\n'); }
             }
+            String fr = r.progress.failure();
+            if (!fr.isEmpty()) b.append("✖ ").append(fr).append("\n설치 상태: 실패(디스크·AUX는 in_progress로 보존됨). 이어받기는 지원하지 않으며, 복구에서 격리한 뒤 처음부터 다시 시작해야 합니다.\n");
             b.append("전체 경과 ").append(r.progress.elapsed(now)).append("\n※ 퍼센트는 현재 단계 기준입니다(전체 진행률은 제공되지 않음).");
         }
         boolean missing = !(pf.ipsw && pf.rom && pf.ecid);

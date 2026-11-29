@@ -25,12 +25,14 @@ HvG7RestoreOutcome hv_g7_restore_run(const HvG7RestoreReq *req, const HvG7Restor
     if (!req || !ops || !ops->start || !ops->poll || !ops->cancel || !ops->sleep_ms || !lim || lim->step_ms < 1 || lim->timeout_ms < 1) return HV_G7R_NOT_STARTED;
     atomic_store(&g_stop, 0);
     if (ops->start(req, ops->ctx) != 0) return HV_G7R_NOT_STARTED;
-    long elapsed = 0, cancel_at = -1;
+    long elapsed = 0, cancel_at = -1, fail_at = -1;
     int timed_out = 0, asked = 0;
     for (;;) {
         int p = ops->poll(ops->ctx);
         if (p == 0) return HV_G7R_SUCCESS_SIGNAL;   /* the tool's own result, even if a stop was asked a moment ago */
         if (p != 1) return asked ? (timed_out ? HV_G7R_TIMEOUT : HV_G7R_CANCELLED) : HV_G7R_FAILED;
+        if (!asked && fail_at < 0 && ops->failed_seen && ops->failed_seen(ops->ctx)) fail_at = elapsed;
+        if (fail_at >= 0 && !asked && elapsed - fail_at >= lim->grace_ms) { ops->cancel(ops->ctx); return HV_G7R_FAILED; }   /* the tool reported its own failure and then never published a result: a failure, not a run */
         if (!asked && (atomic_load(&g_stop) || elapsed >= lim->timeout_ms)) {
             timed_out = !atomic_load(&g_stop);
             asked = 1; cancel_at = elapsed;

@@ -54,7 +54,7 @@ static int child(const char *dir, int mode) {
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_term; sigaction(SIGTERM, &sa, NULL);
     char n[200];
     if (hv_g7_pair_begin(dir, ECID, hv_install_disk_create, n, sizeof n) != 0) return 90;
-    HvG7RestoreOps ops = {f_start, f_poll, f_cancel, f_sleep, NULL};
+    HvG7RestoreOps ops = {f_start, f_poll, f_cancel, f_sleep, NULL, NULL};
     HvG7RestoreReq req = {"x.ipsw", "/tmp", ECID};
     HvG7RestoreLimits lim = {.timeout_ms = 1000, .grace_ms = 400, .step_ms = 100};
     HvG7RestoreOutcome o = hv_g7_restore_run(&req, &ops, &lim);

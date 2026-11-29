@@ -14,7 +14,7 @@ final class G7Progress {
     private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; }
+    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -37,6 +37,10 @@ final class G7Progress {
         return line.substring(s, e < 0 ? line.length() : e).trim();
     }
 
+    private String failReason = "", failDetail = "";
+    /** Why the run ended as a failure, from the runner's "g7-fail:" line and the restore tool's own failed-transfer line; empty when none was reported. */
+    synchronized String failure() { return failReason.isEmpty() && failDetail.isEmpty() ? "" : (failReason.isEmpty() ? "복원 실패" : "복원 실패: " + failReason) + (failDetail.isEmpty() ? "" : " — 전송 중단: " + failDetail); }
+
     /** Takes one runner line; returns true if it was one of the progress lines. */
     synchronized boolean feed(String line, long nowMs) {
         if (line.startsWith("g7-step:")) {
@@ -54,6 +58,9 @@ final class G7Progress {
             if (n != null && s != null) { phases.add(n + " " + s + "초" + (m != null ? " (" + m + " MB/s)" : "")); if (phases.size() > 6) phases.remove(0); }
             return true;
         }
+        if (line.startsWith("g7-fail:")) { String rs = field(line, "reason"); failReason = rs == null ? "restore-failed" : rs; return true; }
+        { int a = line.indexOf("Sending file data for "), b = line.indexOf(" failed (sent ");   // the restore tool's own line: which transfer broke and how far it got
+          if (a >= 0 && b > a) { String nm = line.substring(a + 22, b).trim(), pr = line.substring(b + 14).replace(")", "").trim(); failDetail = nm + " (" + pr.replace("/", " / ") + " 바이트)"; return false; } }
         if (line.startsWith("g7-steptimes:")) { stepTimes = line.substring("g7-steptimes:".length()).trim(); return true; }
         return false;
     }

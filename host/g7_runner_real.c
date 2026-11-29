@@ -103,7 +103,9 @@ static int op_start(const HvG7RestoreReq *q, void *ctx) {
     if (hv_usb_wait_online(b->vusb, 60000) < 0) return -1;   /* the guest did not appear on the USB bus: the restore is not started */
     return hv_install_start(b->vusb, q->ipsw, q->workdir, q->ecid, on_progress, NULL);
 }
+extern int hv_restore_failed_err;
 static int op_poll(void *ctx) { (void)ctx; return hv_install_result(); }
+static int op_failed_seen(void *ctx) { (void)ctx; return __atomic_load_n(&hv_restore_failed_err, __ATOMIC_SEQ_CST) != 0; }
 static void op_cancel(void *ctx) { (void)ctx; hv_install_cancel(); }
 static void op_sleep(void *ctx, int ms) { (void)ctx; usleep((useconds_t)ms * 1000u); }
 static void on_term(int sig) { (void)sig; hv_g7_restore_request_stop(); }
@@ -186,7 +188,7 @@ static int real_restore(void) {
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     HvG7RestoreReq req = {.ipsw = S.ipsw, .workdir = S.workdir, .ecid = S.ecid};
-    HvG7RestoreOps ops = {op_start, op_poll, op_cancel, op_sleep, NULL};
+    HvG7RestoreOps ops = {op_start, op_poll, op_cancel, op_sleep, NULL, op_failed_seen};
     HvG7RestoreLimits lim = S.lim;
     hv_g7_trace_reset();
     hv_net_guard_observe_request(1);   /* TEMPORARY (user-approved 2026-11-24): Apple sub-hosts on 443 are let through and reported as g7-net-observe lines; remove once the exact list is known */
@@ -201,6 +203,7 @@ static int real_restore(void) {
     { char tm[400]; hv_g7_trace_times(tm, sizeof tm); if (tm[0]) printf("g7-steptimes: %s\n", tm); }
     if (wd_on) { __atomic_store_n(&g_watch_stop, 1, __ATOMIC_RELAXED); pthread_join(wd, NULL); }
     printf("g7: restore outcome %s\n", hv_g7_restore_outcome_name(o));
+    if (o == HV_G7R_FAILED || o == HV_G7R_TIMEOUT) { HvG7Trace ft; hv_g7_trace_get(&ft); printf("g7-fail: reason=restore-%s engine_err=%d last_step=%d last_progress=%d%% (the VM is stopped; the pair stays in_progress)\n", hv_g7_restore_outcome_name(o), __atomic_load_n(&hv_restore_failed_err, __ATOMIC_SEQ_CST), ft.last_step, ft.last_percent); }
     { char dl[1024]; if (hv_net_guard_denied_log(dl, sizeof dl)) printf("g7: refused destinations (name/address:port reason):\n%s", dl); }   /* what was missing from the allow-list: names and ports only */
     HvNetStats ns; hv_net_guard_stats(&ns);
     char line[512];

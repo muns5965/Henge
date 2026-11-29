@@ -68,6 +68,7 @@ uint64_t usb_get_speed(struct usb_device *dev);
 void usb_get_fds(struct fdlist *list);
 int usb_get_timeout(void);
 int usb_send(struct usb_device *dev, const unsigned char *buf, int length);
+int usb_send_ex(struct usb_device *dev, const unsigned char *buf, int length, int *queued);
 int usb_discover(void);
 void usb_autodiscover(int enable);
 int usb_process(void);

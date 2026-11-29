@@ -863,3 +863,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **시험**: tests/test_g7_restore(실패 관측+무결과→FAILED·cancel 1회, grace 안 성공은 성공) plain/asan 통과, G7ProgressTest 통과. 기기 동작은 미검증.
 - **감사**: 전송 경로(`_restore_send_file_data`, `ipsw_extract_send`)의 크기·오프셋은 size_t(64비트)라 2/4 GiB 한계 원인은 아님. usbmuxd `send_packet`은 tx_seq 증가 후 usb_send가 실패하면 번호 구멍이 생기는 구조지만 이 로그엔 usb_send 오류가 없다. 순번 강제·누락 건너뛰기는 하지 않았다.
 - **미해결**: 패킷 47248이 가상 USB 계층(libusb_shim/virtio_usb/usb_host) 또는 게스트에서 사라진 원인. 다음 Y700 재시도 시 유실 카운터(hv_vusb_lost_total 등)를 실패 줄에 함께 찍는 것이 다음 단서.
+
+## 후속 64 — 가상 USB 대용량 스트리밍 독립 시험 + 실패 종료 안전성 + usbmuxd 순번 (검토 66bb)
+- **독립 시험(복원 없이)**: `tests/test_usb_stream.c` + `tools/usb-stream-test.sh`(CI 연결). 가짜 게스트에 대해 OUT 2개(0x02·0x04, 전송 4개 동시 진행, 크기 1~65536·16 KiB 경계 포함)와 IN 1개(0x81, 게스트가 임의 길이로 부분 응답)를 동시에 흘리고 위치 키 패턴으로 모든 바이트를 순서·내용까지 대조, 게스트가 무작위로 멈춰 요청 링이 차게 함. 결과: 스트림당 2 GiB(합계 6 GiB, 스트림당 7만2천 패킷 > 65536)·스트림당 256 MiB 정지 과다 모드 모두 유실·중복·순서 오류·부분 전송·링 드롭 0, plain/ASan 통과. 즉 libusb_shim + virtio_usb 링 계층은 이 모델에서는 결함이 재현되지 않았다.
+- **이 시험이 닿지 않는 곳**: 실제 virtq 전달(`deliver_requests`의 게스트 버퍼 크기·잘림), 게스트 드라이버, usbmuxd 상위 흐름(연결 창·ACK). 잘림은 `request … does not fit` 줄이 stderr에 남는데 Y700 로그에 없었다. 원인은 여전히 미확정.
+- **usbmuxd 순번**: `send_packet`이 usb_send 전에 tx_seq를 올려, 넘기지 못한 패킷이 번호를 소비해 구멍을 만들 수 있었다. 이제 `usb_send_ex`로 데이터 전송이 libusb에 실제로 넘어간 경우에만 tx_seq를 올린다(번호를 만들어 끼우지 않고, 건너뛰지도 않음). 같은 경로의 이중 free(ZLP 실패 시 이미 큐에 들어간 버퍼를 다시 free)도 제거. 컴파일만 확인, 전용 시험은 없음.
+- **실패 종료 안전성**: 도구가 자체 실패를 보고한 뒤 오는 성공 신호는 믿지 않고 FAILED(시험 갱신). 도구 스레드가 아직 살아 있으면 VM flush·stop 후 아무것도 해제하지 않고 `G7RUN RESULT` 줄을 찍은 뒤 `_exit`; flush/stop이 120초 넘게 멈추면 `g7-fail: reason=flush-or-stop-stalled`로 종료(코드 6).
+- **카운터**: 복원 끝(성공·실패)에 `g7-usb:` 줄(성공·실패 전송 수, 누적 바이트, 링 드롭 수, 상태별 실패 수)을 출력, G7 화면 실패 문구에 '가상 USB: 실패 전송 N건, 링 유실 M건' 표시. 카운터 추가만으로 완료 처리하지 않는다.
+- **iPad Air M1 검토**: 위 스트리밍 시험은 장치 없이 메모리만 쓰는 C 코드라 시험용 IPA(저장 공간 불필요)로 옮길 수 있으나, 현재 IPA 빌드에는 시험 진입점이 없어 이번엔 만들지 않았다. 필요 시 별도 작업.

@@ -226,15 +226,19 @@ static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *he
 		}
 		mhdr->tx_seq = htons(dev->tx_seq);
 		mhdr->rx_seq = htons(dev->rx_seq);
-		dev->tx_seq++;
 	}
 	memcpy(buffer + mux_header_size, header, hdrlen);
 	if(data && length)
 		memcpy(buffer + mux_header_size + hdrlen, data, length);
 
-	if((res = usb_send(dev->usbdev, buffer, total)) < 0) {
-		usbmuxd_log(LL_ERROR, "usb_send failed while sending packet (len %d) to device %d: %d", total, dev->id, res);
-		free(buffer);
+	/* Henge: a packet takes its sequence number only once it was handed to the USB layer. Before, tx_seq moved first, so a packet that never left (usb_send refused it) left a
+	   hole the device reports as "detected duplicate packet. Expected N received M". The number is never forged: a packet that was queued keeps the one it was built with. */
+	int queued = 0;
+	res = usb_send_ex(dev->usbdev, buffer, total, &queued);
+	if (dev->version >= 2 && queued) dev->tx_seq++;
+	if (res < 0) {
+		usbmuxd_log(LL_ERROR, "usb_send failed while sending packet (len %d) to device %d: %d%s", total, dev->id, res, queued ? " (queued; the zero-length packet after it failed)" : " (not queued; its sequence number was not used)");
+		if (!queued) free(buffer);   /* a queued buffer belongs to the transfer (freed by its completion callback) */
 		return res;
 	}
 	return total;

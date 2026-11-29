@@ -56,6 +56,8 @@ on:
       - tools/install-plan-test.sh
       - tools/usb-ctrl-test.sh
       - tools/usb-faults-test.sh
+      - tools/usb-stream-test.sh
+      - tests/test_usb_stream.c
       - tools/usb-diag-gate-test.sh
       - tests/test_usb_diag_gate.c
       - devices/usb_diag_gate.h
@@ -390,6 +392,11 @@ jobs:
         run: |
           bash -n tools/usb-faults-test.sh
           tools/usb-faults-test.sh build-usbfaults
+
+      - name: "Test bulk streaming through the virtual USB data path (two OUT endpoints and one IN endpoint at once, random guest stalls; every byte checked in order; plain and ASan + UBSan)"
+        run: |
+          bash -n tools/usb-stream-test.sh
+          tools/usb-stream-test.sh build-usbstream
 
       - name: "Test the rate limit of the virtual USB device's diagnostic lines (devices/usb_diag_gate.h: first events in full, then every 2000th; plain and TSan; bdif.c compiles with it)"
         run: |

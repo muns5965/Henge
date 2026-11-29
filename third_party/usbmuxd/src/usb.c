@@ -173,9 +173,12 @@ static void tx_callback(struct libusb_transfer *xfer)
 	libusb_free_transfer(xfer);
 }
 
-int usb_send(struct usb_device *dev, const unsigned char *buf, int length)
+/* Henge: *queued is set to 1 once the data transfer itself was handed to libusb, even if the trailing zero-length packet then failed: the caller must count the packet as
+   sent (its sequence number is used) in that case, and only in that case. */
+int usb_send_ex(struct usb_device *dev, const unsigned char *buf, int length, int *queued)
 {
 	int res;
+	if (queued) *queued = 0;
 	struct libusb_transfer *xfer = libusb_alloc_transfer(0);
 	libusb_fill_bulk_transfer(xfer, dev->handle, dev->ep_out, (void*)buf, length, tx_callback, dev, 0);
 	if((res = libusb_submit_transfer(xfer)) < 0) {
@@ -184,6 +187,7 @@ int usb_send(struct usb_device *dev, const unsigned char *buf, int length)
 		return res;
 	}
 	collection_add(&dev->tx_xfers, xfer);
+	if (queued) *queued = 1;
 	if (length % dev->wMaxPacketSize == 0) {
 		usbmuxd_log(LL_DEBUG, "Send ZLP");
 		// Send Zero Length Packet
@@ -198,6 +202,11 @@ int usb_send(struct usb_device *dev, const unsigned char *buf, int length)
 		collection_add(&dev->tx_xfers, xfer);
 	}
 	return 0;
+}
+
+int usb_send(struct usb_device *dev, const unsigned char *buf, int length)
+{
+	return usb_send_ex(dev, buf, length, NULL);
 }
 
 // Callback from read operation

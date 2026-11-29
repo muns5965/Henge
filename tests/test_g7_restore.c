@@ -57,7 +57,7 @@ int main(void) {
     { HvG7RestoreOps o = OPS; o.failed_seen = f_failed; reset();
       CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_FAILED && F.cancels == 1 && F.polls < 20, "failure seen + no result -> FAILED after the grace, one cancel (polls=%d)", F.polls);
       reset(); F.n = 5; F.script[0] = F.script[1] = F.script[2] = F.script[3] = 1; F.script[4] = 0;
-      CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_SUCCESS_SIGNAL, "a result that arrives inside the grace still wins"); }
+      CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_FAILED, "a success signal after the tool's own unrecoverable error is never believed"); }
     reset(); F.n = 1; F.script[0] = 7;
     CHECK(hv_g7_restore_run(&REQ, &OPS, &L) == HV_G7R_FAILED, "an answer that is not 1/0/-1 counts as a failure, never as a success");
     reset(); F.start_rc = -1;

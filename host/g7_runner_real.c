@@ -180,6 +180,22 @@ static void tss_attempt_line(int attempt, int curl_rc, long http_code, long long
     ssize_t r = write(2, line, strlen(line)); (void)r;   /* one write: no stdio lock */
 }
 
+/* One line of the virtual USB data path's own counters (host/libusb_shim.c, devices/virtio_usb.c): what went through and what was refused or dropped on the way. Numbers only. */
+static void usb_counter_line(const char *tag) {
+    HvVmapple *b = hv_vm_board();
+    unsigned long long lost = b && b->vusb ? hv_vusb_lost_total(b->vusb) : 0;
+    printf("g7-usb: %s data_ok=%d data_bad=%d bytes_ok=%llu ring_dropped=%llu bad_by_status[err=%u,timeout=%u,cancel=%u,stall=%u,nodev=%u,overflow=%u]\n", tag,
+           hv_libusb_data_transfer_ok_count(), hv_libusb_data_transfer_bad_count(), (unsigned long long)hv_libusb_data_transfer_bytes(), lost,
+           hv_libusb_data_bad_hist(1), hv_libusb_data_bad_hist(2), hv_libusb_data_bad_hist(3),
+           hv_libusb_data_bad_hist(4), hv_libusb_data_bad_hist(5), hv_libusb_data_bad_hist(6));
+}
+
+static void *flush_guard_main(void *arg) {
+    for (int i = 0; i < 120; i++) { sleep(1); if (__atomic_load_n((int *)arg, __ATOMIC_SEQ_CST)) return NULL; }
+    printf("g7-fail: reason=flush-or-stop-stalled(120s) the disks may not be flushed; the pair stays in_progress\n"); fflush(stdout);
+    _exit(6);
+}
+
 static int real_restore(void) {
     if (!ipsw_same_file()) { printf("g7: the IPSW is not the file that was verified; the restore was not started\n"); return -1; }
     struct sigaction sa;
@@ -203,18 +219,27 @@ static int real_restore(void) {
     { char tm[400]; hv_g7_trace_times(tm, sizeof tm); if (tm[0]) printf("g7-steptimes: %s\n", tm); }
     if (wd_on) { __atomic_store_n(&g_watch_stop, 1, __ATOMIC_RELAXED); pthread_join(wd, NULL); }
     printf("g7: restore outcome %s\n", hv_g7_restore_outcome_name(o));
+    usb_counter_line(o == HV_G7R_SUCCESS_SIGNAL ? "end" : "at-failure");
     if (o == HV_G7R_FAILED || o == HV_G7R_TIMEOUT) { HvG7Trace ft; hv_g7_trace_get(&ft); printf("g7-fail: reason=restore-%s engine_err=%d last_step=%d last_progress=%d%% (the VM is stopped; the pair stays in_progress)\n", hv_g7_restore_outcome_name(o), __atomic_load_n(&hv_restore_failed_err, __ATOMIC_SEQ_CST), ft.last_step, ft.last_percent); }
     { char dl[1024]; if (hv_net_guard_denied_log(dl, sizeof dl)) printf("g7: refused destinations (name/address:port reason):\n%s", dl); }   /* what was missing from the allow-list: names and ports only */
     HvNetStats ns; hv_net_guard_stats(&ns);
     char line[512];
     if (o == HV_G7R_NO_SIGNAL) { hv_g7_summary(S.dir, o, ns.denied, &lim, line, sizeof line); printf("%s\n", line); fflush(stdout); _exit(5); }   /* the restore did not end even after the cancel: nothing may be freed or closed, the process just ends */
+    /* The restore tool may still be running its teardown (a forced FAILED, or a cancel it did not answer): nothing it can still touch may be freed, so such an end leaves by _exit
+       after the disks are flushed and the machine is stopped. A flush or stop that itself stalls ends the process after 120 s, so a hung disk can never keep the run "alive". */
+    int tool_alive = hv_install_result() == 1;
+    static int flush_done;
+    { pthread_t fw; if (pthread_create(&fw, NULL, flush_guard_main, &flush_done) == 0) pthread_detach(fw); }
     hv_vm_flush_disks();
     hv_vm_stop();
+    __atomic_store_n(&flush_done, 1, __ATOMIC_SEQ_CST);
     char note[300];
     HvG7Conclusion c = hv_g7_conclude(S.dir, o, note, sizeof note);
     printf("g7: %s\n", note);
     hv_g7_summary(S.dir, o, ns.denied, &lim, line, sizeof line);   /* after the conclusion, so pair= is the state the next run will find */
     printf("%s\n", line);
+    if (tool_alive) { printf("g7: the restore tool had not ended; the process exits without releasing what it may still use\n");
+        printf("G7RUN RESULT: %s stage=%d: the restore did not finish\n", c == HV_G7_CONCLUDED_DONE ? "RAN" : "FAILED", (int)(c == HV_G7_CONCLUDED_DONE ? HV_G7_STAGE_DONE : HV_G7_STAGE_RESTORE)); fflush(stdout); _exit(c == HV_G7_CONCLUDED_DONE ? 0 : 2); }
     return c == HV_G7_CONCLUDED_DONE ? 0 : -1;
 }
 

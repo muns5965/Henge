@@ -43,6 +43,8 @@ public class G7ProgressTest {
             q.feed("15:04:36.485   <Error> ipsw_extract_send: Sending file data for 043-18205-098.dmg.aea failed (sent 2301575168/5167382528)", 1);
             q.feed("g7-fail: reason=restore-FAILED engine_err=-1 last_step=7 last_progress=44%", 2);
             ok(q.failure().contains("restore-FAILED") && q.failure().contains("043-18205-098.dmg.aea") && q.failure().contains("2301575168 / 5167382528"), "failure text: " + q.failure());
+            q.feed("g7-usb: at-failure data_ok=51000 data_bad=2 bytes_ok=2301000000 ring_dropped=7 bad_by_status[err=2,timeout=0]", 3);
+            ok(q.failure().contains("실패 전송 2건") && q.failure().contains("링 유실 7건"), "usb counters in the failure text: " + q.failure());
             q.begin(10);
             ok(q.failure().isEmpty(), "begin() clears the failure text");
         }

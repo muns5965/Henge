@@ -22,6 +22,9 @@ on:
     paths:
       - .github/workflows/android-g7lagfx.yml
       - tools/lagfx-clone-build.sh
+      - tools/gpucompat-turnip-build.sh
+      - tools/check-g7-native-manifest.sh
+      - host/gpucompat_turnip.c
       - tools/check-runner-vm-clone-lagfx-safe.sh
       - devices/pvg_lagfx.*
       - android/**

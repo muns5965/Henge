@@ -21,6 +21,7 @@
 static int bad;
 #define EXPECT(cond, ...) do { int ok_ = !!(cond); printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); printf("\n"); fflush(stdout); if (!ok_) bad++; } while (0)
 
+#ifndef VIRTQ
 int hv_virtq_pop(HvVirtio *v, int q, HvVirtqElem *e) { (void)v, (void)q, (void)e; return 0; }
 void hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t w) { (void)v, (void)q, (void)e, (void)w; }
 void hv_virtio_interrupt(HvVirtio *v) { (void)v; }
@@ -29,6 +30,17 @@ uint32_t hv_virtq_read(HvVirtio *v, const HvVirtqElem *e, uint32_t o, void *b, u
 uint32_t hv_virtq_write(HvVirtio *v, const HvVirtqElem *e, uint32_t o, const void *b, uint32_t l) { (void)v, (void)e, (void)o, (void)b, (void)l; return 0; }
 uint32_t hv_virtq_writable(const HvVirtqElem *e) { (void)e; return 0; }
 void hv_machine_wake(HvMachine *m) { (void)m; }
+#else
+/* VIRTQ build: the real devices/virtio.c ring code runs against a flat fake guest memory; this file plays the guest DRIVER (posts buffers, reads the used ring, answers). */
+#include "../devices/virtio.h"
+#define GM_SIZE (24u << 20)
+static uint8_t GM[GM_SIZE];
+void *hv_phys_ptr(HvMachine *m, uint64_t a, uint64_t n) { (void)m; return a + n <= GM_SIZE ? GM + a : NULL; }
+void hv_pci_init(HvPciDev *d, uint16_t v, uint16_t dev, uint32_t cls, uint16_t sv, uint16_t sd) { (void)d, (void)v, (void)dev, (void)cls, (void)sv, (void)sd; }
+void hv_pci_add_bar(HvPciDev *d, int bar, uint64_t size, int mmio) { (void)d, (void)bar, (void)size, (void)mmio; }
+void hv_pci_set_intx(HvPciDev *d, int level) { (void)d, (void)level; }
+void hv_machine_wake(HvMachine *m) { (void)m; }
+#endif
 int hv_pcie_attach(HvPcie *b, HvPciDev *p) { (void)b, (void)p; return 0; }
 
 /* the byte at stream position p of stream s */
@@ -43,43 +55,138 @@ static int g_guest_err;         /* first mismatch seen by the guest (0 none) */
 static uint64_t g_err_pos; static int g_err_ep;
 static uint64_t g_pieces, g_acks;
 static pthread_t g_th;
+#ifdef VIRTQ
+static int g_bufsz = 16390 + 16;   /* the size of each guest request buffer (HV_VQ_BUF overrides); the device needs 6 + payload */
+static uint64_t g_truncated_seen;  /* requests the DRIVER found shorter than their header said */
+#endif
 
+/* how the guest answers: straight into the response ring (fake guest), or into a posted response buffer of the real queue (VIRTQ driver) */
+static void (*g_reply)(uint8_t type, uint8_t ep, const void *data, uint32_t len);
+static void reply_ring(uint8_t type, uint8_t ep, const void *data, uint32_t len) { hv_vusb_put_response(g_u, type, ep, data, len); }
+
+/* one request as the guest sees it. `have` = payload bytes that actually reached the guest (less than m->len when the buffer cut it). */
+static void guest_msg(const HvVusbMsg *m, uint32_t have, uint64_t *r) {
+    if (m->type == HV_VUSB_REQ_RESET) { g_reply(HV_VUSB_RSP_RESET, 0, NULL, 0); return; }
+    if (m->ep == 0) {   /* enumeration: the device and configuration descriptors, as the faults harness answers them */
+        if (m->data && have >= 8) {
+            const uint8_t *q = m->data; uint16_t val = (uint16_t)(q[2] | q[3] << 8);
+            if (q[1] == 6 && val == 0x0100) { uint8_t d[18] = {18, 1, 0x00, 0x02, 0, 0, 0, 64, 0x6b, 0x10, 0x01, 0x12, 0, 1, 0, 0, 0, 1}; g_reply(HV_VUSB_RSP_DATA, 0, d, 18); }
+            else if (q[1] == 6 && (val >> 8) == 2) { uint8_t c[9] = {9, 2, 9, 0, 0, 1, 0, 0x80, 50}; g_reply(HV_VUSB_RSP_DATA, 0, c, 9); }
+        }
+        return;
+    }
+    if (m->ep & 0x80) {   /* IN: answer with a random part of the request, from the IN stream */
+        uint32_t n = 1 + rnd(r) % (m->len ? m->len : 1);
+        uint8_t *p = malloc(n);
+        for (uint32_t i = 0; i < n; i++) p[i] = pat(2, g_in_sent + i);
+        g_in_sent += n;
+        g_reply(HV_VUSB_RSP_DATA, m->ep, p, n);
+        free(p);
+    } else {
+        int s = m->ep == 0x02 ? 0 : 1;
+        for (uint32_t i = 0; i < m->len && !g_guest_err; i++)
+            if (i >= have || ((const uint8_t *)m->data)[i] != pat(s, g_got[s] + i)) { g_err_pos = g_got[s] + i; g_err_ep = m->ep; ST(g_guest_err, 1); }
+        g_got[s] += m->len;
+        __atomic_add_fetch(&g_pieces, 1, __ATOMIC_SEQ_CST);
+        __atomic_add_fetch(&g_acks, 1, __ATOMIC_SEQ_CST);
+        g_reply(HV_VUSB_RSP_DATA, m->ep, NULL, 0);   /* the empty "done" of one piece */
+    }
+}
+
+#ifndef VIRTQ
 static void *guest(void *arg) {
     (void)arg;
+    g_reply = reply_ring;
     uint64_t r = 12345;
     while (!RD(g_stop)) {
         if (g_stall_pct && rnd(&r) % 100 < (uint32_t)g_stall_pct) { usleep(200 + rnd(&r) % 3000); continue; }   /* the guest's buffers are not posted for a moment */
         HvVusbMsg m;
         if (!hv_vusb_take_request(g_u, &m)) { usleep(100); continue; }
-        if (m.type == HV_VUSB_REQ_RESET) { hv_vusb_put_response(g_u, HV_VUSB_RSP_RESET, 0, NULL, 0); free(m.data); continue; }
-        if (m.ep == 0) {   /* enumeration: the device and configuration descriptors, as the faults harness answers them */
-            if (m.data && m.len >= 8) {
-                const uint8_t *q = m.data; uint16_t val = (uint16_t)(q[2] | q[3] << 8);
-                if (q[1] == 6 && val == 0x0100) { uint8_t d[18] = {18, 1, 0x00, 0x02, 0, 0, 0, 64, 0x6b, 0x10, 0x01, 0x12, 0, 1, 0, 0, 0, 1}; hv_vusb_put_response(g_u, HV_VUSB_RSP_DATA, 0, d, 18); }
-                else if (q[1] == 6 && (val >> 8) == 2) { uint8_t c[9] = {9, 2, 9, 0, 0, 1, 0, 0x80, 50}; hv_vusb_put_response(g_u, HV_VUSB_RSP_DATA, 0, c, 9); }
-            }
-            free(m.data); continue;
-        }
-        if (m.ep & 0x80) {   /* IN: answer with a random part of the request, from the IN stream */
-            uint32_t n = 1 + rnd(&r) % (m.len ? m.len : 1);
-            uint8_t *p = malloc(n);
-            for (uint32_t i = 0; i < n; i++) p[i] = pat(2, g_in_sent + i);
-            g_in_sent += n;
-            hv_vusb_put_response(g_u, HV_VUSB_RSP_DATA, m.ep, p, n);
-            free(p);
-        } else {
-            int s = m.ep == 0x02 ? 0 : 1;
-            for (uint32_t i = 0; i < m.len && !g_guest_err; i++)
-                if (((uint8_t *)m.data)[i] != pat(s, g_got[s] + i)) { g_err_pos = g_got[s] + i; g_err_ep = m.ep; ST(g_guest_err, 1); }
-            g_got[s] += m.len;
-            __atomic_add_fetch(&g_pieces, 1, __ATOMIC_SEQ_CST);
-            __atomic_add_fetch(&g_acks, 1, __ATOMIC_SEQ_CST);
-            hv_vusb_put_response(g_u, HV_VUSB_RSP_DATA, m.ep, NULL, 0);   /* the empty "done" of one piece */
-        }
+        guest_msg(&m, m.len, &r);
         free(m.data);
     }
     return NULL;
 }
+#else
+/* ---- the guest driver on the real rings ---- */
+#define QSZ 256
+#define NREQ 64          /* request buffers kept posted */
+#define NRSP 64          /* response slots */
+#define RSPSLOT 20000
+typedef struct { uint64_t desc, avail, used, buf; uint16_t avail_idx, last_used; } GQ;
+static GQ gq[2];
+static void gq_setup(int qi, uint64_t base, uint64_t buf) {
+    gq[qi] = (GQ){.desc = base, .avail = base + 0x1000, .used = base + 0x2000, .buf = buf};
+    HvVirtq *q = &g_u->vio.q[qi];
+    q->size = QSZ; q->enabled = 1; q->desc = gq[qi].desc; q->avail = gq[qi].avail; q->used = gq[qi].used; q->last_avail = 0;
+}
+static void gq_post(int qi, uint16_t id, uint64_t addr, uint32_t len, int device_writes) {
+    GQ *g = &gq[qi];
+    uint8_t *d = GM + g->desc + 16u * id;
+    uint16_t flags = device_writes ? 2 : 0, next = 0;
+    memcpy(d, &addr, 8); memcpy(d + 8, &len, 4); memcpy(d + 12, &flags, 2); memcpy(d + 14, &next, 2);
+    uint8_t *av = GM + g->avail;
+    memcpy(av + 4 + 2u * (g->avail_idx % QSZ), &id, 2);
+    g->avail_idx++;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n((uint16_t *)(av + 2), g->avail_idx, __ATOMIC_RELEASE);
+}
+static int gq_next_used(int qi, uint16_t *id, uint32_t *len) {
+    GQ *g = &gq[qi];
+    uint16_t idx = __atomic_load_n((uint16_t *)(GM + g->used + 2), __ATOMIC_ACQUIRE);
+    if (idx == g->last_used) return 0;
+    uint8_t *u = GM + g->used + 4 + 8u * (g->last_used % QSZ);
+    uint32_t i32; memcpy(&i32, u, 4); memcpy(len, u + 4, 4); *id = (uint16_t)i32;
+    g->last_used++;
+    return 1;
+}
+static uint8_t g_rsp_free[NRSP];
+static void reply_virtq(uint8_t type, uint8_t ep, const void *data, uint32_t len) {
+    for (;;) {   /* a response slot comes back through the used ring of queue 1 once the device has taken it */
+        uint16_t id; uint32_t l;
+        while (gq_next_used(1, &id, &l)) g_rsp_free[id] = 1;
+        for (int i = 0; i < NRSP; i++) if (g_rsp_free[i]) {
+            g_rsp_free[i] = 0;
+            uint8_t *p = GM + gq[1].buf + (uint64_t)i * RSPSLOT;
+            p[0] = type; p[1] = ep; if (len) memcpy(p + 2, data, len);
+            gq_post(1, (uint16_t)i, gq[1].buf + (uint64_t)i * RSPSLOT, 2 + len, 0);
+            return;
+        }
+        if (RD(g_stop)) return;
+        usleep(50);
+    }
+}
+static void *poller(void *arg) { (void)arg; while (!RD(g_stop)) { hv_virtio_usb_poll(g_u); usleep(30); } return NULL; }
+static void *guest(void *arg) {
+    (void)arg;
+    g_reply = reply_virtq;
+    uint64_t r = 12345;
+    g_u->vio.status = 4;   /* DRIVER_OK: the device now sees the guest on the bus */
+    gq_setup(0, 0x100000, 0x200000);
+    gq_setup(1, 0x180000, 0x200000 + (uint64_t)NREQ * (uint64_t)g_bufsz + 4096);
+    for (int i = 0; i < NRSP; i++) g_rsp_free[i] = 1;
+    for (int i = 0; i < NREQ; i++) gq_post(0, (uint16_t)i, gq[0].buf + (uint64_t)i * (uint64_t)g_bufsz, (uint32_t)g_bufsz, 1);
+    pthread_t pt; pthread_create(&pt, NULL, poller, NULL);
+    uint8_t *tmp = malloc(70000);
+    while (!RD(g_stop)) {
+        if (g_stall_pct && rnd(&r) % 100 < (uint32_t)g_stall_pct) { usleep(200 + rnd(&r) % 3000); continue; }   /* the driver does not look at its queue for a moment: buffers stay with the device or unposted */
+        uint16_t id; uint32_t written;
+        if (!gq_next_used(0, &id, &written)) { usleep(50); continue; }
+        uint8_t *b = GM + gq[0].buf + (uint64_t)id * (uint64_t)g_bufsz;
+        uint32_t len; memcpy(&len, b, 4);
+        HvVusbMsg m = {.type = b[5], .ep = b[4], .len = len, .data = NULL};
+        uint32_t have = written >= 6 ? written - 6 : 0;
+        if (m.ep & 0x80) have = len;   /* an IN request carries no payload */
+        else if (have < len) __atomic_add_fetch(&g_truncated_seen, 1, __ATOMIC_SEQ_CST);
+        if (!(m.ep & 0x80) && len) { memcpy(tmp, b + 6, have < len ? have : len); m.data = tmp; }
+        guest_msg(&m, have, &r);
+        gq_post(0, id, gq[0].buf + (uint64_t)id * (uint64_t)g_bufsz, (uint32_t)g_bufsz, 1);   /* the buffer goes back to the device */
+    }
+    free(tmp);
+    pthread_join(pt, NULL);
+    return NULL;
+}
+#endif
 
 #define WIN 4
 typedef struct { struct libusb_transfer *t; uint8_t *buf; int busy; } Slot;
@@ -120,14 +227,26 @@ static void in_cb(struct libusb_transfer *t) {
     else sl->busy = 0;
 }
 
+static int g_single;       /* only OUT 0x02 runs: one stream of HV_STREAM_MB (the Cryptex case: one long transfer in one direction) */
+static int g_expect_cut;   /* the guest buffer is deliberately too small: the cut must be counted by the device and seen by the driver, and the integrity checks are not applied */
 static void run(const char *name, int stall_pct) {
     uint64_t mb = getenv("HV_STREAM_MB") ? strtoull(getenv("HV_STREAM_MB"), NULL, 10) : 256;
     g_stall_pct = stall_pct;
+#ifdef VIRTQ
+    if (getenv("HV_VQ_BUF")) g_bufsz = atoi(getenv("HV_VQ_BUF"));
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); exit(2); }
+    g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
+#else
     g_u = calloc(1, sizeof *g_u);
     pthread_mutex_init(&g_u->mu, NULL);
     hv_vusb_cv_init(g_u);
     hv_vusb_set_online(g_u, 1);
+#endif
     pthread_create(&g_th, NULL, guest, NULL);
+#ifdef VIRTQ
+    for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) usleep(5000);   /* the poller sees DRIVER_OK and brings the port online */
+#endif
     hv_libusb_shim_attach(g_u);
     libusb_device **l = NULL;
     if (libusb_get_device_list(NULL, &l) < 1 || libusb_open(l[0], &g_h) != 0) { printf("FAIL harness\n"); exit(2); }
@@ -135,11 +254,11 @@ static void run(const char *name, int stall_pct) {
     for (int k = 0; k < 3; k++) {
         Stream *st = &g_s[k];
         memset(st, 0, sizeof *st);
-        st->s = k; st->ep = eps[k]; st->target = mb << 20; st->rs = 777 + (uint64_t)k;
+        st->s = k; st->ep = eps[k]; st->target = (g_single && k > 0) ? 0 : mb << 20; st->rs = 777 + (uint64_t)k;
         for (int i = 0; i < WIN; i++) { st->slot[i].t = libusb_alloc_transfer(0); st->slot[i].buf = malloc(65536); }
     }
     for (int k = 0; k < 2; k++) for (int i = 0; i < WIN; i++) submit_out(&g_s[k], &g_s[k].slot[i]);
-    { Slot *sl = &g_s[2].slot[0]; sl->busy = 1; libusb_fill_bulk_transfer(sl->t, g_h, 0x81, sl->buf, 16384, in_cb, sl, 0); libusb_submit_transfer(sl->t); }
+    if (!g_single) { Slot *sl = &g_s[2].slot[0]; sl->busy = 1; libusb_fill_bulk_transfer(sl->t, g_h, 0x81, sl->buf, 16384, in_cb, sl, 0); libusb_submit_transfer(sl->t); }
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
     uint64_t last = 0; int idle_s = 0;
     for (;;) {
@@ -161,15 +280,30 @@ static void run(const char *name, int stall_pct) {
         EXPECT(g_s[k].done == g_s[k].target && g_got[k] == g_s[k].target, "%s: OUT 0x%02x delivered %llu of %llu bytes, guest saw %llu", name, g_s[k].ep, (unsigned long long)g_s[k].done, (unsigned long long)g_s[k].target, (unsigned long long)g_got[k]);
         EXPECT(g_s[k].bad_status == 0 && g_s[k].short_xfer == 0, "%s: OUT 0x%02x every transfer completed in full (bad %d, short %d)", name, g_s[k].ep, g_s[k].bad_status, g_s[k].short_xfer);
     }
+    if (g_expect_cut) {
+#ifdef VIRTQ
+        EXPECT(hv_vusb_truncated_total(g_u) > 0 && hv_vusb_truncated_total(g_u) == RD(g_truncated_seen), "%s: every cut request is counted by the device (%u) and matches what the driver saw (%llu)", name, hv_vusb_truncated_total(g_u), (unsigned long long)RD(g_truncated_seen));
+#endif
+        return;
+    }
     EXPECT(!g_guest_err, "%s: the guest saw every OUT byte in order, unchanged (first wrong byte: ep 0x%02x position %llu)", name, g_err_ep, (unsigned long long)g_err_pos);
     EXPECT(g_s[2].done >= g_s[2].target && !g_in_err && g_s[2].bad_status == 0, "%s: IN stream %llu bytes in order (bad status %d, first wrong position %llu)", name, (unsigned long long)g_in_got, g_in_bad, (unsigned long long)g_in_err_pos);
+#ifdef VIRTQ
+    EXPECT(hv_vusb_truncated_total(g_u) == 0 && RD(g_truncated_seen) == 0, "%s: no request was cut by a too-small guest buffer (device counted %u, driver saw %llu short; buffer %d bytes)", name, hv_vusb_truncated_total(g_u), (unsigned long long)RD(g_truncated_seen), g_bufsz);
+#endif
     EXPECT(hv_vusb_lost_total(g_u) == 0, "%s: no response was dropped by a full ring (%u)", name, hv_vusb_lost_total(g_u));
 }
 
 int main(int argc, char **argv) {
     const char *sc = argc > 1 ? argv[1] : "stream";
     if (!strcmp(sc, "stream")) run("stream", 3);
+    else if (!strcmp(sc, "single")) { g_single = 1; run("single", 3); }
     else if (!strcmp(sc, "stall_heavy")) run("stall_heavy", 40);
+#ifdef VIRTQ
+    else if (!strcmp(sc, "exact_buf")) { setenv("HV_VQ_BUF", "16390", 1); run("exact_buf", 3); }   /* the smallest buffer that holds a 16 KiB piece and its 6-byte header */
+    else if (!strcmp(sc, "small_buf")) { setenv("HV_VQ_BUF", "16384", 1); g_expect_cut = 1; run("small_buf", 3); }
+    else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
+#endif
     else { printf("unknown scenario\n"); return 64; }
     printf(bad ? "FAILED %d\n" : "ALL PASSED\n", bad);
     return bad ? 1 : 0;

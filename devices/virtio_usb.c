@@ -53,6 +53,13 @@ uint32_t hv_vusb_lost_total(HvVirtioUsb *d) {
     return n;
 }
 
+uint32_t hv_vusb_truncated_total(HvVirtioUsb *d) {
+    pthread_mutex_lock(&d->mu);
+    uint32_t n = d->out_truncated;
+    pthread_mutex_unlock(&d->mu);
+    return n;
+}
+
 void hv_vusb_put_response(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len) {
     HvVusbMsg m = {.type = type, .ep = ep, .len = len};
     if (len) {
@@ -121,7 +128,8 @@ static void deliver_requests(HvVirtioUsb *d) {
         if (room < 6 + payload) {
             /* The guest sizes its buffers for the largest transfer it takes;
                a request that does not fit would be cut, so say so loudly. */
-            fprintf(stderr, "virtio-usb: request ep %#x len %u does not fit a %u-byte buffer\n", m->ep, m->len, room);
+            if (++d->out_truncated == 1 || d->out_truncated % 1024 == 0)
+                fprintf(stderr, "virtio-usb: request ep %#x len %u does not fit a %u-byte buffer (cut; %u so far)\n", m->ep, m->len, room, d->out_truncated);
         }
         uint8_t hdr[6];
         memcpy(hdr, &m->len, 4);

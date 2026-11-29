@@ -29,7 +29,7 @@ HvG7RestoreOutcome hv_g7_restore_run(const HvG7RestoreReq *req, const HvG7Restor
     int timed_out = 0, asked = 0;
     for (;;) {
         int p = ops->poll(ops->ctx);
-        if (p == 0 && fail_at >= 0) return HV_G7R_FAILED;   /* the tool had already reported an unrecoverable error: a success signal after that is not believed */
+        if (p == 0 && (fail_at >= 0 || (ops->failed_seen && ops->failed_seen(ops->ctx)))) return HV_G7R_FAILED;   /* looked at BEFORE the success is taken, so a failure recorded in the same cycle wins */   /* the tool had already reported an unrecoverable error: a success signal after that is not believed */
         if (p == 0) return HV_G7R_SUCCESS_SIGNAL;   /* the tool's own result, even if a stop was asked a moment ago */
         if (p != 1) return asked ? (timed_out ? HV_G7R_TIMEOUT : HV_G7R_CANCELLED) : HV_G7R_FAILED;
         if (!asked && fail_at < 0 && ops->failed_seen && ops->failed_seen(ops->ctx)) fail_at = elapsed;

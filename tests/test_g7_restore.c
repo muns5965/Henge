@@ -29,6 +29,7 @@ static const HvG7RestoreOps OPS = {f_start, f_poll, f_cancel, f_sleep, NULL, NUL
 static const HvG7RestoreReq REQ = {"x.ipsw", "/tmp", ECID};
 static HvG7RestoreLimits L = {.timeout_ms = 1000, .grace_ms = 400, .step_ms = 100};
 static int f_failed(void *c) { (void)c; return F.polls >= 3; }
+static int f_failed_now(void *c) { (void)c; return F.polls >= 2; }
 static void reset(void) { memset(&F, 0, sizeof F); F.after_cancel = 99; }
 
 static char T[200];
@@ -58,6 +59,8 @@ int main(void) {
       CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_FAILED && F.cancels == 1 && F.polls < 20, "failure seen + no result -> FAILED after the grace, one cancel (polls=%d)", F.polls);
       reset(); F.n = 5; F.script[0] = F.script[1] = F.script[2] = F.script[3] = 1; F.script[4] = 0;
       CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_FAILED, "a success signal after the tool's own unrecoverable error is never believed"); }
+    { HvG7RestoreOps o = OPS; o.failed_seen = f_failed_now; reset(); F.n = 2; F.script[0] = 1; F.script[1] = 0;
+      CHECK(hv_g7_restore_run(&REQ, &o, &L) == HV_G7R_FAILED, "failure recorded in the same cycle as a success signal: the failure wins"); }
     reset(); F.n = 1; F.script[0] = 7;
     CHECK(hv_g7_restore_run(&REQ, &OPS, &L) == HV_G7R_FAILED, "an answer that is not 1/0/-1 counts as a failure, never as a success");
     reset(); F.start_rc = -1;

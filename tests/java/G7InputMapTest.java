@@ -28,7 +28,7 @@ public class G7InputMapTest {
         check(G7InputMap.allowed(G7InputMap.key("shift+tab")) && G7InputMap.allowed(G7InputMap.key("enter")) && G7InputMap.allowed(G7InputMap.click(960, 397)) && G7InputMap.allowed(G7InputMap.dclick(1190, 550))
             && G7InputMap.allowed("inject click") && G7InputMap.allowed("inject dclick") && G7InputMap.allowed("inject abort") && G7InputMap.allowed(G7InputMap.display(1920, 1080)), "the command builders make lines the runner accepts");
         check(G7InputMap.allowed(G7InputMap.strict(true)) && G7InputMap.allowed(G7InputMap.strict(false)) && G7InputMap.strict(true).equals("inject strict on") && !G7InputMap.allowed("inject strict maybe") && !G7InputMap.allowed("inject strict on\nquit"), "strict on/off builders make lines the runner accepts, anything else is refused");
-        check(!G7InputMap.allowed("quit") && !G7InputMap.allowed("inject key enter\nquit") && !G7InputMap.allowed("inject key ../x") && !G7InputMap.allowed("inject click 1") && !G7InputMap.allowed(null) && !G7InputMap.allowed("inject key a+b+c+d+e"), "anything else is refused (no quit, no newline, no path)");
+        check(!G7InputMap.allowed("quit") && !G7InputMap.allowed("inject key enter\nquit") && !G7InputMap.allowed("inject key ../x") && !G7InputMap.allowed("inject click 1") && !G7InputMap.allowed(null) && !G7InputMap.allowed("inject key a+b+c+d+e+f"), "anything else is refused (no quit, no newline, no path)");
         // move command, key names from Android key codes
         check(G7InputMap.allowed(G7InputMap.move(960, 397)) && G7InputMap.move(5, 6).equals("inject move 5 6") && !G7InputMap.allowed("inject move 5") && !G7InputMap.allowed("inject move 5 6\nquit"), "move builder makes a line the runner accepts, half / multi-line refused");
         check(G7InputMap.allowed(G7InputMap.key("backspace")) && G7InputMap.allowed(G7InputMap.key("pagedown")) && !G7InputMap.allowed(G7InputMap.key("abcdefghij")), "9-letter key names allowed, 10 not");
@@ -45,8 +45,8 @@ public class G7InputMapTest {
             for (int c = 131; c <= 142; c++) allOk2 &= G7InputMap.allowed(G7InputMap.key(G7InputMap.keyNameForAndroid(c)));
             check(allOk2, "every one of those names is a line the runner command filter accepts (digits included)");
             check("shift+a".equals(G7InputMap.keyChord(29, 0x1)) && "cmd+c".equals(G7InputMap.keyChord(31, 0x10000)) && "ctrl+shift+a".equals(G7InputMap.keyChord(29, 0x1001)) && "enter".equals(G7InputMap.keyChord(66, 0))
-                && "cmd+ctrl+shift+a".equals(G7InputMap.keyChord(29, 0x10000 | 0x1000 | 0x2 | 0x1)) && G7InputMap.keyChord(24, 0x1) == null, "chords carry the held modifiers; volume keys stay with Android");
-            check(G7InputMap.allowed(G7InputMap.key(G7InputMap.keyChord(29, 0x10000 | 0x1000 | 0x2 | 0x1))) && !G7InputMap.allowed(G7InputMap.key("a+b+c+d+e")), "every chord keyChord builds passes the filter; 5 names still do not");
+                && "cmd+ctrl+alt+shift+a".equals(G7InputMap.keyChord(29, 0x10000 | 0x1000 | 0x2 | 0x1)) && G7InputMap.keyChord(24, 0x1) == null, "chords carry the held modifiers; volume keys stay with Android");
+            check(G7InputMap.allowed(G7InputMap.key(G7InputMap.keyChord(29, 0x10000 | 0x1000 | 0x2 | 0x1))) && !G7InputMap.allowed(G7InputMap.key("a+b+c+d+e+f")), "every chord keyChord builds passes the filter; 6 names do not");
         }
         // the run object: what it writes to the runner and what it keeps as the trail
         final java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream();

@@ -96,7 +96,6 @@ public final class G7InputMap {
         String n = keyNameForAndroid(keyCode);
         if (n == null) return null;
         boolean cmd = (metaState & 0x10000) != 0, ctrl = (metaState & 0x1000) != 0, alt = (metaState & 0x2) != 0, shift = (metaState & 0x1) != 0;
-        if (cmd && ctrl && alt && shift) alt = false;   // 4 modifiers + the key would be 5 names: the runner takes 4
         StringBuilder b = new StringBuilder();
         if (cmd) b.append("cmd+");
         if (ctrl) b.append("ctrl+");
@@ -107,6 +106,6 @@ public final class G7InputMap {
 
     /** The only lines the runner is sent: anything else is refused here, before it reaches the process. */
     private static final java.util.regex.Pattern OK = java.util.regex.Pattern.compile(
-        "^inject (key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,3}|move [0-9]{1,5} [0-9]{1,5}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
+        "^inject (key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,4}|move [0-9]{1,5} [0-9]{1,5}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
     public static boolean allowed(String line) { return line != null && OK.matcher(line).matches(); }
 }

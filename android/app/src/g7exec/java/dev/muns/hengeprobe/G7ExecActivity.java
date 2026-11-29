@@ -637,10 +637,11 @@ public class G7ExecActivity extends Activity {
         for (int i = 0; i < gwl.length; i++) { android.widget.RadioButton rb = new android.widget.RadioButton(this); rb.setText(gwl[i]); rb.setId(3000 + i); rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); gw.addView(rb); }
         gw.check(3001);   // the default the earlier checkbox had: immediate
         final android.content.SharedPreferences opts = getSharedPreferences(OPTS_PREFS, MODE_PRIVATE);
+        final boolean gxSaved = opts.contains(KEY_GPU_EXEC_V2);
         final boolean gxWas = G7CloneBoot.gpuExecInitial(opts.contains(KEY_GPU_EXEC_V2), opts.getBoolean(KEY_GPU_EXEC_V2, true));   // the last value used for a start; nothing saved yet (fresh install, or an upgrade from a build whose old key "gpu_exec" only carried the old OFF default) = ON
         final CheckBox gx = shortBox("GPU 실제 실행"); gx.setChecked(gxWas);
         final TextView gxState = new TextView(this); gxState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        final Runnable gxShow = () -> { boolean on = gx.isChecked(); gxState.setText(on ? "현재: 켜짐 (Render/Blit를 Vulkan으로 실제 실행)" + (gxWas ? " - 지난 실행에서 켠 값을 불러옴" : "") : "현재: 꺼짐 (해석만 함, 기본값)"); gxState.setTextColor(on ? 0xFFB00020 : 0xFF555555); };
+        final Runnable gxShow = () -> { boolean on = gx.isChecked(); gxState.setText(on ? "현재: 켜짐 (Render/Blit를 Vulkan으로 실제 실행)" + (gxSaved ? (gxWas ? " - 지난 실행에서 켠 값을 불러옴" : "") : " - 기본값") : "현재: 꺼짐 (해석만 함, 진단용" + (gxSaved ? " - 지난 실행에서 끈 값을 불러옴" : "") + ")"); gxState.setTextColor(on ? 0xFFB00020 : 0xFF555555); };
         gx.setOnCheckedChangeListener((b, c) -> gxShow.run()); gxShow.run();
         final CheckBox pat = shortBox("화면 시험 패턴");
         final CheckBox nvp = shortBox("NVRAM 사전 설정 auto-boot=true (실험, 기본 꺼짐)");   // never remembered: unchecked every time the dialog opens

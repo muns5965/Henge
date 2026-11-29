@@ -84,19 +84,36 @@ public final class G7CloneHistory {
 
     /** What is recorded about how the clone came to be: the copy time, the state the source was in when copied (source_state: in_progress = its restore was not finished), and the state file the clone carries now (g7_state). All of it is read from files, nothing is guessed. */
     static String originText(String[] oi, String markerState, String g7State) {
-        String ss = oi[1] != null ? oi[1] : markerState;
+        String a = oi[1], b = markerState;   // a: clone_origins.txt, b: the clone's own clone_state.txt
         long t = oi[2] == null ? 0 : parse(oi[2]);
         StringBuilder sb = new StringBuilder("복제 기록: ");
         sb.append(t > 0 ? fmtDate(t) + " 복제" : "복제 시각 기록 없음");
-        sb.append(", 복제 당시 원본 상태 ").append(ss == null ? "기록 없음" : ss.equals("in_progress") ? "in_progress(복원 미완료)" : "done(복원 완료)");
+        if (a != null && b != null && !a.equals(b)) sb.append(", 복제 당시 원본 상태 두 기록이 서로 다름(clone_origins.txt ").append(a).append(" / clone_state.txt ").append(b).append(")");
+        else { String ss = a != null ? a : b; sb.append(", 복제 당시 원본 상태 ").append(ss == null ? "기록 없음" : ss.equals("in_progress") ? "in_progress(복원 미완료)" : "done(복원 완료)"); }
         sb.append(", 이 복제본의 g7_state ").append(g7State);
+        return sb.toString();
+    }
+
+    /** The same facts as manifest lines (one fact per line, key=value) for the clone a run used; read only, nothing guessed. */
+    static String manifestLines(File priv, String cloneName) {
+        if (cloneName == null || !cloneName.matches("clone-[0-9]{3}")) return "run_clone_origin=UNKNOWN (the run's clone is not known)\n";
+        String[] oi = G7Clone.originInfoOf(priv, cloneName);
+        File cd = new File(new File(priv, "clones"), cloneName);
+        String mk = G7Clone.markerSourceState(cd);
+        StringBuilder sb = new StringBuilder();
+        sb.append("run_clone_origin=").append(oi[0] == null ? "no record" : oi[0]).append('\n');
+        sb.append("run_clone_copied_at_ms=").append(oi[2] == null ? "no record" : oi[2]).append('\n');
+        sb.append("run_clone_source_state_origins_txt=").append(oi[1] == null ? "no record" : oi[1]).append('\n');
+        sb.append("run_clone_source_state_clone_state_txt=").append(mk == null ? "no record" : mk).append('\n');
+        sb.append("run_clone_source_state_agree=").append(oi[1] == null || mk == null ? "not comparable" : oi[1].equals(mk) ? "yes" : "NO").append('\n');
+        sb.append("run_clone_g7_state_now=").append(G7Storage.stateOf(new File(cd, "g7_state.txt"))).append("   (the state file of the clone folder as it is at export time)\n");
         return sb.toString();
     }
 
     public static String summary(Boots b) {
         if (b.runs == 0) return "부팅 기록 없음(이 앱에 저장된 로그 기준) — 정상 여부 미확인";
         StringBuilder sb = new StringBuilder("저장된 부팅 로그 " + b.runs + "회(마지막 " + fmtDate(b.lastMs) + "): ");
-        sb.append(b.recoveryLast ? "마지막에 iBoot 복구 모드" : "마지막은 복구 모드 아님");
+        sb.append(b.recoveryLast ? "마지막 부팅에서 iBoot 복구 모드 문구 관측" : "마지막 부팅에서 iBoot 복구 모드 문구 미관측");
         if (b.recoveryEver && !b.recoveryLast) sb.append("(이전에 복구 모드 있음)");
         sb.append(b.stage2 ? ", iBootStage2 도달" : ", iBootStage2 미관측");
         sb.append(b.kernelEstimate ? ", 커널 진입(CPU 샘플 추정)" : ", 커널 진입 미관측");

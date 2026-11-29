@@ -303,6 +303,7 @@ final class G7ExecDumpExport {
         m.append("wb_verify_reason=").append(opt(logOpt(cboot, "g7-gpu-options:", "wb_verify_reason=([^;]*)"), why)).append('\n');
         m.append("run_usb_mode=").append(opt(first(logOpt(cboot, "g7-run-config:", "usb_mode=(\\d+)"), logScan(cboot, "ui_runner_vm_clone usb mode (\\d+)")), why)).append('\n');
         m.append("run_clone=").append(opt(first(logOpt(cboot, "g7-run-config:", "clone=([^;]+)"), logScan(cboot, "ui_runner_vm_clone: clone folder (?:\\S*/)?([^/\\s]+) verified")), why)).append('\n');
+        { String rc = first(logOpt(cboot, "g7-run-config:", "clone=([^;]+)"), logScan(cboot, "ui_runner_vm_clone: clone folder (?:\\S*/)?([^/\\s]+) verified")); m.append(G7CloneHistory.manifestLines(new File(filesDir, "vm"), rc)); }
         String cmdLen = logScan(cboot, "g7-boot-fb: boot_args tail .*?cmdline_len=([0-9]+)"), cmdLine = logScan(cboot, "g7-boot-fb: boot_args tail .*? cmdline=\"([^\"]*)\"");
         m.append("run_boot_cmdline_len=").append(opt(cmdLen, "not logged in this run's VM log")).append(cmdLine == null ? "" : cmdLine.contains("BaseSystem.dmg") ? "  (names a BaseSystem.dmg root: a recovery-environment style boot; the log alone does not prove which environment it is)" : cmdLine.isEmpty() ? "  (empty kernel command line)" : "  (no BaseSystem.dmg root)").append('\n');
         m.append("exporter_henge_commit=").append(hengeSha).append("   (the build that made this ZIP; may differ from the run's)\n");

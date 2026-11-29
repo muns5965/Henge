@@ -324,6 +324,38 @@ static void reset_state(void) {
     memset(g_s, 0, sizeof g_s);
     g_h = NULL;
 }
+#ifdef VIRTQ
+/* More refusals in ONE delivery pass than a 16-entry list holds, with the 17th and later refusals on endpoints not seen before: 20 requests on OUT 1 first, then one each on OUT 2..15.
+   Every endpoint must get its ABORT (before the fix only the first 16 refusals were remembered, so OUT 2..15 ended in silence). An IN request carries no payload, so it fits even
+   an 8-byte buffer and is NOT refused. Device level, no shim. */
+static void many_refused(void) {
+    g_bufsz = 8;
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
+    g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
+    g_u->vio.status = 4;
+    gq_setup(0, 0x100000, 0x200000);
+    gq_setup(1, 0x180000, 0x300000);
+    for (int i = 0; i < 40; i++) gq_post(0, (uint16_t)i, gq[0].buf + (uint64_t)i * 64, 8, 1);
+    hv_virtio_usb_poll(g_u);
+    for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(2000); }
+    EXPECT(hv_vusb_online(g_u, NULL), "many_refused: the port is online");
+    uint8_t payload[100]; memset(payload, 0x5a, sizeof payload);
+    int sent = 0;
+    for (int i = 0; i < 20; i++) sent += hv_vusb_send(g_u, HV_VUSB_REQ_DATA, 1, payload, sizeof payload) >= 0;
+    for (int e = 2; e <= 15; e++) sent += hv_vusb_send(g_u, HV_VUSB_REQ_DATA, (uint8_t)e, payload, sizeof payload) >= 0;
+    for (int i = 0; i < 200; i++) hv_virtio_usb_poll(g_u);
+    int aborted = 0;
+    for (int e = 1; e <= 15; e++) {
+        HvVusbMsg m = {0};
+        if (hv_vusb_recv(g_u, (uint8_t)e, &m, 500) == 1 && m.type == HV_VUSB_RSP_ABORT) aborted++;
+        free(m.data);
+    }
+    EXPECT(sent == 34 && hv_vusb_truncated_total(g_u) == 34, "many_refused: %d requests queued, device refused %u of them, none cut", sent, hv_vusb_truncated_total(g_u));
+    EXPECT(aborted == 15, "many_refused: each of the 15 endpoints got its ABORT, also those first refused after the 16th refusal (%d did)", aborted);
+    hv_vusb_set_online(g_u, 0);
+}
+#endif
 static void scenario(const char *sc);
 static void run(const char *name, int stall_pct) {
     run_body(name, stall_pct);
@@ -345,6 +377,7 @@ static int scenario_one(const char *sc) {
 #ifdef VIRTQ
     else if (!strcmp(sc, "exact_buf")) { setenv("HV_VQ_BUF", "16390", 1); run("exact_buf", 3); }   /* the smallest buffer that holds a 16 KiB piece and its 6-byte header */
     else if (!strcmp(sc, "small_buf")) { setenv("HV_VQ_BUF", "16384", 1); g_expect_cut = 1; run("small_buf", 3); }
+    else if (!strcmp(sc, "many_refused")) many_refused();
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
     else return -1;
@@ -352,7 +385,7 @@ static int scenario_one(const char *sc) {
 }
 static const char *const ALL[] = {"stream", "single", "stall_heavy",
 #ifdef VIRTQ
-    "exact_buf", "small_buf", "big_buf",
+    "exact_buf", "small_buf", "big_buf", "many_refused",
 #endif
     NULL};
 static int scenario_run(const char *sc) {

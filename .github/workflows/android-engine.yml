@@ -57,6 +57,12 @@ on:
       - tools/usb-ctrl-test.sh
       - tools/usb-faults-test.sh
       - tools/usb-stream-test.sh
+      - tools/usbmuxd-send-test.sh
+      - tests/test_usbmuxd_send.c
+      - tests/usbmuxd_stubs.c
+      - tests/usbmuxd_tu_dev.c
+      - tests/usbmuxd_tu_usb.c
+      - third_party/usbmuxd/**
       - tests/test_usb_stream.c
       - tools/usb-diag-gate-test.sh
       - tests/test_usb_diag_gate.c
@@ -397,6 +403,11 @@ jobs:
         run: |
           bash -n tools/usb-stream-test.sh
           tools/usb-stream-test.sh build-usbstream
+
+      - name: "Test usbmuxd's send path against a mock libusb (send_packet / usb_send_ex: submit refused, completion failures, zero-length-packet failure, sequence numbers, buffer ownership; plain and ASan + LeakSanitizer)"
+        run: |
+          bash -n tools/usbmuxd-send-test.sh
+          tools/usbmuxd-send-test.sh build-usbmuxd-send
 
       - name: "Test the rate limit of the virtual USB device's diagnostic lines (devices/usb_diag_gate.h: first events in full, then every 2000th; plain and TSan; bdif.c compiles with it)"
         run: |

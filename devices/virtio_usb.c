@@ -119,7 +119,7 @@ static void deliver_requests(HvVirtioUsb *d) {
     HvVirtio *v = &d->vio;
     static HvVirtqElem e;
     int any = 0;
-    uint8_t refused[16]; int nref = 0;
+    uint32_t refused = 0;   /* one bit per endpoint (ep_bit): any number of refusals in one pass, one ABORT per endpoint */
     pthread_mutex_lock(&d->mu);
     while (d->out_head != d->out_tail) {
         HvVusbMsg *m = &d->out[d->out_head % HV_VUSB_RING];
@@ -133,7 +133,7 @@ static void deliver_requests(HvVirtioUsb *d) {
                the only honest answer. */
             if (++d->out_truncated == 1 || d->out_truncated % 1024 == 0)
                 fprintf(stderr, "virtio-usb: request ep %#x len %u does not fit a %u-byte guest buffer: refused, not delivered (%u so far)\n", m->ep, m->len, room, d->out_truncated);
-            if (nref < (int)sizeof refused) refused[nref++] = m->ep;
+            refused |= ep_bit(m->ep);
             hv_virtq_push(v, REQQ, &e, 0);
             msg_free(m);
             d->out_head++;
@@ -153,7 +153,11 @@ static void deliver_requests(HvVirtioUsb *d) {
         any = 1;
     }
     pthread_mutex_unlock(&d->mu);
-    for (int i = 0; i < nref; i++) { HvVusbMsg a = {.type = HV_VUSB_RSP_ABORT, .ep = refused[i], .len = 0, .data = NULL}; put_msg(d, &a); }   /* outside the lock: put_msg takes it */
+    for (int b = 0; b < 32; b++) {   /* outside the lock: put_msg takes it */
+        if (!(refused & (1u << b))) continue;
+        HvVusbMsg a = {.type = HV_VUSB_RSP_ABORT, .ep = (uint8_t)((b & 0x0f) | (b >= 16 ? 0x80 : 0)), .len = 0, .data = NULL};
+        put_msg(d, &a);
+    }
     if (any) hv_virtio_interrupt(v);
 }
 

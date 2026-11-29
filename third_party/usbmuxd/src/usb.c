@@ -197,6 +197,7 @@ int usb_send_ex(struct usb_device *dev, const unsigned char *buf, int length, in
 		if((res = libusb_submit_transfer(xfer)) < 0) {
 			usbmuxd_log(LL_ERROR, "Failed to submit TX ZLP transfer to device %d-%d: %s", dev->bus, dev->address, libusb_error_name(res));
 			libusb_free_transfer(xfer);
+			free(buffer);   /* Henge: the zero-length packet's own buffer was leaked here (nothing owns it once the submit failed) */
 			return res;
 		}
 		collection_add(&dev->tx_xfers, xfer);

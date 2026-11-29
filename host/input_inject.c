@@ -6,11 +6,12 @@
 #include <string.h>
 #include <strings.h>
 
-enum { J_KEY = 1, J_CLICK = 2 };
+enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3 };
 /* Linux input codes (the numbers hv_vm_key takes; the same table host/key_map_table.h maps Android keys to). */
 static const struct { const char *name; uint16_t code; } KEYS[] = {
     {"enter", 28}, {"tab", 15}, {"space", 57}, {"esc", 1}, {"up", 103}, {"down", 108}, {"left", 105}, {"right", 106},
     {"shift", 42}, {"ctrl", 29}, {"alt", 56}, {"cmd", 125},
+    {"backspace", 14}, {"delete", 111}, {"home", 102}, {"end", 107}, {"pageup", 104}, {"pagedown", 109},
 };
 
 uint16_t hv_inject_key_code(const char *name) {
@@ -84,7 +85,7 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         if (msg && cap) snprintf(msg, cap, "display %dx%d", dw, dh);
         return 0;
     }
-    if ((!strcmp(w, "key") && !j->key_ok) || ((!strcmp(w, "click") || !strcmp(w, "dclick")) && !j->mouse_ok)) {
+    if ((!strcmp(w, "key") && !j->key_ok) || ((!strcmp(w, "click") || !strcmp(w, "dclick") || !strcmp(w, "move")) && !j->mouse_ok)) {
         const char *why = !strcmp(w, "key") ? j->key_why : j->mouse_why;
         if (msg && cap) snprintf(msg, cap, "%s; input cannot reach the guest", why);
         j->rejected_no_path++;
@@ -110,7 +111,16 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
             job.x = x; job.y = y;
         } else job.x = job.y = -1;   /* here */
         snprintf(job.text, sizeof job.text, "%s %d,%d", w, job.x, job.y);
+    } else if (!strcmp(w, "move")) {   /* pointer only: no button, so hover / menus / "pointer follows my finger" work without clicking */
+        if (n < 2 || sscanf(line, "%*s %d %d", &x, &y) != 2) REFUSE("move needs X Y");
+        if (x < 0 || y < 0 || x >= j->dw || y >= j->dh) REFUSE("%d,%d is outside the %dx%d picture", x, y, j->dw, j->dh);
+        job.kind = J_MOVE; job.x = x; job.y = y;
+        snprintf(job.text, sizeof job.text, "move %d,%d", x, y);
     } else REFUSE("unknown command '%s'", w);
+    if (job.kind == J_MOVE) {   /* a newer move replaces an older move that has not finished (a finger or mouse dragging over the preview must not fill the queue with places it has already left) */
+        if (j->qhead == j->qtail && j->active && j->cur.kind == J_MOVE) { j->cur = job; j->phase = 0; say(j, "retarget: %s", job.text); if (msg && cap) snprintf(msg, cap, "retargeted %s", job.text); return 0; }
+        if (j->qhead != j->qtail && j->q[(j->qtail - 1) % HV_INJECT_QUEUE].kind == J_MOVE) { j->q[(j->qtail - 1) % HV_INJECT_QUEUE] = job; if (msg && cap) snprintf(msg, cap, "queued %s (replaced the older move)", job.text); return 0; }
+    }
     if (push(j, &job) != 0) REFUSE("queue full");
     say(j, "queued: %s (display %dx%d)", job.text, j->dw, j->dh);
     if (msg && cap) snprintf(msg, cap, "queued %s", job.text);
@@ -144,6 +154,22 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
             j->phase = 1; j->phase_ms = now;
         } else if (now - j->phase_ms >= HV_INJECT_KEY_MS) {
             for (int i = c->ncodes - 1; i >= 0; i--) { if (j->sink.key) j->sink.key(c->codes[i], 0); j->held_key[i] = 0; j->keys_up++; say(j, "key up code %u", c->codes[i]); }
+            finish(j);
+        }
+        return;
+    }
+    if (c->kind == J_MOVE) {
+        double mx = 0, my = 0;
+        if (j->phase == 0) {
+            hv_touch_event(&j->touch, HV_TOUCH_DOWN, 7, (float)c->x, (float)c->y, now);
+            hv_touch_event(&j->touch, HV_TOUCH_UP, 7, (float)c->x, (float)c->y, now + HV_TOUCH_TAP_MS + 1000);   /* too late to be a tap: sets the target, clicks nothing */
+            say(j, "target guest %d,%d set (closed loop on the pointer), no button", c->x, c->y);
+            j->phase = 1; j->phase_ms = now;
+        } else if (arrived(j, &mx, &my)) {
+            say(j, "pointer arrived at %.0f,%.0f (%s)", mx, my, j->arrive_confirmed ? "confirmed by the guest's pointer feedback" : "ESTIMATE ONLY: dead reckoning");
+            finish(j);
+        } else if (now - j->phase_ms >= HV_INJECT_ARRIVE_MS) {
+            say(j, "pointer did NOT arrive within %d ms (now %.0f,%.0f)", HV_INJECT_ARRIVE_MS, mx, my);
             finish(j);
         }
         return;

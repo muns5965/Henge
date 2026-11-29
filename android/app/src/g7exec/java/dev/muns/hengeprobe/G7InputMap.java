@@ -44,13 +44,39 @@ public final class G7InputMap {
 
     public static String key(String name) { return "inject key " + name; }
     public static String click(int x, int y) { return "inject click " + x + " " + y; }
+    /** Pointer only (no button): the runner moves the guest pointer to x,y and stops. */
+    public static String move(int x, int y) { return "inject move " + x + " " + y; }
     public static String dclick(int x, int y) { return "inject dclick " + x + " " + y; }
     /** "strict on|off": a click with coordinates only happens after the guest's own pointer feedback shows the target reached (default off). A click WITHOUT coordinates is "click here" and is not covered. */
     public static String strict(boolean on) { return "inject strict " + (on ? "on" : "off"); }
     public static String display(int w, int h) { return "inject display " + w + " " + h; }
 
+    /**
+     * Android KeyEvent.KEYCODE_* (the plain numbers, so no Android class is needed here) to the key NAME the runner's "inject key" takes (host/input_inject.c), or null when the key is not one the
+     * guest should get (volume, back, home, letters: those stay with Android). D-pad centre acts as Enter, as on a TV remote.
+     */
+    public static String keyNameForAndroid(int keyCode) {
+        switch (keyCode) {
+            case 19: return "up";          // KEYCODE_DPAD_UP
+            case 20: return "down";        // KEYCODE_DPAD_DOWN
+            case 21: return "left";        // KEYCODE_DPAD_LEFT
+            case 22: return "right";       // KEYCODE_DPAD_RIGHT
+            case 23: case 66: case 160: return "enter";   // DPAD_CENTER, ENTER, NUMPAD_ENTER
+            case 61: return "tab";         // TAB
+            case 62: return "space";       // SPACE
+            case 111: return "esc";        // ESCAPE
+            case 67: return "backspace";   // DEL
+            case 112: return "delete";     // FORWARD_DEL
+            case 122: return "home";       // MOVE_HOME
+            case 123: return "end";        // MOVE_END
+            case 92: return "pageup";      // PAGE_UP
+            case 93: return "pagedown";    // PAGE_DOWN
+            default: return null;
+        }
+    }
+
     /** The only lines the runner is sent: anything else is refused here, before it reaches the process. */
     private static final java.util.regex.Pattern OK = java.util.regex.Pattern.compile(
-        "^inject (key [a-z]{1,8}(\\+[a-z]{1,8}){0,3}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
+        "^inject (key [a-z]{1,9}(\\+[a-z]{1,9}){0,3}|move [0-9]{1,5} [0-9]{1,5}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
     public static boolean allowed(String line) { return line != null && OK.matcher(line).matches(); }
 }

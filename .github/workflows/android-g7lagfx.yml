@@ -24,11 +24,14 @@ on:
       - tools/lagfx-clone-build.sh
       - tools/check-runner-vm-clone-lagfx-safe.sh
       - devices/pvg_lagfx.*
+      - android/**
+      - host/ipsw_dl.c
+      - tests/ipsw_dl_tool.c
 
 env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
-  LAGFX_SHA: 0ab5cd30fd8932a011e34bd8d0c781f3590001f4
+  LAGFX_SHA: 3e364a45464ae1c7cb405cc3cda8ef8eb183f154
   ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
@@ -186,7 +189,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           G7_HENGE_SHA: ${{ github.sha }}
-          G7_LAGFX_SHA: 0ab5cd30fd8932a011e34bd8d0c781f3590001f4
+          G7_LAGFX_SHA: 3e364a45464ae1c7cb405cc3cda8ef8eb183f154
         run: gradle -p android assembleG7start --no-daemon --stacktrace
       - name: Check the APK (runner present as AArch64, launcher present)
         run: |

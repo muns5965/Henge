@@ -683,3 +683,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 진행 표시: `dl: SPEED <B/s> conns=<n> allowed=<n>` 줄을 파싱해 사용 중/허용 연결 수와 순간 속도를 표시, 평균 속도·이동평균·ETA(평균 기준/이동평균 기준) 표시. THROTTLE(429/503 감소)·PARALLEL·TIME 줄은 로그에 그대로 남김.
 - 주의: 병렬 중 PROGRESS는 "수신한 바이트"(연속 확정 아님). 화면 문구를 '수신 기준, 확정 아님'으로 표기. 연속 확정량은 종료 시 마지막 PROGRESS/STATUS에서만 나옴. 재개·SHA-256 검증은 엔진 그대로.
 - 검증: tools/ipswdl-test.sh 통과(엔진). Java UI는 CI gradle 컴파일까지만. 1/2/4/8 속도 비교는 기기 실행 필요 — 미검증.
+
+## 후속 40 — 검토 af 후속: IPSW 표시 보완 + S8 정체 재분류 (66bb)
+- IPSW: 속도 단위를 MiB/s로 수정(두 곳), 평균 속도 기준을 시작 오프셋(have)으로 변경(첫 PROGRESS 값 사용 제거), android/** · host/ipsw_dl.c · tests/ipsw_dl_tool.c 변경 시 APK 워크플로 자동 실행.
+- S8 정체 재분류(로그 직접 확인): "게스트가 느림"이 아님. exec #11(fbfetch draw 1건 포함, 직전까지 fbfetch 4건은 정상 완료)의 fence가 2초 대기 후 180초 내내 신호되지 않음 → ch1 rp 0x338 고정, ch4 barrier 40000회 보류 후 2회 통과(submitted 0xb00은 이 pending exec 때문에 전진 못 함). 즉 barrier 시간 초과는 원인이 아니라 결과.
+- 원인 미확정: GPU 정지인지 신호 누락인지 로그만으로 구분 못 함(device lost 없음). 추가: exec가 대기 후에도 미완료일 때 draws/fetch_draws/마지막 pipeline ref/타깃 크기·샘플 수를 'g7-gpu-pending:' WARN으로 기록(lagfx 3e364a45464ae1c7cb405cc3cda8ef8eb183f154).
+- 보류: LAGFX_GPU_HARD_TIMEOUT_MS 기본 off 유지(FAULT 전환은 이후 exec를 모두 거부하므로 근거 없이 켜지 않음).
+- 미검증: 새 진단 줄은 기기 실행 필요. Vertex Input offset unknown, 4K 읽기, 단계별 픽셀 비교는 이번 변경에 포함하지 않음.

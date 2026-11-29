@@ -2230,7 +2230,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     String eta = ema > 1 && com >= 0 ? hms((16814137790L - com) / ema) : "계산 중";
-                    show(head + String.format(java.util.Locale.US, "확정된 양: %s / 15.66 GiB (%.2f%%)\n최근 속도(확정 단위 16 MiB로 계단식): %.1f MB/s   남은 시간: %s\n"
+                    show(head + String.format(java.util.Locale.US, "확정된 양: %s / 15.66 GiB (%.2f%%)\n최근 속도(확정 단위 16 MiB로 계단식): %.1f MiB/s   남은 시간: %s\n"
                             + "메타데이터 마지막 갱신: %d초 전 (몇 분째 그대로면 멈췄을 수 있습니다)\n지켜본 시간: %s\n\n%s\n",
                             gib(Math.max(com, 0)), 100.0 * Math.max(com, 0) / 16814137790L, ema / 1048576.0, eta, age, hms((now - t0) / 1000.0), r.detail));
                     try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
@@ -2303,7 +2303,7 @@ public class MainActivity extends Activity {
             final String head = verifyOnly ? "이미 받은 최종 파일을 검증하는 중… (SHA-256 계산, 네트워크 없음)\n" : "IPSW 다운로드 중 (화면 켜짐 유지, 앱을 앞에 두세요)…\n";
             show(head);
             final long t0 = System.currentTimeMillis();
-            final long[] last = {t0, -1, -1};
+            final long[] last = {t0, -1};
             final double[] ema = {0};
             final long[] sp = {-1, 0, 0};   // last SPEED bytes/s, active connections, allowed connections
             final String[] shown = {""};
@@ -2316,13 +2316,12 @@ public class MainActivity extends Activity {
                     }
                     last[0] = now; last[1] = done;
                     String eta = ema[0] > 1 ? hms((total - done) / ema[0]) : "계산 중";
-                    // average = bytes received in this run / elapsed (resume start offset excluded); the program's PROGRESS is bytes received (parallel: not necessarily contiguous)
-                    if (last[2] < 0) last[2] = done;
-                    double avg = now > t0 ? (done - last[2]) / ((now - t0) / 1000.0) : 0;
-                    String conn = sp[0] >= 0 ? String.format(java.util.Locale.US, "연결: 사용 중 %d / 허용 %d (선택 %d)\n순간 속도: %.1f MB/s\n", sp[1], sp[2], parallel, sp[0] / 1048576.0) : "";
+                    // average = bytes received in this run (the start offset `have` excluded) / time since the program was started; the program's PROGRESS is bytes received (parallel: not necessarily contiguous)
+                    double avg = now > t0 ? Math.max(0, done - have) / ((now - t0) / 1000.0) : 0;
+                    String conn = sp[0] >= 0 ? String.format(java.util.Locale.US, "연결: 사용 중 %d / 허용 %d (선택 %d)\n순간 속도: %.1f MiB/s\n", sp[1], sp[2], parallel, sp[0] / 1048576.0) : "";
                     String eta2 = avg > 1 ? hms((total - done) / avg) : "계산 중";
                     shown[0] = head + String.format(java.util.Locale.US, "받은 양(수신 기준, 확정 아님): %.2f GiB / 전체 %.2f GiB (%.2f%%)\n", done / 1073741824.0, total / 1073741824.0, 100.0 * done / total)
-                            + conn + String.format(java.util.Locale.US, "평균 속도: %.1f MB/s   이동평균: %.1f MB/s\n남은 시간(평균 기준): %s (이동평균 기준: %s)\n경과: %s\n",
+                            + conn + String.format(java.util.Locale.US, "평균 속도: %.1f MiB/s   이동평균: %.1f MiB/s\n남은 시간(평균 기준): %s (이동평균 기준: %s)\n경과: %s\n",
                             avg / 1048576.0, ema[0] / 1048576.0, eta2, eta, hms((now - t0) / 1000.0));
                     show(shown[0] + log);
                 }

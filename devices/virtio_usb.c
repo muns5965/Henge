@@ -30,7 +30,7 @@ static void put_msg(HvVirtioUsb *d, HvVusbMsg *m) { put_msg_s(d, m, 0, 0); }
 static void put_msg_s(HvVirtioUsb *d, HvVusbMsg *m, int bound, uint32_t session) {
     if (d->log) fprintf(stderr, "virtio-usb: response type %u ep %#x len %u\n", m->type, m->ep, m->len);
     pthread_mutex_lock(&d->mu);
-    if (bound && d->session != session) { pthread_mutex_unlock(&d->mu); msg_free(m); d->stale_dropped++; return; }   /* from a connection that has ended */
+    if (bound && d->session != session) { d->stale_dropped++; pthread_mutex_unlock(&d->mu); msg_free(m); return; }   /* from a connection that has ended */
     uint32_t lost_n = 0;
     if (d->in_tail - d->in_head < HV_VUSB_RING) d->in[d->in_tail++ % HV_VUSB_RING] = *m;
     else {   /* the host is not taking responses: this one cannot be kept. Record it, so the transfer waiting for it can end with an error instead of waiting for ever */

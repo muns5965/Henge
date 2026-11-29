@@ -1,3 +1,4 @@
+#include <time.h>
 #include "virtio.h"
 
 #include <stdio.h>
@@ -197,15 +198,19 @@ int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
         /* The entry names a head that is still ours. Handing it out again would write a second request over the first one's buffer and lose one of the two completions. Two causes are
            possible: the driver really repeated a head (its protocol violation), or this core read an entry the driver has not finished writing (a stale slot from the previous lap round
            the ring, made visible before the new entry). Only the second goes away by itself, so the entry is left in place and looked at again at the next notify or poll; if it is still
-           the same after HV_VIRTQ_DUP_WAIT looks it is the driver's repeat: it is skipped (counted, logged) and the original request keeps its buffer. */
-        if (++q->dup_wait < HV_VIRTQ_DUP_WAIT) {
+           the same after HV_VIRTQ_DUP_MS milliseconds it is the driver's repeat: it is skipped (counted, logged) and the original request keeps its buffer. */
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        if (!q->dup_wait) q->dup_t0 = now;   /* first look at this entry */
+        q->dup_wait++;
+        if (now - q->dup_t0 < HV_VIRTQ_DUP_MS) {   /* a time, not a count: the number of looks depends on how often the poll runs */
             static int said;
             if (said++ < 10) fprintf(stderr, "virtio %04x q%d: avail entry %u names head %u that is still outstanding; leaving it for later (idx %u)\n", v->pci.config[2] | v->pci.config[3] << 8, qi, q->last_avail, head, idx);
             return 0;
         }
-        q->dup_wait = 0; q->dup_skipped++;
+        uint32_t looks = q->dup_wait; q->dup_wait = 0; q->dup_skipped++;
         q->last_avail++;
-        fprintf(stderr, "virtio %04x q%d: head %u offered again while outstanding, still so after %d looks: skipped as a repeat by the driver (%u so far); the first request keeps its buffer\n", v->pci.config[2] | v->pci.config[3] << 8, qi, head, HV_VIRTQ_DUP_WAIT, q->dup_skipped);
+        fprintf(stderr, "virtio %04x q%d: head %u offered again while outstanding, still so after %d ms (%u looks): skipped as a repeat by the driver (%u so far); the first request keeps its buffer\n", v->pci.config[2] | v->pci.config[3] << 8, qi, head, HV_VIRTQ_DUP_MS, looks, q->dup_skipped);
         return 0;
     }
     q->dup_wait = 0;

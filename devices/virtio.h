@@ -11,7 +11,7 @@
 #define HV_VIRTQ_MAX 4
 #define HV_VIRTQ_MAX_SIZE 1024
 #define HV_VIRTQ_MAX_SEGS 128
-#define HV_VIRTQ_DUP_WAIT 2000   /* looks at an avail entry that names a still-outstanding head before it is skipped as the driver's own repeat */
+#define HV_VIRTQ_DUP_MS 1000   /* how long an avail entry that names a still-outstanding head is left in place before it is skipped as the driver's own repeat */
 
 #define HV_VIRTIO_F_VERSION_1 (1ull << 32)
 
@@ -19,7 +19,7 @@ typedef struct HvVirtq {
     uint16_t size, enabled, last_avail;
     uint64_t desc, avail, used;
     uint8_t out[HV_VIRTQ_MAX_SIZE]; /* heads taken and not yet completed (a completion twice corrupts the driver) */
-    uint32_t dup_wait, dup_skipped; /* an avail entry naming a head that is still outstanding: how many times in a row it was left for later / how many were finally skipped as the driver's own repeat */
+    uint32_t dup_wait, dup_skipped; int64_t dup_t0; /* an avail entry naming a head that is still outstanding: how many times in a row it was left for later / how many were finally skipped as the driver's own repeat */
 } HvVirtq;
 
 typedef struct HvVirtqSeg {

@@ -368,14 +368,14 @@ static void dup_head(void) {
     HvVirtqElem e;
     gq_post(0, 3, 0x200000, 64, 1);           /* an entry naming head 3 ... */
     v->q[0].out[3] = 1;                       /* ... which is still outstanding */
-    int taken = 0; for (int i = 0; i < HV_VIRTQ_DUP_WAIT - 1; i++) taken += hv_virtq_pop(v, 0, &e);
+    int taken = 0; for (int i = 0; i < 200; i++) { taken += hv_virtq_pop(v, 0, &e); usleep(1000); }   /* ~0.2 s: well inside HV_VIRTQ_DUP_MS */
     EXPECT(taken == 0 && v->q[0].last_avail == 0, "dup_head: an entry naming an outstanding head is not handed out again and stays in place for later (taken %d, last_avail %u)", taken, v->q[0].last_avail);
     v->q[0].out[3] = 0;                       /* the first request completed meanwhile: it was a slot seen too early */
     EXPECT(hv_virtq_pop(v, 0, &e) == 1 && e.head == 3 && v->q[0].last_avail == 1 && v->q[0].dup_skipped == 0, "dup_head: once the head is free the same entry is taken normally, nothing skipped");
     v->q[0].out[3] = 0;
     gq_post(0, 5, 0x200100, 64, 1); v->q[0].out[5] = 1;
-    int r = 0; for (int i = 0; i < HV_VIRTQ_DUP_WAIT; i++) r += hv_virtq_pop(v, 0, &e);
-    EXPECT(r == 0 && v->q[0].dup_skipped == 1 && v->q[0].last_avail == 2 && v->q[0].out[5] == 1, "dup_head: a repeat that does not go away is skipped after %d looks, counted, and the first request keeps its head (skipped %u)", HV_VIRTQ_DUP_WAIT, v->q[0].dup_skipped);
+    int r = 0; r += hv_virtq_pop(v, 0, &e); usleep((HV_VIRTQ_DUP_MS + 100) * 1000); r += hv_virtq_pop(v, 0, &e);
+    EXPECT(r == 0 && v->q[0].dup_skipped == 1 && v->q[0].last_avail == 2 && v->q[0].out[5] == 1, "dup_head: a repeat that does not go away is skipped once it has stayed %d ms, counted, and the first request keeps its head (skipped %u)", HV_VIRTQ_DUP_MS, v->q[0].dup_skipped);
     hv_vusb_set_online(g_u, 0);
 }
 static void short_and_session(void) {

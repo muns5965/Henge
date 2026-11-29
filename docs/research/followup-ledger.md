@@ -959,3 +959,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **중복 디스크립터(`hv_virtq_pop`)**: '게스트 위반'이라고 단정하지 않는다. outstanding head를 다시 가리키는 avail 항목은 내주지 않고(첫 요청 버퍼를 덮어쓰지 않도록) 제자리에 두고 다음 notify/poll에서 다시 본다(이전 lap의 슬롯이 먼저 보인 경우는 저절로 풀림). `HV_VIRTQ_DUP_WAIT`(2000)번 봐도 그대로면 게스트의 반복으로 보고 건너뛴다(로그+`dup_skipped`), 원래 요청은 소유권 유지. 시험 `dup_head` 3건.
 - **게스트 JIT 배리어(소스 확인만)**: DSB/DMB/SB는 번역 없이 호스트 명령으로 그대로 내보내고(`translate.c:1712`), LDAR/STLR/LDAXR는 `HV_MEM_ORDERED`/acquire 유지로 번역된다(`memop.h`, `translate.c:917`). 호스트가 ARM64라 순서가 그대로 보존된다고 보지만 **멀티 vCPU에서 avail/used/데이터/인터럽트 순서를 실제로 검증한 것은 아니다.**
 - **시험(호스트)**: usb-stream 전체(plain+ASan) 통과(새 시나리오 `dup_head`, `short_session` 포함), usb-faults/usb-ctrl/fdr-session 통과. 다른 virtio 장치 소스는 문법 점검만. 기기 미검증.
+80. **검토 79 반영**
+- **중복 디스크립터 판정을 '횟수'에서 '시간'으로**: `hv_virtq_pop`은 처리 중인 head를 다시 가리키는 항목을 내주지 않고 제자리에 두며, 같은 항목이 `HV_VIRTQ_DUP_MS`(1000 ms, 단조 시계) 동안 그대로일 때만 게스트의 반복으로 보고 건너뛴다(로그·`dup_skipped`). 호출 빈도와 무관. 이것이 '근본 해결'은 아니다: 호스트 쪽 가시성 문제가 아닌 게스트 위반이면 스펙이 허용하는 길은 NEEDS_RESET뿐인데 Apple 드라이버가 그것을 처리하는지 모르므로 쓰지 않았다.
+- **완료 큐 반환 실패 후 상태**: `hv_virtq_push`가 실패하는 경우는 used 링에 닿지 못할 때뿐이고(큐 미설정/재설정 중), 이때 head는 outstanding으로 남는다. 가상 장치 재설정(`reset()`)이 모든 큐를 통째로 초기화하므로 그 상태는 재설정과 함께 사라진다. 같은 메시지를 다시 처리하는 경로는 없다(pop이 이미 항목을 소비). 별도 복구 큐는 만들지 않았다.
+- **`stale_dropped`**: 락 해제 뒤 증가시키던 것을 락 안으로 옮김(다른 신규 카운터는 각자 락 아래: out_*는 d->mu, rsp_pushfail은 rsp_mu).
+- **JIT 정정**: 앞 보고의 'LDAR/STLR/LDAXR은 acquire로 번역'은 부정확한 표현이었다. 실제로는 ORDERED 종류(LDAR/STLR/LDLAR/STLLR, LDAPUR/STLUR)는 **같은 명령어를 주소 레지스터만 바꿔 그대로 내보낸다**(`translate.c:1161`, imm9만 제거): LDAR은 LDAR(acquire), STLR은 STLR(release). LDAXR은 acquire를 유지하도록 별도 처리(`translate.c:917`). 멀티 vCPU에서 Virtqueue 데이터·인덱스·완료·인터럽트 순서를 실제로 검증한 것은 아직 없다.

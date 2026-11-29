@@ -305,6 +305,8 @@ final class G7ExecDumpExport {
         m.append("run_clone=").append(opt(first(logOpt(cboot, "g7-run-config:", "clone=([^;]+)"), logScan(cboot, "ui_runner_vm_clone: clone folder (?:\\S*/)?([^/\\s]+) verified")), why)).append('\n');
         { String rc = first(logOpt(cboot, "g7-run-config:", "clone=([^;]+)"), logScan(cboot, "ui_runner_vm_clone: clone folder (?:\\S*/)?([^/\\s]+) verified")); m.append(G7CloneHistory.manifestLines(new File(filesDir, "vm"), rc)); }
         String cmdLen = logScan(cboot, "g7-boot-fb: boot_args tail .*?cmdline_len=([0-9]+)"), cmdLine = logScan(cboot, "g7-boot-fb: boot_args tail .*? cmdline=\"([^\"]*)\"");
+        m.append("run_rom_sha256=").append(opt(logOpt(cboot, "g7-run-config:", "rom_sha256=([0-9a-f]{64}|unreadable)"), "not recorded in this run's VM log (APK before the ROM hash was recorded)")).append('\n');
+        m.append("run_rom_bytes=").append(opt(logOpt(cboot, "g7-run-config:", "rom_bytes=(\\d+)"), "not recorded in this run's VM log")).append('\n');
         m.append("run_boot_cmdline_len=").append(opt(cmdLen, "not logged in this run's VM log")).append(cmdLine == null ? "" : cmdLine.contains("BaseSystem.dmg") ? "  (names a BaseSystem.dmg root: a recovery-environment style boot; the log alone does not prove which environment it is)" : cmdLine.isEmpty() ? "  (empty kernel command line)" : "  (no BaseSystem.dmg root)").append('\n');
         m.append("exporter_henge_commit=").append(hengeSha).append("   (the build that made this ZIP; may differ from the run's)\n");
         m.append("exporter_libapplegfx_vulkan_commit=").append(lagfxSha).append('\n');

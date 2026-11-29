@@ -61,6 +61,13 @@ public class G7RunExportTest {
         Files.write(new File(cq3, "clone_state.txt").toPath(), "state=clone_complete\nsource_state=done\n".getBytes("UTF-8"));
         check("A2: records that disagree show agree=NO in the ZIP", read(G7ExecDumpExport.export(fd, l.get(0), "v", "h", "l", "d").zip).get("export-info.txt").contains("run_clone_source_state_agree=NO"));
         Files.delete(new File(vmDir, "clone_origins.txt").toPath());
+        // the ROM hash recorded in the run's own VM log header reaches export-info.txt (an older log without it says so)
+        String eiOld = read(G7ExecDumpExport.export(fd, l.get(0), "v", "h", "l", "d").zip).get("export-info.txt");
+        check("A3: a log without a ROM hash says it was not recorded", eiOld.contains("run_rom_sha256=NOT RECORDED") || eiOld.contains("run_rom_sha256=UNKNOWN") || (eiOld.contains("run_rom_sha256=") && eiOld.contains("not recorded")));
+        File cb3 = new File(fd, String.format("g7_cboot_%013d.txt", T3)); String t3txt = new String(Files.readAllBytes(cb3.toPath()), "UTF-8");
+        Files.write(cb3.toPath(), t3txt.replace("vk_driver=system;", "vk_driver=system; rom_sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad; rom_bytes=3;").getBytes("UTF-8"));
+        String eiNew = read(G7ExecDumpExport.export(fd, G7ExecDumpExport.unified(fd, dumpRoot, airRoot).get(0), "v", "h", "l", "d").zip).get("export-info.txt");
+        check("A3: the ROM hash and size of the run's VM log are in the ZIP's export-info.txt", eiNew.contains("run_rom_sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") && eiNew.contains("run_rom_bytes=3"));
         Map<String, String> z4 = read(G7ExecDumpExport.export(fd, l.get(1), "v", "h", "l", "d").zip);
         check("A: an explicitly chosen older run (004) exports ITS logs + bundle, labelled OLDER", z4.containsKey("aircapture/pipefail_aa/fs.spv") && z4.get("aircapture/pipefail_aa/fs.spv").contains("MARK4") && z4.containsKey(String.format("logs/g7_lagfx_%013d.txt", T4 + 1))
               && !z4.containsKey(String.format("logs/g7_lagfx_%013d.txt", T3 + 1)) && z4.get("export-info.txt").startsWith("export_of=OLDER RUN"));

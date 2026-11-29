@@ -65,6 +65,16 @@ public class G7CloneBootTest {
             check("the stalled write finishes after release", !w.isAlive());
           }
           { java.util.List<String> cmd = java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r");
+            { java.util.Map<String, String> c0 = new java.util.HashMap<>(); c0.put("LAGFX_ARM64_COMPUTE", "1"); boolean og = G7CloneBoot.gpuExec; G7CloneBoot.computeExp = false; G7CloneBoot.gpuExec = true; G7CloneBoot.lagfxEnv(c0, cmd);
+              check("compute OFF removes an inherited LAGFX_ARM64_COMPUTE", !c0.containsKey("LAGFX_ARM64_COMPUTE") && G7CloneBoot.lastGpuNote.contains("compute=OFF (unset)"));
+              java.util.Map<String, String> c1 = new java.util.HashMap<>(); G7CloneBoot.computeExp = true; G7CloneBoot.lagfxEnv(c1, cmd);
+              check("compute ON with GPU exec sets LAGFX_ARM64_COMPUTE=1 and says assumed layouts", "1".equals(c1.get("LAGFX_ARM64_COMPUTE")) && G7CloneBoot.lastGpuNote.contains("compute=ON") && G7CloneBoot.lastGpuNote.contains("assumed"));
+              java.util.Map<String, String> c2 = new java.util.HashMap<>(); G7CloneBoot.gpuExec = false; G7CloneBoot.lagfxEnv(c2, cmd);
+              check("compute requested without GPU exec is not set and says why", !c2.containsKey("LAGFX_ARM64_COMPUTE") && G7CloneBoot.lastGpuNote.contains("GPU exec is OFF"));
+              G7CloneBoot.computeExp = false; G7CloneBoot.gpuExec = og;
+              java.io.File rf = java.io.File.createTempFile("rom", ".bin"); java.nio.file.Files.write(rf.toPath(), "abc".getBytes("UTF-8"));
+              check("ROM SHA-256 of 'abc' is the known value, a missing file is 'unreadable'", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".equals(G7CloneBoot.sha256Of(rf)) && "unreadable".equals(G7CloneBoot.sha256Of(new java.io.File("/nonexistent/rom"))));
+              rf.delete(); }
             java.util.Map<String, String> pa0 = new java.util.HashMap<>(); pa0.put("LAGFX_PIPE_ASYNC", "1"); G7CloneBoot.pipeAsync = false; G7CloneBoot.lagfxEnv(pa0, cmd);
             check("pipe_async OFF removes an inherited LAGFX_PIPE_ASYNC and says OFF", !pa0.containsKey("LAGFX_PIPE_ASYNC") && G7CloneBoot.lastGpuNote.contains("pipe_async=OFF"));
             java.util.Map<String, String> pa1 = new java.util.HashMap<>(); G7CloneBoot.pipeAsync = true; G7CloneBoot.lagfxEnv(pa1, cmd); G7CloneBoot.pipeAsync = false;

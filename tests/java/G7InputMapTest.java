@@ -36,7 +36,18 @@ public class G7InputMapTest {
         String[] an = {"up", "down", "left", "right", "enter", "enter", "enter", "tab", "space", "esc", "backspace", "delete", "home", "end", "pageup", "pagedown"};
         boolean allOk = true; for (int i = 0; i < ak.length; i++) { String n = G7InputMap.keyNameForAndroid(ak[i]); allOk &= an[i].equals(n) && G7InputMap.allowed(G7InputMap.key(n)); }
         check(allOk, "arrows, Enter (also D-pad centre / numpad), Tab, Space, Esc, Backspace, Delete, Home/End/PgUp/PgDn map to names the runner accepts");
-        check(G7InputMap.keyNameForAndroid(4) == null && G7InputMap.keyNameForAndroid(24) == null && G7InputMap.keyNameForAndroid(29) == null && G7InputMap.keyNameForAndroid(3) == null, "Back, Volume up, letter A and Home stay with Android");
+        check(G7InputMap.keyNameForAndroid(4) == null && G7InputMap.keyNameForAndroid(24) == null && G7InputMap.keyNameForAndroid(59) == null && G7InputMap.keyNameForAndroid(113) == null && G7InputMap.keyNameForAndroid(3) == null, "Back, Volume up, letter A and Home stay with Android");
+        {   // letters, digits, punctuation, F-keys and modifier chords go to the guest
+            check("a".equals(G7InputMap.keyNameForAndroid(29)) && "z".equals(G7InputMap.keyNameForAndroid(54)) && "0".equals(G7InputMap.keyNameForAndroid(7)) && "9".equals(G7InputMap.keyNameForAndroid(16))
+                && "f1".equals(G7InputMap.keyNameForAndroid(131)) && "f12".equals(G7InputMap.keyNameForAndroid(142)) && "slash".equals(G7InputMap.keyNameForAndroid(76)), "A-Z, 0-9, F1-F12 and punctuation map to runner key names");
+            boolean allOk2 = true; for (int c = 7; c <= 16; c++) allOk2 &= G7InputMap.allowed(G7InputMap.key(G7InputMap.keyNameForAndroid(c)));
+            for (int c = 29; c <= 54; c++) allOk2 &= G7InputMap.allowed(G7InputMap.key(G7InputMap.keyNameForAndroid(c)));
+            for (int c = 131; c <= 142; c++) allOk2 &= G7InputMap.allowed(G7InputMap.key(G7InputMap.keyNameForAndroid(c)));
+            check(allOk2, "every one of those names is a line the runner command filter accepts (digits included)");
+            check("shift+a".equals(G7InputMap.keyChord(29, 0x1)) && "cmd+c".equals(G7InputMap.keyChord(31, 0x10000)) && "ctrl+shift+a".equals(G7InputMap.keyChord(29, 0x1001)) && "enter".equals(G7InputMap.keyChord(66, 0))
+                && "cmd+ctrl+shift+a".equals(G7InputMap.keyChord(29, 0x10000 | 0x1000 | 0x2 | 0x1)) && G7InputMap.keyChord(24, 0x1) == null, "chords carry the held modifiers; volume keys stay with Android");
+            check(G7InputMap.allowed(G7InputMap.key(G7InputMap.keyChord(29, 0x10000 | 0x1000 | 0x2 | 0x1))) && !G7InputMap.allowed(G7InputMap.key("a+b+c+d+e")), "every chord keyChord builds passes the filter; 5 names still do not");
+        }
         // the run object: what it writes to the runner and what it keeps as the trail
         final java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream();
         Process fake = new Process() {

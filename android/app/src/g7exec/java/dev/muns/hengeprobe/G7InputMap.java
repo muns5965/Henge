@@ -53,7 +53,7 @@ public final class G7InputMap {
 
     /**
      * Android KeyEvent.KEYCODE_* (the plain numbers, so no Android class is needed here) to the key NAME the runner's "inject key" takes (host/input_inject.c), or null when the key is not one the
-     * guest should get (volume, back, home, letters: those stay with Android). D-pad centre acts as Enter, as on a TV remote.
+     * guest should get (volume, back, home: those stay with Android). D-pad centre acts as Enter, as on a TV remote.
      */
     public static String keyNameForAndroid(int keyCode) {
         switch (keyCode) {
@@ -71,12 +71,42 @@ public final class G7InputMap {
             case 123: return "end";        // MOVE_END
             case 92: return "pageup";      // PAGE_UP
             case 93: return "pagedown";    // PAGE_DOWN
-            default: return null;
+            case 55: return "comma";       // COMMA
+            case 56: return "dot";         // PERIOD
+            case 68: return "grave";       // GRAVE
+            case 69: return "minus";       // MINUS
+            case 70: return "equal";       // EQUALS
+            case 71: return "lbracket";    // LEFT_BRACKET
+            case 72: return "rbracket";    // RIGHT_BRACKET
+            case 73: return "backslash";   // BACKSLASH
+            case 74: return "semicolon";   // SEMICOLON
+            case 75: return "quote";       // APOSTROPHE
+            case 76: return "slash";       // SLASH
+            default:
+                if (keyCode >= 7 && keyCode <= 16) return String.valueOf((char) ('0' + (keyCode - 7)));        // KEYCODE_0..9
+                if (keyCode >= 29 && keyCode <= 54) return String.valueOf((char) ('a' + (keyCode - 29)));      // KEYCODE_A..Z
+                if (keyCode >= 131 && keyCode <= 142) return "f" + (keyCode - 130);                            // KEYCODE_F1..F12
+                return null;
         }
+    }
+
+    /** The guest key chord for an Android key event: the key name with the modifiers held down at that moment ("shift+ctrl+a"), or null when the key is not one the guest gets.
+     *  metaState is KeyEvent.getMetaState(): SHIFT 0x1, ALT 0x2, CTRL 0x1000, META (Cmd) 0x10000. At most 4 names reach the runner (its filter): with all four modifiers held, Alt is dropped. */
+    public static String keyChord(int keyCode, int metaState) {
+        String n = keyNameForAndroid(keyCode);
+        if (n == null) return null;
+        boolean cmd = (metaState & 0x10000) != 0, ctrl = (metaState & 0x1000) != 0, alt = (metaState & 0x2) != 0, shift = (metaState & 0x1) != 0;
+        if (cmd && ctrl && alt && shift) alt = false;   // 4 modifiers + the key would be 5 names: the runner takes 4
+        StringBuilder b = new StringBuilder();
+        if (cmd) b.append("cmd+");
+        if (ctrl) b.append("ctrl+");
+        if (alt) b.append("alt+");
+        if (shift) b.append("shift+");
+        return b.append(n).toString();
     }
 
     /** The only lines the runner is sent: anything else is refused here, before it reaches the process. */
     private static final java.util.regex.Pattern OK = java.util.regex.Pattern.compile(
-        "^inject (key [a-z]{1,9}(\\+[a-z]{1,9}){0,3}|move [0-9]{1,5} [0-9]{1,5}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
+        "^inject (key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,3}|move [0-9]{1,5} [0-9]{1,5}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
     public static boolean allowed(String line) { return line != null && OK.matcher(line).matches(); }
 }

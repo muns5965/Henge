@@ -29,6 +29,14 @@ int main(void) {
     EXPECT(strstr(ev, "K42v") && strstr(ev, "K15v") && strstr(ev, "K15^") && strstr(ev, "K42^") && strstr(ev, "K42v") < strstr(ev, "K15v") && strstr(ev, "K15^") < strstr(ev, "K42^"), "shift+tab: shift down, tab down, tab up, shift up: %s", ev);
     const char *names[] = {"enter", "tab", "space", "esc", "up", "down", "left", "right"}; unsigned want[] = {28, 15, 57, 1, 103, 108, 105, 106};
     for (int i = 0; i < 8; i++) { char c[32]; fresh(&j); snprintf(c, sizeof c, "key %s", names[i]); hv_inject_command(&j, c, T, m, sizeof m); run(&j, 1, 120); char w[24]; snprintf(w, sizeof w, "K%uv", want[i]); EXPECT(strstr(ev, w) != NULL && count("K") == 2, "%s -> code %u down+up", names[i], want[i]); }
+    /* letters, digits, punctuation, function keys: one press each, with the right Linux code; chords with modifiers */
+    { struct { const char *n; unsigned c; } kk[] = {{"a", 30}, {"z", 44}, {"q", 16}, {"m", 50}, {"1", 2}, {"0", 11}, {"minus", 12}, {"slash", 53}, {"f1", 59}, {"f12", 88}, {"comma", 51}, {"dot", 52}};
+      int allok = 1; for (unsigned i = 0; i < sizeof kk / sizeof *kk; i++) { char c[32]; fresh(&j); snprintf(c, sizeof c, "key %s", kk[i].n); int r = hv_inject_command(&j, c, T, m, sizeof m); run(&j, 1, 120); char dn[24], up[24]; snprintf(dn, sizeof dn, "K%uv", kk[i].c); snprintf(up, sizeof up, "K%u^", kk[i].c); if (r != 0 || count(dn) != 1 || count(up) != 1) { allok = 0; printf("  key %s: r=%d ev=%s\n", kk[i].n, r, ev); } }
+      EXPECT(allok, "letters, digits, punctuation and F-keys: each key press gives its Linux code down then up"); }
+    fresh(&j); hv_inject_command(&j, "key ctrl+shift+a", T, m, sizeof m); run(&j, 1, 400);
+    EXPECT(strstr(ev, "K29v") && strstr(ev, "K42v") && strstr(ev, "K30v") && strstr(ev, "K30^") && strstr(ev, "K30^") < strstr(ev, "K42^") && strstr(ev, "K42^") < strstr(ev, "K29^"), "ctrl+shift+a: modifiers down first, key, then released in reverse: %s", ev);
+    { const char *all = "abcdefghijklmnopqrstuvwxyz0123456789"; int ok2 = 1; for (const char *q = all; *q; q++) { char c[16]; snprintf(c, sizeof c, "key %c", *q); fresh(&j); if (hv_inject_command(&j, c, T, m, sizeof m) != 0) ok2 = 0; run(&j, 1, 120); if (count("K") != 2) ok2 = 0; }
+      EXPECT(ok2, "every letter a-z and digit 0-9 is accepted and gives exactly one down and one up"); }
     fresh(&j);
     EXPECT(hv_inject_command(&j, "key bogus", T, m, sizeof m) == -1 && hv_inject_command(&j, "click 1920 5", T, m, sizeof m) == -1 && hv_inject_command(&j, "click 5", T, m, sizeof m) == -1 && hv_inject_command(&j, "nope", T, m, sizeof m) == -1, "bad names / out of picture / half coordinates / unknown command are refused (%s)", m);
     /* click at the Macintosh HD icon with a pointer that reports its place */

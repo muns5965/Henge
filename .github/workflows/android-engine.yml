@@ -15,6 +15,7 @@ on:
   push:
     branches:
       - research/android-port
+      - research/g7-integ-apk   # the USB / restore tests in this workflow guard the code this branch changes
     paths:
       - core/**
       - host/**

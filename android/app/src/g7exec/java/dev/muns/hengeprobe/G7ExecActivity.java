@@ -59,11 +59,12 @@ public class G7ExecActivity extends Activity {
     // No run state lives in this Activity: G7ExecLauncher.current() is the one source, so a recreated screen (rotation, back and forth) sees and can cancel the same process.
 
     @Override
-    protected void onDestroy() { G7PipeRepro.cancelActive("activity destroyed"); if (cloneDlg != null) { try { cloneDlg.dismiss(); } catch (RuntimeException ignored) { } cloneDlg = null; } super.onDestroy(); }
+    protected void onDestroy() { stopUiWatchdog(); G7PipeRepro.cancelActive("activity destroyed"); if (cloneDlg != null) { try { cloneDlg.dismiss(); } catch (RuntimeException ignored) { } cloneDlg = null; } super.onDestroy(); }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        startUiWatchdog();
         if (b != null) {   // the system file picker can outlive this Activity (rotation, process death): the ZIP waiting to be saved is found again by its (validated) name
             String pz = b.getString("pendingExport");
             if (pz != null) pendingExport = G7ExecLauncher.logFile(getFilesDir(), pz);
@@ -321,28 +322,74 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Reads the runner's full-resolution picture file into the reused bitmap. Both sizes come from the file itself; a size that differs from the runner's last line is retried once with the file's own. True when a whole, consistent picture is now shown. */
-    private boolean loadFullFrame(G7FrameFile.Info fi) {
-        File ff = new File(getFilesDir(), G7FrameFile.NAME);
-        for (int attempt = 0; attempt < 2; attempt++) {
-            final int w = fi.w, h = fi.h;
-            if (cbBitmap == null || cbBitmap.getWidth() != w || cbBitmap.getHeight() != h) {
-                cbBitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888); cbBitmap.setDensity(android.graphics.Bitmap.DENSITY_NONE);   // intrinsic size = pixels, never density-scaled
-                cbDrawable = new android.graphics.drawable.BitmapDrawable(getResources(), cbBitmap); cbDrawable.setFilterBitmap(true);   // bilinear: the picture is shown smaller than it is
-                cbImage.setImageDrawable(cbDrawable);
-            }
-            final android.graphics.Bitmap bm = cbBitmap;
-            int st = cbReader.read(ff, (argb, y0, rows, bw) -> { if (bw == bm.getWidth() && y0 + rows <= bm.getHeight()) bm.setPixels(argb, 0, bw, 0, y0, bw, rows); });
-            if (st == G7FrameFile.OK && cbReader.width == w && cbReader.height == h) {
-                cbShownW = w; cbShownH = h; cbShownInfo = fi; cbImage.invalidate();
-                cbFileNote = "화면 " + w + "x" + h + " (원본 해상도, 프레임 번호 " + cbReader.seq + ")";
-                return true;
-            }
-            if (st == G7FrameFile.OK) { fi = new G7FrameFile.Info(cbReader.width, cbReader.height, cbReader.seq); continue; }
-            cbFileNote = "화면 파일을 읽지 못했습니다: " + G7FrameFile.statusName(st) + (st == G7FrameFile.TORN ? " (그림이 일부만 바뀌었을 수 있음, 다시 요청하세요)" : "");
-            return false;
-        }
-        return false;
+    /** The picture file (8 MB at 1080p, 33 MB at 4K) is read and decoded on a worker thread into the bitmap that is NOT on screen; the screen thread only swaps the two bitmaps.
+     *  One read at a time: while one is running the next poll asks again and gets the newest file. The flag is cleared on the screen thread, after the swap. */
+    private final java.util.concurrent.atomic.AtomicBoolean cbFrameBusy = new java.util.concurrent.atomic.AtomicBoolean();
+    private android.graphics.Bitmap cbBack;   // worker-owned while cbFrameBusy is set, screen-thread-owned otherwise
+    private void loadFullFrameAsync(final G7FrameFile.Info fi0) {
+        if (!cbFrameBusy.compareAndSet(false, true)) return;
+        final File ff = new File(getFilesDir(), G7FrameFile.NAME);
+        new Thread(() -> {
+            G7FrameFile.Info fi = fi0; android.graphics.Bitmap done = null; String note = null; G7FrameFile.Info shownInfo = null; int dw = 0, dh = 0;
+            try {
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    final int w = fi.w, h = fi.h;
+                    android.graphics.Bitmap bm = cbBack;
+                    if (bm == null || bm.getWidth() != w || bm.getHeight() != h) { bm = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888); bm.setDensity(android.graphics.Bitmap.DENSITY_NONE); }   // intrinsic size = pixels, never density-scaled
+                    final android.graphics.Bitmap target = bm;
+                    int st = cbReader.read(ff, (argb, y0, rows, bw) -> { if (bw == target.getWidth() && y0 + rows <= target.getHeight()) target.setPixels(argb, 0, bw, 0, y0, bw, rows); });
+                    if (st == G7FrameFile.OK && cbReader.width == w && cbReader.height == h) { done = target; dw = w; dh = h; shownInfo = fi; note = "화면 " + w + "x" + h + " (원본 해상도, 프레임 번호 " + cbReader.seq + ")"; break; }
+                    if (st == G7FrameFile.OK) { fi = new G7FrameFile.Info(cbReader.width, cbReader.height, cbReader.seq); continue; }
+                    note = "화면 파일을 읽지 못했습니다: " + G7FrameFile.statusName(st) + (st == G7FrameFile.TORN ? " (그림이 일부만 바뀌었을 수 있음, 다시 요청하세요)" : "");
+                    break;
+                }
+            } catch (RuntimeException | OutOfMemoryError e) { note = "화면 파일을 읽는 중 오류: " + e.getClass().getSimpleName(); }
+            final android.graphics.Bitmap fdone = done; final String fnote = note; final G7FrameFile.Info finfo = shownInfo; final int fw = dw, fh = dh;
+            runOnUiThread(() -> {
+                try {
+                    if (fnote != null) cbFileNote = fnote;
+                    if (fdone != null) {
+                        android.graphics.Bitmap old = cbBitmap;
+                        cbBitmap = fdone; cbBack = old;   // the bitmap that was on screen is the next one to be written (after this swap the worker is idle)
+                        cbDrawable = new android.graphics.drawable.BitmapDrawable(getResources(), cbBitmap); cbDrawable.setFilterBitmap(true);   // bilinear: the picture is shown smaller than it is
+                        cbImage.setImageDrawable(cbDrawable);
+                        cbShownW = fw; cbShownH = fh; cbShownInfo = finfo; cbImage.invalidate();
+                    }
+                } finally { cbFrameBusy.set(false); }
+            });
+        }, "g7-frame-load").start();
     }
+
+    /** UI watchdog: a worker posts a tick to the screen thread every second; if the tick has not run after 2 s the screen thread's stack is sampled once and, when the tick finally runs, one
+     *  line (delay + that stack) goes to the run log. Diagnosis only: it never touches the UI and logs at most 20 stalls per activity. Android's own ANR limit for input is 5 s. */
+    private volatile boolean wdRun; private Thread wd;
+    private void startUiWatchdog() {
+        if (wd != null) return;
+        wdRun = true;
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Thread mainT = android.os.Looper.getMainLooper().getThread();
+        wd = new Thread(() -> {
+            int logged = 0;
+            while (wdRun) {
+                final long t0 = android.os.SystemClock.uptimeMillis(); final java.util.concurrent.atomic.AtomicLong ran = new java.util.concurrent.atomic.AtomicLong(0);
+                h.post(() -> ran.set(android.os.SystemClock.uptimeMillis()));
+                String stack = null;
+                try {
+                    while (ran.get() == 0 && wdRun) {
+                        Thread.sleep(250);
+                        long waited = android.os.SystemClock.uptimeMillis() - t0;
+                        if (stack == null && waited >= 2000) { StringBuilder b = new StringBuilder(); StackTraceElement[] st = mainT.getStackTrace(); for (int k = 0; k < st.length && k < 14; k++) b.append(k == 0 ? "" : " <- ").append(st[k].getClassName().replaceFirst("^.*\\.", "")).append('.').append(st[k].getMethodName()).append(':').append(st[k].getLineNumber()); stack = b.toString(); }
+                        if (waited >= 300000) break;
+                    }
+                    long d = ran.get() == 0 ? -1 : ran.get() - t0;
+                    if (d >= 2000 && logged < 20) { logged++; G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null) r.uiStall("screen thread did not run a posted task for " + d + " ms (input ANR limit 5000 ms); its stack ~2 s into the stall: " + stack); }
+                    long rest = 1000 - (android.os.SystemClock.uptimeMillis() - t0); if (rest > 0) Thread.sleep(rest);
+                } catch (InterruptedException e) { return; }
+            }
+        }, "g7-ui-watchdog");
+        wd.setDaemon(true); wd.start();
+    }
+    private void stopUiWatchdog() { wdRun = false; Thread t = wd; wd = null; if (t != null) t.interrupt(); }
 
     private static boolean setIfChanged(TextView t, String cur, String next) { if (next.equals(cur)) return false; t.setText(next); return true; }
 
@@ -686,7 +733,7 @@ public class G7ExecActivity extends Activity {
         showCloneBox(r);
         G7FrameFile.Info fi = r.frameFile();
         long nowMs = System.currentTimeMillis();
-        if (fi != null && fi != cbShownInfo && nowMs - cbLastReadMs >= 1000) { cbLastReadMs = nowMs; loadFullFrame(fi); }   // throttled: at most one 8 MB read a second
+        if (fi != null && fi != cbShownInfo && nowMs - cbLastReadMs >= 1000) { cbLastReadMs = nowMs; loadFullFrameAsync(fi); }   // throttled: at most one read a second, on a worker thread
         G7CloneBoot.Frame f = r.frame();   // the low-resolution diagnostic (96x64 hex line): statistics text only, never drawn
         if (cbShownW > 0 || f != null) {
             String n = (cbShownW > 0 ? cbFileNote : r.frameNote()) + (f != null ? ". 통계 분류(추정, 저해상도 진단 사본 " + f.w + "x" + f.h + "): " + f.cls + ", 검지 않은 화소 " + f.nonblackPct + "%, 색 " + f.colors + "종. 분류는 Apple 로고인지 부팅 화면인지 구분하지 못합니다. 이미지를 직접 보고 판단하세요." : "");

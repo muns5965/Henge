@@ -349,7 +349,7 @@ public final class G7CloneBoot {
         private final StringBuilder tail = new StringBuilder();
         private volatile boolean finished; private volatile int exitCode = Integer.MIN_VALUE; private volatile boolean cancelled;
         private final long t0 = System.currentTimeMillis();
-        private OutputStream log; private int written;
+        OutputStream log; private int written;   // log: package-visible only so the test can plug in a blocking stream
         Run(Process p, String logName) { this.proc = p; this.logName = logName; }
         public boolean finished() { return finished; }
         public boolean wasCancelled() { return cancelled; }
@@ -404,14 +404,21 @@ public final class G7CloneBoot {
         volatile int runnerPid;
         /** One line of the app side (G7RunService) into the same log, so one file shows what the app did next to what the runner did. */
         public void note(String text) { put("g7-service: " + text + "\n", true); }
-        synchronized void put(String text, boolean always) {
-            java.util.regex.Matcher pm = PID.matcher(text);
-            if (pm.find()) { try { runnerPid = Integer.parseInt(pm.group(1)); } catch (NumberFormatException ignored) { } }
-            tail.append(text); if (tail.length() > 6000) tail.replace(0, tail.length() - 6000, "");
-            if (log == null) return;
-            byte[] b = text.getBytes(StandardCharsets.UTF_8);
-            if (!always && written + b.length > MAX_LOG_BYTES) return;
-            try { log.write(b); written += b.length; log.flush(); } catch (IOException ignored) { /* the screen tail still has it */ }
+        private final Object logLock = new Object();   // serialises the FILE writes only; the Run lock (tail(), injectNote ...) is held for the in-memory append and never across a disk write
+        /** An app-side stall record from the UI watchdog (always written). */
+        public void uiStall(String text) { put("g7-ui-stall: " + text + "\n", true); }
+        void put(String text, boolean always) {
+            synchronized (logLock) {
+                synchronized (this) {   // short: PID parse and the screen tail (what the UI thread reads under the same lock)
+                    java.util.regex.Matcher pm = PID.matcher(text);
+                    if (pm.find()) { try { runnerPid = Integer.parseInt(pm.group(1)); } catch (NumberFormatException ignored) { } }
+                    tail.append(text); if (tail.length() > 6000) tail.replace(0, tail.length() - 6000, "");
+                }
+                if (log == null) return;
+                byte[] b = text.getBytes(StandardCharsets.UTF_8);
+                if (!always && written + b.length > MAX_LOG_BYTES) return;
+                try { log.write(b); written += b.length; log.flush(); } catch (IOException ignored) { /* the screen tail still has it */ }   // a slow disk now delays only this writer thread, not tail()
+            }
         }
         /** Asks the runner to stop on its own ("quit" on its input); if it is still there after STOP_WAIT_MS it is ended. */
         public void cancel() {
@@ -506,7 +513,7 @@ public final class G7CloneBoot {
             try { p = sp.spawn(cmd); }
             catch (IOException e) { try { logOut.close(); } catch (IOException ignored) { } return new Start(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
             final Run run = new Run(p, log.getName());
-            run.log = logOut;
+            synchronized (run.logLock) { run.log = logOut; }
             G7ExecLauncher.OTHER_LIVE = G7CloneBoot::hasLive;
             CURRENT = run;
             watch(run, p, ecid, jit, exactNow, peakNow);
@@ -566,7 +573,7 @@ public final class G7CloneBoot {
             try { reader.join(5000); } catch (InterruptedException ignored) { }
             run.exitCode = code;
             run.put("g7-cboot-exit: " + code + (run.cancelled ? " (cancelled)" : "") + "\n" + run.stages.summary() + "\ng7-cboot-verdict: " + run.verdict() + "\n", true);
-            synchronized (run) { try { if (run.log != null) run.log.close(); } catch (IOException ignored) { } run.log = null; }
+            synchronized (run.logLock) { try { if (run.log != null) run.log.close(); } catch (IOException ignored) { } run.log = null; }
             run.finished = true;
             poller.interrupt();
         }, "g7-cboot-wait").start();

@@ -52,6 +52,17 @@ public class G7CloneBootTest {
           check("g7-gpu-options names the GPU-exec state, default OFF", !G7CloneBoot.gpuExec && G7CloneBoot.lastGpuNote.startsWith("gpu_exec=OFF") && !env.containsKey("LAGFX_ARM64_EXEC"));
           G7CloneBoot.gpuExec = true; java.util.Map<String, String> e3 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e3, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
           check("g7-gpu-options names the GPU-exec state when ON", G7CloneBoot.lastGpuNote.startsWith("gpu_exec=ON") && "1".equals(e3.get("LAGFX_ARM64_EXEC"))); G7CloneBoot.gpuExec = false;
+          {   // ANR guard: a log write that stalls (slow disk, memory pressure) must not block the screen thread's tail() read
+            final java.util.concurrent.CountDownLatch inWrite = new java.util.concurrent.CountDownLatch(1), release = new java.util.concurrent.CountDownLatch(1);
+            final G7CloneBoot.Run br = new G7CloneBoot.Run(null, "g7_cboot_0000000000000.txt");
+            br.log = new java.io.OutputStream() { public void write(int b) throws java.io.IOException { write(new byte[] { (byte) b }, 0, 1); } public void write(byte[] b, int o, int l) throws java.io.IOException { inWrite.countDown(); try { release.await(); } catch (InterruptedException e) { throw new java.io.IOException(e); } } };
+            Thread w = new Thread(() -> br.put("first line\n", true)); w.start();
+            boolean writing = inWrite.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            final String[] got = new String[1]; Thread rd = new Thread(() -> got[0] = br.tail()); rd.start(); rd.join(1000);
+            check("a stalled log write does not block tail() (the screen thread's read)", writing && !rd.isAlive() && "first line\n".equals(got[0]));
+            release.countDown(); w.join(2000);
+            check("the stalled write finishes after release", !w.isAlive());
+          }
           { java.util.List<String> cmd = java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r");
             java.util.Map<String, String> s0 = new java.util.HashMap<>(); s0.put("LAGFX_SPV_SSA", "4"); s0.put("LAGFX_SPV_SSA_MAXPHI", "99"); G7CloneBoot.spvSsa = false; G7CloneBoot.lagfxEnv(s0, cmd);
             check("spv_ssa OFF removes an inherited LAGFX_SPV_SSA / MAXPHI and says OFF", !s0.containsKey("LAGFX_SPV_SSA") && !s0.containsKey("LAGFX_SPV_SSA_MAXPHI") && G7CloneBoot.lastGpuNote.contains("spv_ssa=OFF"));

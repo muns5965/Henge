@@ -1,0 +1,55 @@
+# Builds HengeReferenceTest.ipa: a small separate app for an Apple M-series iPad (no macOS install, no VM, no JIT, no IPSW/ROM/ECID, no Husk or restore stack).
+# It runs the virtual USB stream tests (tests/test_usb_stream.c as a library, real devices/virtio.c rings) and a basic Metal check. Unsigned, ad-hoc signed; install with
+# a sideloader (AltStore, SideStore, Sideloadly), which re-signs it.
+name: Build Henge Reference Test IPA
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'ios/RefTest/**'
+      - 'tests/test_usb_stream.c'
+      - 'devices/virtio.c'
+      - 'devices/virtio.h'
+      - 'devices/virtio_usb.c'
+      - 'devices/virtio_usb.h'
+      - 'host/usb_host.c'
+      - 'host/usb_host.h'
+      - 'host/libusb_shim.c'
+      - '.github/workflows/build-reftest-ipa.yml'
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install xcodegen
+        run: brew install xcodegen
+      - name: Generate the project
+        working-directory: ios/RefTest
+        run: xcodegen generate
+      - name: Build (iphoneos, unsigned)
+        working-directory: ios/RefTest
+        run: |
+          set -o pipefail
+          xcodebuild -project HengeRefTest.xcodeproj -scheme HengeRefTest -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DD CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build/xcodebuild.log | grep -E "error:|warning: .*test_usb_stream|BUILD" || true
+          test -d build/DD/Build/Products/Release-iphoneos/HengeRefTest.app
+      - name: Package HengeReferenceTest.ipa
+        working-directory: ios/RefTest
+        run: |
+          set -euxo pipefail
+          APP=build/DD/Build/Products/Release-iphoneos/HengeRefTest.app
+          codesign --force --sign - --timestamp=none "$APP"
+          rm -rf stage && mkdir -p stage/Payload && cp -R "$APP" stage/Payload/
+          (cd stage && zip -qry ../HengeReferenceTest.ipa Payload)
+          ls -l HengeReferenceTest.ipa
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: HengeReferenceTest-ipa-${{ github.sha }}
+          path: ios/RefTest/HengeReferenceTest.ipa
+          if-no-files-found: error

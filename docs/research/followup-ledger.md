@@ -877,3 +877,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **실제 virtq 시험**: `tests/test_usb_stream.c`를 `-DVIRTQ`로 빌드하면 모의 함수 대신 실제 `devices/virtio.c`(pop/push/read/write)와 `virtio_usb.c`가 평탄한 가짜 게스트 메모리 위에서 돌고, 시험 코드가 게스트 드라이버(버퍼 게시·used 링 읽기·응답 버퍼 게시)를 맡는다. 시나리오: stream, stall_heavy, single(OUT 0x02 한 줄기), exact_buf(16390), big_buf(70000), small_buf(16384).
 - **발견한 결함 양상**: 게스트 요청 버퍼가 6바이트 헤더+16 KiB 조각보다 작으면(16384) 장치가 데이터를 잘라 쓰는데, 게스트는 그래도 응답하므로 호스트 전송은 COMPLETED로 끝난다. 즉 '전송은 성공인데 데이터가 6바이트씩 짧은' 조용한 손상이 가능하다(시험에서 첫 틀린 바이트 위치 16378 재현). 이를 `out_truncated` 카운터(`hv_vusb_truncated_total`)로 세고 메시지를 속도 제한. 단, Y700 로그에는 `does not fit` 줄이 없어 그 기기에서 이것이 원인이었다는 근거는 없다(버퍼 크기는 게스트가 정함).
 - **한계**: 게스트 메모리는 평탄한 모의, macOS 게스트 드라이버·usbmuxd 상위 연결 창은 여전히 범위 밖.
+
+## 후속 66 — iPad Air M1 참조 시험용 IPA 1단계 (검토 df9a4b23)
+- **범위(1단계)**: 별도 앱 `ios/RefTest`(HengeRefTest, Bundle ID com.henge.reftest, IPA 이름 HengeReferenceTest.ipa). macOS 설치·VM·JIT·IPSW/ROM/ECID·Husk·restore 스택 불필요, 기존 Henge 프로젝트·IPA 워크플로는 건드리지 않음. 새 워크플로 `.github/workflows/build-reftest-ipa.yml`(경로 필터, xcodegen → 미서명 빌드 → ad-hoc 서명 IPA 아티팩트).
+- **USB 시험**: `tests/test_usb_stream.c`를 `-DREFTEST_LIB`로 라이브러리화(`hv_reftest_usb(시나리오, MiB, 출력버퍼, 크기)`). 한 프로세스에서 여러 시나리오를 연속 실행할 수 있도록 상태 초기화 추가(iOS는 fork 불가) — Linux에서 all→single 연속 실행으로 재실행성 확인. 메뉴: 기본 64 MiB×3, 단일 6 GiB, 2 GiB×3, 정체 256 MiB×3, 전체(버퍼 변형). 데이터는 메모리에서 생성, 저장 없음.
+- **Metal 기본**: 지우기 색, MSL 셰이더 삼각형(BGRA8, RGBA16Float) 읽어 대조. 게스트 AIR·UberShader·422f·Compute·Barrier는 이번 단계에 없음(2·3단계).
+- **범위 표기**: USB 시험은 libusb 대체층 + 실제 virtio 링 코드 + 시험용 게스트 드라이버이며, usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않는다(앱 화면에도 표시).
+- **미검증**: Swift·iOS 빌드는 이 샌드박스에서 컴파일하지 못해 CI 결과에만 의존, 서명·설치·iPad 실행 모두 미검증. 결과 ZIP 내보내기·GPU 실패 번들 가져오기는 미구현(텍스트 공유만).

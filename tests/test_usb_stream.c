@@ -18,6 +18,20 @@
 
 #define RD(x) __atomic_load_n(&(x), __ATOMIC_SEQ_CST)
 #define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_SEQ_CST)
+#ifdef REFTEST_LIB
+/* iPad / library build: no main; the output is captured into a buffer the caller reads, and a failed harness ends the scenario instead of the process. */
+#include <stdarg.h>
+static char *g_out; static size_t g_out_cap, g_out_len;
+static int reftest_printf(const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    int n = 0;
+    if (g_out && g_out_len + 1 < g_out_cap) { n = vsnprintf(g_out + g_out_len, g_out_cap - g_out_len, fmt, ap); if (n > 0) g_out_len += (size_t)n < g_out_cap - g_out_len ? (size_t)n : g_out_cap - g_out_len - 1; }
+    va_end(ap);
+    return n;
+}
+#define printf reftest_printf
+#define fflush(x) ((void)0)
+#endif
 static int bad;
 #define EXPECT(cond, ...) do { int ok_ = !!(cond); printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); printf("\n"); fflush(stdout); if (!ok_) bad++; } while (0)
 
@@ -229,13 +243,13 @@ static void in_cb(struct libusb_transfer *t) {
 
 static int g_single;       /* only OUT 0x02 runs: one stream of HV_STREAM_MB (the Cryptex case: one long transfer in one direction) */
 static int g_expect_cut;   /* the guest buffer is deliberately too small: the cut must be counted by the device and seen by the driver, and the integrity checks are not applied */
-static void run(const char *name, int stall_pct) {
+static void run_body(const char *name, int stall_pct) {
     uint64_t mb = getenv("HV_STREAM_MB") ? strtoull(getenv("HV_STREAM_MB"), NULL, 10) : 256;
     g_stall_pct = stall_pct;
 #ifdef VIRTQ
     if (getenv("HV_VQ_BUF")) g_bufsz = atoi(getenv("HV_VQ_BUF"));
     g_u = hv_virtio_usb_create(NULL, NULL);
-    if (!g_u) { printf("FAIL harness (create)\n"); exit(2); }
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
     g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
 #else
     g_u = calloc(1, sizeof *g_u);
@@ -249,7 +263,7 @@ static void run(const char *name, int stall_pct) {
 #endif
     hv_libusb_shim_attach(g_u);
     libusb_device **l = NULL;
-    if (libusb_get_device_list(NULL, &l) < 1 || libusb_open(l[0], &g_h) != 0) { printf("FAIL harness\n"); exit(2); }
+    if (libusb_get_device_list(NULL, &l) < 1 || libusb_open(l[0], &g_h) != 0) { printf("FAIL harness\n"); bad++; return; }
     uint8_t eps[3] = {0x02, 0x04, 0x81};
     for (int k = 0; k < 3; k++) {
         Stream *st = &g_s[k];
@@ -294,8 +308,29 @@ static void run(const char *name, int stall_pct) {
     EXPECT(hv_vusb_lost_total(g_u) == 0, "%s: no response was dropped by a full ring (%u)", name, hv_vusb_lost_total(g_u));
 }
 
-int main(int argc, char **argv) {
-    const char *sc = argc > 1 ? argv[1] : "stream";
+/* the state one scenario leaves behind is cleared before the next, so scenarios can follow each other in one process (the iPad app runs them from a menu; iOS has no fork) */
+static void reset_state(void) {
+    ST(g_stop, 0); g_got[0] = g_got[1] = 0; g_in_sent = 0; g_guest_err = 0; g_err_pos = 0; g_err_ep = 0; g_pieces = g_acks = 0;
+    g_in_got = 0; g_in_err = 0; g_in_err_pos = 0; g_in_bad = 0; g_single = 0; g_expect_cut = 0; g_reply = NULL;
+#ifdef VIRTQ
+    g_truncated_seen = 0; g_bufsz = 16390 + 16; memset(gq, 0, sizeof gq); memset(GM, 0, GM_SIZE);
+#endif
+    memset(g_s, 0, sizeof g_s);
+    g_h = NULL;
+}
+static void scenario(const char *sc);
+static void run(const char *name, int stall_pct) {
+    run_body(name, stall_pct);
+    if (g_h) {   /* give back what the scenario opened; the device object of the fake guest is left (small) because the shim keeps its pointer until the next attach */
+        for (int k = 0; k < 3; k++) for (int i = 0; i < WIN; i++) { if (g_s[k].slot[i].t) libusb_free_transfer(g_s[k].slot[i].t); free(g_s[k].slot[i].buf); g_s[k].slot[i].t = NULL; g_s[k].slot[i].buf = NULL; }
+        libusb_close(g_h); g_h = NULL;
+    }
+}
+
+/* 0 = ran, -1 = unknown scenario. "all" runs every scenario of this build one after the other in this process. */
+static int scenario_one(const char *sc) {
+    reset_state();
+    unsetenv("HV_VQ_BUF");
     if (!strcmp(sc, "stream")) run("stream", 3);
     else if (!strcmp(sc, "single")) { g_single = 1; run("single", 3); }
     else if (!strcmp(sc, "stall_heavy")) run("stall_heavy", 40);
@@ -304,7 +339,35 @@ int main(int argc, char **argv) {
     else if (!strcmp(sc, "small_buf")) { setenv("HV_VQ_BUF", "16384", 1); g_expect_cut = 1; run("small_buf", 3); }
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
-    else { printf("unknown scenario\n"); return 64; }
+    else return -1;
+    return 0;
+}
+static const char *const ALL[] = {"stream", "single", "stall_heavy",
+#ifdef VIRTQ
+    "exact_buf", "small_buf", "big_buf",
+#endif
+    NULL};
+static int scenario_run(const char *sc) {
+    if (strcmp(sc, "all")) return scenario_one(sc);
+    for (int i = 0; ALL[i]; i++) { printf("note: scenario %s\n", ALL[i]); scenario_one(ALL[i]); }
+    return 0;
+}
+
+#ifdef REFTEST_LIB
+/* Entry for the iPad reference app. Runs one scenario (or "all"), `mb` MiB per stream, output text into out. Returns 0 when every check passed, 1 when one failed, 64 for an unknown scenario. */
+int hv_reftest_usb(const char *sc, unsigned long mb, char *out, size_t cap) {
+    char v[32]; snprintf(v, sizeof v, "%lu", mb ? mb : 64); setenv("HV_STREAM_MB", v, 1);
+    g_out = out; g_out_cap = cap; g_out_len = 0; if (cap) out[0] = 0;
+    bad = 0;
+    if (scenario_run(sc) != 0) { printf("unknown scenario\n"); return 64; }
     printf(bad ? "FAILED %d\n" : "ALL PASSED\n", bad);
     return bad ? 1 : 0;
 }
+#else
+int main(int argc, char **argv) {
+    const char *sc = argc > 1 ? argv[1] : "stream";
+    if (scenario_run(sc) != 0) { printf("unknown scenario\n"); return 64; }
+    printf(bad ? "FAILED %d\n" : "ALL PASSED\n", bad);
+    return bad ? 1 : 0;
+}
+#endif

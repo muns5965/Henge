@@ -1,0 +1,46 @@
+# Henge Reference Test: a small separate app (no macOS install, no VM, no JIT, no IPSW/ROM/ECID) that runs the virtual USB stream tests (tests/test_usb_stream.c, built as a
+# library) and a basic Metal check on an Apple GPU, for comparison with the Android implementation. Generate with xcodegen in this directory.
+name: HengeRefTest
+options:
+  bundleIdPrefix: com.henge
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: YES
+    SWIFT_VERSION: "5.0"
+    GCC_OPTIMIZATION_LEVEL: "2"
+    CLANG_C_LANGUAGE_STANDARD: gnu11
+targets:
+  HengeRefTest:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../../tests/test_usb_stream.c
+        compilerFlags: ["-DREFTEST_LIB", "-DVIRTQ", "-DHAS_LOST", "-D_GNU_SOURCE", "-Wno-unused-function", "-Wno-unused-parameter"]
+      - path: ../../devices/virtio.c
+      - path: ../../devices/virtio_usb.c
+      - path: ../../host/usb_host.c
+      - path: ../../host/libusb_shim.c
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Henge Reference Test
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.henge.reftest
+        PRODUCT_NAME: HengeRefTest
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/../../core"
+          - "$(SRCROOT)/../../host"
+          - "$(SRCROOT)/../../devices"
+          - "$(SRCROOT)/../../third_party"
+          - "$(SRCROOT)/../../third_party/libusb-1.0"

@@ -1207,3 +1207,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 미확인: 빌드 실패·취소·종료 시 마스크가 모든 경로에서 해제되는지는 읽기로만 확인(set 1곳, clear 3곳), 경로별 시험 없음 → 항목 4 부분 구현. barrier timeout이 DEVICE_LOST와 무관하다고 결론짓지 않음(미해결).
 - 보고 형식과 전체 관리 항목 목록을 `report-format-and-master-list.md`에 고정.
 - Henge LAGFX_SHA를 bca923f로 갱신.
+
+## 137. 에이전트 B 통합(Android 독립 `--draw`)
+
+- 에이전트 B(27d9485)를 research/g7-integ-apk에 병합. 기존 앱의 VM 없는 pipeline repro 대화상자에 Draw 옵션(기본 꺼짐, 1–120 s 타임아웃, Reduce와 동시 사용 불가), 환경 정리(`LAGFX_*` 전부 제거 후 드라이버 변수 재설정), 보고서의 `DRAW:` 요약 블록, 번들 목록 확장(`g7_pipefail_import` 드롭인 폴더) 추가. runner 바이너리·CI는 기존 것 그대로.
+- 호스트: `tools/g7-exec-launcher-test.sh` ALL PASS(신규 `G7PipeReproDrawTest` 포함). 미검증: `G7ExecActivity` 컴파일(CI Gradle에서만 확인 가능), APK 생성, 세 드라이버의 기기 `--draw` 실행. runner 종료코드는 빌드 재현 여부이며 draw 판정은 `DRAW:` 줄로만 확인.
+- 항목 9: 구현 중 → 구현 완료·검증 대기(CI APK·기기 확인 전).

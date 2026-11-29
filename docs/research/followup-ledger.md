@@ -1123,3 +1123,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **Raster-order OFF가 바꾸는 실행 경로(검토 4, 소스 확인 — lagfx instance.c:875, arm64_exec_run.c:605·1555)**: ① 장치 생성 때 `rasterizationOrderColorAttachmentAccess` 기능·확장을 켜지 않음(로그 `raster_order_enabled=0`로 확인 가능; 이전 실행은 `raster_order_enabled=1`). ② fetch 파이프라인의 color-blend `RASTERIZATION_ORDER_ATTACHMENT_ACCESS` 플래그가 꺼짐(파이프라인 키도 달라짐). ③ fetch draw에서 (primitive×instance)>1이면 **primitive마다 sub-draw로 쪼개고 사이에 by-region barrier**를 넣음(상한 16384, 초과 시 draw 거부=`fbf_split_capped`, 화면 누락). 따라서 결과 해석 시 컴파일 시간뿐 아니라 `fbf_split_draws/subdraws/capped`, `draws_skipped`, barrier 수를 같이 봐야 한다(검토의 판정표 수용).
 
 **미실시(검토 3·6)**: framebuffer-fetch 변환 전후 SPIR-V 구조 비교, lavapipe 비트 단위 정확성 시험(변형당 수 분; 이번 턴에는 시작하지 않음). 둘 다 미완료로 남김.
+
+## 129. 번들 vs 변환기 출력의 명령어 단위 비교(fbfetch 변환 전후) — 호스트, 구현 없음
+
+**방법**: 현재 변환기 출력(`air-translate`, 픽스처 AIR, 255,496 B)과 기기 번들 fs.spv(255,588 B)를 `spirv-dis`로 풀어 id 번호를 지우고 diff.
+
+**결과(검토 3·원장 128의 92 B 차이 규명)**: 본문(함수 56개·루프·switch·제어 흐름)은 **동일**하고 차이는 파이프라인 단계의 인터페이스 변환뿐이다: ① `OpCapability InputAttachment` 추가, ② 입력 `OpLoad`(vec4) 3개 → `OpImageRead`(SubpassData 입력 attachment 2개, 타입 `OpTypeImage … SubpassData`와 UniformConstant 변수 2개), ③ 디스크립터 Binding 번호 재배치(0.. → 16.. 등 25행), ④ `gl_FragCoord`·`gl_PointCoord` Input 변수 노출, ⑤ StorageBuffer 구조체/포인터 몇 개(바인딩 레이아웃 반영). 따라서 **framebuffer-fetch 변환은 셰이더 본문을 건드리지 않고 읽기 지점 2곳과 인터페이스만 바꾼다** — 255 KB 본문의 복잡도(제어 흐름·Function 변수 3171·분기 구조)는 fbfetch 변환과 무관하게 이미 변환기 출력에 있다. (fbfetch 변환 전후의 *코드 크기 차이*는 약 92 B뿐이므로 "fbfetch가 코드 팽창을 만든다"는 가설은 기각.)
+
+**한계**: 동일 본문이 fbfetch가 없는 파이프라인에서 Turnip/Qualcomm으로 빌드·실행되는지는 이 비교로 알 수 없다(번들에는 fbfetch 사용 파이프라인만 있음). 그 대조(같은 FS를 fbfetch 읽기 없이 만든 변형)는 `pipeline-repro` 변형 매트릭스에서 이미 d2(stub VS + 실제 FS) FAIL로 기록되어 Qualcomm에는 해당 정보가 있다(원장 79·80, fbfetch 여부와 무관하게 FS 본문을 따라 실패).
+
+**lavapipe 정확성 시험(검토 2·6)**: `LAGFX_SSA_TEST_BIG=1 tests/spv-ssa-lavapipe`를 시작했다(원본과 SSA 승격본의 비트 단위 출력 비교, 시드 3개, 음성 대조 포함). 작은 변형들은 모두 bit-identical이고 음성 대조(OpFAdd→OpFSub)는 예상대로 차이를 보였다. 큰 셰이더(login_xgc, uber_a2xghfc)는 변형당 수 분: 이 기록 시점에 약 8분 경과, 결과 미확정(아래 갱신 참조). 이 시험은 SSA 승격의 의미 보존만 보며 **GPU fence 완료·기기 정확성은 검증하지 않는다**.

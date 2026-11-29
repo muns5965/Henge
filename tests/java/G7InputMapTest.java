@@ -29,6 +29,14 @@ public class G7InputMapTest {
             && G7InputMap.allowed("inject click") && G7InputMap.allowed("inject dclick") && G7InputMap.allowed("inject abort") && G7InputMap.allowed(G7InputMap.display(1920, 1080)), "the command builders make lines the runner accepts");
         check(G7InputMap.allowed(G7InputMap.strict(true)) && G7InputMap.allowed(G7InputMap.strict(false)) && G7InputMap.strict(true).equals("inject strict on") && !G7InputMap.allowed("inject strict maybe") && !G7InputMap.allowed("inject strict on\nquit"), "strict on/off builders make lines the runner accepts, anything else is refused");
         check(!G7InputMap.allowed("quit") && !G7InputMap.allowed("inject key enter\nquit") && !G7InputMap.allowed("inject key ../x") && !G7InputMap.allowed("inject click 1") && !G7InputMap.allowed(null) && !G7InputMap.allowed("inject key a+b+c+d+e"), "anything else is refused (no quit, no newline, no path)");
+        // move command, key names from Android key codes
+        check(G7InputMap.allowed(G7InputMap.move(960, 397)) && G7InputMap.move(5, 6).equals("inject move 5 6") && !G7InputMap.allowed("inject move 5") && !G7InputMap.allowed("inject move 5 6\nquit"), "move builder makes a line the runner accepts, half / multi-line refused");
+        check(G7InputMap.allowed(G7InputMap.key("backspace")) && G7InputMap.allowed(G7InputMap.key("pagedown")) && !G7InputMap.allowed(G7InputMap.key("abcdefghij")), "9-letter key names allowed, 10 not");
+        int[] ak = {19, 20, 21, 22, 23, 66, 160, 61, 62, 111, 67, 112, 122, 123, 92, 93};
+        String[] an = {"up", "down", "left", "right", "enter", "enter", "enter", "tab", "space", "esc", "backspace", "delete", "home", "end", "pageup", "pagedown"};
+        boolean allOk = true; for (int i = 0; i < ak.length; i++) { String n = G7InputMap.keyNameForAndroid(ak[i]); allOk &= an[i].equals(n) && G7InputMap.allowed(G7InputMap.key(n)); }
+        check(allOk, "arrows, Enter (also D-pad centre / numpad), Tab, Space, Esc, Backspace, Delete, Home/End/PgUp/PgDn map to names the runner accepts");
+        check(G7InputMap.keyNameForAndroid(4) == null && G7InputMap.keyNameForAndroid(24) == null && G7InputMap.keyNameForAndroid(29) == null && G7InputMap.keyNameForAndroid(3) == null, "Back, Volume up, letter A and Home stay with Android");
         // the run object: what it writes to the runner and what it keeps as the trail
         final java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream();
         Process fake = new Process() {

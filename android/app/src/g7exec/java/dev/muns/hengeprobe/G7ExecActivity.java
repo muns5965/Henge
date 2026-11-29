@@ -1162,7 +1162,7 @@ public class G7ExecActivity extends Activity {
     // ---- TEMPORARY guest input test (research/g7-input). Normal virtual-device events only (virtual USB keyboard, virtual mouse), sent as text lines to the running clone-boot runner's input
     // (host/input_inject.h); nothing writes guest memory and nothing skips a step of the Startup Disk flow. The runner's INJECT lines say how far each event got; "delivered" there means a
     // report/event was written into a buffer the guest's driver posted, NOT that a guest application acted on it. ----
-    private TextView injOut, injCoord; private android.widget.SeekBar injX, injY; private TextView injXY; private CheckBox injPreviewClick;
+    private TextView injOut, injCoord; private android.widget.SeekBar injX, injY; private TextView injXY; private CheckBox injPreviewClick, injPreviewMoveOnly, injKeys; private long injHoverMs; private int injHoverX = -1, injHoverY = -1;
 
     private void injButton(LinearLayout row, String label, final String cmd, final boolean sizeFirst) {
         Button b = new Button(this); b.setText(label); b.setAllCaps(false);
@@ -1196,7 +1196,9 @@ public class G7ExecActivity extends Activity {
         row = injRow(root);
         Button hd = new Button(this); hd.setText("Macintosh HD 클릭 (960,397)"); hd.setAllCaps(false); hd.setOnClickListener(v -> injSend("Macintosh HD", G7InputMap.click(G7InputMap.HD_X, G7InputMap.HD_Y), true)); row.addView(hd, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         Button rs = new Button(this); rs.setText("Restart 클릭 (1190,550)"); rs.setAllCaps(false); rs.setOnClickListener(v -> injSend("Restart", G7InputMap.click(G7InputMap.RESTART_X, G7InputMap.RESTART_Y), true)); row.addView(rs, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        injPreviewClick = new CheckBox(this); injPreviewClick.setText("위 미리보기 이미지를 탭하면 그 게스트 위치를 클릭(끄면 좌표만 표시)"); root.addView(injPreviewClick);
+        injPreviewClick = new CheckBox(this); injPreviewClick.setText("위 미리보기 이미지를 탭하면 그 게스트 위치를 클릭(끄면 좌표만 표시)"); injPreviewClick.setChecked(true); root.addView(injPreviewClick);
+        injPreviewMoveOnly = new CheckBox(this); injPreviewMoveOnly.setText("미리보기는 클릭 없이 포인터 이동만(손가락/마우스를 따라 이동)"); root.addView(injPreviewMoveOnly);
+        injKeys = new CheckBox(this); injKeys.setText("하드웨어 키보드/D-pad 전달: 방향키, Enter, Tab, Space, Esc, Backspace, Delete를 게스트로(복제본 부팅 실행 중일 때만)"); injKeys.setChecked(true); root.addView(injKeys);
         CheckBox injStrict = new CheckBox(this); injStrict.setText("엄격 클릭: 좌표 지정 클릭은 게스트 포인터 피드백으로 도달이 확인될 때만(좌표 없는 '현재 위치' 클릭은 해당 없음, 기본 꺼짐)"); root.addView(injStrict);
         injStrict.setOnCheckedChangeListener((strictBtn, on) -> { G7CloneBoot.Run r = G7CloneBoot.current(); if (r == null || r.finished()) { injNote("실행 중인 복제본 부팅이 없습니다(엄격 클릭 설정은 실행 중에만 보냅니다)."); return; } String why = r.sendInject(G7InputMap.strict(on)); injNote(why == null ? "엄격 클릭 " + (on ? "켬" : "끔") + " 명령을 러너 입력에 썼습니다(적용 여부는 입력 로그의 'strict click mode' 줄로 확인)." : "엄격 클릭 보내기 실패: " + why); });
         injCoord = new TextView(this); injCoord.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); injCoord.setText("미리보기 터치: 아직 없음"); root.addView(injCoord);
@@ -1209,7 +1211,14 @@ public class G7ExecActivity extends Activity {
             int gw = cbShownW > 0 ? cbShownW : G7InputMap.GUEST_W, gh = cbShownH > 0 ? cbShownH : G7InputMap.GUEST_H;
             int[] g = cbShownW <= 0 ? null : G7InputMap.previewToGuest(e.getX(), e.getY(), v.getWidth(), v.getHeight(), gw, gh, gw, gh);
             injCoord.setText(String.format(java.util.Locale.US, "미리보기 터치 (%.0f,%.0f) 뷰 %dx%d -> 게스트 %s (그림 %dx%d)", e.getX(), e.getY(), v.getWidth(), v.getHeight(), g == null ? "없음(여백)" : g[0] + "," + g[1], gw, gh));
-            if (act == android.view.MotionEvent.ACTION_UP && g != null && injPreviewClick.isChecked()) injSend("미리보기 탭", G7InputMap.click(g[0], g[1]), gw, gh);
+            if (g != null && injPreviewMoveOnly.isChecked()) injPreviewMove(g, gw, gh, act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_DOWN);
+            else if (act == android.view.MotionEvent.ACTION_UP && g != null && injPreviewClick.isChecked()) injSend("미리보기 탭", G7InputMap.click(g[0], g[1]), gw, gh);
+            return true;
+        });
+        cbImage.setOnGenericMotionListener((v, e) -> {   // an external mouse / DeX pointer hovering over the preview: the guest pointer follows it, no click
+            if (e.getActionMasked() != android.view.MotionEvent.ACTION_HOVER_MOVE || cbShownW <= 0) return false;
+            int[] g = G7InputMap.previewToGuest(e.getX(), e.getY(), v.getWidth(), v.getHeight(), cbShownW, cbShownH, cbShownW, cbShownH);
+            if (g != null) injPreviewMove(g, cbShownW, cbShownH, false);
             return true;
         });
         injOut = new TextView(this); injOut.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10); injOut.setTypeface(android.graphics.Typeface.MONOSPACE); injOut.setFocusable(false); injOut.setText("입력 로그: 없음");
@@ -1226,6 +1235,26 @@ public class G7ExecActivity extends Activity {
         cbImage.postDelayed(this::injTick, 500);
     }
     private String injShown = "", injRejShown = "";
+
+    /** Move-only: at most one command per 120 ms and only when the guest point changed by 3+ pixels (the runner's queue is 16 deep); force = always send (finger down / up). */
+    private void injPreviewMove(int[] g, int gw, int gh, boolean force) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!force && (now - injHoverMs < 120 || (Math.abs(g[0] - injHoverX) < 3 && Math.abs(g[1] - injHoverY) < 3))) return;
+        injHoverMs = now; injHoverX = g[0]; injHoverY = g[1];
+        injSend("미리보기 이동", G7InputMap.move(g[0], g[1]), gw, gh);
+    }
+
+    /** Keyboard path: a hardware keyboard / D-pad / remote key that has a guest key name goes to the runner as "inject key NAME" (down+up pair made by the runner); everything else stays with Android. */
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        String name = G7InputMap.keyNameForAndroid(e.getKeyCode());
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (name == null || injKeys == null || !injKeys.isChecked() || r == null || r.finished() || getCurrentFocus() instanceof android.widget.EditText) return super.dispatchKeyEvent(e);
+        if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {   // one press = one runner key job (down, 40 ms, up); Android's repeats are not forwarded
+            String why = r.sendInject(G7InputMap.key(name));
+            injNote(why == null ? "키 " + name + " 를 러너 입력에 썼습니다(전달 확인 아님)" : "키 보내기 실패: " + why);
+        }
+        return true;   // DOWN and UP both swallowed so the page does not also scroll / change focus
+    }
 
     private void injAt(boolean dbl) {
         int x = injX.getProgress(), y = injY.getProgress();

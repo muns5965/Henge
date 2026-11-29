@@ -80,6 +80,20 @@ int main(void) {
     fresh(&j); hv_inject_set_paths(&j, 1, NULL, 1, NULL);
     EXPECT(hv_inject_command(&j, "key enter", T, m, sizeof m) == 0 && hv_inject_command(&j, "click 960 397", T, m, sizeof m) == 0 && j.rejected_no_path == 0, "devices present: accepted as before");
     run(&j, 1, 3000); EXPECT(count("K28v") == 1 && count("B0v") == 1, "devices present: both reached the sink");
+    /* move X Y: pointer only, never a button; arrives (closed loop) and finishes */
+    fresh(&j); EXPECT(hv_inject_command(&j, "move 700 300", T, m, sizeof m) == 0, "move accepted"); run(&j, 1, 3000);
+    EXPECT(abs(gx - 700) <= 2 && abs(gy - 300) <= 2 && count("B") == 0 && count("K") == 0 && !hv_inject_busy(&j) && strstr(lg, "no button") && strstr(lg, "arrived"), "move: pointer at %d,%d, no button, no key, job finished", gx, gy);
+    fresh(&j); hv_inject_command(&j, "move 700 300", T, m, sizeof m); run(&j, 0, 3000);
+    EXPECT(abs(gx - 700) <= 2 && abs(gy - 300) <= 2 && count("B") == 0 && strstr(lg, "ESTIMATE ONLY"), "move without guest feedback: dead reckoning gets there (%d,%d) and says estimate only", gx, gy);
+    fresh(&j); EXPECT(hv_inject_command(&j, "move 5", T, m, sizeof m) == -1 && hv_inject_command(&j, "move 1920 5", T, m, sizeof m) == -1 && hv_inject_command(&j, "move -1 5", T, m, sizeof m) == -1, "move: half / out-of-picture coordinates refused");
+    fresh(&j); hv_inject_set_paths(&j, 1, NULL, 0, "no virtual mouse device"); EXPECT(hv_inject_command(&j, "move 10 10", T, m, sizeof m) == -2, "move with no mouse device is REJECTED like a click");
+    fresh(&j); for (int i = 0; i < 40; i++) { char c[40]; snprintf(c, sizeof c, "move %d %d", 100 + i * 10, 200); if (hv_inject_command(&j, c, T, m, sizeof m) != 0) break; run(&j, 1, 10); }
+    run(&j, 1, 3000); EXPECT(j.refused == 0 && abs(gx - 490) <= 2 && abs(gy - 200) <= 2 && !hv_inject_busy(&j), "40 quick moves: none refused (a newer move replaces an older one), the pointer ends at the last (%d,%d)", gx, gy);
+    fresh(&j); hv_inject_command(&j, "key tab", T, m, sizeof m); for (int i = 0; i < 6; i++) { char c[40]; snprintf(c, sizeof c, "move %d 100", 100 + i); hv_inject_command(&j, c, T, m, sizeof m); } hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 3000);
+    EXPECT(strstr(ev, "K15v") && strstr(ev, "K28v") && count("B") == 0 && abs(gx - 105) <= 2, "moves between keys: both keys still sent in order, moves collapsed (%d,%d)", gx, gy);
+    /* the new key names */
+    { const char *nm[] = {"backspace", "delete", "home", "end", "pageup", "pagedown"}; unsigned wc[] = {14, 111, 102, 107, 104, 109};
+      for (int i = 0; i < 6; i++) { char c[32], w[24]; fresh(&j); snprintf(c, sizeof c, "key %s", nm[i]); hv_inject_command(&j, c, T, m, sizeof m); run(&j, 1, 120); snprintf(w, sizeof w, "K%uv", wc[i]); EXPECT(strstr(ev, w) && count("K") == 2, "%s -> code %u down+up", nm[i], wc[i]); } }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

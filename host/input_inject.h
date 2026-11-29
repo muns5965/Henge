@@ -5,11 +5,12 @@
    shows. Every step is reported through the log callback so a run can say where an event got to.
 
    Commands (one text line each, from the runner's stdin as "inject <line>"):
-     key NAME            NAME = enter tab shift+tab space esc up down left right (any "+"-joined list of those and shift/ctrl/alt/cmd; the last name is the key, the others are held)
+     key NAME            NAME = enter tab shift+tab space esc up down left right (also backspace delete home end pageup pagedown; any "+"-joined list of those and shift/ctrl/alt/cmd; the last name is the key, the others are held)
                          each key: down, 40 ms, up
      click X Y           move the pointer to guest pixel X,Y (closed loop with the guest's pointer when it reports one, dead reckoning otherwise), then left button down, 60 ms, up
      dclick X Y          the same, then a second down/up 150 ms after the first up
      click / dclick      the same at the pointer where it is now
+     move X Y            move the pointer to guest pixel X,Y the same way and stop there (no button)
      display W H         the guest picture size X,Y are in (default 1920x1080)
      abort               forget the running and queued jobs (a held button or key is released)
    The preset coordinates are in host/input_inject.h's callers only (the Java screen); nothing here knows a screen. */

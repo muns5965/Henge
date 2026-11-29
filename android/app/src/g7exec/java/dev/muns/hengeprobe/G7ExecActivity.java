@@ -177,10 +177,8 @@ public class G7ExecActivity extends Activity {
             status.setText("공유하는 GPU 로그(이 실행 로그가 가리키는 파일), 기기 " + android.os.Build.MODEL + ":\n" + res[1]);
             try { shareFile(f, "lagfx 로그 공유"); } catch (RuntimeException e) { status.setText("lagfx 로그 공유 실패: " + e.getClass().getSimpleName() + " " + e.getMessage()); }
         });
-        cbDump = new Button(this); cbDump.setText("GPU 덤프 + 로그 ZIP 내보내기(최신 실행 기본, 이전 실행 선택 가능)"); root.addView(cbDump);
+        cbDump = new Button(this); cbDump.setText("실행 자료 내보내기(VM·GPU 로그 + GPU 덤프 + 분석 번들, 최신 실행 기본)"); root.addView(cbDump);
         cbDump.setOnClickListener(v -> chooseDumpExport());
-        Button airExp = new Button(this); airExp.setText("분석 번들 포함 내보내기(위 내보내기와 같은 통합 목록·같은 ZIP)"); root.addView(airExp);
-        airExp.setOnClickListener(v -> chooseAirExport());
         Button pipeRepro = new Button(this); pipeRepro.setText("GPU 파이프라인 재현 시험(VM 부팅 없음)"); root.addView(pipeRepro);
         pipeRepro.setOnClickListener(v -> choosePipeRepro());
         Button gpuCompat = new Button(this); gpuCompat.setText("GPU 호환 검사(그리기·Framebuffer Fetch·Subgroup, VM 부팅 없음)"); root.addView(gpuCompat);
@@ -1186,8 +1184,6 @@ public class G7ExecActivity extends Activity {
     }
 
     private File airCaptureRoot() { File xd = getExternalFilesDir(null); return new File(xd != null ? xd : getFilesDir(), "g7_aircapture"); }
-
-    private void chooseAirExport() { chooseDumpExport(); }   // one export now: the analysis bundle of the chosen run is inside the same ZIP
 
     private void buildExport(final G7ExecDumpExport.DumpRun dr, final boolean save) {
         // the dialog may have stayed open while a boot started: a run in progress is still writing its logs and dump, so re-check right now, not only when the dialog opened

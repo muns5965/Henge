@@ -82,6 +82,49 @@ public class G7RunExportTest {
         air(aE, T3 - 3_600_000L, "OLDBUNDLE");   // an hour earlier: no VM log owns it
         List<G7ExecDumpExport.DumpRun> le = G7ExecDumpExport.unified(fdE, new File(fdE, "x"), aE);
         check("E: an orphan capture folder is its own entry (\"VM 로그 없음\"), not attached to 003", le.size() == 2 && le.get(0).air == null && le.get(1).cboot == null && le.get(1).label().contains("VM 로그 없음"));
+
+        // ---- scene F: two boots ONE SECOND apart (the second must not take the first's folder), and each owns its own
+        File fdF = Files.createTempDirectory("runexpF").toFile(), aF = new File(fdF, "g7_aircapture");
+        long F1 = T3, F2 = T3 + 1000;
+        cboot(fdF, F1, "clone-003", "system", String.format("g7_lagfx_%013d.txt", F1 + 1)); lagfx(fdF, F1 + 1, "LF1");
+        cboot(fdF, F2, "clone-004", "system", String.format("g7_lagfx_%013d.txt", F2 + 1)); lagfx(fdF, F2 + 1, "LF2 MARK4");
+        air(aF, F1 + 1, "PIPE-F1"); air(aF, F2 + 1, "PIPE-F2 MARK4");
+        List<G7ExecDumpExport.DumpRun> lf = G7ExecDumpExport.unified(fdF, new File(fdF, "x"), aF);
+        Map<String, String> zf1 = read(G7ExecDumpExport.export(fdF, lf.get(1), "v", "h", "l", "d").zip), zf2 = read(G7ExecDumpExport.export(fdF, lf.get(0), "v", "h", "l", "d").zip);
+        check("F: boots 1 s apart: the first run keeps its OWN folder and the second its own (no theft by the later boot)",
+              zf1.get("aircapture/pipefail_aa/fs.spv").equals("PIPE-F1") && zf2.get("aircapture/pipefail_aa/fs.spv").equals("PIPE-F2 MARK4") && !has004(zf1));
+        // ---- scene G: run-info.txt names a VM log and a lagfx log that were deleted: neither is replaced by a time guess
+        File fdG = Files.createTempDirectory("runexpG").toFile(), dG = new File(fdG, "g7_gpudump");
+        cboot(fdG, T3, "clone-003", "system", String.format("g7_lagfx_%013d.txt", T3 + 1)); lagfx(fdG, T3 + 1, "L3 other run's log");
+        File runG = dump(dG, T3 + 1, "FRAMEG", "g7_cboot_0000000000001.txt");   // names a VM log that does not exist
+        Files.write(new File(runG, "run-info.txt").toPath(), "vm_log=g7_cboot_0000000000001.txt\nlagfx_log=g7_lagfx_0000000000002.txt\n".getBytes("UTF-8"));
+        List<G7ExecDumpExport.DumpRun> lg = G7ExecDumpExport.unified(fdG, dG, new File(fdG, "y"));
+        check("G: a dump whose run-info names a missing VM log is NOT given to the nearby 003 (own entry, no VM log)", lg.size() == 2 && lg.get(0).dir == null && lg.get(1).cboot == null && lg.get(1).label().contains("VM 로그 없음"));
+        Map<String, String> zg = read(G7ExecDumpExport.export(fdG, lg.get(1), "v", "h", "l", "d").zip);
+        check("G: its ZIP holds the dump and NO log of another run; the manifest says NOT FOUND for both named logs", zg.get("dump/g7_frame_0001.png").equals("FRAMEG") && zg.keySet().stream().noneMatch(k -> k.startsWith("logs/")) && zg.get("export-info.txt").contains("NOT FOUND: run-info.txt names g7_lagfx_0000000000002.txt")
+              && zg.get("export-info.txt").contains("NOT FOUND: run-info.txt names g7_cboot_0000000000001.txt"));
+        // ---- scene H: the analysis bundle lives only INSIDE the GPU dump folder (dump ON): it is counted and exported
+        File fdH = Files.createTempDirectory("runexpH").toFile(), dH = new File(fdH, "g7_gpudump");
+        File cH = cboot(fdH, T3, "clone-003", "system", String.format("g7_lagfx_%013d.txt", T3 + 1)); lagfx(fdH, T3 + 1, "LH");
+        File runH = dump(dH, T3 + 1, "FRAMEH", cH.getName()); new File(runH, "aircapture/pipefail_bb").mkdirs(); Files.write(new File(runH, "aircapture/pipefail_bb/fs.spv").toPath(), "PIPEH".getBytes("UTF-8"));
+        Files.write(new File(runH, "aircapture/segdump_0001.bin").toPath(), new byte[] {1});
+        List<G7ExecDumpExport.DumpRun> lh = G7ExecDumpExport.unified(fdH, dH, new File(fdH, "none"));
+        Map<String, String> zh = read(G7ExecDumpExport.export(fdH, lh.get(0), "v", "h", "l", "d").zip);
+        check("H: pipefail/segdump inside the dump folder are counted in the list label and the manifest, and exported", lh.get(0).label().contains("pipefail 1/segdump 1") && zh.get("export-info.txt").contains("pipefail_bundles=1 (aircapture 0, dump 1)") && zh.get("dump/aircapture/pipefail_bb/fs.spv").equals("PIPEH"));
+        // ---- scene I: run-info's vm_log disagrees with the clock: the NAME wins (the dump is listed under the log it names, not the nearest one)
+        File fdI = Files.createTempDirectory("runexpI").toFile(), dI = new File(fdI, "g7_gpudump");
+        File c4 = cboot(fdI, T4, "clone-004", "system", String.format("g7_lagfx_%013d.txt", T4 + 1)); lagfx(fdI, T4 + 1, "L4 MARK4");
+        cboot(fdI, T3, "clone-003", "system", String.format("g7_lagfx_%013d.txt", T3 + 1)); lagfx(fdI, T3 + 1, "L3");
+        dump(dI, T3 + 1, "FRAMEI MARK4", c4.getName());   // made at 003's time but its run-info says it belongs to 004's VM log
+        List<G7ExecDumpExport.DumpRun> li = G7ExecDumpExport.unified(fdI, dI, new File(fdI, "none"));
+        check("I: a dump whose run-info names 004's VM log belongs to 004 even though 003 started closer in time", li.get(0).dir == null && li.get(1).dir != null);
+        // ---- scene J: an orphan dump (no VM log at all) really exports, with no log of any other run
+        File fdJ = Files.createTempDirectory("runexpJ").toFile(), dJ = new File(fdJ, "g7_gpudump");
+        cboot(fdJ, T4, "clone-004", "system", String.format("g7_lagfx_%013d.txt", T4 + 1)); lagfx(fdJ, T4 + 1, "L4 MARK4");
+        dump(dJ, T3 - 7_200_000L, "ORPHANFRAME", null);
+        List<G7ExecDumpExport.DumpRun> lj = G7ExecDumpExport.unified(fdJ, dJ, new File(fdJ, "none"));
+        Map<String, String> zj = read(G7ExecDumpExport.export(fdJ, lj.get(1), "v", "h", "l", "d").zip);
+        check("J: an orphan dump exports as its own ZIP: dump files, and no log of another run", lj.size() == 2 && lj.get(1).cboot == null && zj.get("dump/g7_frame_0001.png").equals("ORPHANFRAME") && zj.keySet().stream().noneMatch(k -> k.startsWith("logs/")) && !has004(zj));
         System.exit(failed == 0 ? 0 : 1);
     }
 }

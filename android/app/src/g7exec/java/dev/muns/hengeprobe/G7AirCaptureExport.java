@@ -42,6 +42,23 @@ final class G7AirCaptureExport {
         return c;
     }
 
+    /** {pipefail_* folders, segdump_* files, other files} ANYWHERE under the folder (a GPU dump folder keeps its bundles in sub-folders). */
+    static int[] countDeep(File dir) {
+        int[] c = new int[3];
+        List<File> all = new ArrayList<>(); deepDirs(dir, c, all);
+        return c;
+    }
+    private static void deepDirs(File d, int[] c, List<File> unused) {
+        File[] k = d == null ? null : d.listFiles();
+        if (k == null) return;
+        for (File f : k) {
+            try { if (Files.isSymbolicLink(f.toPath())) continue; } catch (RuntimeException e) { continue; }
+            String n = f.getName();
+            if (f.isDirectory()) { if (n.startsWith("pipefail_")) c[0]++; else deepDirs(f, c, unused); }   // the files inside a bundle belong to it
+            else if (f.isFile()) { if (n.startsWith("segdump_")) c[1]++; else c[2]++; }
+        }
+    }
+
     static File newZipFile(File filesDir, String id) throws IOException {
         for (int n = 1; n <= 99; n++) {
             File c = new File(filesDir, "g7_aircap_" + id + (n == 1 ? "" : "-" + n) + ".zip");

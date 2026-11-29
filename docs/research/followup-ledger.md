@@ -1181,3 +1181,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **미실시(검토 2~8)**: 실제 디스크립터·텍스처·정점·uniform 복원, Android에서 VM 없이 `--draw` 실행, 최소 실패 셰이더 축소, fetch 제거 변형(원인 분리용으로만), lavapipe 시험 계측(단계별 시간·중간 저장), Barrier timeout 4건·mapped_unsupported 118건 추가 분석, Poll 제한 단위시험(HV_WITH_LAGFX 연결부라 현재 호스트 시험 틀이 없음) — 모두 미착수. Poll 횟수 확인 전용 기기 시험은 보류(통합 APK에서 확인).
 
 **변경**: lagfx 82ca6c4(Co-Authored-By 없음), Henge CI의 lagfx 핀을 82ca6c4로 갱신.
+
+## 134. repro --draw 출력 판정: 전 attachment·허용오차·회귀시험 (133 검토 반영)
+
+**구현(lagfx 0d14453)**: ① 모든 color attachment를 읽어 와 각각 판정(attachment k는 버퍼 오프셋 k*W*H*16), ② 지움 색 비교를 순수 함수 `lagfx_repro_count_off_clear`로 분리 — UNORM8은 채널별 ±1(0.5가 127/128로 변환되는 드라이버 차이 흡수), RGBA16F는 ±1 단위, 그 밖의 형식은 known=0(절대 "변함"으로 판정하지 않음), ③ 결과에 `out_known_mask`·`out_changed_mask` 추가(제출/fence 완료 verdict와 분리; verdict 값 자체는 호환 때문에 그대로 OK이므로 자동화는 이 마스크를 봐야 함), ④ 보고줄 `FRAGMENT OUTPUT colour k: CHANGED|NOT PROVEN|UNKNOWN` + 마스크 요약.
+**호스트 시험**: 신규 단위시험 `repro-draw-verdict-unit`(GPU 없음; 무변화·±1 허용·진짜 다른 픽셀·RGBA/BGRA 채널 순서·F16·미지원 형식 known=0·두 번째 attachment만 변경) 통과, 실제 번들 재실행: 두 attachment 모두 NOT PROVEN(마스크 0x0 / 확인 0x3). 즉 합성 입력으로는 어느 렌더 타깃도 쓰이지 않았다.
+**미반영(검토 지적 3번)**: 지움 색 기준을 "clear-only 실행 결과"로 대체하는 것은 하지 않고 ±1 허용으로 대신함(Turnip 같은 드라이버에서 반올림이 ±1을 넘는지는 미확인).
+**미착수**: 실제 디스크립터·텍스처·정점·uniform·push constant·viewport·scissor 복원, Android 독립 `--draw`, 최소 실패 셰이더 축소, fetch 제거 변형, Barrier timeout 4건·mapped_unsupported 118건 추가 분석, Poll 제한 단위시험, lavapipe 시험 계측·재개, 003/004 ROM·디스크·AUX 비교(004 자료 필요), Recovery 부팅 선택. 독립 에이전트·worktree는 이번 턴도 쓰지 않았다(순차 처리).

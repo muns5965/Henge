@@ -80,6 +80,29 @@ public final class G7Storage {
         return "저장공간이 부족해 시작하지 않았습니다: 사용 가능 " + fmt(freeBytes) + ", 필요 최소 " + fmt(MIN_FREE_BYTES) + "(추정값). 실패한 설치 파일을 삭제해 공간을 확보하세요.";
     }
 
+    /** The space the CURRENT install pair (vm/) really occupies, file by file, with its state; "" when no pair file exists. Reads only; sizes are allocated blocks (the disk is sparse). */
+    public static String currentPairUsage(File priv, Sizer sizer) {
+        StringBuilder b = new StringBuilder(); long total = 0;
+        for (String n : G7Isolation.NAMES) {
+            File f = new File(priv, n);
+            if (!regular(f.toPath())) continue;
+            long a = 0; boolean known = true;
+            try { a = sizer.allocated(f); } catch (IOException | RuntimeException e) { known = false; }
+            total += a;
+            if (!n.equals("g7_state.txt")) b.append("\n  ").append(n).append(": ").append(known ? fmt(a) : "크기 확인 불가");
+        }
+        if (b.length() == 0 && !exists(new File(priv, "g7_state.txt").toPath())) return "";
+        return "합계 " + fmt(total) + " · 상태 " + stateOf(new File(priv, "g7_state.txt")) + b;
+    }
+
+    /** Total allocated bytes of the archive folders and the clones (what the person could still free), for the storage line. */
+    public static long reclaimable(File priv, Sizer sizer) {
+        long t = 0;
+        for (Item it : list(priv, sizer)) t += it.allocated;
+        for (Item it : listClones(priv, sizer)) t += it.allocated;
+        return t;
+    }
+
     /** The archive folders (newest name last) with their real size and what may be done with them. Reads only. */
     public static List<Item> list(File priv, Sizer sizer) {
         List<Item> out = new ArrayList<>();

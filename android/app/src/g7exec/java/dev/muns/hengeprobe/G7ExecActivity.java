@@ -54,6 +54,10 @@ public class G7ExecActivity extends Activity {
     private G7FrameFile.Info cbShownInfo; private long cbLastReadMs; private int cbShownW, cbShownH; private String cbFileNote = "";
     private static volatile boolean cloneCancel;   // static: the copy thread outlives the Activity; a recreated Activity's cancel button must still reach it
     private TextView storageInfo;
+    // file checks (preflight with the ROM check, storage sizes, summary) run on this one worker thread, never on the screen thread; results are posted back
+    private final java.util.concurrent.ExecutorService bg = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "g7-ui-bg"); t.setDaemon(true); return t; });
+    private final java.util.concurrent.atomic.AtomicBoolean stepsBusy = new java.util.concurrent.atomic.AtomicBoolean(); private volatile boolean stepsAgain;
+    private volatile G7ExecLauncher.Preflight pfCache; private volatile G7UiPolicy.PairAction pairCache = G7UiPolicy.PairAction.NONE; private volatile String usageCache = ""; private Button isoMain; private ScrollView svMain; private LinearLayout runScreen; private TextView runTitle, runStages; private android.widget.ProgressBar runBar; private boolean runScreenWanted; private String runShown = "";   // the restore screen is a display layer over the same activity: the run/stop logic is untouched
     private LinearLayout archiveBox;
     private final List<CheckBox> archiveBoxes = new ArrayList<>();
     private File privDir, nativeDirRef, extDirRef;
@@ -62,7 +66,7 @@ public class G7ExecActivity extends Activity {
     // No run state lives in this Activity: G7ExecLauncher.current() is the one source, so a recreated screen (rotation, back and forth) sees and can cancel the same process.
 
     @Override
-    protected void onDestroy() { stopUiWatchdog(); cbFrameExec.shutdownNow(); G7PipeRepro.cancelActive("activity destroyed"); if (cloneDlg != null) { try { cloneDlg.dismiss(); } catch (RuntimeException ignored) { } cloneDlg = null; } super.onDestroy(); }
+    protected void onDestroy() { stopUiWatchdog(); bg.shutdownNow(); cbFrameExec.shutdownNow(); G7PipeRepro.cancelActive("activity destroyed"); if (cloneDlg != null) { try { cloneDlg.dismiss(); } catch (RuntimeException ignored) { } cloneDlg = null; } super.onDestroy(); }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -92,7 +96,8 @@ public class G7ExecActivity extends Activity {
         root.addView(summary);
         status = new TextView(this);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        status.setText(G7ExecLauncher.preflight(nativeDir, ext, priv).text);
+        status.setText("파일 상태를 확인하는 중…");
+        statusWithPreflight("");
         root.addView(status);
         cloneBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); cloneBar.setMax(100); cloneBar.setVisibility(View.GONE); root.addView(cloneBar);
         final TextView ipswV = add(root, "IPSW: macOS 15.6.1 (24G90)\nSHA-256 무결성 검사: 자동. 시작할 때 앱이 파일의 SHA-256을 계산해 내장 참조값과 비교하고, 다르면 아무것도 만들지 않고 차단합니다(계산값과 참조값을 화면에 표시).", 13);
@@ -113,7 +118,7 @@ public class G7ExecActivity extends Activity {
         isolate.setOnClickListener(v -> {
             final java.util.function.IntSupplier st = () -> G7ExecLauncher.runnerStatus(android.os.Process.myPid(), getFilesDir());   // evaluated inside the start lock
             G7Isolation.Result r = G7Isolation.pending(priv) ? G7Isolation.recover(priv, st) : G7Isolation.isolate(priv, st);
-            status.setText(r.message + "\n\n" + G7ExecLauncher.preflight(nativeDir, ext, priv).text);
+            statusWithPreflight(r.message);
             isoConsent.setChecked(false);   // every isolation needs a fresh consent
             showSummary();
             refreshStorage();
@@ -260,7 +265,7 @@ public class G7ExecActivity extends Activity {
         String note = G7ExecLauncher.lastRunNote(getFilesDir());
         if (!note.isEmpty()) status.setText(status.getText() + "\n\n" + note);
         G7ExecLauncher.Run live = G7ExecLauncher.current();
-        if (live != null && !live.finished()) { start.setEnabled(false); cancel.setEnabled(true); poll(); }
+        if (live != null && !live.finished()) { start.setEnabled(false); cancel.setEnabled(true); runScreenWanted = true; poll(); }
         if (G7CloneProgress.current().running) {   // a clone is running (Activity recreated): same popup, same locks against a second clone
             setDeleteButtons(false); cloneBtn.setEnabled(false); cloneFromBtn.setEnabled(false); cancel.setEnabled(true); showCloneProgress();
         }
@@ -269,10 +274,11 @@ public class G7ExecActivity extends Activity {
         G7NetProbe.Run netLive = G7NetProbe.current();
         if (netLive != null && !netLive.finished()) { netStop.setEnabled(true); netPoll(); }
         start.setOnClickListener(v -> {
+            if (offerIsolateIfInProgress()) return;   // a left-over in_progress pair is offered for isolate-and-reload, never silently reused
             G7ExecLauncher.Start s = G7ExecLauncher.start(nativeDir, ext, priv, getFilesDir(), consent.isChecked());
             status.setText(s.message);
             consent.setChecked(false);   // every start needs a fresh consent
-            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); poll(); refreshSteps(); }
+            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); runScreenWanted = true; poll(); refreshSteps(); }
         });
         cancel.setOnClickListener(v -> { cloneCancel = true; G7ExecLauncher.Run r = G7ExecLauncher.current(); if (r != null) { r.cancel(); status.setText("취소를 요청했습니다(복원을 멈추고 쌍은 in_progress로 보존)."); } });
         refresh.setOnClickListener(v -> { G7ExecLauncher.Run r = G7ExecLauncher.current(); log.setText(r != null ? r.tail() : G7ExecLauncher.readLogTail(getFilesDir(), 6000)); showSummary(); });
@@ -288,6 +294,8 @@ public class G7ExecActivity extends Activity {
             LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(0, 0, 0, (int) (12 * dpx));
             stepsText = new TextView(this); stepsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); card.addView(stepsText);
             stepBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); stepBar.setMax(100); stepBar.setVisibility(View.GONE); card.addView(stepBar);
+            isoMain = new Button(this); isoMain.setAllCaps(false); isoMain.setVisibility(View.GONE); card.addView(isoMain);
+            isoMain.setOnClickListener(v -> { G7UiPolicy.PairAction a = pairCache; if (a != G7UiPolicy.PairAction.NONE) confirmIsolate(a); });
             prepBtn = new Button(this); prepBtn.setAllCaps(false); prepBtn.setText("설치 파일 준비 (IPSW · ROM · ECID)"); card.addView(prepBtn);
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
             prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
@@ -309,8 +317,17 @@ public class G7ExecActivity extends Activity {
             refreshSteps();
         }
         ScrollView sv = new ScrollView(this);
+        svMain = sv;
         sv.addView(root);
         LinearLayout frame = new LinearLayout(this); frame.setOrientation(LinearLayout.VERTICAL);
+        { final int pd = (int) (16 * getResources().getDisplayMetrics().density);
+          runScreen = new LinearLayout(this); runScreen.setOrientation(LinearLayout.VERTICAL); runScreen.setPadding(pd, pd, pd, pd); runScreen.setVisibility(View.GONE);
+          runTitle = new TextView(this); runTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20); runTitle.setText("macOS 15.6.1 설치 중"); runScreen.addView(runTitle);
+          runBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); runBar.setMax(100); runScreen.addView(runBar);
+          ScrollView rs = new ScrollView(this); runStages = new TextView(this); runStages.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); runStages.setTypeface(android.graphics.Typeface.MONOSPACE); rs.addView(runStages);
+          runScreen.addView(rs, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+          Button toDetail = new Button(this); toDetail.setAllCaps(false); toDetail.setText("설정·상세 로그 화면으로"); toDetail.setOnClickListener(v -> { runScreenWanted = false; updateRunScreen(); }); runScreen.addView(toDetail);
+          frame.addView(runScreen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)); }
         frame.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         frame.addView(buildInputDock(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));   // fixed at the bottom: never scrolls away
         dockView = (LinearLayout) frame.getChildAt(frame.getChildCount() - 1);
@@ -433,22 +450,30 @@ public class G7ExecActivity extends Activity {
 
     /** Free space and the list of isolated pairs with the space they really occupy; read again after every deletion. */
     private void refreshStorage() {
-        long free = privDir.getUsableSpace();
-        StringBuilder t = new StringBuilder("사용 가능한 저장공간: ").append(G7Storage.fmt(free)).append("  (새 복원 시작에 최소 ").append(G7Storage.fmt(G7Storage.MIN_FREE_BYTES)).append(" 필요, 추정값)");
-        long cur = 0; boolean have = false;
-        for (String n : G7Isolation.NAMES) { File f = new File(privDir, n); if (f.isFile()) { have = true; try { cur += SIZER.allocated(f); } catch (IOException e) { /* shown as less */ } } }
-        t.append("\n현재 설치 쌍(vm/): ").append(have ? "실제 " + G7Storage.fmt(cur) + " 사용, 상태 " + G7Storage.stateOf(new File(privDir, "g7_state.txt")) : "없음");
-        archiveBox.removeAllViews(); archiveBoxes.clear();
-        List<G7Storage.Item> items = G7Storage.list(privDir, SIZER);
-        t.append("\n격리된 설치 파일: ").append(items.isEmpty() ? "없음" : items.size() + "개");
-        storageInfo.setText(t);
-        for (G7Storage.Item it : items) {
-            CheckBox c = new CheckBox(this);
-            c.setText(it.name + "\n" + when(it.createdMs) + " · 실제 " + G7Storage.fmt(it.allocated) + " · " + it.state + (it.deletable ? "" : "\n(" + it.note + ")"));
-            c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            c.setTag(it.name); c.setEnabled(it.deletable);
-            archiveBox.addView(c); archiveBoxes.add(c);
-        }
+        bg.execute(() -> {
+            final long free = privDir.getUsableSpace();
+            boolean have0 = false; for (String n : G7Isolation.NAMES) if (new File(privDir, n).isFile()) have0 = true;
+            final boolean have = have0;
+            final String usage = G7Storage.currentPairUsage(privDir, SIZER);
+            final long recl = G7Storage.reclaimable(privDir, SIZER);
+            final List<G7Storage.Item> items = G7Storage.list(privDir, SIZER);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                StringBuilder t = new StringBuilder("사용 가능한 저장공간: ").append(G7Storage.fmt(free)).append("  (새 복원 시작에 최소 ").append(G7Storage.fmt(G7Storage.MIN_FREE_BYTES)).append(" 필요, 추정값)");
+                t.append("\n현재 설치 쌍(vm/): ").append(have || !usage.isEmpty() ? "실제 사용 " + usage : "없음");
+                t.append("\n지울 수 있는 격리본·복제본: ").append(G7Storage.fmt(recl));
+                archiveBox.removeAllViews(); archiveBoxes.clear();
+                t.append("\n격리된 설치 파일: ").append(items.isEmpty() ? "없음" : items.size() + "개");
+                storageInfo.setText(t);
+                for (G7Storage.Item it : items) {
+                    CheckBox c = new CheckBox(this);
+                    c.setText(it.name + "\n" + when(it.createdMs) + " · 실제 " + G7Storage.fmt(it.allocated) + " · " + it.state + (it.deletable ? "" : "\n(" + it.note + ")"));
+                    c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                    c.setTag(it.name); c.setEnabled(it.deletable);
+                    archiveBox.addView(c); archiveBoxes.add(c);
+                }
+            });
+        });
     }
 
     private void setDeleteButtons(boolean on) { delSel.setEnabled(on); delAll.setEnabled(on); delCur.setEnabled(on); delClone.setEnabled(on); }
@@ -848,7 +873,7 @@ public class G7ExecActivity extends Activity {
             final String msg = m;
             runOnUiThread(() -> {
                 refreshStorage(); showSummary(); setDeleteButtons(true);
-                status.setText(msg + "\n\n" + G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir).text);
+                statusWithPreflight(msg);
             });
         }, "g7-delete").start();
     }
@@ -859,8 +884,49 @@ public class G7ExecActivity extends Activity {
             if (r == null) return;
             if (!uiPaused || r.finished()) { String t = r.tail(); if (!t.equals(logShown)) { logShown = t; log.setText(t); } if (r.finished() || adv.getVisibility() == View.VISIBLE) showSummary(); }
             refreshSteps();
-            if (r.finished()) { status.setText(G7ExecLauncher.meaning(r.exitCode())); cancel.setEnabled(false); if (r.exitCode() != 0) setAdvanced(true); /* a failure opens the details */ } else poll();
+            if (r.finished()) { status.setText(G7ExecLauncher.meaning(r.exitCode())); cancel.setEnabled(false); if (r.exitCode() != 0) setAdvanced(true); /* a failure opens the details */ showBootMenuIfDone(r); } else poll();
         }, 2000);
+    }
+
+    private G7ExecLauncher.Run bootMenuHandled;   // the run whose success already switched the screen (once per run)
+
+    /** After a restore that ended with exit 0 and a pair that says state=done: open the details and bring the boot buttons into view. Nothing is started; every boot still needs its own consent dialog. */
+    private void showBootMenuIfDone(G7ExecLauncher.Run r) {
+        String st = G7Storage.stateOf(new File(privDir, "g7_state.txt"));
+        if (!G7UiPolicy.openBootMenu(r.finished(), r.exitCode(), st, bootMenuHandled == r)) return;
+        bootMenuHandled = r; runScreenWanted = false; updateRunScreen();
+        setAdvanced(true);
+        status.setText("복원이 끝났습니다(state=done). 부팅 메뉴로 이동했습니다: 먼저 '복제본 만들기'로 복제본을 만든 뒤 '복제본 부팅 시작'을 누르세요(원본 직접 부팅은 원본을 바꿉니다).");
+        cbtn.post(() -> cbtn.requestRectangleOnScreen(new android.graphics.Rect(0, 0, cbtn.getWidth(), cbtn.getHeight()), false));
+        showSummary(); refreshStorage();
+    }
+
+    /** True when the start was NOT performed because an unfinished (in_progress) install pair exists and the offer was shown. */
+    private boolean offerIsolateIfInProgress() {
+        if (pairCache != G7UiPolicy.PairAction.OFFER_ISOLATE) return false;
+        confirmIsolate(pairCache);
+        return true;
+    }
+
+    /** The isolation from the main screen (and from the start button's offer): a confirmation dialog, then G7Isolation (recover when an isolation was interrupted, else isolate). The moves run off the screen thread. */
+    private void confirmIsolate(final G7UiPolicy.PairAction a) {
+        final boolean recover = a == G7UiPolicy.PairAction.RECOVER_FIRST;
+        String msg = recover ? "끝나지 않은 격리를 마저 옮깁니다(이름만 바꾸며 삭제·덮어쓰기·복사는 하지 않습니다)."
+                : a == G7UiPolicy.PairAction.OFFER_ISOLATE ? G7UiPolicy.offerText("사용 중인 공간: " + usageCache)
+                : "이미 있는 설치 쌍(" + (a == G7UiPolicy.PairAction.KEEP_DONE ? "정상 설치가 끝난 상태" : "상태를 읽을 수 없음") + ")을 archives 폴더로 옮겨 보관합니다. 이름만 바꾸며 삭제·덮어쓰기·복사는 하지 않습니다. 옮기면 이 쌍으로는 부팅할 수 없고(보관 폴더에서 되돌리는 기능 없음), 새 복원은 처음부터 시작합니다.\n사용 중인 공간: " + usageCache;
+        new AlertDialog.Builder(this).setTitle(recover ? "격리 복구" : "설치 쌍 격리").setMessage(msg)
+                .setNegativeButton("취소", null)
+                .setPositiveButton(recover ? "복구" : "격리", (d, w) -> {
+                    status.setText("옮기는 중…");
+                    bg.execute(() -> {
+                        final G7Isolation.Result ir = recover ? G7Isolation.recover(privDir, runnerSt()) : G7Isolation.isolate(privDir, runnerSt());
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            statusWithPreflight(ir.message + (ir.ok && !recover ? "\n\n격리했습니다. 동의에 체크하고 '시작'을 다시 누르면 새로 복원합니다." : ""));
+                            showSummary(); refreshStorage(); refreshSteps();
+                        });
+                    });
+                }).show();
     }
 
     private void netPoll() {
@@ -874,9 +940,10 @@ public class G7ExecActivity extends Activity {
 
     private void showSummary() {
         G7ExecLauncher.setAppInfo(android.os.Process.myPid(), System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()));
-        final String base = G7ExecLauncher.summary(getFilesDir(), new File(getFilesDir(), "vm")) + "\n" + G7ExecLauncher.runnerCheck(android.os.Process.myPid(), getFilesDir());
-        summary.setText(base + "\n(시스템 종료 기록을 읽는 중…)");
-        showExitInfoAsync(base);
+        bg.execute(() -> {
+            final String base = G7ExecLauncher.summary(getFilesDir(), new File(getFilesDir(), "vm")) + "\n" + G7ExecLauncher.runnerCheck(android.os.Process.myPid(), getFilesDir());
+            runOnUiThread(() -> { if (isFinishing() || isDestroyed()) return; summary.setText(base + "\n(시스템 종료 기록을 읽는 중…)"); showExitInfoAsync(base); });
+        });
     }
 
     /** The reason name from the SDK's own constants (the numbers are only a fallback inside G7ExitInfo). */
@@ -1262,7 +1329,70 @@ public class G7ExecActivity extends Activity {
     /** The step card: what is ready (the same file checks as the preflight text) and, while or after a restore ran, the steps the RUNNER reported with the current step's own percent and the total elapsed time. No overall percent exists and none is made up. Only changed text is set (no flicker). */
     private void refreshSteps() {
         if (stepsText == null) return;
-        G7ExecLauncher.Preflight pf = G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir);
+        if (!stepsBusy.compareAndSet(false, true)) { stepsAgain = true; return; }   // one check at a time; a request that arrives meanwhile is repeated once
+        bg.execute(() -> {
+            G7ExecLauncher.Preflight pf = null; G7UiPolicy.PairAction pa = G7UiPolicy.PairAction.NONE; String us = "";
+            try {
+                pf = G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir);
+                boolean have = false; for (String n : G7Isolation.NAMES) if (new File(privDir, n).exists()) have = true;
+                pa = G7UiPolicy.pairAction(have, G7Storage.stateOf(new File(privDir, "g7_state.txt")), G7Isolation.pending(privDir));
+                us = G7Storage.currentPairUsage(privDir, SIZER);
+            } catch (RuntimeException e) { /* the card keeps its last content */ }
+            final G7ExecLauncher.Preflight pf2 = pf; final G7UiPolicy.PairAction pa2 = pa; final String us2 = us;
+            runOnUiThread(() -> {
+                stepsBusy.set(false);
+                if (isFinishing() || isDestroyed()) return;
+                if (pf2 != null) { pfCache = pf2; pairCache = pa2; usageCache = us2; applySteps(pf2); updateIsoMain(); }
+                if (stepsAgain) { stepsAgain = false; refreshSteps(); }
+            });
+        });
+    }
+
+    /** The main-screen isolation button: shown whenever an install pair (or an unfinished isolation) is in the way of a new restore. The same G7Isolation code and the same gates as the button under the details; a confirmation dialog stays. */
+    /** The restore screen replaces the settings screen while a run is live (and after it until the person leaves it); everything else stays in the settings screen, including the past process exit records (the details log). */
+    private void updateRunScreen() {
+        if (runScreen == null) return;
+        G7ExecLauncher.Run r = G7ExecLauncher.current();
+        boolean live = r != null && !r.finished();
+        boolean okDone = r != null && r.finished() && r.exitCode() == 0 && "done".equals(G7Storage.stateOf(new File(privDir, "g7_state.txt")));
+        boolean show = runScreenWanted && r != null && r.progress.started();
+        runScreen.setVisibility(show ? View.VISIBLE : View.GONE); svMain.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (!show) return;
+        java.util.List<String> lines = r.progress.stageLines(okDone, false);
+        StringBuilder b = new StringBuilder();
+        for (String l : lines) {
+            if (l.startsWith("OK|")) b.append("✔ ").append(l.substring(3)).append('\n');
+            else if (l.startsWith("RUN|")) b.append("▶ ").append(l.substring(4)).append('\n');
+            else if (l.startsWith("WAIT|")) b.append("· ").append(l.substring(5)).append('\n');
+            else b.append(l).append('\n');
+        }
+        String fr = r.progress.failure();
+        if (!live && !okDone) b.append("\n✖ ").append(fr.isEmpty() ? "복원이 끝나지 않았습니다(종료 코드 " + r.exitCode() + ")" : fr).append('\n');
+        b.append('\n').append(G7Progress.overall(lines)).append("\n경과 ").append(r.progress.elapsed(System.currentTimeMillis()));
+        String t = b.toString(); if (!t.equals(runShown)) { runShown = t; runStages.setText(t); }
+        runTitle.setText(okDone ? "macOS 15.6.1 설치 완료" : live ? "macOS 15.6.1 설치 중" : "macOS 15.6.1 설치 중단");
+        int pc = r.progress.currentPct();
+        if (!live || pc < 0) { runBar.setIndeterminate(live && pc < 0); if (!live) runBar.setProgress(okDone ? 100 : 0); } else { runBar.setIndeterminate(false); runBar.setProgress(pc); }
+    }
+
+    private void updateIsoMain() {
+        if (isoMain == null) return;
+        G7UiPolicy.PairAction a = pairCache; G7ExecLauncher.Run r = G7ExecLauncher.current(); boolean live = r != null && !r.finished();
+        boolean show = !live && a != G7UiPolicy.PairAction.NONE;
+        isoMain.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) isoMain.setText(a == G7UiPolicy.PairAction.RECOVER_FIRST ? "끝나지 않은 격리 복구" : a == G7UiPolicy.PairAction.OFFER_ISOLATE ? "끝나지 않은 설치 쌍 격리하고 새로 시작 준비" : "기존 설치 쌍 격리(보관)");
+    }
+
+    /** status = head + the preflight text; the file checks run on the worker thread. */
+    private void statusWithPreflight(final String head) {
+        if (!head.isEmpty()) status.setText(head);
+        bg.execute(() -> {
+            final String t = G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir).text;
+            runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) status.setText(head.isEmpty() ? t : head + "\n\n" + t); });
+        });
+    }
+
+    private void applySteps(G7ExecLauncher.Preflight pf) {
         G7ExecLauncher.Run r = G7ExecLauncher.current();
         long now = System.currentTimeMillis();
         StringBuilder b = new StringBuilder("macOS Sequoia 15.6.1 (24G90)\n");
@@ -1280,7 +1410,7 @@ public class G7ExecActivity extends Activity {
             for (String row : rows) {
                 int k = row.indexOf('|'); String label = row.substring(0, k), st = row.substring(k + 1);
                 if (st.startsWith("done:")) b.append("✔ ").append(label).append("  ").append(st.substring(5)).append('\n');
-                else { int pc = Integer.parseInt(st.substring(4)); b.append(live ? "▶ " : failed ? "✖ 중단됨: " : "• 마지막 단계: ").append(label).append(pc >= 0 ? " " + pc + "%" : "").append('\n'); }
+                else { int pc = Integer.parseInt(st.substring(4)); b.append(live ? "▶ " : failed ? "✖ 중단됨: " : "• 마지막 단계: ").append(label).append(pc >= 0 ? " " + pc + "%" : "").append('\n'); String xt = r.progress.transferText(); if (!xt.isEmpty() && label.startsWith("이미지 전송")) b.append("    ").append(xt).append('\n'); }
             }
             String fr = r.progress.failure();
             if (!fr.isEmpty()) b.append("✖ ").append(fr).append("\n설치 상태: 실패(디스크·AUX는 in_progress로 보존됨). 이어받기는 지원하지 않으며, 복구에서 격리한 뒤 처음부터 다시 시작해야 합니다.\n");
@@ -1291,6 +1421,7 @@ public class G7ExecActivity extends Activity {
         if (prepBtn.getVisibility() != pv) prepBtn.setVisibility(pv);
         String t = b.toString();
         if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
+        updateRunScreen();
         int vis = live && r.progress.hasStep() ? View.VISIBLE : View.GONE;
         if (stepBar.getVisibility() != vis) stepBar.setVisibility(vis);
         if (vis == View.VISIBLE) {
@@ -1303,7 +1434,8 @@ public class G7ExecActivity extends Activity {
     /** The preparation of what a new device lacks (ECID, ROM, IPSW) from this screen: the same code as the developer app (VmEcid, RomPrep, IpswDownload); nothing that exists is replaced or re-downloaded. */
     private void confirmPrep() {
         if (prepRunning) return;
-        final G7ExecLauncher.Preflight pf = G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir);
+        final G7ExecLauncher.Preflight pf = pfCache;   // the last background check (never computed on the screen thread)
+        if (pf == null) { status.setText("파일 상태를 아직 확인하는 중입니다. 잠시 뒤 다시 누르세요."); refreshSteps(); return; }
         StringBuilder m = new StringBuilder("지금 없는 항목만 준비합니다. 이미 있는 파일은 다시 받거나 바꾸지 않습니다.\n\n");
         m.append(pf.ecid ? "• ECID: 이미 있음\n" : "• ECID: 이 기기에서 무작위로 만들어 vm_ecid.txt에 저장합니다(네트워크 없음, DFU 시험 불필요).\n");
         m.append(pf.rom ? "• ROM: 이미 있음\n" : "• ROM: Apple 서버(updates.cdn-apple.com)에서 859,848바이트 조각을 받아 풀고 크기·SHA-256을 확인합니다.\n");

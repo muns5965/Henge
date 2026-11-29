@@ -197,6 +197,16 @@ public class G7ExecStorageTest {
             File pv2 = Files.createTempDirectory("pre2").toFile(); new File(pv2, "nvram_preseed").mkdir();
             check("preseed marker: a folder in its place is refused", !G7Storage.setPreseedMarker(pv2, true));
         }
+        {   // real per-install storage use
+            File v = vm();
+            check("usage: no pair, no text", G7Storage.currentPairUsage(v, SZ).isEmpty());
+            put(v, "macos_disk.img", 4000); put(v, "macos_aux.img", 50); state(v, "state=in_progress");
+            String u = G7Storage.currentPairUsage(v, SZ);
+            check("usage: per file, total and state: " + u.replace("\n", "|"), u.contains("macos_disk.img: ") && u.contains("macos_aux.img: ") && u.contains("상태 in_progress") && u.contains("합계 ") && !u.contains("g7_state.txt:"));
+            check("usage: a file the sizer cannot read is said so", G7Storage.currentPairUsage(v, f -> { throw new IOException("x"); }).contains("크기 확인 불가"));
+            archive(v, "g7-archive-001", "state=in_progress", 1000);
+            check("reclaimable counts archives", G7Storage.reclaimable(v, SZ) >= 1000);
+        }
         System.out.println(fails == 0 ? "G7EXEC STORAGE OK (0 failed)" : "G7EXEC STORAGE FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

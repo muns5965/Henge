@@ -14,7 +14,7 @@ final class G7Progress {
     private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; }
+    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -37,6 +37,10 @@ final class G7Progress {
         return line.substring(s, e < 0 ? line.length() : e).trim();
     }
 
+    private String xferName = ""; private long xferDone = -1, xferTotal = -1, xferFirstDone, xferFirstMs, xferLastMs;   // the newest "(sent a/b)" report of the restore tool and the first one of the same file (for the average rate)
+    private void clearXfer() { xferName = ""; xferDone = xferTotal = -1; xferFirstDone = 0; xferFirstMs = xferLastMs = 0; }
+    private static final java.util.regex.Pattern SENT = java.util.regex.Pattern.compile("\\(sent (\\d+)/(\\d+)\\)");
+
     private String failReason = "", failDetail = "", usbNote = "", imageName = "";   // imageName: the file the restore tool is sending now (its own "Sending <kind> for <name>..." line)
     /** Why the run ended as a failure, from the runner's "g7-fail:" line and the restore tool's own failed-transfer line; empty when none was reported. */
     synchronized String failure() { return failReason.isEmpty() && failDetail.isEmpty() ? "" : (failReason.isEmpty() ? "복원 실패" : "복원 실패: " + failReason) + (failDetail.isEmpty() ? "" : " — 전송 중단: " + failDetail) + (usbNote.isEmpty() ? "" : " · " + usbNote); }
@@ -49,6 +53,7 @@ final class G7Progress {
             if (!n.equals(step)) {
                 if (!step.isEmpty()) spentMs.merge(step, Math.max(0, nowMs - stepStartMs), Long::sum);   // the step left (a step may be entered again later: its time adds up)
                 step = n; stepStartMs = nowMs; if (!seen.contains(n)) seen.add(n);
+                imageName = ""; clearXfer();   // the file name and the byte counters belong to the step they were reported in
             }
             try { pct = p == null ? -1 : Integer.parseInt(p); } catch (NumberFormatException e) { pct = -1; }
             return true;
@@ -63,11 +68,78 @@ final class G7Progress {
         if (line.startsWith("g7-fail:")) { String rs = field(line, "reason"); failReason = rs == null ? "restore-failed" : rs; return true; }
         { int a = line.indexOf("Sending file data for "), b = line.indexOf(" failed (sent ");   // the restore tool's own line: which transfer broke and how far it got
           if (a >= 0 && b > a) { String nm = line.substring(a + 22, b).trim(), pr = line.substring(b + 14).replace(")", "").trim(); failDetail = nm + " (" + pr.replace("/", " / ") + " 바이트)"; return false; } }
+        if (line.indexOf(" failed (sent ") < 0) {   // a transfer report that is not a failure: "Sending file data for X (sent a/b)"
+            java.util.regex.Matcher m = SENT.matcher(line); int a = line.indexOf("Sending file data for ");
+            if (a >= 0 && m.find() && m.start() > a + 22) {
+                try {
+                    String nm = line.substring(a + 22, m.start()).trim(); long d = Long.parseLong(m.group(1)), t = Long.parseLong(m.group(2));
+                    if (!nm.equals(xferName) || d < xferDone) { xferName = nm; xferFirstDone = d; xferFirstMs = nowMs; }   // a new file (or a restart of it) starts a new rate window
+                    xferDone = d; xferTotal = t; xferLastMs = nowMs;
+                } catch (NumberFormatException e) { /* not a usable report: ignored */ }
+                return false;
+            }
+        }
         { int a = line.indexOf("Sending "), f = a < 0 ? -1 : line.indexOf(" for ", a), e = f < 0 ? -1 : line.lastIndexOf("...");
           if (f > a && e > f && line.indexOf("Sending file data for ") < 0) { String nm = line.substring(f + 5, e).trim(); if (!nm.isEmpty() && nm.length() < 120) imageName = nm; } }
         if (line.startsWith("g7-steptimes:")) { stepTimes = line.substring("g7-steptimes:".length()).trim(); return true; }
         return false;
     }
+
+    /** Megabytes (MiB) per second of the current transfer, averaged over the reports of the same file; -1 when fewer than two reports or no time has passed. */
+    synchronized double xferMibPerSec() {
+        long dt = xferLastMs - xferFirstMs;
+        return xferDone < 0 || dt <= 0 || xferDone < xferFirstDone ? -1 : (xferDone - xferFirstDone) / 1048576.0 / (dt / 1000.0);
+    }
+
+    /** "1.2 GB / 4.8 GB (25%) · 38.5 MB/s" for the file the restore tool is sending now, or "" when it has not reported byte counts in this step. */
+    synchronized String transferText() {
+        if (xferDone < 0 || xferTotal <= 0 || step.isEmpty()) return "";
+        StringBuilder b = new StringBuilder(fmtBytes(xferDone)).append(" / ").append(fmtBytes(xferTotal)).append(" (").append((int) Math.min(100, xferDone * 100 / xferTotal)).append("%)");
+        double r = xferMibPerSec();
+        if (r >= 0) b.append(" · ").append(String.format(java.util.Locale.US, "%.1f MB/s", r));
+        return b.toString();
+    }
+
+    static String fmtBytes(long n) {
+        return n >= (1L << 30) ? String.format(java.util.Locale.US, "%.2f GB", n / (double) (1L << 30)) : String.format(java.util.Locale.US, "%.1f MB", n / (double) (1L << 20));
+    }
+
+    static final String[] ORDER = {"DETECT", "PREPARE", "UPLOAD_FS", "VERIFY_FS", "FLASH_FW", "FLASH_BB", "FUD", "UPLOAD_IMG"};   // the runner's step order (host/g7_phase.h)
+
+    /** The display lines of the restore screen: one per stage, "OK|label", "RUN|label" or "WAIT|label", with extra lines ("  ...") under the running image step. Display only; built from what the runner reported.
+     *  Stage names are the runner's own steps plus the two stages before the first report and the two after the last; which user-visible stage each runner step really is, is NOT verified on a device. */
+    synchronized List<String> stageLines(boolean finishedOk, boolean bootRunning) {
+        List<String> r = new ArrayList<>();
+        if (startMs < 0) return r;
+        boolean anyStep = !seen.isEmpty(), ipswDone = anyStep || phaseSeen("ipsw-sha256");
+        r.add((ipswDone ? "OK|" : "RUN|") + "IPSW 무결성 검사");
+        r.add((anyStep ? "OK|" : ipswDone ? "RUN|" : "WAIT|") + "설치 디스크·AUX 생성");
+        int cur = -1, max = -1;
+        for (int i = 0; i < ORDER.length; i++) { if (ORDER[i].equals(step)) cur = i; if (seen.contains(ORDER[i])) max = i; }
+        for (int i = 0; i < ORDER.length; i++) {
+            String lab = stepLabel(ORDER[i]);
+            if (finishedOk) { r.add("OK|" + lab); continue; }
+            if (i == cur) {
+                r.add("RUN|" + lab + (pct >= 0 ? " " + pct + "%" : ""));
+                if ("UPLOAD_IMG".equals(ORDER[i])) {
+                    if (!imageName.isEmpty()) r.add("  이미지: " + imageName);
+                    String xt = transferText(); if (!xt.isEmpty()) r.add("  " + xt);
+                }
+            } else r.add((i <= max ? "OK|" : "WAIT|") + lab);
+        }
+        r.add((finishedOk ? "OK|" : "WAIT|") + "설치 완료");
+        r.add((bootRunning ? "RUN|" : "WAIT|") + "macOS 부팅");
+        return r;
+    }
+
+    /** "단계 k/N 완료" counted over the stage lines. The runner reports no overall percent, so none is shown or invented. */
+    static String overall(List<String> lines) {
+        int n = 0, k = 0;
+        for (String l : lines) { if (l.startsWith("OK|")) { n++; k++; } else if (l.startsWith("RUN|") || l.startsWith("WAIT|")) n++; }
+        return n == 0 ? "" : "전체 단계 " + k + " / " + n + " 완료 (러너가 전체 퍼센트를 주지 않아 단계 수로만 표시)";
+    }
+
+    private boolean phaseSeen(String prefix) { for (String s : phases) if (s.startsWith(prefix)) return true; return false; }
 
     static String clock(long ms) {
         long s = Math.max(0, ms / 1000);
@@ -84,6 +156,7 @@ final class G7Progress {
             if (pct >= 0) b.append(' ').append(pct).append("% (이 단계 기준)");
             b.append(" · 이 단계 ").append(clock(nowMs - stepStartMs)).append(" · 전체 경과 ").append(clock(nowMs - startMs));
         }
+        { String xt = transferText(); if (!xt.isEmpty()) b.append("\n전송: ").append(xt); }
         if (!phases.isEmpty()) b.append("\n시작 구간: ").append(String.join(", ", phases));
         if (!stepTimes.isEmpty()) b.append("\n단계별 소요(초): ").append(stepTimes);
         return b.toString();

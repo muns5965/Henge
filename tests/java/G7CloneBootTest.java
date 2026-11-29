@@ -325,6 +325,28 @@ public class G7CloneBootTest {
             Files.write(new File(d, "g7_cboot_1000000000004.txt").toPath(), "g7-lagfx-log: (none: this runner build gets no LAGFX_LOG_FILE) (the GPU log of this run)\n".getBytes());
             check("lagfx log: a runner without a GPU log = refused", G7CloneBoot.lagfxLogOfNewestRun(d)[0] == null);
         }
+        {   // lagfxEnv: the run's GPU log name is reset on every call, so a runner without LAGFX_LOG_FILE never inherits the previous run's name
+            File d = Files.createTempDirectory("le").toFile();
+            java.util.Map<String, String> env = new java.util.HashMap<>();
+            G7CloneBoot.lagfxEnv(env, new ArrayList<>(Arrays.asList("runner", "--shm", new File(d, "shm").getPath())));
+            String first = G7CloneBoot.lastLagfxLogName;
+            check("lagfxEnv: a run with --shm names its GPU log and passes the same file as LAGFX_LOG_FILE", first.matches("g7_lagfx_[0-9]{13}\\.txt") && env.get("LAGFX_LOG_FILE").endsWith(first));
+            G7CloneBoot.lagfxEnv(new java.util.HashMap<>(), new ArrayList<>(Arrays.asList("runner", "--other")));
+            check("lagfxEnv: a following run without --shm clears the name (no stale name in the next run header)", G7CloneBoot.lastLagfxLogName.isEmpty());
+            Files.write(new File(d, "g7_lagfx_1000000000005.txt").toPath(), new byte[0]);
+            Files.write(new File(d, "g7_cboot_1000000000006.txt").toPath(), "g7-lagfx-log: g7_lagfx_1000000000005.txt (x)\n".getBytes());
+            check("lagfx log: an EMPTY GPU log is refused", G7CloneBoot.lagfxLogOfNewestRun(d)[0] == null);
+            Files.write(new File(d, "g7_cboot_1000000000007.txt").toPath(), "g7-lagfx-log: ../../evil.txt (x)\n".getBytes());
+            check("lagfx log: a header naming a path outside the pattern is refused", G7CloneBoot.lagfxLogOfNewestRun(d)[0] == null);
+            for (int secs : new int[]{300, 600}) {   // the chosen run time reaches the runner's command line (clone boot; the direct start passes the same value the same way)
+                Fake okr = new Fake("", 0, false);
+                G7CloneBoot.Start rs = G7CloneBoot.startWith(sp(okr), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0, secs);
+                String c2 = String.join(" ", lastCmd);
+                check("run time " + secs + " s reaches the runner: --seconds " + secs + " (" + rs.message + ")", rs.started && c2.contains("--seconds " + secs));
+                if (rs.run != null) waitDone(rs.run);
+            }
+            check("run time choices: 5 min and 10 min present, 3/15/30/60 min and unlimited kept, 15 min is still RUN_SECONDS", Arrays.equals(G7CloneBoot.RUN_SECONDS_CHOICES, new int[]{180, 300, 600, 900, 1800, 3600, 0}) && G7CloneBoot.RUN_SECONDS == 900);
+        }
         System.out.println(fails == 0 ? "G7CLONEBOOT OK" : "G7CLONEBOOT FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

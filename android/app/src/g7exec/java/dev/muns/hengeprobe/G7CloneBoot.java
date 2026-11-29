@@ -136,6 +136,7 @@ public final class G7CloneBoot {
     static volatile File airCaptureBase = null;   // LAGFX_AIR_CAPTURE_DIR parent: rejected-AIR + pipeline-failure bundles only (not the full dump), on whenever GPU execution is on
 
     static void lagfxEnv(java.util.Map<String, String> env, List<String> cmd) {
+        lastLagfxLogName = "";   // reset FIRST: a run whose runner gets no LAGFX_LOG_FILE (the early returns below) must not inherit the previous run's name
         int i = cmd.indexOf("--shm");
         if (i < 0 || i + 1 >= cmd.size()) return;
         File dir = new File(cmd.get(i + 1)).getParentFile();

@@ -118,6 +118,9 @@ public final class G7CloneBoot {
     /** Name of the VM log (g7_cboot_*) of the run being started; written to run-info.txt so the export needs no time matching. */
     static volatile String vmLogName = "";
     static volatile boolean gpuExec = false;
+    /** Start-dialog default of "GPU 실제 실행" (LAGFX_ARM64_EXEC): ON. OFF is a diagnostic mode the user picks (and the dialog then remembers). */
+    static final boolean GPU_EXEC_DEFAULT = true;
+    static boolean gpuExecInitial(boolean hasChoice, boolean choice) { return hasChoice ? choice : GPU_EXEC_DEFAULT; }
     /** Experiment switch, independent of gpuExec (only meaningful with it): LAGFX_ARM64_MAPPED_WRITEBACK. 0 = not set, 1 = "1" (write back after every exec that drew), 2 = "swap" (owed surfaces are paid before a display command). */
     static volatile int gpuWritebackMode = 0;
     /** integ7b T7: independent readback (LAGFX_GPU_READBACK=1) and write-back verify (LAGFX_WB_VERIFY=1) of the library. Default OFF, never remembered, only set when exactly asked (otherwise the variable is removed, never "0"); logged in g7-gpu-options. WB_VERIFY alone does not enable the readback sync. */

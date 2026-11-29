@@ -49,7 +49,8 @@ public class G7CloneBootTest {
           check("lagfx env: trace level and a log file next to the run logs", "trace".equals(env.get("LAGFX_LOG_LEVEL")) && env.get("LAGFX_LOG_FILE") != null && env.get("LAGFX_LOG_FILE").startsWith(files.getPath() + "/g7_lagfx_") && new File(env.get("LAGFX_LOG_FILE")).getName().matches("g7_lagfx_[0-9]{13}\\.txt"));
           java.util.Map<String, String> e2 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e2, java.util.Arrays.asList("/x/libg7cloneboot.so", "--rom", "/r"));
           check("lagfx env: no --shm, nothing set", e2.isEmpty());
-          check("g7-gpu-options names the GPU-exec state, default OFF", !G7CloneBoot.gpuExec && G7CloneBoot.lastGpuNote.startsWith("gpu_exec=OFF") && !env.containsKey("LAGFX_ARM64_EXEC"));
+          check("GPU exec dialog default: ON when nothing chosen, an explicit choice (either way) is kept", G7CloneBoot.gpuExecInitial(false, false) && G7CloneBoot.gpuExecInitial(false, true) && G7CloneBoot.gpuExecInitial(true, true) && !G7CloneBoot.gpuExecInitial(true, false));
+          check("g7-gpu-options names the GPU-exec state (field itself is set by the dialog; OFF -> no env)", !G7CloneBoot.gpuExec && G7CloneBoot.lastGpuNote.startsWith("gpu_exec=OFF") && !env.containsKey("LAGFX_ARM64_EXEC"));
           G7CloneBoot.gpuExec = true; java.util.Map<String, String> e3 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e3, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
           check("g7-gpu-options names the GPU-exec state when ON", G7CloneBoot.lastGpuNote.startsWith("gpu_exec=ON") && "1".equals(e3.get("LAGFX_ARM64_EXEC"))); G7CloneBoot.gpuExec = false;
           {   // ANR guard: a log write that stalls (slow disk, memory pressure) must not block the screen thread's tail() read

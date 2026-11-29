@@ -91,9 +91,10 @@ grep -q 'START_LOCK' "$I" || bad "the isolation must hold the start lock"
 # the lagfx run must keep writing its own log file (g7_lagfx_*.txt): lagfxEnv has to set LAGFX_LOG_FILE and LAGFX_LOG_LEVEL
 grep -q 'env.put("LAGFX_LOG_FILE"' $XJ/G7CloneBoot.java || bad "G7CloneBoot.lagfxEnv no longer sets LAGFX_LOG_FILE"
 grep -q 'env.put("LAGFX_LOG_LEVEL"' $XJ/G7CloneBoot.java || bad "G7CloneBoot.lagfxEnv no longer sets LAGFX_LOG_LEVEL"
-# the GPU-exec checkbox is remembered (SharedPreferences, default OFF) and its state is on the dialog and in the g7-gpu-options line
-grep -q 'getBoolean(KEY_GPU_EXEC, false)' $A || bad "the GPU-exec checkbox must be restored from SharedPreferences with default false"
-grep -q 'putBoolean(KEY_GPU_EXEC, gx.isChecked())' $A || bad "the GPU-exec checkbox must be saved when a start is requested"
+# the GPU-exec checkbox is remembered (SharedPreferences, default ON) and its state is on the dialog and in the g7-gpu-options line
+grep -q 'gpuExecInitial(opts.contains(KEY_GPU_EXEC_V2)' $A || bad "the GPU-exec checkbox must be restored from SharedPreferences (v2 key) with default ON"
+grep -q 'GPU_EXEC_DEFAULT = true' $XJ/G7CloneBoot.java || bad "GPU exec dialog default must be ON"
+grep -q 'putBoolean(KEY_GPU_EXEC_V2, gx.isChecked())' $A || bad "the GPU-exec checkbox must be saved when a start is requested"
 grep -q 'note.append("gpu_exec=" + (gpuExec ? "ON" : "OFF")' $XJ/G7CloneBoot.java || bad "g7-gpu-options must state gpu_exec=ON/OFF"
 # Render Replay capture: remembered, default OFF, passed only as LAGFX_ARM64_DUMP_DATA=1 and only with gpu exec and the dump folder
 grep -q 'getBoolean(KEY_REPLAY, false)' $A && grep -q 'putBoolean(KEY_REPLAY, cdc.isChecked())' $A || bad "the Render Replay checkbox must be restored (default false) and saved"

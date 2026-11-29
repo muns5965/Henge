@@ -637,7 +637,7 @@ public class G7ExecActivity extends Activity {
         for (int i = 0; i < gwl.length; i++) { android.widget.RadioButton rb = new android.widget.RadioButton(this); rb.setText(gwl[i]); rb.setId(3000 + i); rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); gw.addView(rb); }
         gw.check(3001);   // the default the earlier checkbox had: immediate
         final android.content.SharedPreferences opts = getSharedPreferences(OPTS_PREFS, MODE_PRIVATE);
-        final boolean gxWas = opts.getBoolean(KEY_GPU_EXEC, false);   // the last value used for a start; the default (nothing saved yet) is OFF
+        final boolean gxWas = G7CloneBoot.gpuExecInitial(opts.contains(KEY_GPU_EXEC_V2), opts.getBoolean(KEY_GPU_EXEC_V2, true));   // the last value used for a start; nothing saved yet (fresh install, or an upgrade from a build whose old key "gpu_exec" only carried the old OFF default) = ON
         final CheckBox gx = shortBox("GPU 실제 실행"); gx.setChecked(gxWas);
         final TextView gxState = new TextView(this); gxState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         final Runnable gxShow = () -> { boolean on = gx.isChecked(); gxState.setText(on ? "현재: 켜짐 (Render/Blit를 Vulkan으로 실제 실행)" + (gxWas ? " - 지난 실행에서 켠 값을 불러옴" : "") : "현재: 꺼짐 (해석만 함, 기본값)"); gxState.setTextColor(on ? 0xFFB00020 : 0xFF555555); };
@@ -695,7 +695,7 @@ public class G7ExecActivity extends Activity {
                     G7Storage.setPatternMarker(privDir, pat.isChecked());
                     G7Storage.setPreseedMarker(privDir, nvp.isChecked());   // "0" when unchecked, so an old marker can never carry over
                     G7CloneBoot.gpuExec = gx.isChecked();
-                    opts.edit().putBoolean(KEY_GPU_EXEC, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
+                    opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
                     G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked();
                     G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
@@ -722,8 +722,8 @@ public class G7ExecActivity extends Activity {
         dlg.show();
     }
 
-    /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF. */
-    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC = "gpu_exec", KEY_REPLAY = "render_replay", KEY_DRAW_DIAG = "draw_diag";   // the write consent is NOT here: it is ticked by hand for every run
+    /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
+    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_DRAW_DIAG = "draw_diag";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
@@ -741,7 +741,7 @@ public class G7ExecActivity extends Activity {
     private static final String HELP_TEXT =
             "USB 모드: A 없음(기존 복제본 부팅) / B USB 장치 포트만 / C 포트 + 초기 열거(일반 VM과 같은 조건) / D C + 복구 환경변수 5개 읽기 전용 조회(getenv) / E D + auto-boot를 true로 저장(clone-001 전용, 값을 바꿈)\n\n"
             + "실행 시간: 3분(GPU 시험용), 5분, 10분, 15분, 30분, 1시간, 제한 없음(중지 버튼으로 끝냄)\n\n"
-            + "GPU 실제 실행: Render/Blit 명령을 Vulkan으로 실행(LAGFX_ARM64_EXEC). 끄면 해석만 함.\n\n"
+            + "GPU 실제 실행: Render/Blit 명령을 Vulkan으로 실행(LAGFX_ARM64_EXEC). 끄면 해석만 함(진단용). 기본 켜짐; 끄고 시작하면 그 선택을 기억함.\n\n"
             + "화면 되쓰기(GPU 실행을 켰을 때만 의미 있음, LAGFX_ARM64_MAPPED_WRITEBACK): 끔 = flag 4·동기화 때만 / 즉시 = 그린 exec마다 되쓰기(=1) / 지연 = 디스플레이 명령 직전에 한 번(=swap, 실험)\n\n"
             + "화면 시험 패턴: 게스트 swap마다 색 막대를 surface에 씀. GPU 렌더링 없이 화면 전달 경로만 확인.\n\n"
             + "NVRAM 사전 설정(기본 꺼짐, 기억하지 않음): 부팅 전에 복제본 AUX 이미지에서 유효한 v3 NVRAM 저장소(\"3VVN\")를 찾으면 auto-boot=true를 추가함. 저장소를 못 찾으면 아무것도 쓰지 않고 로그(g7-nvram:)에 그렇게 남김. boot-volume은 값을 알 수 없어 여기서는 쓰지 않음.\n\n"
@@ -1328,7 +1328,7 @@ public class G7ExecActivity extends Activity {
 
     /** Keyboard path: a hardware keyboard / D-pad / remote key that has a guest key name goes to the runner as "inject key NAME" (down+up pair made by the runner); everything else stays with Android. */
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
-        String name = G7InputMap.keyNameForAndroid(e.getKeyCode());
+        String name = G7InputMap.keyChord(e.getKeyCode(), e.getMetaState());
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (name == null || injKeys == null || !injKeys.isChecked() || r == null || r.finished()) return super.dispatchKeyEvent(e);
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {   // one press = one runner key job (down, 40 ms, up); Android's repeats are not forwarded

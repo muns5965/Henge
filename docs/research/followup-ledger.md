@@ -1055,3 +1055,17 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **상태**: 구현 없음(분석만). 호스트시험 해당 없음. CI 해당 없음. 기기 검증: 이 실행은 수정 효과의 증거가 아니라 async OFF 기준선이다.
 
 **다음 비교(사용자 기기 실행 필요)**: 같은 설정(clone-003, turnip-a8xx)에서 async ON 실행의 `g7-pipe-built async=1 build_ms`, DEVICE_LOST 여부, 새 빌드의 `g7-mapdesc-undecoded`·`run_rom_sha256`.
+
+## 124. clone-003 Qualcomm 시스템 드라이버(Adreno 840), async ON 실행 분석 (빌드 1f55cd3 / lagfx bea9e5c)
+
+**관측**: clone-003, `vk_driver=system`(Qualcomm Adreno Vulkan Driver 0x8034a013), `pipe_async=ON`, gpu_exec=ON, pipeline_matrix=ON, 180 s 시간제한 정상 종료(`vm_stop_confirmed=1`, `disk_flush=ok`). `g7-pipe-built` 44건 모두 `async=1`, 최대 build_ms=70(Turnip 기준선의 36219 ms 같은 장시간 빌드 없음). `VK_ERROR_DEVICE_LOST`·`exec-fail-bundle` 없음. 대신 `pipeline-build-fail: VK_ERROR_UNKNOWN(-13)` 3건(distinct_failures 1·2…)과 `pipeline-build-fail-spv` 75줄(vs 832025a0…: 60, vs ffc34082…: 17). 실패 쌍 중 하나는 vs 7628 B / fs 255588 B이며 color_format=97·44 등으로 나타남. 실패 번들 3건(`pipefail_df70989c…` 등; 두 번들의 fs.bc 해시 접두 220d1096는 003 Turnip 실행의 번들과 같음).
+
+**핵심 사실(대조)**: 원장 123의 Turnip A8xx 미신호 fence 번들(vs 7628 B, fs 255588 B)과 이번 Qualcomm -13 실패 쌍이 **같은 셰이더 쌍**이다(바이트 크기와 fs.bc 해시 접두 일치). 즉 한 드라이버에서는 즉시 -13으로 실패하고 다른 드라이버에서는 긴 컴파일·미신호 fence로 나타난다.
+
+**해석(가설)**: 드라이버별 버그가 아니라 이 셰이더/파이프라인 입력 자체(fs 255588 B 대형 모듈, 또는 입력 구성)가 두 드라이버 모두에 부담이라는 쪽이 더 유력하다. 단 증명은 아니다 — 두 드라이버가 서로 다른 독립 버그를 가진 경우를 배제하지 못함.
+
+**async 효과**: Qualcomm에서는 컴파일이 즉시 실패하므로 async 켜짐의 이점·위험을 이 실행으로는 판단할 수 없다. Turnip A8xx에서 async ON 비교는 아직 없다.
+
+**상태**: 구현 없음(분석만). 호스트시험·CI 해당 없음. 기기 검증: 수정 효과 증거 아님. 이 빌드에는 `g7-mapdesc-undecoded`·ROM 해시가 없다(0건).
+
+**다음(호스트 가능)**: 번들(`pipeline-repro`)로 lavapipe에서 같은 쌍을 재빌드해 fs 255588 B 모듈이 SPIR-V 검증·최적화(spirv-val/opt) 단계에서 문제를 일으키는지, 그리고 SPIR-V 크기 축소(미사용 함수 제거) 시 두 드라이버 증상이 바뀌는지 시험할 후보를 설계.

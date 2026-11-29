@@ -726,3 +726,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 정점 입력: 'source offset unknown'은 이번 두 로그(S8 Local Read, S26 A8xx)에 0건이라 이번엔 동작을 바꾸지 않음. 설계상 '추측 금지' 거절이므로 근거 없이 짝짓기 규칙을 바꾸지 않고, 거절될 때 g7-vin-evidence로 재구성된 입력 전체(src_known/unfed/buf/off)와 디코딩된 속성 전체(fmt/off/buf)·stride를 남김. 다음에 나오면 그 줄로 규칙 수정 여부를 판단.
 - 구현 보류(규모): 재현 러너의 Turnip 연결(별도 러너 빌드·스텁 필요), 4K 표면 readback 및 단계별 픽셀 비교. 기기 시험 없이 가능한 일이나 이번 턴에 착수하지 못함 — 장부에 미구현으로 남김.
 - 이 변경은 모두 진단이며 GPU 정지/DEVICE_LOST, -13의 수정이 아님.
+
+## 후속 46 — Pipeline 재현 러너의 Turnip 연결 (2e9277d7 우선 개발 1)
+- 새 파일: host/pipe_repro_turnip.c(진짜 main: G7_TURNIP_DRIVER로 hv_turnip_init 후 lagfx 재현 도구의 main을 -Dmain=lagfx_repro_main으로 바꾼 것을 호출; 장치 정보는 hv_turnip_probe로 출력, --list-rows는 기계가 읽는 출력이라 probe 생략), tools/pipe-repro-turnip-build.sh(VM 러너와 같은 방식: 라이브러리+예제가 쓰는 vk* 심볼 전부를 생성 스텁이 정의 → 빠진 함수는 링크 오류, libvulkan 미연결, 네트워크/프로세스 시작 import 금지, $ORIGIN runpath 검사). 산출 libg7pipelinerepro_tu.so.
+- 앱: 'GPU 파이프라인 재현 시험' 대화상자에 드라이버 선택(VM 시작 대화상자와 같은 3택: Qualcomm / Turnip 26.0.0 / Turnip A8xx). 선택은 그 실행에만 적용(기억 안 함, 기본 Qualcomm = 이전과 동일 libg7pipelinerepro.so). Turnip 선택 시 LD_LIBRARY_PATH와 G7_TURNIP_DRIVER 설정, 필요한 파일(러너·드라이버·libadrenotools·hook)이 없으면 시작 전에 사유 표시. 보고서 머리에 'g7-pipelinerepro-vk-driver:' 줄.
+- 같은 pipefail 번들을 드라이버만 바꿔 재현하면 VkResult와 소요 시간을 비교 가능(-13이 Turnip에서도 나는지 VM 부팅 없이 확인).
+- 검증: JVM 시험(G7PIPEREPRO·G7CLONEBOOT OK), 래퍼 C 구문 검사, 스크립트 구문 검사. 링크·스텁 생성은 CI에서만 확인 가능(NDK). 기기 실행은 안 함 — 미검증. 또 이 도구가 실제 번들을 Turnip에서 만들 수 있는지는 기기 시험 필요.

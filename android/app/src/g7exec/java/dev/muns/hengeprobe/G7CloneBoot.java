@@ -305,9 +305,10 @@ public final class G7CloneBoot {
 
     public static boolean isPackaged(File nativeLibDir) { return nativeLibDir != null && new File(nativeLibDir, LIB_NAME).isFile(); }
     /** The Turnip runner AND every file it loads from the same folder (driver, libadrenotools, its hook libraries). Returns the name of the first missing file, or null. */
-    static String missingTurnipFile(File nativeLibDir, int vk) {
-        if (nativeLibDir == null || vk < 1 || vk >= VK_DRIVER_FILES.length) return LIB_NAME_TU;
-        for (String n : new String[] { LIB_NAME_TU, VK_DRIVER_FILES[vk], "libadrenotools.so", "libhook_impl.so", "libmain_hook.so" }) if (!new File(nativeLibDir, n).isFile()) return n;
+    static String missingTurnipFile(File nativeLibDir, int vk) { return missingTurnipFile(nativeLibDir, vk, LIB_NAME_TU); }
+    static String missingTurnipFile(File nativeLibDir, int vk, String runner) {
+        if (nativeLibDir == null || vk < 1 || vk >= VK_DRIVER_FILES.length) return runner;
+        for (String n : new String[] { runner, VK_DRIVER_FILES[vk], "libadrenotools.so", "libhook_impl.so", "libmain_hook.so" }) if (!new File(nativeLibDir, n).isFile()) return n;
         return null;
     }
 

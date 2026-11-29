@@ -19,6 +19,10 @@ import java.util.concurrent.TimeUnit;
  */
 final class G7PipeRepro {
     static final String LIB_NAME = "libg7pipelinerepro.so";
+    /** The same tool linked against Mesa Turnip (libadrenotools + generated stubs; no libvulkan). Used when vkDriver is 1 (Turnip 26.0.0) or 2 (Turnip A8xx); 0 = the system (Qualcomm) driver and LIB_NAME. */
+    static final String LIB_NAME_TU = "libg7pipelinerepro_tu.so";
+    static volatile int vkDriver = 0;   // set by the repro dialog for ONE run; never remembered. Indexes G7CloneBoot.VK_DRIVER_FILES
+    static String exeName() { int v = vkDriver; return v >= 1 && v < G7CloneBoot.VK_DRIVER_FILES.length ? LIB_NAME_TU : LIB_NAME; }
     static final String LOG_PREFIX = "g7_pipelinerepro_";
     static final int MAX_OUT = 512 * 1024;
     static final long TIMEOUT_S = 180;
@@ -94,7 +98,7 @@ final class G7PipeRepro {
     static final class Listing { final List<String> ids; final String raw; Listing(List<String> i, String r) { ids = i; raw = r; } }
     /** Runs --list-rows once (the UI uses it to show the group check boxes and the resume offer before a run). Empty ids = the runner gave no rows. */
     static Listing list(File nativeLibDir, File bundle, File redDir, Cancel cancel) throws IOException, InterruptedException {
-        String exe = new File(nativeLibDir, LIB_NAME).getPath();
+        String exe = new File(nativeLibDir, exeName()).getPath();
         String raw = runOne(Arrays.asList(exe, bundle.getPath(), "--reduce", "--list-rows"), redDir, 60, null, 4_000_000, cancel, null);
         return new Listing(parseIds(raw), raw);
     }
@@ -133,7 +137,7 @@ final class G7PipeRepro {
     /** One line "key=value | key=value ...". Everything that decides whether an earlier row result is valid for this run: row-generator version, library SHA and .so hash, device/driver, runner identity lines,
      *  full VS and FS hashes, pipeline state hash, bundle folder hash (state/layout files), the listed row ids, the staged red assets, mode. */
     static String identity(File nativeLibDir, File bundle, File redDir, boolean matrix, Listing l, Options opt) {
-        File exe = new File(nativeLibDir, LIB_NAME);
+        File exe = new File(nativeLibDir, exeName());
         StringBuilder rows = new StringBuilder(); for (String id : l.ids) rows.append(id).append('\n');
         String red = redDir != null && redDir.isDirectory() ? folderHash(redDir) : "none";
         String[][] kv = {
@@ -236,7 +240,7 @@ final class G7PipeRepro {
         return enumNote.isEmpty() ? r : r + "; " + enumNote;
     }
 
-    static boolean isPackaged(File nativeLibDir) { return nativeLibDir != null && new File(nativeLibDir, LIB_NAME).isFile(); }
+    static boolean isPackaged(File nativeLibDir) { return nativeLibDir != null && new File(nativeLibDir, exeName()).isFile() && (vkDriver < 1 || G7CloneBoot.missingTurnipFile(nativeLibDir, vkDriver, LIB_NAME_TU) == null); }
 
     /** All pipefail_* bundle folders under dumpRoot/run-*, newest first (by the run folder name, then the bundle name). */
     static List<File> listBundles(File dumpRoot) {
@@ -273,7 +277,7 @@ final class G7PipeRepro {
 
     static int runLadder(File nativeLibDir, File bundle, File redDir, boolean matrix, ByteArrayOutputStream buf, File logDir, Options opt) throws IOException, InterruptedException {
         Cancel cancel = opt.cancel;
-        String exe = new File(nativeLibDir, LIB_NAME).getPath();
+        String exe = new File(nativeLibDir, exeName()).getPath();
         Listing lst = list(nativeLibDir, bundle, redDir, cancel); String listOut = lst.raw; List<String> ids = lst.ids;
         if (cancel != null && cancel.isCancelled()) { buf.write("ladder: CANCELLED before the row list was complete\n".getBytes(StandardCharsets.UTF_8)); return -5; }
         if (ids.isEmpty()) { buf.write(("ladder: --list-rows gave no rows; output:\n" + listOut + "\n").getBytes(StandardCharsets.UTF_8)); return 2; }
@@ -359,6 +363,10 @@ final class G7PipeRepro {
     /** exitOut[0]: exit value, -2 timeout (tree killed), -6 cancelled (tree killed). killOut[0] gets the kill report when the tree was killed. */
     private static String runOne(List<String> c, File redDir, int timeoutS, int[] exitOut, int maxBytes, Cancel cancel, String[] killOut) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
+        if (!c.isEmpty() && c.get(0).endsWith("/" + LIB_NAME_TU)) {   // the Turnip build: its libraries are in its own folder (exec does not search the app's native library directory); the driver name is one of two fixed names
+            pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
+            int vd = vkDriver; if (vd >= 1 && vd < G7CloneBoot.VK_DRIVER_FILES.length) pb.environment().put("G7_TURNIP_DRIVER", G7CloneBoot.VK_DRIVER_FILES[vd]);
+        }
         if (redDir != null) pb.environment().put("LAGFX_PIPELINE_MATRIX_DIR", redDir.getPath());
         if (cancel != null && cancel.isCancelled()) { if (exitOut != null) exitOut[0] = -6; return ""; }
         Process p = pb.start();
@@ -419,10 +427,10 @@ final class G7PipeRepro {
     }
 
     private static Result run0(File nativeLibDir, File bundle, boolean matrix, boolean reduce, android.content.res.AssetManager assets, File logDir, Options opt) {
-        if (!isPackaged(nativeLibDir)) return new Result(false, -1, "재현 실행 파일(" + LIB_NAME + ")이 이 APK에 없습니다.", null);
+        if (!isPackaged(nativeLibDir)) return new Result(false, -1, "재현 실행 파일(" + exeName() + ") 또는 선택한 Turnip 드라이버 파일이 이 APK에 없습니다.", null);
         if (bundle == null || !bundle.isDirectory()) return new Result(false, -1, "번들 폴더가 없습니다.", null);
         List<String> cmd = new ArrayList<>();
-        cmd.add(new File(nativeLibDir, LIB_NAME).getPath());
+        cmd.add(new File(nativeLibDir, exeName()).getPath());
         cmd.add(bundle.getPath());
         File redDir = null; String redNote = "";
         if (reduce) { cmd.add("--reduce"); redDir = new File(logDir, "red-assets"); redNote = stageRedAssets(assets, redDir); }   // --reduce: the A2Xghfc reduction ladder (library f486810), crash-isolated per row
@@ -430,6 +438,7 @@ final class G7PipeRepro {
         StringBuilder head = new StringBuilder();
         head.append("g7-pipelinerepro: bundle=").append(bundle.getName()).append(" run=").append(bundle.getParentFile() == null ? "?" : bundle.getParentFile().getName())
             .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
+        head.append("g7-pipelinerepro-vk-driver: ").append(G7CloneBoot.vkDriverName(vkDriver)).append(" (exe ").append(exeName()).append(")\n");
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         int code = -1; String note = "";
         try {

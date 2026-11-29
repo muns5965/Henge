@@ -870,6 +870,7 @@ public class G7ExecActivity extends Activity {
     /** GPU pipeline reproduction without a VM (G7PipeRepro): picks a pipefail_* bundle saved by a GPU-dump run, rebuilds that pipeline on this phone's Vulkan device, shows and saves the report. No clone, ROM or disk is touched. */
     private void choosePipeRepro() {
         if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 재현 시험을 하세요(GPU를 함께 쓰면 결과를 해석하기 어렵습니다)."); return; }
+        G7PipeRepro.vkDriver = 0;   // the dialog below picks the driver for this one run (default: the system driver, as before)
         if (!G7PipeRepro.isPackaged(nativeDirRef)) { status.setText("이 APK에는 재현 실행 파일(" + G7PipeRepro.LIB_NAME + ")이 없습니다."); return; }
         final List<File> bundles = G7PipeRepro.listBundles(dumpRoot());
         if (bundles.isEmpty()) { status.setText("재현할 번들이 없습니다. 부팅 대화상자에서 '셰이더·파이프라인 저장'을 켜고 실행하면, 파이프라인 생성이 실패한 경우에만 " + dumpRoot() + "/run-*/pipefail_* 폴더가 생깁니다."); return; }
@@ -879,9 +880,14 @@ public class G7ExecActivity extends Activity {
         final android.widget.CheckBox mx = new android.widget.CheckBox(this); mx.setText("변형 시험(Matrix) 포함: 진단 전용, 각 변형은 원본에서 따로 시작, 정상 실행에는 적용되지 않음");
         final android.widget.CheckBox rd = new android.widget.CheckBox(this); rd.setText("축소 사다리(Reduce): A2Xghfc 프래그먼트 셰이더를 단계별로 줄여 -13 원인 좁히기(행마다 별도 프로세스, 진단 전용)");
         final android.widget.LinearLayout opts = new android.widget.LinearLayout(this); opts.setOrientation(android.widget.LinearLayout.VERTICAL); opts.addView(mx); opts.addView(rd);
+        final android.widget.Spinner dsp = new android.widget.Spinner(this);   // the same three drivers as the VM start dialog; same bundle, different driver = comparable VkResult / time
+        dsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.VK_DRIVER_LABELS));
+        opts.addView(dsp);
         new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> pick[0] = w).setView(opts)
             .setNegativeButton("취소", null).setPositiveButton("재현 시작", (d, w) -> {
                 final File b = bundles.get(pick[0]); final boolean matrix = mx.isChecked(); final boolean reduce = rd.isChecked();
+                G7PipeRepro.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, dsp.getSelectedItemPosition()));
+                if (!G7PipeRepro.isPackaged(nativeDirRef)) { status.setText("선택한 드라이버의 재현 실행 파일 또는 드라이버 파일이 이 APK에 없습니다(" + G7CloneBoot.vkDriverName(G7PipeRepro.vkDriver) + ")."); G7PipeRepro.vkDriver = 0; return; }
                 if (!reduce) { startPipeRepro(b, matrix, false, null, false); return; }
                 // ladder: list the rows once (a few seconds), then let the person pick row groups and (when the run identity matches) resume. Check boxes only, nothing is typed.
                 status.setText("행 목록을 읽는 중: " + b.getName() + " …");

@@ -777,3 +777,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 새 진단 첫 출력(exec FAILED): 실패한 exec = draw 2건, [seq0 pipe_ref=12 fetch=0] → [seq1 pipe_ref=30 fetch=1], 같은 pass, 1920x1080 샘플 0. 즉 DEVICE_LOST가 난 exec에 fetch 없는 draw 하나와 fetch draw 하나가 같이 있음. 어느 draw가 원인인지는 이 로그만으로 구분 불가. 이후 exec의 FAILED 항목(pipe 35/37, 68)은 DEVICE_LOST 이후 연쇄.
 - ANR 감시 보완(d7fa6fa9 수용): 2초 시점에 'begin' 기록을 감시 스레드가 즉시 기록(화면 스레드가 복구하지 못해도 남음), 복구 시 'end' 기록. 프레임 로더는 스레드 재사용(단일 작업 스레드), 액티비티 종료·실행 교체 후 도착한 결과는 버림. 비트맵 재사용은 읽기 간 1초 이상 간격(읽기 제한)이라 RenderThread 사용이 끝난 뒤에 쓰기 시작하는 것으로 보나 명시적 확인은 없음(미검증). 로그 기록 큐·전용 스레드는 하지 않음.
 - 남음: 시험 B(SSA ON) 로그. 다음 비교 항목: g7-spv-stats 크기(-23% 예상), pipe-slow-vk 시간, DEVICE_LOST 여부. ON에서 컴파일이 줄어도 DEVICE_LOST가 나면 해결이 아님.
+
+## 후속 52 — 시험 B(SSA 승격 ON, d2cc27f6/7ad1f707): 크기는 줄었으나 컴파일 시간·DEVICE_LOST는 그대로
+- 설정: 같은 APK 9b4f604 / lagfx fc3f99d, S26 Turnip A8xx, spv_ssa=ON(LAGFX_SPV_SSA=3, MAXPHI=8). g7-ui-stall 기록 없음.
+- 승격 결과(로그 19259행): 문제 FS 20,541→14,666 명령, 354,024→272,100 B(-23.1%, 예상과 일치), Function 변수 3,135 중 2,782 승격(넓은 phi 317개는 메모리에 남김), store 4,262→1,445, variable 3,171→389, phi 0→60. 같은 실행에서 정점 셰이더도 10,268→8,756 B. 작은 셰이더들은 대부분 'unchanged (no promotable Function variable)'.
+- 그러나: 같은 파이프라인(fbfetch, n_bind=32, color_slots=2)의 vkCreateGraphicsPipelines가 36,430 ms(VkResult 0), 이어서 같은 exec #12에서 VK_ERROR_DEVICE_LOST. 시험 A(OFF)는 17.5 s + DEVICE_LOST. 따라서 크기 -23%는 컴파일 시간도 DEVICE_LOST도 바꾸지 못했고, 시간은 같은 해시에서도 17~36 s로 흔들려 크기와 단순 비례가 아님(이번 시험은 각 1회라 통계적 결론은 불가).
+- 실패 exec 구성: A는 [fetch 없음 pipe12 → fetch pipe30], B는 [fetch pipe39 ×2 draw → fetch 없음 pipe36]. 공통점은 둘 다 이 큰 FS를 쓰는 framebuffer-fetch 파이프라인 draw가 그 exec에 있다는 것. 아직 '그 draw가 원인'이라고 확정하지 않음(같은 exec의 다른 draw·barrier·layout 포함).
+- 결론: SSA 승격은 SPIR-V 크기만 줄이는 기능이고 이 증상의 해결이 아니므로 기본 꺼짐 유지, 제품 적용 안 함. 실행 결과 동일성도 미증명. 원인 후보에서 '셰이더 크기'는 약화됨(-23%로 변화 없음), 남은 후보는 FS의 fbfetch/input-attachment 사용 방식, Turnip A8xx의 해당 경로, 동기화(local read·barrier), 큰 FS의 레지스터·스택 사용 등(모두 미검증).
+- 다음: (1) 이 파이프라인을 fetch 없는 변형으로 만들어 같은 draw를 실행하는 비교(원인 격리용, Local Read 우회를 정상 구현으로 분류하지 않음), (2) 재현 러너에서 실제 draw 실행. 두 작업 모두 해당 AIR/pipeline 번들과 draw 입력이 필요함.

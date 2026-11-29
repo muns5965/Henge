@@ -149,9 +149,11 @@ public class G7ExecActivity extends Activity {
         cbStop = new Button(this); cbStop.setText("복제본 부팅 중지"); cbStop.setEnabled(false); root.addView(cbStop);
         cbShare = new Button(this); cbShare.setText("복제본 부팅 로그 공유(전체 파일)"); root.addView(cbShare);
         cbLagfx = new Button(this); cbLagfx.setText("lagfx(GPU) 로그 공유(전체 파일)"); root.addView(cbLagfx);
-        cbLagfx.setOnClickListener(v -> {   // g7_lagfx_*.txt exists only after a run of the lagfx build of the runner
-            File f = G7CloneBoot.newestLagfxLog(getFilesDir());
-            if (f == null) { status.setText("공유할 lagfx 로그 파일이 없습니다(g7_lagfx_*.txt 없음: lagfx 빌드로 복제본 부팅을 한 번 실행해야 생깁니다)."); return; }
+        cbLagfx.setOnClickListener(v -> {   // the lagfx log NAMED by the newest run log (g7-lagfx-log:), never the newest lagfx file; no file for that run = an error text, not another run's log
+            Object[] res = G7CloneBoot.lagfxLogOfNewestRun(getFilesDir());
+            File f = (File) res[0];
+            if (f == null) { status.setText("공유할 GPU 로그가 없습니다.\n" + res[1]); return; }
+            status.setText("공유하는 GPU 로그(이 실행 로그가 가리키는 파일), 기기 " + android.os.Build.MODEL + ":\n" + res[1]);
             try { shareFile(f, "lagfx 로그 공유"); } catch (RuntimeException e) { status.setText("lagfx 로그 공유 실패: " + e.getClass().getSimpleName() + " " + e.getMessage()); }
         });
         cbDump = new Button(this); cbDump.setText("GPU 덤프 + 로그 ZIP 내보내기(최신 실행 기본, 이전 실행 선택 가능)"); root.addView(cbDump);

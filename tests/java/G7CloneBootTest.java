@@ -307,6 +307,24 @@ public class G7CloneBootTest {
             if (ds.run != null) waitDone(ds.run);
             check("direct: the ordinary clone start still refuses a missing clone folder (it never falls back to the original)", !G7CloneBoot.startWith(sp(f0), ROMS, true, () -> false, lib, ext, dpC, files, null, true, none).started && spawned == n0 + 1);
         }
+        {   // the GPU log is found by the name in the run log's header, never as "the newest lagfx file"
+            File d = Files.createTempDirectory("lg").toFile();
+            Object[] none0 = G7CloneBoot.lagfxLogOfNewestRun(d);
+            check("lagfx log: no run log = no file, with a reason", none0[0] == null && ((String) none0[1]).length() > 0);
+            Files.write(new File(d, "g7_lagfx_1000000000001.txt").toPath(), "OLD S8 RUN\n".getBytes());
+            Files.write(new File(d, "g7_cboot_1000000000002.txt").toPath(), ("g7-run-config: clone=c; vk_driver=turnip-a8xx\ng7-lagfx-log: g7_lagfx_1000000000002.txt (the GPU log of this run)\n").getBytes());
+            Object[] missing = G7CloneBoot.lagfxLogOfNewestRun(d);
+            check("lagfx log: this run's GPU log missing -> NO file (the older lagfx log is not substituted)", missing[0] == null && ((String) missing[1]).contains("g7_lagfx_1000000000002.txt"));
+            Files.write(new File(d, "g7_lagfx_1000000000002.txt").toPath(), "NEW S26 RUN\n".getBytes());
+            Files.write(new File(d, "g7_lagfx_1000000000009.txt").toPath(), "NEWER UNRELATED\n".getBytes());
+            Object[] named = G7CloneBoot.lagfxLogOfNewestRun(d);
+            check("lagfx log: the named file is returned even when a newer lagfx file exists", named[0] != null && ((File) named[0]).getName().equals("g7_lagfx_1000000000002.txt") && ((String) named[1]).contains("turnip-a8xx"));
+            Files.write(new File(d, "g7_cboot_1000000000003.txt").toPath(), "g7-run-config: clone=c\n".getBytes());
+            Object[] legacy = G7CloneBoot.lagfxLogOfNewestRun(d);
+            check("lagfx log: a run log without the header line (older run) = refused, not guessed", legacy[0] == null);
+            Files.write(new File(d, "g7_cboot_1000000000004.txt").toPath(), "g7-lagfx-log: (none: this runner build gets no LAGFX_LOG_FILE) (the GPU log of this run)\n".getBytes());
+            check("lagfx log: a runner without a GPU log = refused", G7CloneBoot.lagfxLogOfNewestRun(d)[0] == null);
+        }
         System.out.println(fails == 0 ? "G7CLONEBOOT OK" : "G7CLONEBOOT FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

@@ -143,6 +143,7 @@ public final class G7CloneBoot {
         env.put("LAGFX_LOG_LEVEL", "trace");
         final File lagfxLog = new File(dir, LAGFX_LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");
         env.put("LAGFX_LOG_FILE", lagfxLog.getPath());
+        lastLagfxLogName = lagfxLog.getName();   // written to the run log header (g7-lagfx-log:) so the lagfx log of THIS run is found by name, never by 'newest'
         StringBuilder note = new StringBuilder();
         int ji = cmd.indexOf("--jit-mb"); String jitArg = ji >= 0 && ji + 1 < cmd.size() ? cmd.get(ji + 1) : "?";
         note.append("gpu_exec=" + (gpuExec ? "ON" : "OFF") + " (start dialog checkbox: GPU 실제 실행); ");   // first item on purpose: the state of the one switch that changes what the library does
@@ -207,6 +208,7 @@ public final class G7CloneBoot {
     /** What lagfxEnv decided about the GPU switches, written at the top of the run log so a missing dump can be explained. */
     static volatile String lastGpuNote = "";
     static volatile String lastRunConfig = "";
+    static volatile String lastLagfxLogName = "";
 
     /** The newest lagfx log on disk (g7_lagfx_*.txt), or null. */
     public static File newestLagfxLog(File filesDir) {
@@ -214,6 +216,28 @@ public final class G7CloneBoot {
         if (l == null || l.length == 0) return null;
         Arrays.sort(l);
         return l[l.length - 1];
+    }
+
+    /** The lagfx log that belongs to the newest run log: the file NAMED in that run log's "g7-lagfx-log:" header line. Never falls back to another lagfx file: returns {file or null, text}
+     *  where text describes the run (run log, time, config) or says why there is no file. */
+    public static Object[] lagfxLogOfNewestRun(File filesDir) {
+        File cb = newestCloneLog(filesDir);
+        if (cb == null) return new Object[] { null, "복제본 부팅 로그가 없어 어느 실행의 GPU 로그인지 알 수 없습니다." };
+        String named = null, cfg = "", opts = "";
+        try (BufferedReader r = new BufferedReader(new java.io.FileReader(cb))) {
+            String ln;
+            for (int i = 0; i < 40 && (ln = r.readLine()) != null; i++) {
+                if (ln.startsWith("g7-lagfx-log: ")) { String v = ln.substring(14); int sp = v.indexOf(' '); named = sp < 0 ? v : v.substring(0, sp); }
+                else if (ln.startsWith("g7-run-config: ")) cfg = ln.substring(15);
+                else if (ln.startsWith("g7-gpu-options: ")) opts = ln.substring(16);
+            }
+        } catch (java.io.IOException e) { return new Object[] { null, "실행 로그 " + cb.getName() + "을 읽지 못했습니다: " + e.getMessage() }; }
+        String head = "실행 로그 " + cb.getName() + " (" + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date(cb.lastModified())) + ")\n설정: " + cfg + "\n옵션: " + opts;
+        if (named == null) return new Object[] { null, head + "\n이 실행 로그에는 GPU 로그 이름(g7-lagfx-log:)이 없습니다(이 기능이 들어가기 전의 실행). 다른 GPU 로그로 대신하지 않습니다." };
+        if (!named.matches("g7_lagfx_[0-9]{13}\\.txt")) return new Object[] { null, head + "\n이 실행은 GPU 로그를 만들지 않는 러너였습니다(" + named + "). 다른 GPU 로그로 대신하지 않습니다." };
+        File f = new File(filesDir, named);
+        if (!f.isFile() || f.length() == 0) return new Object[] { null, head + "\n이 실행의 GPU 로그 " + named + "이(가) 없거나 비어 있습니다. 다른 GPU 로그로 대신하지 않습니다." };
+        return new Object[] { f, head + "\nGPU 로그: " + named + " (" + f.length() + " 바이트)" };
     }
 
     public static final class Start {
@@ -490,6 +514,7 @@ public final class G7CloneBoot {
                 run.put("g7-cboot-start: " + System.currentTimeMillis() + "\n", true);
                 run.put("g7-gpu-options: " + lastGpuNote + "\n", true);
                 run.put("g7-run-config: " + lastRunConfig + "\n", true);
+                run.put("g7-lagfx-log: " + (lastLagfxLogName.isEmpty() ? "(none: this runner build gets no LAGFX_LOG_FILE)" : lastLagfxLogName) + " (the GPU log of this run)\n", true);
                 run.put("g7-jit-config: jit_mb=" + jit + (jit == JIT_MB_DEFAULT ? " (default)" : " (chosen on the start dialog; runner --jit-mb " + jit + ")") + " jit_exact=" + (exact ? "ON" : "OFF") + " jit_exact_peak_mib=" + (exact ? statsExactPeakName(peakNow) : "n/a") + "\n", true);
                 run.put(engineDiagLine(exact), true);
                 String line;

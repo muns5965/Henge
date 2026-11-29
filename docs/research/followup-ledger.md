@@ -806,3 +806,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 이후: cq_pending=2, barrier_holds=19999 / barrier_drains=20000 / barrier_timeouts=1, vk_wait_timeouts=1 — 완료 큐가 정지한 exec 뒤에서 막힘(후속 38~40의 구조와 동일). submits=120 submit_failed=0 submit_pending=1, draws 30건 모두 ok.
 - 지금까지 기록 정리(원인 확정 아님): 같은 해시의 FS를 쓰는 fbfetch 파이프라인 draw가 든 exec가 S8(Turnip 26.0.0)에서는 fence 미신호, S26(Turnip A8xx)에서는 DEVICE_LOST로 끝남. 컴파일 17~36 s는 두 기기 모두 같은 파이프라인에서 관측. 공통 변수는 이 FS(+fetch)이며, SSA로 크기를 23% 줄여도 S26 결과는 같았음(후속 52).
 - 이 APK에는 g7-pipe-built와 느린 빌드 번들이 아직 없음. 최신 APK(CI 46226132060)에서 AIR Capture ON으로 실행하면 이 파이프라인의 번들이 export에 들어와 Turnip 재현 러너에 쓸 수 있음.
+
+## 후속 56 — 검토(5a3288ff) 확인: 미지원 세그먼트 102건·mapped 40건의 실제 내용, 다음 시험 조정
+- S8 로그(182867d3) 확인값: g7-vkdev subgroup size=128(VK_EXT_subgroup_size_control은 지원되나 enabled=0), 최종 seg_unsupported=102 = compute(type 1) 51 + info(type 4) 51(other 0), mapped_unsupported=40 전부 site 0(표면 디스크립터 디코드 실패). barrier 포기는 159202행('channel 4 gave up waiting for channel 1 … letting it through').
+- site 0의 정체(로그 12922행, 중복 제거로 1회만 기록): fourcc 0x34323266, 512x512, row 512, alloc 524288(=512*512*2), desc 앞부분 0. BGRA/RGhA 외 포맷이라 거부됨. row=가로(1 B/px)이고 alloc이 정확히 2배인 점은 8비트 4:2:2 평면형(Y + 색차 2면)과 크기가 맞지만, 포맷 코드의 의미는 확인하지 못했으므로 추정일 뿐임. 화면(디스플레이) 표면이 아니라 512x512 보조 표면 1종이 40회 시도된 것으로 보임. 구현하지 않음(포맷 규격 없이 변환식을 짐작해 넣지 않기 위해).
+- compute/info 세그먼트: census는 type 1 tag 203(28 B, payload 20 B: 0,1,7,0,0)과 type 4 tag 450(24 B)·460만 기록했고 덤프(segdump)는 기기 저장소에만 있어 이번 업로드에 없음. 이 payload가 무엇인지(디스패치 크기인지 정보 조회인지) 근거가 없어 해석·구현하지 않음. 이번에는 코드 변경 없음.
+- 검토 제안 중 'S8에서 SSA ON 시험'은 S26 결과(크기 -23%인데 컴파일·DEVICE_LOST 동일, 후속 52)로 가치가 낮아 우선순위 낮춤. 더 필요한 시험은 최신 APK(CI 46226132060 이후)에서 AIR Capture ON 3분(느린 빌드 번들 + g7-pipe-built 확보).
+- 미해결: DEVICE_LOST / fence 미신호 / -13 / 17~36 s 컴파일 / compute·info 세그먼트 미구현 / 512x512 보조 표면 포맷 / Vertex Input·4K readback·단계별 픽셀 비교 / 재현 러너 draw 실행.

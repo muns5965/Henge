@@ -365,7 +365,7 @@ static void many_refused(void) {
    order, with its own bytes; nothing may be refused, cut or skipped. This is the host side of the ordering guarantees (data, used index, completion); it says nothing about guest JIT code. */
 static void *ro_poll(void *a) { (void)a; while (!RD(g_stop)) { hv_virtio_usb_poll(g_u); usleep(20); } return NULL; }
 static void *ro_notify(void *a) { (void)a; while (!RD(g_stop)) { g_u->vio.notify(&g_u->vio, 0); usleep(3); } return NULL; }
-#define RO_N 150000u
+static uint64_t RO_N = 150000u;   /* HV_RO_N overrides (millions for a long soak) */
 static void *ro_send(void *a) {
     (void)a;
     for (uint64_t s = 0; s < RO_N && !RD(g_stop); ) {
@@ -375,6 +375,7 @@ static void *ro_send(void *a) {
     return NULL;
 }
 static void ring_order(void) {
+    if (getenv("HV_RO_N")) RO_N = strtoull(getenv("HV_RO_N"), NULL, 10);
     g_u = hv_virtio_usb_create(NULL, NULL);
     if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
     g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
@@ -386,7 +387,7 @@ static void ring_order(void) {
     for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(1000); }
     pthread_t a, b, c; pthread_create(&a, NULL, ro_poll, NULL); pthread_create(&b, NULL, ro_notify, NULL); pthread_create(&c, NULL, ro_send, NULL);
     uint64_t expect = 0, wrong = 0, badlen = 0; int64_t t0 = (int64_t)time(NULL);
-    while (expect < RO_N && (int64_t)time(NULL) - t0 < 100) {
+    while (expect < RO_N && (int64_t)time(NULL) - t0 < (int64_t)(100 + RO_N / 20000)) {
         uint16_t id; uint32_t written;
         if (!gq_next_used(0, &id, &written)) { usleep(5); continue; }
         uint8_t *p = GM + gq[0].buf + (uint64_t)id * BSZ;
@@ -399,6 +400,49 @@ static void ring_order(void) {
     ST(g_stop, 1); pthread_join(c, NULL); pthread_join(b, NULL); pthread_join(a, NULL);
     EXPECT(expect == RO_N && wrong == 0 && badlen == 0, "ring_order: %llu requests, each once, in order, with its own bytes (out of order %llu, wrong length/endpoint %llu)", (unsigned long long)expect, (unsigned long long)wrong, (unsigned long long)badlen);
     EXPECT(g_u->vio.q[0].dup_skipped == 0 && g_u->out_short == 0 && g_u->out_pushfail == 0 && hv_vusb_truncated_total(g_u) == 0, "ring_order: nothing skipped, cut, refused or lost (dup %u short %u pushfail %u cut %u)", g_u->vio.q[0].dup_skipped, g_u->out_short, g_u->out_pushfail, hv_vusb_truncated_total(g_u));
+    hv_vusb_set_online(g_u, 0);
+}
+/* The same traffic while the connection is reset again and again (guest goes off and on the bus: the session changes, queued requests are dropped). Requests may be dropped, but none may arrive twice
+   or out of order, no request of an ended connection may be delivered after a newer one, and nothing may crash or leak (ASan/TSan builds). */
+static volatile int g_ro_sender_done;
+static void *rr_reset(void *a) { (void)a; while (!RD(g_ro_sender_done)) { hv_vusb_set_online(g_u, 0); usleep(300); hv_vusb_set_online(g_u, 1); usleep(1500); } return NULL; }
+static void *rr_send(void *a) {
+    (void)a;
+    uint64_t s = 0;
+    while (s < RO_N) {
+        uint32_t sess = 0;
+        if (!hv_vusb_online(g_u, &sess)) { usleep(100); continue; }
+        int r = hv_vusb_send_bound(g_u, HV_VUSB_REQ_DATA, 2, &s, 8, sess);
+        if (r == 0) s++; else if (r == HV_VUSB_E_OFFLINE) usleep(50); else usleep(20);
+    }
+    ST(g_ro_sender_done, 1);
+    return NULL;
+}
+static void ring_reset(void) {
+    if (getenv("HV_RO_N")) RO_N = strtoull(getenv("HV_RO_N"), NULL, 10); else RO_N = 40000;
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
+    g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
+    g_u->vio.status = 4;
+    gq_setup(0, 0x100000, 0x200000);
+    gq_setup(1, 0x180000, 0x300000);
+    enum { NB = 64, BSZ = 64 };
+    for (int i = 0; i < NB; i++) gq_post(0, (uint16_t)i, gq[0].buf + (uint64_t)i * BSZ, BSZ, 1);
+    for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(1000); }
+    pthread_t a, b, c, r; pthread_create(&a, NULL, ro_poll, NULL); pthread_create(&b, NULL, ro_notify, NULL); pthread_create(&c, NULL, rr_send, NULL); pthread_create(&r, NULL, rr_reset, NULL);
+    int64_t last = -1; uint64_t got = 0, dup = 0, back = 0; int64_t t0 = (int64_t)time(NULL), idle = 0;
+    while ((int64_t)time(NULL) - t0 < (int64_t)(60 + RO_N / 5000)) {
+        uint16_t id; uint32_t written;
+        if (!gq_next_used(0, &id, &written)) { if (RD(g_ro_sender_done) && ++idle > 20000) break; usleep(5); continue; }
+        idle = 0;
+        uint8_t *p = GM + gq[0].buf + (uint64_t)id * BSZ;
+        if (written == 14) { uint64_t seq; memcpy(&seq, p + 6, 8); if ((int64_t)seq == last) dup++; else if ((int64_t)seq < last) back++; last = (int64_t)seq; got++; }
+        gq_post(0, id, gq[0].buf + (uint64_t)id * BSZ, BSZ, 1);
+    }
+    ST(g_ro_sender_done, 1); ST(g_stop, 1);
+    pthread_join(c, NULL); pthread_join(r, NULL); pthread_join(b, NULL); pthread_join(a, NULL);
+    EXPECT(got > 0 && dup == 0 && back == 0, "ring_reset: %llu requests delivered across many connection resets, none twice (%llu), none out of order (%llu)", (unsigned long long)got, (unsigned long long)dup, (unsigned long long)back);
+    EXPECT(g_u->out_short == 0 && g_u->vio.q[0].dup_skipped == 0, "ring_reset: no short write and no repeated head (short %u dup %u); responses/ABORTs of ended connections dropped: %u", g_u->out_short, g_u->vio.q[0].dup_skipped, g_u->stale_dropped);
     hv_vusb_set_online(g_u, 0);
 }
 static void dup_head(void) {
@@ -503,6 +547,7 @@ static int scenario_one(const char *sc) {
     else if (!strcmp(sc, "short_session")) short_and_session();
     else if (!strcmp(sc, "dup_head")) dup_head();
     else if (!strcmp(sc, "ring_order")) ring_order();
+    else if (!strcmp(sc, "ring_reset")) ring_reset();
 #endif
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
@@ -511,7 +556,7 @@ static int scenario_one(const char *sc) {
 }
 static const char *const ALL[] = {"stream", "single", "stall_heavy",
 #ifdef VIRTQ
-    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session", "dup_head", "ring_order",
+    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session", "dup_head", "ring_order", "ring_reset",
 #endif
     NULL};
 static int scenario_run(const char *sc) {

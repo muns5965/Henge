@@ -36,10 +36,12 @@ static void reset(HvVirtio *v) {
     v->driver_features = 0;
     v->dfsel = v->gfsel = 0;
     v->status = 0;
-    v->isr = 0;
     v->qsel = 0;
     for (int i = 0; i < v->nq; i++) v->q[i] = (HvVirtq){.size = HV_VIRTQ_MAX_SIZE};
+    pthread_mutex_lock(&v->isr_mu);
+    v->isr = 0;
     hv_pci_set_intx(&v->pci, 0);
+    pthread_mutex_unlock(&v->isr_mu);
 }
 
 static uint64_t common_read(HvVirtio *v, uint64_t off) {
@@ -111,9 +113,11 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
     if (bar != BAR) return ~0ull;
     if (off < ISR) return common_read(v, off);
     if (off < DEVICE) { /* ISR: reading clears it and drops the line */
+        pthread_mutex_lock(&v->isr_mu);
         uint8_t isr = v->isr;
         v->isr = 0;
         hv_pci_set_intx(&v->pci, 0);
+        pthread_mutex_unlock(&v->isr_mu);
         return isr;
     }
     if (off < NOTIFY) {
@@ -145,6 +149,7 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t val, unsigned
 
 void hv_virtio_init(HvVirtio *v, HvMachine *m, int device_id, uint32_t class_code, int nq, uint64_t features) {
     memset(v, 0, sizeof *v);
+    pthread_mutex_init(&v->isr_mu, NULL);
     v->m = m;
     v->nq = (uint16_t)nq;
     v->features = features | HV_VIRTIO_F_VERSION_1;
@@ -163,14 +168,18 @@ void hv_virtio_init(HvVirtio *v, HvMachine *m, int device_id, uint32_t class_cod
 }
 
 void hv_virtio_interrupt(HvVirtio *v) {
+    pthread_mutex_lock(&v->isr_mu);
     v->isr |= 1;
     hv_pci_set_intx(&v->pci, 1);
+    pthread_mutex_unlock(&v->isr_mu);
 }
 
 void hv_virtio_config_changed(HvVirtio *v) {
+    pthread_mutex_lock(&v->isr_mu);
     v->config_gen++;
     v->isr |= 2;
     hv_pci_set_intx(&v->pci, 1);
+    pthread_mutex_unlock(&v->isr_mu);
 }
 
 int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {

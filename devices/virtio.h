@@ -1,6 +1,7 @@
 #ifndef HENGEVM_VIRTIO_H
 #define HENGEVM_VIRTIO_H
 
+#include <pthread.h>
 #include <stdint.h>
 
 #include "pcie.h"
@@ -40,6 +41,7 @@ typedef struct HvVirtio {
     uint64_t features, driver_features;
     uint32_t dfsel, gfsel;
     uint8_t status, isr, config_gen;
+    pthread_mutex_t isr_mu;   /* the ISR bits and the interrupt line change together: the guest's ISR read (vCPU thread) and the device's interrupt (poll thread or another vCPU) must not interleave, or a read that returned the old bits could clear a bit set meanwhile and drop the line, losing the wake-up */
     uint16_t qsel, nq;
     HvVirtq q[HV_VIRTQ_MAX];
     uint8_t config[256];

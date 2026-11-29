@@ -1169,3 +1169,15 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **정정 2**: lavapipe SSA 정확성 시험(`LAGFX_SSA_TEST_BIG=1`)은 세션 일시중지 동안 프로세스가 사라졌고, 기록은 login_xgc 기준 결과(3 시드, 시드 간 상이·참조 실행 정상)까지만 있다. uber 변형 결과는 **얻지 못했다(미완료)**. 이전 보고의 "진행 중"은 "중단됨"이 맞다. 이 시험은 SSA 승격의 의미 보존만 보며 기기 문제 해결과 무관하다(후속 52로 크기 감소가 증상을 바꾸지 못함).
 
 **남은 일**: `--draw`의 입력을 번들의 실제 디스크립터·텍스처 값으로 채우는 확장(합성 입력 한계 해소)은 미구현. 기기 시험은 6bf2cb8 APK로 poll 횟수 확인 1회만 요청.
+
+## 133. `pipeline-repro --draw` 출력 판정 보강(검토 1) — 구현, 호스트 확인
+
+**64×64에서 "4095"의 의미**: 코드(repro_draw.c)가 픽셀 0을 기준으로 나머지 4095개를 비교하고 분모를 `RT_W*RT_H-1`로 찍는다. 값 오류가 아니라 집계 방식(1픽셀 = 기준 픽셀).
+
+**실제 결함 발견·수정**: 같은 파일이 `res->center_nonclear = 1`을 **무조건** 대입하고 있었다(이름과 달리 의미 없음; 이 필드를 읽는 곳은 없음). 또 "COMPLETED"는 제출·fence 완료만 뜻하고 프래그먼트 셰이더가 색을 바꿨는지는 보지 않았다. 변경: BGRA8(44)·RGBA8·RGBA16F(97)에서 모든 픽셀을 지움 색과 비교해 `center_nonclear`를 1(출력이 바뀜)/0(전부 지움 색)/2(미지원 형식)로 정직하게 채우고 `DRAW: FRAGMENT OUTPUT: CHANGED | NOT PROVEN | UNKNOWN` 줄을 추가.
+
+**호스트 재실행(번들 pipefail_554e6075…)**: `COMPLETED … 0 of 4095 pixels differ` 후 `FRAGMENT OUTPUT: NOT PROVEN - every pixel still holds the clear colour`. 즉 이 합성 draw는 프래그먼트 셰이더가 색을 쓴 것을 증명하지 못한다(클리핑·전부 discard·쓰기 없음 중 어느 쪽인지 미구분). 가능한 원인은 합성 입력(텍스처·uniform이 0)으로 UberShader가 다른 분기로 가 아무것도 쓰지 않는 것으로 추정(미확인). 따라서 133 이전의 "호스트 draw 정상 완료"는 **제출·fence 완료만 확인**이며 렌더링 정확성은 미입증.
+
+**미실시(검토 2~8)**: 실제 디스크립터·텍스처·정점·uniform 복원, Android에서 VM 없이 `--draw` 실행, 최소 실패 셰이더 축소, fetch 제거 변형(원인 분리용으로만), lavapipe 시험 계측(단계별 시간·중간 저장), Barrier timeout 4건·mapped_unsupported 118건 추가 분석, Poll 제한 단위시험(HV_WITH_LAGFX 연결부라 현재 호스트 시험 틀이 없음) — 모두 미착수. Poll 횟수 확인 전용 기기 시험은 보류(통합 APK에서 확인).
+
+**변경**: lagfx 82ca6c4(Co-Authored-By 없음), Henge CI의 lagfx 핀을 82ca6c4로 갱신.

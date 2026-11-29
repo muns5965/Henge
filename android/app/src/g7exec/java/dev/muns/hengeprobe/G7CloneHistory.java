@@ -26,11 +26,14 @@ public final class G7CloneHistory {
     static final Pattern FLUSH = Pattern.compile("disk_flush=(\\S+)");
     static final Pattern STOP = Pattern.compile("stop_kind=(\\S+)");
     static final Pattern MACOS = Pattern.compile("macos_boot=(\\S+)");
+    static final Pattern CMDLEN = Pattern.compile("g7-boot-fb: boot_args tail .*?cmdline_len=([0-9]+)");
+    static final Pattern CMDLINE = Pattern.compile("g7-boot-fb: boot_args tail .*? cmdline=\"([^\"]*)\"");
     static final long MAX_LOG = 8L << 20;
 
     /** Facts from the saved boot logs of one clone. runs = 0 means there is no log at all. */
     public static final class Boots {
         public int runs; public long lastMs; public boolean stage2, kernelEstimate, recoveryEver, recoveryLast;
+        public int cmdlineLen = -1; public boolean baseSystemBoot;   // the LAST log's kernel command line: its length (-1 = not logged) and whether it names a BaseSystem.dmg root (rp0=...BaseSystem.dmg)
         public long maxFrames, maxGpuCmds; public String lastExit = "?", lastFlush = "?", lastStop = "?", macosBoot = "?";
     }
 
@@ -50,6 +53,9 @@ public final class G7CloneHistory {
             if (t.contains("g7-stage: kernel first seen")) b.kernelEstimate = true;
             boolean rec = RECOVERY.matcher(t).find();
             b.recoveryLast = rec; if (rec) b.recoveryEver = true;
+            Matcher cl = CMDLEN.matcher(t);
+            if (cl.find()) { b.cmdlineLen = (int) parse(cl.group(1)); Matcher cm = CMDLINE.matcher(t); b.baseSystemBoot = cm.find() && cm.group(1).contains("BaseSystem.dmg"); }
+            else { b.cmdlineLen = -1; b.baseSystemBoot = false; }
             Matcher m = FRAMES.matcher(t); while (m.find()) b.maxFrames = Math.max(b.maxFrames, parse(m.group(1)));
             m = POPPED.matcher(t); while (m.find()) b.maxGpuCmds = Math.max(b.maxGpuCmds, parse(m.group(1)));
             b.lastExit = last(EXIT, t, b.lastExit); b.lastFlush = last(FLUSH, t, "?"); b.lastStop = last(STOP, t, "?"); b.macosBoot = last(MACOS, t, "?");
@@ -82,6 +88,7 @@ public final class G7CloneHistory {
         if (b.recoveryEver && !b.recoveryLast) sb.append("(이전에 복구 모드 있음)");
         sb.append(b.stage2 ? ", iBootStage2 도달" : ", iBootStage2 미관측");
         sb.append(b.kernelEstimate ? ", 커널 진입(CPU 샘플 추정)" : ", 커널 진입 미관측");
+        sb.append(b.cmdlineLen < 0 ? ", 커널 인자 기록 없음" : b.baseSystemBoot ? ", 커널 인자에 BaseSystem.dmg 루트(복구 환경 계열로 보이나 로그만으로는 확정 못 함)" : b.cmdlineLen == 0 ? ", 커널 인자 없음(BaseSystem 루트 아님)" : ", 커널 인자 " + b.cmdlineLen + "바이트(BaseSystem 루트 아님)");
         sb.append(", 화면 프레임 최대 ").append(b.maxFrames).append(", GPU 명령 최대 ").append(b.maxGpuCmds);
         sb.append(", 마지막 종료 ").append(b.lastStop).append("/디스크 flush ").append(b.lastFlush);
         sb.append(" — macOS 정상 부팅: ").append("not-determined".equals(b.macosBoot) || "?".equals(b.macosBoot) ? "확인 안 됨" : b.macosBoot);

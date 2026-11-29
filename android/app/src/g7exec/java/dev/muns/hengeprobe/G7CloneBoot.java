@@ -179,7 +179,9 @@ public final class G7CloneBoot {
         File cap = airCaptureBase;
         if (gpuExec && cap != null && gpuDumpDir == null) {   // selective capture without the full dump: the dump folder (if any) already receives the same files
             File capRun = new File(cap, "run-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US).format(new java.util.Date()));
-            try { java.nio.file.Files.createDirectories(capRun.toPath()); env.put("LAGFX_AIR_CAPTURE_DIR", capRun.getPath()); note.append("air_capture=ON (LAGFX_AIR_CAPTURE_DIR=").append(capRun.getPath()).append("); "); }
+            try { java.nio.file.Files.createDirectories(capRun.toPath()); env.put("LAGFX_AIR_CAPTURE_DIR", capRun.getPath());
+                  try { java.nio.file.Files.write(new File(capRun, G7ExecDumpExport.INFO).toPath(), ("run_id=" + capRun.getName().substring(4) + "\nlagfx_log=" + lagfxLog.getName() + "\nvm_log=" + vmLogName + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW); }   // the exact link of this capture folder to its two logs: the export needs no time guess for new runs
+                  catch (java.io.IOException | RuntimeException e) { note.append("(capture run-info.txt not written: ").append(e.getClass().getSimpleName()).append(") "); } note.append("air_capture=ON (LAGFX_AIR_CAPTURE_DIR=").append(capRun.getPath()).append("); "); }
             catch (java.io.IOException | RuntimeException e) { note.append("air_capture=off (").append(e.getClass().getSimpleName()).append("); "); }
         }
         File dd = gpuDumpDir;

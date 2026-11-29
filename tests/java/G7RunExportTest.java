@@ -125,6 +125,13 @@ public class G7RunExportTest {
         List<G7ExecDumpExport.DumpRun> lj = G7ExecDumpExport.unified(fdJ, dJ, new File(fdJ, "none"));
         Map<String, String> zj = read(G7ExecDumpExport.export(fdJ, lj.get(1), "v", "h", "l", "d").zip);
         check("J: an orphan dump exports as its own ZIP: dump files, and no log of another run", lj.size() == 2 && lj.get(1).cboot == null && zj.get("dump/g7_frame_0001.png").equals("ORPHANFRAME") && zj.keySet().stream().noneMatch(k -> k.startsWith("logs/")) && !has004(zj));
+        // ---- scene K: a NEW capture folder carries run-info.txt (vm_log): that exact name decides, whatever the clock says
+        File fdK = Files.createTempDirectory("runexpK").toFile(), aK = new File(fdK, "g7_aircapture");
+        File k4 = cboot(fdK, T4, "clone-004", "system", String.format("g7_lagfx_%013d.txt", T4 + 1)); lagfx(fdK, T4 + 1, "L4 MARK4");
+        cboot(fdK, T3, "clone-003", "system", String.format("g7_lagfx_%013d.txt", T3 + 1)); lagfx(fdK, T3 + 1, "L3");
+        File ak = air(aK, T3 + 5, "PIPE-K MARK4"); Files.write(new File(ak, "run-info.txt").toPath(), ("vm_log=" + k4.getName() + "\n").getBytes("UTF-8"));   // made near 003's start, but its run-info says 004
+        List<G7ExecDumpExport.DumpRun> lk = G7ExecDumpExport.unified(fdK, new File(fdK, "x"), aK);
+        check("K: a capture folder whose run-info names 004's VM log belongs to 004, not to the nearer 003", lk.get(0).air == null && lk.get(1).air != null);
         System.exit(failed == 0 ? 0 : 1);
     }
 }

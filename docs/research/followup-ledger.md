@@ -905,3 +905,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 ## 후속 70 — 엔진 CI가 이 브랜치에서 돌지 않던 문제 (정정)
 - **발견**: `android-engine.yml`(USB 스트림 시험, usbmuxd 시험, G7 복원 시험, 소스 규칙 검사를 포함)은 `research/android-port` 푸시에서만 자동 실행되도록 되어 있었다. 이 브랜치(`research/g7-integ-apk`)에서는 한 번도 자동으로 돌지 않았고, 후속 63~68의 USB 시험은 호스트에서 직접 돌린 결과였다. APK·IPA 빌드 성공은 이 시험들의 CI 통과를 뜻하지 않았다. 이전 보고에서 시험을 'CI 검증'처럼 읽힐 수 있게 쓴 부분은 이 정정으로 호스트 검증으로 고쳐 읽어야 한다.
 - **조치**: 워크플로 트리거에 이 브랜치를 추가하고 수동 실행도 했다. 처음 실행에서는 USB 시험 이전의 소스 규칙 검사(`check-no-test-flags.sh`)가 실패했다. 이 브랜치의 ledger·한국어 복원 안내서·AIR 캡처 시험이 G7 실행 클래스 이름을 쓰는 것을 허용 목록이 모르고 있었기 때문이며, 허용 목록에 세 파일을 추가했다. 이후 실행(46241702050)은 android-ndk·linux-arm64 모두 성공, USB 스트림 시험(모의 링·실제 virtq, plain·ASan), usbmuxd 전송 시험(plain·ASan+LSan), `many_refused`가 CI에서 실행되어 통과했다.
+
+## 후속 71 — OUT 완료 규약 확인 + G7 화면에 전송 중 파일 이름 표시 (검토 3d2a9cc6)
+- **E 항목(COMPLETED인데 actual_length 부족)**: `host/libusb_shim.c`는 OUT 전송을 모든 조각의 응답을 받은 뒤에만 COMPLETED로 끝내며 이때 `actual_length`를 항상 `t->length`로 보고한다(응답에 바이트 수가 없으므로 부분 완료를 만들 수 없다). 부분 길이는 IN에서만 정상적으로 생긴다. 그래서 `usb.c tx_callback`이 상태만 보는 것은 이 규약과 모순이 없다. 코드 변경 없음, 실기기 로그에서 이상이 보일 때만 재검토.
+- **UI 3단계 일부(G7Progress)**: 복원 도구의 `Sending <종류> for <이름>...` 줄에서 이미지 이름을 읽어 '이미지 전송' 단계 행에 `이미지 전송 · <이름>`으로 표시한다. 실패 줄(`Sending file data for … failed`)은 이름으로 쓰지 않고, 새 실행은 이름을 지운다. 전체 크기는 이 로그 줄에 없어서 표시하지 않았다(러너가 크기를 출력해야 함). `tests/java/G7ProgressTest.java`에 4건 추가, 전체 통과.
+- **범위 표기**: 호스트 Java 시험까지. 기기에서 실제 복원 로그에 그 줄이 나오는지는 미검증. 실행 환경 한계로 GPU(Compute 203, FS -13, Barrier)·입력장치·iPad 2단계는 이번에 착수하지 못했다.

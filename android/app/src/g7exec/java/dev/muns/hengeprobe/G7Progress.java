@@ -14,7 +14,7 @@ final class G7Progress {
     private final List<String> seen = new ArrayList<>();   // steps in the order the runner REPORTED them (nothing is assumed about steps not reported yet)
     private String stepTimes = "";
 
-    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; }
+    synchronized void begin(long nowMs) { startMs = nowMs; step = ""; pct = -1; phases.clear(); seen.clear(); spentMs.clear(); stepTimes = ""; failReason = ""; failDetail = ""; usbNote = ""; imageName = ""; }
 
     static String stepLabel(String n) {
         switch (n) {
@@ -37,7 +37,7 @@ final class G7Progress {
         return line.substring(s, e < 0 ? line.length() : e).trim();
     }
 
-    private String failReason = "", failDetail = "", usbNote = "";
+    private String failReason = "", failDetail = "", usbNote = "", imageName = "";   // imageName: the file the restore tool is sending now (its own "Sending <kind> for <name>..." line)
     /** Why the run ended as a failure, from the runner's "g7-fail:" line and the restore tool's own failed-transfer line; empty when none was reported. */
     synchronized String failure() { return failReason.isEmpty() && failDetail.isEmpty() ? "" : (failReason.isEmpty() ? "복원 실패" : "복원 실패: " + failReason) + (failDetail.isEmpty() ? "" : " — 전송 중단: " + failDetail) + (usbNote.isEmpty() ? "" : " · " + usbNote); }
 
@@ -63,6 +63,8 @@ final class G7Progress {
         if (line.startsWith("g7-fail:")) { String rs = field(line, "reason"); failReason = rs == null ? "restore-failed" : rs; return true; }
         { int a = line.indexOf("Sending file data for "), b = line.indexOf(" failed (sent ");   // the restore tool's own line: which transfer broke and how far it got
           if (a >= 0 && b > a) { String nm = line.substring(a + 22, b).trim(), pr = line.substring(b + 14).replace(")", "").trim(); failDetail = nm + " (" + pr.replace("/", " / ") + " 바이트)"; return false; } }
+        { int a = line.indexOf("Sending "), f = a < 0 ? -1 : line.indexOf(" for ", a), e = f < 0 ? -1 : line.lastIndexOf("...");
+          if (f > a && e > f && line.indexOf("Sending file data for ") < 0) { String nm = line.substring(f + 5, e).trim(); if (!nm.isEmpty() && nm.length() < 120) imageName = nm; } }
         if (line.startsWith("g7-steptimes:")) { stepTimes = line.substring("g7-steptimes:".length()).trim(); return true; }
         return false;
     }
@@ -94,7 +96,7 @@ final class G7Progress {
     synchronized List<String> rows(long nowMs) {
         List<String> r = new ArrayList<>();
         for (String n : seen) {
-            if (n.equals(step)) r.add(stepLabel(n) + "|run:" + pct);
+            if (n.equals(step)) r.add(stepLabel(n) + ("UPLOAD_IMG".equals(n) && !imageName.isEmpty() ? " · " + imageName : "") + "|run:" + pct);
             else r.add(stepLabel(n) + "|done:" + clock(spentMs.getOrDefault(n, 0L)));
         }
         return r;

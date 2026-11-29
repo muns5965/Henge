@@ -19,7 +19,19 @@ public class G7ProgressTest {
         ok(!p.feed("g7: something else", 1) && !p.feed("g7-result: x", 1), "other lines are not progress lines");
         ok(p.feed("g7-step: step=2 pct=oops", 1), "a malformed step line is swallowed without a crash");
         ok(G7Progress.clock(3_725_000).equals("1:02:05") && G7Progress.clock(-5).equals("00:00"), "clock format");
-        {   // the step rows: only reported steps, in report order, earlier ones done, the current one with ITS percent
+                {   // the file being sent is shown on the image-transfer step
+            G7Progress q = new G7Progress(); q.begin(0);
+            q.feed("g7-step: name=UPLOAD_IMG pct=3", 1000);
+            ok(q.rows().equals(java.util.Arrays.asList("이미지 전송|run:3")), "no name yet: plain row " + q.rows());
+            q.feed("[12:00:01] Sending Cryptex1,SystemOS for Cryptex1,SystemOS...", 2000);
+            ok(q.rows().equals(java.util.Arrays.asList("이미지 전송 · Cryptex1,SystemOS|run:3")), "the file name is on the current image step: " + q.rows());
+            q.feed("Sending file data for x.dmg failed (sent 1/2)", 3000);
+            ok(q.rows().get(0).contains("Cryptex1,SystemOS"), "the failure line is not taken for a file name: " + q.rows());
+            q.begin(9000);
+            q.feed("g7-step: name=UPLOAD_IMG pct=1", 9500);
+            ok(q.rows().equals(java.util.Arrays.asList("이미지 전송|run:1")), "a new run forgets the name: " + q.rows());
+        }
+{   // the step rows: only reported steps, in report order, earlier ones done, the current one with ITS percent
             G7Progress q = new G7Progress();
             ok(q.rows().isEmpty() && !q.started() && !q.hasStep() && q.currentPct() == -1 && q.elapsed(5).isEmpty(), "nothing before begin()");
             q.begin(0);

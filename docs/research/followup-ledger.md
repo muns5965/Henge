@@ -732,3 +732,12 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 앱: 'GPU 파이프라인 재현 시험' 대화상자에 드라이버 선택(VM 시작 대화상자와 같은 3택: Qualcomm / Turnip 26.0.0 / Turnip A8xx). 선택은 그 실행에만 적용(기억 안 함, 기본 Qualcomm = 이전과 동일 libg7pipelinerepro.so). Turnip 선택 시 LD_LIBRARY_PATH와 G7_TURNIP_DRIVER 설정, 필요한 파일(러너·드라이버·libadrenotools·hook)이 없으면 시작 전에 사유 표시. 보고서 머리에 'g7-pipelinerepro-vk-driver:' 줄.
 - 같은 pipefail 번들을 드라이버만 바꿔 재현하면 VkResult와 소요 시간을 비교 가능(-13이 Turnip에서도 나는지 VM 부팅 없이 확인).
 - 검증: JVM 시험(G7PIPEREPRO·G7CLONEBOOT OK), 래퍼 C 구문 검사, 스크립트 구문 검사. 링크·스텁 생성은 CI에서만 확인 가능(NDK). 기기 실행은 안 함 — 미검증. 또 이 도구가 실제 번들을 Turnip에서 만들 수 있는지는 기기 시험 필요.
+
+## 후속 47 — S26 A8xx 새 로그(de8c6060/9dda9568) 검토와 가장 큰 단서: 354 KB Fragment 셰이더 (66bb)
+- 검증한 것: 검토 자료의 핵심 주장(기존 Qualcomm -13과 같은 셰이더 조합)은 사실. 옛 Qualcomm 로그 1795845677474 21394행의 pipeline-build-fail에 vs 10268 B/22942f5e92793dde, fs 354024 B/880f6031205e078a가 있고 새 Turnip A8xx 로그의 g7-pipe-slow-vk 해시와 일치. 같은 셰이더가 Qualcomm에서는 -13, Turnip에서는 36.5 s 뒤 VkResult 0.
+- 같이 볼 것: 옛 로그의 Pipeline Matrix 14행(원본, rasterization-order 제거, SPIR-V 1.3, 입력 어태치먼트 바인딩 3종, 디스크립터 스테이지, 렌더링 위치/인덱스 정보 3종, 레거시 RenderPass 2종)이 전부 같은 -13이며 각 15 ms 안팎에 실패. 즉 파이프라인 상태 변형으로는 풀리지 않았고, Qualcomm은 셰이더 자체에서 빨리 거절, Turnip은 36 s 컴파일. 공통 분모는 상태가 아니라 셰이더 크기/복잡도라는 가설이 가장 자연스러움(확정 아님).
+- 새로 찾은 근거: 이 FS는 UberShader 계열이고(진입 함수 A2Xghfc), 변환 중 helper OpFunctionCall이 60번 발생(set_lum 13, set_sat 6, sat 6, vibrant_light/dark 각 3, box_sample 계열 등). src/air2spv에는 Metal function constant를 PSO 값으로 특수화(상수 접기 + 죽은 분기 제거)하는 코드가 없고, function constant 술어는 미해결 피연산자로 남는다(translate_function.c:1232, 7852 주석). 그래서 모든 분기가 그대로 SPIR-V에 들어가 354 KB가 됐을 가능성이 있음.
+- 아직 모르는 것: 게스트가 PSO와 함께 function constant 값을 실제로 보내는지, 어디서 읽는지. 값을 모르면 추측으로 접지 않는다(추측 금지). 다음 작업은 PSO 디코드에서 function constant 값의 존재 확인 -> 있으면 AIR 변환 시 상수 접기.
+- 구현(이번): exec가 실패(submit/fence 오류, DEVICE_LOST)로 끝날 때도 g7-gpu-pending 파이프라인 순서를 출력(전에는 PENDING일 때만 찍혀 S26 -4에서 안 남음). 24칸을 넘은 변화는 dropped=N으로 집계. lagfx 543f617.
+- 분류: DEVICE_LOST, -13, 36 s 컴파일은 모두 미해결. Turnip 재현 러너(후속 46)는 CI 확인 중이며 기기 미검증.
+- 이번 S26 첫 화면에 밝은 픽셀(최대 1.0, 비검정 1.142%)이 생긴 것은 보고 받은 대로이나, 이번 APK는 진단만 바뀌어 코드 개선 결과로 보지 않음.

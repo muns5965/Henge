@@ -467,13 +467,13 @@ public class G7ExecActivity extends Activity {
             boolean have0 = false; for (String n : G7Isolation.NAMES) if (new File(privDir, n).isFile()) have0 = true;
             final boolean have = have0;
             final String usage = G7Storage.currentPairUsage(privDir, SIZER);
-            final long recl = G7Storage.reclaimable(privDir, SIZER);
+            final long recl = G7Storage.reclaimable(privDir, SIZER); final boolean reclExact = G7Storage.reclaimableExact(privDir, SIZER);
             final List<G7Storage.Item> items = G7Storage.list(privDir, SIZER);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 StringBuilder t = new StringBuilder("사용 가능한 저장공간: ").append(G7Storage.fmt(free)).append("  (새 복원 시작에 최소 ").append(G7Storage.fmt(G7Storage.MIN_FREE_BYTES)).append(" 필요, 추정값)");
                 t.append("\n현재 설치 쌍(vm/): ").append(have || !usage.isEmpty() ? "실제 사용 " + usage : "없음");
-                t.append("\n지울 수 있는 격리본·복제본: ").append(G7Storage.fmt(recl));
+                t.append("\n지울 수 있는 격리본·복제본: ").append(reclExact ? "" : "최소 ").append(G7Storage.fmt(recl)).append(reclExact ? "" : " (일부 크기를 측정하지 못함)");
                 archiveBox.removeAllViews(); archiveBoxes.clear(); forceBoxes.clear();
                 t.append("\n격리된 설치 파일: ").append(items.isEmpty() ? "없음" : items.size() + "개");
                 storageInfo.setText(t);

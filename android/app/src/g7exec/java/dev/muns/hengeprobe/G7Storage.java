@@ -52,13 +52,15 @@ public final class G7Storage {
         public final boolean forceable;
         /** Why the list says what it says (machine readable, for the screen and the tests): ok, done, unknown_state_no_data, unknown_state_with_data, foreign_entry, not_dir, unreadable, clone. */
         public final String reason;
-        Item(String name, long createdMs, long allocated, String state, boolean deletable, String note) { this(name, createdMs, allocated, state, deletable, note, "", true, false, deletable ? "ok" : "other"); }
-        Item(String name, long createdMs, long allocated, String state, boolean deletable, String note, String detail, boolean measured, boolean forceable, String reason) {
+        /** Identity of what was inspected: per file the modification time and the file key (device/inode) plus the folder's own. A replaced file of the same size, or a folder re-made under the same name, changes it. */
+        public final String ident;
+        Item(String name, long createdMs, long allocated, String state, boolean deletable, String note) { this(name, createdMs, allocated, state, deletable, note, "", true, false, deletable ? "ok" : "other", ""); }
+        Item(String name, long createdMs, long allocated, String state, boolean deletable, String note, String detail, boolean measured, boolean forceable, String reason, String ident) {
             this.name = name; this.createdMs = createdMs; this.allocated = allocated; this.state = state; this.deletable = deletable; this.note = note;
-            this.detail = detail; this.measured = measured; this.forceable = forceable; this.reason = reason;
+            this.detail = detail; this.measured = measured; this.forceable = forceable; this.reason = reason; this.ident = ident;
         }
-        /** What the person confirms for a forced deletion: changes when any file, size or the state changes, so a folder that changed after the dialog is refused. */
-        public String forceToken() { return name + "|" + state + "|" + detail; }
+        /** What the person confirms for a forced deletion: changes when any file, size, modification time, file identity or the state changes, so a folder that changed after the dialog is refused. */
+        public String forceToken() { return name + "|" + state + "|" + detail + "|" + ident; }
     }
 
     public static final class Result {
@@ -117,6 +119,12 @@ public final class G7Storage {
         return t;
     }
 
+    /** false when some size behind reclaimable() could not be measured (the sum is then a minimum). */
+    public static boolean reclaimableExact(File priv, Sizer sizer) {
+        for (Item it : list(priv, sizer)) if (it.deletable && !it.measured) return false;
+        return true;
+    }
+
     /** The archive folders (newest name last) with their real size and what may be done with them. Reads only. */
     public static List<Item> list(File priv, Sizer sizer) {
         List<Item> out = new ArrayList<>();
@@ -127,14 +135,22 @@ public final class G7Storage {
         return out;
     }
 
+    private static String identOf(File f) {
+        try {
+            java.nio.file.attribute.BasicFileAttributes a = Files.readAttributes(f.toPath(), java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return f.getName() + ":" + a.lastModifiedTime().toMillis() + ":" + a.fileKey();
+        } catch (IOException | RuntimeException e) { return f.getName() + ":?"; }
+    }
+
     private static Item inspect(File d, Sizer sizer) {
-        if (!Files.isDirectory(d.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Item(d.getName(), 0, 0, "unknown", false, "폴더가 아님", "", true, false, "not_dir");
+        if (!Files.isDirectory(d.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Item(d.getName(), 0, 0, "unknown", false, "폴더가 아님", "", true, false, "not_dir", "");
         File[] fs = d.listFiles();
-        if (fs == null) return new Item(d.getName(), 0, 0, "unknown", false, "읽을 수 없음", "", false, false, "unreadable");
+        if (fs == null) return new Item(d.getName(), 0, 0, "unknown", false, "읽을 수 없음", "", false, false, "unreadable", "");
         Arrays.sort(fs);
-        long alloc = 0, created = d.lastModified(); String unknown = null; boolean payload = false, measured = true; StringBuilder det = new StringBuilder();
+        long alloc = 0, created = d.lastModified(); String unknown = null; boolean payload = false, measured = true; StringBuilder det = new StringBuilder(), idn = new StringBuilder(identOf(d));
         for (File f : fs) {
-            if (!known(f.getName()) || !regular(f.toPath())) { unknown = f.getName(); det.append("\n  ").append(f.getName()).append(": 알 수 없는 항목(지우지 않음)"); continue; }
+            idn.append(';').append(identOf(f));
+            if (!known(f.getName()) || !regular(f.toPath())) { unknown = f.getName(); measured = false; det.append("\n  ").append(f.getName()).append(": 알 수 없는 항목(지우지 않음, 크기는 합계에 넣지 않음)"); continue; }
             long logical = f.length();
             if (f.getName().startsWith("macos_") && logical > 0) payload = true;   // a zero-length image holds no data: it does not make the folder a data folder
             det.append("\n  ").append(f.getName()).append(": 논리 ").append(fmt(logical)).append(" (").append(logical).append(" B) · 실제 ");
@@ -145,13 +161,13 @@ public final class G7Storage {
         File st = new File(d, "g7_state.txt");
         boolean hasState = exists(st.toPath());
         String state = hasState ? stateOf(st) : "unknown";
-        if (unknown != null) return new Item(d.getName(), created, alloc, state, false, "알 수 없는 항목(" + unknown + ")이 있어 삭제 대상에서 제외", detail, measured, false, "foreign_entry");
-        if (state.equals("done")) return new Item(d.getName(), created, alloc, state, false, "정상 설치가 끝난 디스크라 삭제 대상에서 제외", detail, measured, false, "done");
+        if (unknown != null) return new Item(d.getName(), created, alloc, state, false, "알 수 없는 항목(" + unknown + ")이 있어 삭제 대상에서 제외", detail, measured, false, "foreign_entry", idn.toString());
+        if (state.equals("done")) return new Item(d.getName(), created, alloc, state, false, "정상 설치가 끝난 디스크라 삭제 대상에서 제외", detail, measured, false, "done", idn.toString());
         if (state.equals("unknown") && payload) return new Item(d.getName(), created, alloc, state, false,
-                "상태를 확인할 수 없어(상태 파일 " + (hasState ? "내용이 state=in_progress/done이 아님" : "없음") + ") 디스크 데이터가 남아 있어 일반 삭제에서 제외 — 내역을 확인한 뒤 '내역 확인 후 삭제'로만 지울 수 있음", detail, measured, true, "unknown_state_with_data");
+                "상태를 확인할 수 없어(상태 파일 " + (hasState ? "내용이 state=in_progress/done이 아님" : "없음") + ") 디스크 데이터가 남아 있어 일반 삭제에서 제외 — 내역을 확인한 뒤 '내역 확인 후 삭제'로만 지울 수 있음", detail, measured, true, "unknown_state_with_data", idn.toString());
         // in_progress, or unknown state with NO data (only a state file / notes / zero-length images): nothing worth protecting, deletable
         String why = state.equals("unknown") ? "상태 파일만 남은(또는 비어 있는) 폴더" : "";
-        return new Item(d.getName(), created, alloc, state.equals("unknown") ? "in_progress" : state, true, why, detail, measured, false, state.equals("unknown") ? "unknown_state_no_data" : "ok");
+        return new Item(d.getName(), created, alloc, state.equals("unknown") ? "in_progress" : state, true, why, detail, measured, false, state.equals("unknown") ? "unknown_state_no_data" : "ok", idn.toString());
     }
 
     /** Deletes the chosen archive folders (after the person confirmed). Names are checked against the folder-name pattern; each folder is judged again here, not by what the list showed earlier. */
@@ -205,7 +221,8 @@ public final class G7Storage {
                 if (!exists(d.toPath())) { msg.append("\n- ").append(n).append(": 이미 없음"); continue; }
                 Item it = inspect(d, sizer);
                 if (!it.forceable && !it.deletable) { msg.append("\n- ").append(n).append(": 삭제하지 않음 — ").append(it.note); all = false; continue; }
-                if (it.forceable && !it.forceToken().equals(tokens.get(n))) { msg.append("\n- ").append(n).append(": 확인한 뒤 폴더 내용이 바뀌어 삭제하지 않음(목록을 다시 열어 내역을 확인하세요)"); all = false; continue; }
+                if (!it.forceToken().equals(tokens.get(n))) {   // always, also when the folder became normally deletable after the dialog: what is deleted is what the person saw
+                     msg.append("\n- ").append(n).append(": 확인한 뒤 폴더 내용이 바뀌어 삭제하지 않음(목록을 다시 열어 내역을 확인하세요)"); all = false; continue; }
                 String r = deleteMembers(del, d, true);
                 if (r == null) { deleted++; msg.append("\n- ").append(n).append(": 삭제함"); }
                 else { all = false; msg.append("\n- ").append(n).append(": ").append(r); }

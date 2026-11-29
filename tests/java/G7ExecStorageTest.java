@@ -247,6 +247,25 @@ public class G7ExecStorageTest {
             ur = G7Storage.deleteArchivesForcedWith(failState, true, NOT_LIVE, v, t7m, () -> 0, SZ);
             G7Storage.Item left = null; for (G7Storage.Item it : G7Storage.list(v, SZ)) if (it.name.equals("g7-archive-007")) left = it;
             check("forced: if it stops after the data, the leftover (state file only) is then deletable normally", !ur.ok && left != null && left.deletable && left.reason.equals("unknown_state_no_data"));
+            // review 96: identity, always-compare, foreign entries, exactness
+            File f8 = archive(v, "g7-archive-008", "garbage", 700); String t8 = null; for (G7Storage.Item it : G7Storage.list(v, SZ)) if (it.name.equals("g7-archive-008")) t8 = it.forceToken();
+            java.util.Map<String, String> t8m = new java.util.HashMap<>(); t8m.put("g7-archive-008", t8);
+            File d8 = new File(f8, "macos_disk.img"); long m8 = d8.lastModified();
+            Files.write(d8.toPath(), new byte[700]); d8.setLastModified(m8 + 7000);   // same name, same size, other time
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, NOT_LIVE, v, t8m, () -> 0, SZ);
+            check("forced: a file replaced by one of the same size (other modification time) is refused", !ur.ok && f8.exists() && ur.message.contains("바뀌어"));
+            File f9 = archive(v, "g7-archive-009", "garbage", 700); String t9 = null; for (G7Storage.Item it : G7Storage.list(v, SZ)) if (it.name.equals("g7-archive-009")) t9 = it.forceToken();
+            java.util.Map<String, String> t9m = new java.util.HashMap<>(); t9m.put("g7-archive-009", t9);
+            Files.write(new File(f9, "g7_state.txt").toPath(), "state=in_progress\n".getBytes());   // became normally deletable after the dialog
+            check("that folder is now normally deletable", G7Storage.list(v, SZ).stream().anyMatch(i -> i.name.equals("g7-archive-009") && i.deletable));
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, NOT_LIVE, v, t9m, () -> 0, SZ);
+            check("forced: the token is compared even when the folder became normally deletable", !ur.ok && f9.exists());
+            File f10 = archive(v, "g7-archive-010", "garbage", 700); put(f10, "stranger.bin", 5);
+            G7Storage.Item i10 = null; for (G7Storage.Item it : G7Storage.list(v, SZ)) if (it.name.equals("g7-archive-010")) i10 = it;
+            check("foreign entry: sizes are not complete (measured=false) and the list says so", i10 != null && !i10.measured && i10.detail.contains("합계에 넣지 않음"));
+            File f11 = archive(v, "g7-archive-011", "state=in_progress", 100);
+            check("reclaimableExact: true while every deletable folder was measured", G7Storage.reclaimableExact(v, SZ));
+            check("reclaimableExact: false when a size query fails (the sum is a minimum)", !G7Storage.reclaimableExact(v, f -> { if (f.getName().equals("macos_aux.img")) throw new IOException("x"); return f.length(); }));
             // sizes that cannot be measured are not shown as 0
             List<G7Storage.Item> mi = G7Storage.list(v, f -> { throw new IOException("no stat"); });
             check("size query failure: measured=false and the list says \"측정 불가\"", !mi.isEmpty() && !mi.get(0).measured && mi.get(0).detail.contains("측정 불가"));

@@ -1095,3 +1095,15 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **미확인**: 이 fs가 어떤 AIR 함수에서 왔는지(air[fs=a08c83bf]), 루프·switch 14개가 어디서 생기는지(texture 샘플러 상태 분기 같은 것인지), framebuffer-fetch 변환과의 관계.
 
 **상태**: 호스트 분석만, 코드 변경 없음, 기기 검증 없음.
+
+## 127. 126 정정 + spirv-opt 패스별 크기 + Raster-order 실험 옵션
+
+**정정**: 126번은 이 셰이더(A2Xghfc, fs 255588 B)를 처음 분해한 것처럼 썼으나, 같은 셰이더는 원장 후속 49(함수 56·호출 162·블록 723·OpSwitch 14·phi 0, spirv-opt -O/-Os 9.5 MB, 지역 SSA 재작성 1.06 MB)와 후속 52(SSA 승격 ON: 354→272 KB(-23%)인데도 컴파일 36 s·DEVICE_LOST 동일)에서 이미 분석되어 있었다. 126의 "크기·인라인이 원인일 가능성"은 후속 52로 **이미 약화된 가설**이며, 126의 수치는 재확인일 뿐 새 증거가 아니다. (이번 번들 fs 255588 B는 기기 번들이고 49의 354 KB는 저장소 픽스처로 크기가 다르다 — 같은 AIR 함수 A2Xghfc, 번들과 픽스처의 차이는 미확인.)
+
+**새로 측정한 것(이번 번들 fs.spv, 호스트, spirv-opt 패스 단독)**: 255588 B 기준 — 인라인 447264 / 지역 SSA 재작성(`--eliminate-local-multi-store`·`--ssa-rewrite`) 965812 / 인라인+SSA 1155808 / `--merge-return` 단독 258348 / `--merge-return`+인라인 868468 / 그 위에 SSA까지 쌓은 `-O`형 사슬 9.32 MB, `-Os` 9.27 MB. 나머지 단독 패스(ccp·simplify·redundancy·scalar-replacement·loop-unroll·if-conversion 등)는 ±3% 이내(`--unify-const` -6.7%). `-Os` 결과는 OpPhi 7794개, 최대 한 phi가 약 468 갈래, phi 피연산자 약 216만 토큰 — 크기는 코드가 아니라 `merge-return`이 만든 단일 반환 블록의 넓은 phi 때문. 즉 9.3 MB는 spirv-opt 고유 현상(merge-return+인라인+SSA 조합)이고 드라이버 동작의 증거가 아니다. 이 번들 fs는 SPIR-V 반환 70(값 반환 68).
+
+**AIR 쪽(llvm-dis, fs.bc 75600 B)**: 함수 56개(SPIR-V와 같음, 변환이 함수를 늘리지 않음), `switch` 31, `ret` 56, `phi` 129, 8139줄. SPIR-V에는 phi 0(지역값이 Function 변수로 번역됨, 후속 49와 일치), OpSwitch 14(AIR 31 → SPIR-V 14로 줄어듦: 일부는 select·cmp로 바뀐 것으로 보이나 미확인). 함수명 `UberShaderIDhfE…box_sample_8_tap` 등 → Apple UberShader<half,float>의 샘플 변형들.
+
+**구현**: Henge 시작 대화상자에 실험 항목 'Raster-order 접근 끄기'(`LAGFX_VK_NO_RASTER_ORDER=1`, 기본 꺼짐, 기억 안 함, 상속값 제거, 실행 노트 `raster_order=…`). 근거: 번들 파이프라인은 raster-order 접근 활성 + 입력 attachment 2·color 2·n_bind 32(검토 지적)이고, 저장소의 pipe13-analysis.md가 이 노브(c4)를 계획만 해 두었으나 Henge에서 켤 방법이 없었다. 가설: framebuffer-fetch를 raster-order 플래그 없이 만들면 Turnip A8xx의 36~54 s 컴파일 또는 DEVICE_LOST가 달라질 수 있다 — 달라진다는 근거는 없고 **가르는 시험**일 뿐이다. 부작용: 겹치는 조각에서 오래된 값을 읽을 수 있어 제품 적용 아님. JVM 시험 2건 추가, 전체 743 PASS / 0 FAIL(`tools/g7-exec-launcher-test.sh`).
+
+**상태**: 구현·호스트시험 있음(Henge 쪽 환경변수 전달만; lagfx 쪽 `LAGFX_VK_NO_RASTER_ORDER` 처리는 기존 코드). CI 미확인. 기기 미검증. **미구현/미확인**: 큰 FS를 줄이는 변환기 수정(후속 52로 크기 감소가 증상을 바꾸지 못함 → 우선순위 낮음), fbfetch 변환 전후 구조 비교, lavapipe 정확성 비교(후속 49: 변형당 수 분).

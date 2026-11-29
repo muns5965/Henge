@@ -71,6 +71,11 @@ public class G7CloneBootTest {
               check("compute ON with GPU exec sets LAGFX_ARM64_COMPUTE=1 and says assumed layouts", "1".equals(c1.get("LAGFX_ARM64_COMPUTE")) && G7CloneBoot.lastGpuNote.contains("compute=ON") && G7CloneBoot.lastGpuNote.contains("assumed"));
               java.util.Map<String, String> c2 = new java.util.HashMap<>(); G7CloneBoot.gpuExec = false; G7CloneBoot.lagfxEnv(c2, cmd);
               check("compute requested without GPU exec is not set and says why", !c2.containsKey("LAGFX_ARM64_COMPUTE") && G7CloneBoot.lastGpuNote.contains("GPU exec is OFF"));
+              java.util.Map<String, String> r0 = new java.util.HashMap<>(); r0.put("LAGFX_VK_NO_RASTER_ORDER", "1"); G7CloneBoot.noRasterOrder = false; G7CloneBoot.lagfxEnv(r0, cmd);
+              check("raster order default removes an inherited LAGFX_VK_NO_RASTER_ORDER", !r0.containsKey("LAGFX_VK_NO_RASTER_ORDER") && G7CloneBoot.lastGpuNote.contains("raster_order=default"));
+              java.util.Map<String, String> r1 = new java.util.HashMap<>(); G7CloneBoot.noRasterOrder = true; G7CloneBoot.lagfxEnv(r1, cmd);
+              check("raster order experiment sets LAGFX_VK_NO_RASTER_ORDER=1 and notes it", "1".equals(r1.get("LAGFX_VK_NO_RASTER_ORDER")) && G7CloneBoot.lastGpuNote.contains("raster_order=OFF"));
+              G7CloneBoot.noRasterOrder = false;
               G7CloneBoot.computeExp = false; G7CloneBoot.gpuExec = og;
               java.io.File rf = java.io.File.createTempFile("rom", ".bin"); java.nio.file.Files.write(rf.toPath(), "abc".getBytes("UTF-8"));
               check("ROM SHA-256 of 'abc' is the known value, a missing file is 'unreadable'", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".equals(G7CloneBoot.sha256Of(rf)) && "unreadable".equals(G7CloneBoot.sha256Of(new java.io.File("/nonexistent/rom"))));

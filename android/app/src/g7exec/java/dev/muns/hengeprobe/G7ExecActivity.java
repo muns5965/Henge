@@ -306,8 +306,8 @@ public class G7ExecActivity extends Activity {
         sv.addView(root);
         LinearLayout frame = new LinearLayout(this); frame.setOrientation(LinearLayout.VERTICAL);
         frame.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        dockView = buildInputDock();
-        frame.addView(dockView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));   // fixed at the bottom: never scrolls away
+        frame.addView(buildInputDock(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));   // fixed at the bottom: never scrolls away
+        dockView = (LinearLayout) frame.getChildAt(frame.getChildCount() - 1);
         updateDock();   // hidden unless a clone boot is running
         setContentView(frame);
     }

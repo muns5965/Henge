@@ -35,6 +35,21 @@ public class G7CloneHistoryTest {
         String ml = G7CloneHistory.manifestLines(priv.toFile(), "clone-003");
         check("manifest lines: origin, time, both source_states, agreement NO, g7_state", ml.contains("run_clone_origin=clone-001") && ml.contains("run_clone_copied_at_ms=1795900000000") && ml.contains("origins_txt=in_progress") && ml.contains("clone_state_txt=done") && ml.contains("agree=NO") && ml.contains("g7_state_now=in_progress"));
         check("manifest lines: no clone known / no record say so", G7CloneHistory.manifestLines(priv.toFile(), null).contains("UNKNOWN") && G7CloneHistory.manifestLines(priv.toFile(), "clone-123").contains("no record"));
+        // a synthetic GPT disk (512-byte sectors): EFI, APFS 1 MiB, APFS-Recovery 0.5 MiB; the same without the recovery entry; a file that is no disk
+        Path gd = Files.createDirectories(files.resolve("gpt")); byte[] img = new byte[512 * 100]; java.nio.ByteBuffer gb = java.nio.ByteBuffer.wrap(img).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        System.arraycopy("EFI PART".getBytes("US-ASCII"), 0, img, 512, 8); gb.putLong(512 + 72, 2); gb.putInt(512 + 80, 4); gb.putInt(512 + 84, 128);
+        String[][] types = { {"28732AC11FF8D211BA4B00A0C93EC93B", "EFI"}, {"EF57347C0000AA11AA1100306543ECAC", "main"}, {"7276635200 79AA11AA1100306543ECAC".replace(" ", ""), "rec"} };
+        long[][] ext = { {4, 7}, {8, 2055}, {2056, 3079} };
+        for (int i = 0; i < 3; i++) { int o = 1024 + i * 128; for (int k = 0; k < 16; k++) img[o + k] = (byte) Integer.parseInt(types[i][0].substring(k * 2, k * 2 + 2), 16); gb.putLong(o + 32, ext[i][0]); gb.putLong(o + 40, ext[i][1]); byte[] nm = types[i][1].getBytes("UTF-16LE"); System.arraycopy(nm, 0, img, o + 56, nm.length); }
+        Files.write(gd.resolve("macos_disk.img"), img);
+        G7DiskLayout.Layout gl = G7DiskLayout.read(gd.resolve("macos_disk.img").toFile());
+        check("GPT: 3 partitions read with type, name and size (APFS 1 MiB, recovery 0.5 MiB)", gl.gpt && gl.parts.size() == 3 && gl.parts.get(1).type.equals(G7DiskLayout.APFS) && gl.parts.get(1).bytes() == 2048L * 512 && gl.parts.get(2).type.equals(G7DiskLayout.APFS_RECOVERY) && gl.parts.get(2).bytes() == 1024L * 512 && gl.parts.get(1).name.equals("main"));
+        check("GPT: summary names the recovery container and says APFS volumes are not looked at", G7DiskLayout.summary(gl).contains("복구 컨테이너(APFS-Recovery) 1개 있음") && G7DiskLayout.summary(gl).contains("APFS 안의 볼륨"));
+        check("GPT: manifest lines list the partitions and the recovery container", G7DiskLayout.manifest(gl, "clone-x").contains("run_clone_disk_part3=APFS-Recovery") && G7DiskLayout.manifest(gl, "x").contains("recovery_container=present"));
+        for (int k = 0; k < 16; k++) img[1024 + 2 * 128 + k] = 0; Files.write(gd.resolve("macos_disk.img"), img);
+        check("GPT: without the recovery entry the line says absent in the GPT", G7DiskLayout.summary(G7DiskLayout.read(gd.resolve("macos_disk.img").toFile())).contains("없음") && G7DiskLayout.manifest(G7DiskLayout.read(gd.resolve("macos_disk.img").toFile()), "x").contains("absent in GPT"));
+        Files.write(gd.resolve("nodisk.img"), new byte[4096 * 3]);
+        check("GPT: a file without a GPT is reported as unreadable, a missing file too, nothing is guessed", !G7DiskLayout.read(gd.resolve("nodisk.img").toFile()).gpt && G7DiskLayout.summary(G7DiskLayout.read(gd.resolve("nodisk.img").toFile())).contains("읽지 못함") && !G7DiskLayout.read(gd.resolve("none.img").toFile()).gpt);
         Path cdm = Files.createDirectories(files.resolve("cdm")); Files.write(cdm.resolve("clone_state.txt"), "state=clone_complete\nsource_state=done\nlogical_disk_bytes=1\n".getBytes("UTF-8"));
         check("marker source_state is read from clone_state.txt", "done".equals(G7Clone.markerSourceState(cdm.toFile())) && G7Clone.markerSourceState(files.resolve("nope").toFile()) == null);
         check("clone-003: the BaseSystem.dmg root in the kernel command line is read (196 bytes)", b3.cmdlineLen == 196 && b3.baseSystemBoot && G7CloneHistory.summary(b3).contains("BaseSystem.dmg 루트") && G7CloneHistory.summary(b3).contains("확정 못 함"));

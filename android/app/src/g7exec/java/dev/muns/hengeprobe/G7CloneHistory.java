@@ -77,6 +77,7 @@ public final class G7CloneHistory {
         sb.append("\n  ").append(made > 0 ? fmtDate(made) + " 생성" : "생성 시각 모름");
         sb.append(", 출처 ").append(from == null ? "기록 없음" : from.equals("install-pair") ? "설치 쌍" : from);
         if (alloc >= 0) sb.append(", 실제 ").append(G7Storage.fmt(alloc));
+        sb.append("\n  ").append(G7DiskLayout.summary(G7DiskLayout.read(new File(cloneDir, "macos_disk.img"))));
         sb.append("\n  ").append(originText(G7Clone.originInfoOf(priv, name), G7Clone.markerSourceState(cloneDir), G7Storage.stateOf(new File(cloneDir, "g7_state.txt"))));
         sb.append("\n  ").append(summary(bootsOf(filesDir, name)));
         return sb.toString();
@@ -106,6 +107,7 @@ public final class G7CloneHistory {
         sb.append("run_clone_source_state_origins_txt=").append(oi[1] == null ? "no record" : oi[1]).append('\n');
         sb.append("run_clone_source_state_clone_state_txt=").append(mk == null ? "no record" : mk).append('\n');
         sb.append("run_clone_source_state_agree=").append(oi[1] == null || mk == null ? "not comparable" : oi[1].equals(mk) ? "yes" : "NO").append('\n');
+        sb.append(G7DiskLayout.manifest(G7DiskLayout.read(new File(cd, "macos_disk.img")), cloneName));
         sb.append("run_clone_g7_state_now=").append(G7Storage.stateOf(new File(cd, "g7_state.txt"))).append("   (the state file of the clone folder as it is at export time)\n");
         return sb.toString();
     }

@@ -37,12 +37,26 @@ public class G7ProgressTest {
             q.feed("Ap,SystemVolumeCanonicalMetadata:   0.0%", 600);
             q.feed("g7-step: step=7 name=UPLOAD_IMG pct=1", 700);
             q.feed("Ap,SystemVolumeCanonicalMetadata:  50.1%", 800);
-            ok(q.rows().get(0).startsWith("이미지 전송") && String.join("\n", q.stageLines(false, false)).contains("이미지: Ap,SystemVolumeCanonicalMetadata (61.5 MB) 50.1%"), "image name, size and its own percent: " + String.join("\n", q.stageLines(false, false)));
+            ok(q.rows().get(0).startsWith("이미지 전송") && String.join("\n", q.stageLines(false, false)).contains("이미지: Ap,SystemVolumeCanonicalMetadata (61.5 MiB) 50.1%"), "image name, size and its own percent: " + String.join("\n", q.stageLines(false, false)));
             q.feed("Uploading:  70.0%", 900);
             ok(String.join("\n", q.stageLines(false, false)).contains("50.1%") && !String.join("\n", q.stageLines(false, false)).contains("Uploading"), "the unnamed 'Uploading' lines are not taken for an image: " + String.join("\n", q.stageLines(false, false)));
             q.feed("Sending Cryptex1,SystemOS now (5000000000 bytes)...", 1000);
             q.feed("Cryptex1,SystemOS:   3.0%", 1100);
-            ok(String.join("\n", q.stageLines(false, false)).contains("이미지: Cryptex1,SystemOS (4768.4 MB) 3.0%"), "the next image replaces the name, size and percent: " + String.join("\n", q.stageLines(false, false)));
+            ok(String.join("\n", q.stageLines(false, false)).contains("이미지: Cryptex1,SystemOS (4768.4 MiB) 3.0%"), "the next image replaces the name, size and percent: " + String.join("\n", q.stageLines(false, false)));
+        }
+        {   // per-image history: nothing is overwritten, units are MiB, a repeated name is marked as a resend
+            G7Progress q = new G7Progress(); q.begin(0);
+            q.feed("Sending A now (104857600 bytes)...", 100);
+            q.feed("g7-step: step=7 name=UPLOAD_IMG pct=1", 200);
+            q.feed("A:   0.0%", 1000); q.feed("A:  50.0%", 3000); q.feed("A: 100.0%", 5000);
+            q.feed("Sending B now (209715200 bytes)...", 5100);
+            q.feed("B:   0.0%", 6000); q.feed("B:  10.0%", 8000);
+            java.util.List<String> h = q.imageHistory();
+            ok(h.size() == 2 && h.get(0).startsWith("A (100.0 MiB) 100.0% 00:04") && h.get(0).contains("완료") && !h.get(0).contains("재전송"), "image A is kept as its own finished record: " + h);
+            ok(h.get(1).startsWith("B (200.0 MiB) 10.0% 00:02") && h.get(1).contains("진행 중") && h.get(1).contains("10.0 MiB/s"), "image B is its own running record with elapsed time and MiB/s: " + h);
+            q.feed("A:   0.0%", 9000);
+            h = q.imageHistory();
+            ok(h.size() == 3 && h.get(2).startsWith("A ") && h.get(2).contains("재전송") && h.get(1).contains("중단"), "A sent again is a NEW record marked as a resend; B stays as it was: " + h);
         }
 {   // the step rows: only reported steps, in report order, earlier ones done, the current one with ITS percent
             G7Progress q = new G7Progress();

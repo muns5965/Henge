@@ -117,8 +117,8 @@ grep -q 'final CheckBox ok = shortBox(' $A && ! grep -qE 'ok\.setChecked|opts\.e
 S=$XJ/G7Storage.java
 x=$(grep -nE '\.delete\(|renameTo|Files\.walk|deleteRecursively|walkFileTree|REPLACE_EXISTING|Files\.copy|Files\.move|FileOutputStream|FileWriter|RandomAccessFile|deleteOnExit|\.truncate' "$S"); [ -z "$x" ] || { bad "the storage class uses a delete, tree walk, move, copy or rewrite other than its one primitive:"; echo "$x"; }
 [ "$(grep -c 'Files::delete' "$S")" = 1 ] || bad "the storage class has exactly one delete primitive (Files::delete)"
-[ "$(grep -c 'G7Isolation.gate(' "$S")" = 3 ] || bad "all three deletions must pass the isolation's gate"
-[ "$(grep -c 'synchronized (G7ExecLauncher.START_LOCK)' "$S")" = 3 ] || bad "all three deletions must hold the start lock"
+[ "$(grep -c 'G7Isolation.gate(' "$S")" = 4 ] || bad "all four deletions (archives, forced archives, clones, current) must pass the isolation's gate"
+[ "$(grep -c 'synchronized (G7ExecLauncher.START_LOCK)' "$S")" = 4 ] || bad "all four deletions must hold the start lock"
 x=$(grep -nE '\.delete\(|Files\.delete|Files::delete|deleteRecursively|G7Storage\.delete'  $L $A | grep -v 'G7Storage\.delete\(Archives\|Current\|Clone\)' ); [ -z "$x" ] || { bad "something other than the storage class deletes:"; echo "$x"; }
 # UI stability (research/g7-ui-fix): the live clone-boot monitor must not move the page under the person's finger; the input controls live in a fixed dock
 x=$(grep -nE 'cbMon\.setTextIsSelectable|injOut\.setTextIsSelectable' "$A"); [ -z "$x" ] || { bad "a live monitor TextView is selectable again (a focused TextView scrolls the outer page on every setText):"; echo "$x"; }

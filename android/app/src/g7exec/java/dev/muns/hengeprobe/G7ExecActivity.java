@@ -60,6 +60,8 @@ public class G7ExecActivity extends Activity {
     private volatile G7ExecLauncher.Preflight pfCache; private volatile G7UiPolicy.PairAction pairCache = G7UiPolicy.PairAction.NONE; private volatile String usageCache = ""; private Button isoMain; private ScrollView svMain; private LinearLayout runScreen; private TextView runTitle, runStages; private android.widget.ProgressBar runBar; private boolean runScreenWanted; private String runShown = "";   // the restore screen is a display layer over the same activity: the run/stop logic is untouched
     private LinearLayout archiveBox;
     private final List<CheckBox> archiveBoxes = new ArrayList<>();
+    private final List<CheckBox> forceBoxes = new ArrayList<>();   // folders with an unknown state but real data: deletable only through the detail dialog
+    private Button delForce;
     private File privDir, nativeDirRef, extDirRef;
     /** The space a file really occupies (allocated blocks), not its 128 GiB logical size. */
     private static final G7Storage.Sizer SIZER = f -> { try { return android.system.Os.stat(f.getPath()).st_blocks * 512L; } catch (android.system.ErrnoException e) { throw new IOException(e.getMessage()); } };
@@ -133,6 +135,16 @@ public class G7ExecActivity extends Activity {
         delSel = new Button(this); delSel.setText("선택 삭제"); root.addView(delSel);
         delAll = new Button(this); delAll.setText("격리 파일 전체 삭제"); root.addView(delAll);
         delCur = new Button(this); delCur.setText("현재 실패한 설치 쌍 바로 삭제(격리하지 않음)"); root.addView(delCur);
+        delForce = new Button(this); delForce.setText("내역 확인 후 삭제(상태 불명 + 데이터 남음)"); root.addView(delForce);
+        delForce.setOnClickListener(v -> {
+            final java.util.Map<String, String> tokens = new java.util.TreeMap<>(); final StringBuilder sb = new StringBuilder();
+            for (CheckBox c : forceBoxes) if (c.isChecked()) { G7Storage.Item it = (G7Storage.Item) c.getTag(); tokens.put(it.name, it.forceToken()); sb.append("\n").append(it.name).append(" (상태 ").append(it.state).append(")").append(it.detail).append(it.measured ? "" : "\n  ※ 일부 크기를 측정하지 못해 실제 크기는 이보다 클 수 있음").append("\n"); }
+            if (tokens.isEmpty()) { status.setText("'상태 불명 + 데이터 남음'으로 표시된 폴더를 선택하세요."); return; }
+            new AlertDialog.Builder(this).setTitle("내역 확인 후 영구 삭제")
+                    .setMessage("상태 파일을 읽을 수 없는데 디스크 데이터가 남아 있는 보관 폴더입니다. 정상 설치 원본인지 알 수 없습니다. 아래 파일만 영구 삭제하며 되돌릴 수 없습니다." + sb)
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("내역을 확인했고 삭제", (d, w) -> runDelete(() -> G7Storage.deleteArchivesForced(privDir, tokens, runnerSt(), SIZER).message)).show();
+        });
         delSel.setOnClickListener(v -> {
             List<String> names = new ArrayList<>();
             for (CheckBox c : archiveBoxes) if (c.isChecked() && c.isEnabled()) names.add((String) c.getTag());
@@ -462,21 +474,22 @@ public class G7ExecActivity extends Activity {
                 StringBuilder t = new StringBuilder("사용 가능한 저장공간: ").append(G7Storage.fmt(free)).append("  (새 복원 시작에 최소 ").append(G7Storage.fmt(G7Storage.MIN_FREE_BYTES)).append(" 필요, 추정값)");
                 t.append("\n현재 설치 쌍(vm/): ").append(have || !usage.isEmpty() ? "실제 사용 " + usage : "없음");
                 t.append("\n지울 수 있는 격리본·복제본: ").append(G7Storage.fmt(recl));
-                archiveBox.removeAllViews(); archiveBoxes.clear();
+                archiveBox.removeAllViews(); archiveBoxes.clear(); forceBoxes.clear();
                 t.append("\n격리된 설치 파일: ").append(items.isEmpty() ? "없음" : items.size() + "개");
                 storageInfo.setText(t);
                 for (G7Storage.Item it : items) {
                     CheckBox c = new CheckBox(this);
-                    c.setText(it.name + "\n" + when(it.createdMs) + " · 실제 " + G7Storage.fmt(it.allocated) + " · " + it.state + (it.deletable ? "" : "\n(" + it.note + ")"));
+                    c.setText(it.name + "\n" + when(it.createdMs) + " · 실제 " + (it.measured ? G7Storage.fmt(it.allocated) : "측정 불가(일부, 최소 " + G7Storage.fmt(it.allocated) + ")") + " · " + it.state + (it.deletable ? (it.note.isEmpty() ? "" : "\n(" + it.note + ")") : "\n(" + it.note + ")") + (it.deletable ? "" : it.detail));
                     c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                    c.setTag(it.name); c.setEnabled(it.deletable);
-                    archiveBox.addView(c); archiveBoxes.add(c);
+                    if (it.forceable) { c.setTag(it); c.setEnabled(true); forceBoxes.add(c); }
+                    else { c.setTag(it.name); c.setEnabled(it.deletable); archiveBoxes.add(c); }
+                    archiveBox.addView(c);
                 }
             });
         });
     }
 
-    private void setDeleteButtons(boolean on) { delSel.setEnabled(on); delAll.setEnabled(on); delCur.setEnabled(on); delClone.setEnabled(on); }
+    private void setDeleteButtons(boolean on) { delForce.setEnabled(on); delSel.setEnabled(on); delAll.setEnabled(on); delCur.setEnabled(on); delClone.setEnabled(on); }
 
     private void confirmDeleteArchives(final List<String> names) {
         long total = 0;

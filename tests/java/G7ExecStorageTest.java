@@ -207,6 +207,50 @@ public class G7ExecStorageTest {
             archive(v, "g7-archive-001", "state=in_progress", 1000);
             check("reclaimable counts archives", G7Storage.reclaimable(v, SZ) >= 1000);
         }
+        {   // archive with unknown state (the reported g7-archive-002: shown 0.0 MB, "unknown", not deletable)
+            File v = vm();
+            File e1 = new File(new File(v, "archives"), "g7-archive-001"); e1.mkdirs(); state(e1, "garbage");            // state file with unreadable content, nothing else
+            File e2 = new File(new File(v, "archives"), "g7-archive-002"); e2.mkdirs(); put(e2, "macos_disk.img", 0); put(e2, "g7_state.txt", 0);   // zero-length image + empty state file
+            File e3 = archive(v, "g7-archive-003", "garbage", 700);                                                      // bad state, real disk data
+            File e4 = archive(v, "g7-archive-004", "state=done", 700);
+            File e5 = archive(v, "g7-archive-005", "garbage", 700); put(e5, "stranger.bin", 1);
+            List<G7Storage.Item> ul = G7Storage.list(v, SZ);
+            check("unknown state, no data (state file only): deletable, reason says so", ul.get(0).deletable && ul.get(0).reason.equals("unknown_state_no_data") && !ul.get(0).forceable);
+            check("zero-length image + empty state file: no data, deletable", ul.get(1).deletable && ul.get(1).reason.equals("unknown_state_no_data"));
+            check("unknown state with real data: not deletable normally, but forceable, reason + file list shown", !ul.get(2).deletable && ul.get(2).forceable && ul.get(2).reason.equals("unknown_state_with_data") && ul.get(2).detail.contains("macos_disk.img: 논리") && ul.get(2).note.contains("내역을 확인"));
+            check("done: neither deletable nor forceable", !ul.get(3).deletable && !ul.get(3).forceable && ul.get(3).reason.equals("done"));
+            check("foreign file: neither deletable nor forceable", !ul.get(4).deletable && !ul.get(4).forceable && ul.get(4).reason.equals("foreign_entry") && ul.get(4).detail.contains("stranger.bin: 알 수 없는 항목"));
+            check("reclaimable counts only what the normal deletion can free", G7Storage.reclaimable(v, SZ) == ul.get(0).allocated + ul.get(1).allocated);
+            G7Storage.Result ur = G7Storage.deleteArchivesWith(OK, true, NOT_LIVE, v, names("g7-archive-001", "g7-archive-002"), () -> 0, SZ);
+            check("normal deletion removes the no-data folders", ur.ok && !e1.exists() && !e2.exists());
+            ur = G7Storage.deleteArchivesWith(OK, true, NOT_LIVE, v, names("g7-archive-003"), () -> 0, SZ);
+            check("normal deletion refuses the folder with data", !ur.ok && e3.exists());
+            java.util.Map<String, String> tk = new java.util.HashMap<>(); tk.put("g7-archive-003", ul.get(2).forceToken());
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, () -> true, v, tk, () -> 0, SZ);
+            check("forced: a live run blocks it", !ur.ok && e3.exists());
+            java.util.Map<String, String> stale = new java.util.HashMap<>(); stale.put("g7-archive-003", "g7-archive-003|unknown|other");
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, NOT_LIVE, v, stale, () -> 0, SZ);
+            check("forced: a token that is not what the screen showed is refused", !ur.ok && e3.exists() && ur.message.contains("바뀌어"));
+            java.util.Map<String, String> bad = new java.util.HashMap<>(); bad.put("g7-archive-004", "x"); bad.put("g7-archive-005", "x"); bad.put("../vm", "x");
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, NOT_LIVE, v, bad, () -> 0, SZ);
+            check("forced: done, foreign-file folders and bad names are never deleted", !ur.ok && new File(v, "archives/g7-archive-004").exists() && new File(v, "archives/g7-archive-005").exists());
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, NOT_LIVE, v, tk, () -> 0, SZ);
+            check("forced: with the token the screen showed it deletes the folder", ur.ok && !e3.exists());
+            File e6 = archive(v, "g7-archive-006", "garbage", 700); String t6 = G7Storage.list(v, SZ).get(2).forceToken();
+            java.util.Map<String, String> t6m = new java.util.HashMap<>(); t6m.put("g7-archive-006", t6);
+            put(e6, "macos_aux.initial", 99);   // changed after the dialog
+            ur = G7Storage.deleteArchivesForcedWith(OK, true, NOT_LIVE, v, t6m, () -> 0, SZ);
+            check("forced: a folder that changed after the dialog is refused", !ur.ok && e6.exists());
+            File e7 = archive(v, "g7-archive-007", "garbage", 700); String t7 = null; for (G7Storage.Item it : G7Storage.list(v, SZ)) if (it.name.equals("g7-archive-007")) t7 = it.forceToken();
+            java.util.Map<String, String> t7m = new java.util.HashMap<>(); t7m.put("g7-archive-007", t7);
+            G7Storage.Deleter failState = p -> { if (p.getFileName().toString().equals("g7_state.txt")) throw new IOException("x"); Files.delete(p); };
+            ur = G7Storage.deleteArchivesForcedWith(failState, true, NOT_LIVE, v, t7m, () -> 0, SZ);
+            G7Storage.Item left = null; for (G7Storage.Item it : G7Storage.list(v, SZ)) if (it.name.equals("g7-archive-007")) left = it;
+            check("forced: if it stops after the data, the leftover (state file only) is then deletable normally", !ur.ok && left != null && left.deletable && left.reason.equals("unknown_state_no_data"));
+            // sizes that cannot be measured are not shown as 0
+            List<G7Storage.Item> mi = G7Storage.list(v, f -> { throw new IOException("no stat"); });
+            check("size query failure: measured=false and the list says \"측정 불가\"", !mi.isEmpty() && !mi.get(0).measured && mi.get(0).detail.contains("측정 불가"));
+        }
         System.out.println(fails == 0 ? "G7EXEC STORAGE OK (0 failed)" : "G7EXEC STORAGE FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

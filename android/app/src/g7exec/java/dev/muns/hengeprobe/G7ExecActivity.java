@@ -183,6 +183,8 @@ public class G7ExecActivity extends Activity {
         airExp.setOnClickListener(v -> chooseAirExport());
         Button pipeRepro = new Button(this); pipeRepro.setText("GPU 파이프라인 재현 시험(VM 부팅 없음)"); root.addView(pipeRepro);
         pipeRepro.setOnClickListener(v -> choosePipeRepro());
+        Button gpuCompat = new Button(this); gpuCompat.setText("GPU 호환 검사(그리기·Framebuffer Fetch·Subgroup, VM 부팅 없음)"); root.addView(gpuCompat);
+        gpuCompat.setOnClickListener(v -> chooseGpuCompat());
         cbCopy = new Button(this); cbCopy.setText("복제본 부팅 로그 끝부분 복사"); root.addView(cbCopy);
         add(root, "아래 상자는 '복제본 부팅'의 상태·로그입니다(복원 로그와 다름). 반복되는 USB 진단 줄은 화면에서만 묶어 보이며 로그 파일에는 모두 남습니다.", 12);
         cbMon = new TextView(this); cbMon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); cbMon.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -1139,6 +1141,33 @@ public class G7ExecActivity extends Activity {
                     .setNeutralButton("복사", (dd, ww) -> { android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE); if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("pipelinerepro", r.text)); }).show();
             });
         }, "g7-pipe-repro").start();
+    }
+
+    /** GPU compat probe (G7GpuCompat): draw / framebuffer fetch / fragment subgroup on the chosen driver with real fence wait + readback + pixel compare. No VM, no translation code, no clone/ROM/disk touched. */
+    private void chooseGpuCompat() {
+        if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 검사하세요(GPU를 함께 쓰면 결과를 해석하기 어렵습니다)."); return; }
+        final android.widget.Spinner dsp = new android.widget.Spinner(this);
+        dsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.VK_DRIVER_LABELS));
+        new android.app.AlertDialog.Builder(this).setTitle("GPU 호환 검사: 드라이버 선택").setView(dsp).setNegativeButton("취소", null).setPositiveButton("검사 시작", (d, w) -> {
+            final int vk = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, dsp.getSelectedItemPosition()));
+            if (!G7GpuCompat.isPackaged(nativeDirRef, vk)) { status.setText("이 APK에는 선택한 드라이버(" + G7CloneBoot.vkDriverName(vk) + ")용 GPU 호환 검사 파일이 없습니다."); return; }
+            status.setText("GPU 호환 검사 중(" + G7CloneBoot.vkDriverName(vk) + ", 최대 " + G7GpuCompat.timeoutS + "초)…");
+            final String dev = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (SDK " + android.os.Build.VERSION.SDK_INT + ")";
+            new Thread(() -> {
+                G7GpuCompat.Result rr;
+                try { rr = G7GpuCompat.run(nativeDirRef, vk, getFilesDir(), dev, G7ExecLauncher.LAGFX_SHA); }
+                catch (Throwable t) { rr = new G7GpuCompat.Result(false, -4, "검사 실행 중 오류: " + t + "\n(앱은 계속 실행 중입니다. 이 문구를 복사해 알려 주세요.)", null, "오류"); }
+                final G7GpuCompat.Result r = rr;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    status.setText("GPU 호환 검사 종료: " + r.verdict + (r.file != null ? " / 저장: " + r.file.getName() : ""));
+                    android.widget.TextView tv = new android.widget.TextView(this); tv.setText(r.text); tv.setTextIsSelectable(true); tv.setTextSize(11); tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    ScrollView sv = new ScrollView(this); sv.addView(tv);
+                    new android.app.AlertDialog.Builder(this).setTitle("GPU 호환 검사 결과").setView(sv).setPositiveButton("닫기", null)
+                        .setNeutralButton("복사", (dd, ww) -> { android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE); if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("gpucompat", r.text)); }).show();
+                });
+            }, "g7-gpucompat").start();
+        }).show();
     }
 
     /** Lists the dump runs (newest first, the newest preselected) and builds the ZIP of the chosen one: its dump files plus the VM log and the lagfx log of that run. Only after the run has ended; nothing is deleted. */

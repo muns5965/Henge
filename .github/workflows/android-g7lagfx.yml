@@ -37,7 +37,7 @@ on:
 env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
-  LAGFX_SHA: b2f79aa613ff5d7eca23973a125d911de9cc898e
+  LAGFX_SHA: a841a8e24f776cd6f13efc990d680c827a5f01ff
   ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
@@ -157,6 +157,17 @@ jobs:
           "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -pie -DLAGFX_NO_PROCESS -I"$LAGFX_DIR/include" "$LAGFX_DIR/examples/pipeline-repro.c" "$LAGFX_A" -L"$VULKAN_LIBDIR" -lvulkan -llog -lm -o "$D/libg7pipelinerepro.so"
           "$T/llvm-readelf" -d "$D/libg7pipelinerepro.so" | grep NEEDED
           echo "- pipeline repro tool (libg7pipelinerepro.so): libapplegfx-vulkan $LAGFX_SHA, link only, NOT run" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the GPU compat probe (tools/gpu-compat of the library; draw, framebuffer fetch, fragment subgroup; no lagfx code; system driver and both Turnips; link only, NOT run)
+        run: |
+          T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          D=android/app/src/g7exec/jniLibs/arm64-v8a
+          mkdir -p "$D"
+          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -w -pie -I"$LAGFX_DIR/tools/gpu-compat" "$LAGFX_DIR/tools/gpu-compat/gpucompat.c" -L"$VULKAN_LIBDIR" -lvulkan -o "$D/libg7gpucompat.so"
+          "$T/llvm-readelf" -d "$D/libg7gpucompat.so" | grep NEEDED
+          ADL=$(dirname "$(find build-adrenotools -name libadrenotools.so | head -1)")
+          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" LAGFX_DIR="$LAGFX_DIR" tools/gpucompat-turnip-build.sh build-gpucompat-tu
+          cp build-gpucompat-tu/gpucompat_tu "$D/libg7gpucompat_tu.so"
+          echo "- GPU compat probe (libg7gpucompat.so system driver, libg7gpucompat_tu.so Turnip through libadrenotools): libapplegfx-vulkan $LAGFX_SHA tools/gpu-compat, link + static check only, NOT run" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the first-time setup programs (vmrun for the ROM test and ECID, ROM extractor, IPSW downloader, HTTPS check) so one APK can do the whole setup
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -199,7 +210,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           G7_HENGE_SHA: ${{ github.sha }}
-          G7_LAGFX_SHA: b2f79aa613ff5d7eca23973a125d911de9cc898e
+          G7_LAGFX_SHA: a841a8e24f776cd6f13efc990d680c827a5f01ff
         run: gradle -p android assembleG7start --no-daemon --stacktrace
       - name: Check the APK (runner present as AArch64, launcher present)
         run: |

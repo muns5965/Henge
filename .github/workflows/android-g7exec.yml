@@ -57,6 +57,7 @@ on:
       - tests/test_net_probe.*
       - tests/java/G7NetProbeTest.java
       - tests/java/G7PipeReproTest.java
+      - tests/java/G7GpuCompatTest.java
       - tests/java/android-stub/**
       - .github/workflows/android-g7exec.yml
 

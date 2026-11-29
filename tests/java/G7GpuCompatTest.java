@@ -1,0 +1,49 @@
+package dev.muns.hengeprobe;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+
+/** G7GpuCompat on a plain JVM against FAKE runners (shell scripts): verdict parsing, never-PASS-without-RESULT, timeout kill, missing file, saved report. No Android classes. */
+public class G7GpuCompatTest {
+    static int fails;
+    static void check(String name, boolean ok) { System.out.println((ok ? "PASS " : "FAIL ") + name); if (!ok) fails++; }
+    static File fake(Path dir, String body) throws IOException {
+        File f = new File(dir.toFile(), G7GpuCompat.LIB_NAME);
+        Files.write(f.toPath(), ("#!/bin/sh\n" + body).getBytes(StandardCharsets.UTF_8));
+        if (!f.setExecutable(true)) throw new IOException("chmod");
+        return f;
+    }
+    public static void main(String[] a) throws Exception {
+        Path d = Files.createTempDirectory("g7gc"); File out = Files.createTempDirectory("g7gcout").toFile();
+        check("not packaged -> no run", !G7GpuCompat.run(d.toFile(), 0, out, "dev", "sha").ran);
+        check("exeName system/turnip", G7GpuCompat.exeName(0).equals("libg7gpucompat.so") && G7GpuCompat.exeName(1).equals("libg7gpucompat_tu.so") && G7GpuCompat.exeName(2).equals("libg7gpucompat_tu.so"));
+        check("turnip not packaged without driver files", !G7GpuCompat.isPackaged(d.toFile(), 1));
+
+        fake(d, "echo 'device 0: fake'\necho 'basic          PASS          px'\necho 'fbfetch_rp     FAIL          px(7,9)=1 expect 2'\necho 'fbfetch_lr     UNSUPPORTED   x'\necho 'sg_fs          FENCE_TIMEOUT no readback'\necho 'RESULT FAIL (2 failing)'\nexit 1\n");
+        G7GpuCompat.Result r = G7GpuCompat.run(d.toFile(), 0, out, "S26", "abc");
+        check("ran, exit 1", r.ran && r.exitCode == 1);
+        check("verdict lists every case in order", r.verdict.startsWith("basic=PASS, fbfetch_rp=FAIL, fbfetch_lr=UNSUPPORTED, sg_fs=FENCE_TIMEOUT"));
+        check("verdict carries RESULT line", r.verdict.contains("RESULT FAIL (2 failing)"));
+        check("report has device, lagfx, raw output", r.text.contains("S26") && r.text.contains("lagfx abc") && r.text.contains("fbfetch_rp     FAIL"));
+        check("report saved", r.file != null && r.file.getName().startsWith(G7GpuCompat.LOG_PREFIX) && r.file.length() > 50);
+
+        fake(d, "echo 'basic          PASS          px'\nexit 0\n");   // child ends without RESULT: never reported as a clean run
+        r = G7GpuCompat.run(d.toFile(), 0, out, "x", "y");
+        check("no RESULT line is stated, not hidden", r.verdict.contains("RESULT 줄 없음"));
+
+        fake(d, "echo 'basic          PASS          px'\nexec sleep 30\n");
+        int old = G7GpuCompat.timeoutS; G7GpuCompat.timeoutS = 2;
+        long t0 = System.currentTimeMillis(); r = G7GpuCompat.run(d.toFile(), 0, out, "x", "y"); long dt = System.currentTimeMillis() - t0;
+        G7GpuCompat.timeoutS = old;
+        check("timeout kills the child (" + dt + " ms)", dt < 15000 && r.exitCode == -2 && r.verdict.contains("시간 초과") && r.text.contains("g7-gpucompat-kill:"));
+
+        fake(d, "echo 'g7-turnip: GPUCOMPAT TURNIP INIT FAILED (-3): no driver'\nexit 2\n");
+        r = G7GpuCompat.run(d.toFile(), 0, out, "x", "y");
+        check("driver init failure is named", r.verdict.contains("Turnip 초기화 실패"));
+
+        check("verdict() on empty output", G7GpuCompat.verdict("", 0, false).contains("케이스 결과 없음"));
+        System.out.println(fails == 0 ? "ALL OK" : fails + " FAILED");
+        System.exit(fails == 0 ? 0 : 1);
+    }
+}

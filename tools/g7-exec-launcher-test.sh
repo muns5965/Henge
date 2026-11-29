@@ -55,6 +55,9 @@ java -cp "$O9b" dev.muns.hengeprobe.G7AirCaptureExportTest || R10=1
 # the pipeline-repro ladder (G7PipeRepro) against a fake runner script; AssetManager is a stub, no Android classes
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7PipeRepro.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/android-stub/android/content/res/AssetManager.java tests/java/G7PipeReproTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (piperepro)"; head -30 "$O9/javac.log"; exit 1; }
 java -cp "$O9" dev.muns.hengeprobe.G7PipeReproTest || R10=1
+# the GPU compat probe runner (G7GpuCompat) against fake runner scripts: verdict, no-RESULT honesty, timeout kill, saved report
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7GpuCompat.java $X/G7PipeRepro.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/android-stub/android/content/res/AssetManager.java tests/java/dev/muns/hengeprobe/BuildConfig.java tests/java/G7GpuCompatTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (gpucompat)"; head -30 "$O9/javac.log"; exit 1; }
+java -cp "$O9" dev.muns.hengeprobe.G7GpuCompatTest || R10=1
 # the VERDICT line parser: old formats and the new optional root/AUX disk counters (also reads the runner's real printf format from host/ui_runner_vm_clone.c)
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RunVerdict.java tests/java/G7RunVerdictTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (runverdict)"; head -30 "$O9/javac.log"; exit 1; }
 java -cp "$O9" dev.muns.hengeprobe.G7RunVerdictTest || R10=1

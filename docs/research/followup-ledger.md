@@ -1157,3 +1157,15 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **검증 상태**: `gcc -fsyntax-only -DHV_WITH_LAGFX`로 컴파일 점검만 통과. 호스트 단위시험 없음(`tests/test_pvg.c`는 lite 경로이고 lagfx 연결은 `HV_WITH_LAGFX` 빌드에서만 존재), CI·기기 미검증. 효과(poll 횟수 감소, 로그 용량 감소, 지연 증가 없음)는 다음 기기 로그의 `g7-gpu-hold poll[n=…]`로만 확인 가능.
 
 **lavapipe 정확성(129 이어서)**: `LAGFX_SSA_TEST_BIG=1` 시험은 이 기록 시점에 약 15분 경과, uber 변형 결과 미확정.
+
+## 132. 점검(재개 후): CI·lavapipe 시험 상태 정정, 기존 `--draw` 재현 도구로 호스트 draw 실행
+
+**CI**: 6bf2cb8의 APK·engine·IPA 모두 success.
+
+**정정 1**: 131번 말미에 "실제 draw까지 수행하는 독립 재현 프로그램은 아직 없다"고 썼으나 `pipeline-repro --draw [--draw-timeout ms]`가 이미 있다(렌더 타깃·합성 입력·submit·fence·읽기 포함). 새로 만들 필요가 없었고, 그 도구로 호스트에서 실행했다.
+
+**호스트 draw 실행(번들 pipefail_554e6075…, llvmpipe, 약 69 s)**: 번들 해시 일치(vs 832025a0…, fs 42efc320…), 바인딩 32개 레이아웃 생성, AS-IS 재빌드 3회 OK, `DRAW: COMPLETED: submit OK, fence signalled, 64x64 readback 0 of 4095 pixels differ from pixel 0, centre pixel bf8040ff (clear colour 0.25 0.5 0.75 1)`, verdict 1(completed). 즉 **호스트 lavapipe에서는 이 파이프라인의 draw가 제출·fence 완료까지 정상**이다. 단 입력이 합성이라 결과 픽셀이 지움 색과 같다 = 의미 있는 렌더링 결과를 검증한 것이 아니다(완료 여부만 의미 있음). 기기(Adreno 840 Turnip/Qualcomm)와 장치·capability mask가 달라 실패가 재현되지 않는 것은 예상 범위이며 드라이버 결함을 입증하지 않는다.
+
+**정정 2**: lavapipe SSA 정확성 시험(`LAGFX_SSA_TEST_BIG=1`)은 세션 일시중지 동안 프로세스가 사라졌고, 기록은 login_xgc 기준 결과(3 시드, 시드 간 상이·참조 실행 정상)까지만 있다. uber 변형 결과는 **얻지 못했다(미완료)**. 이전 보고의 "진행 중"은 "중단됨"이 맞다. 이 시험은 SSA 승격의 의미 보존만 보며 기기 문제 해결과 무관하다(후속 52로 크기 감소가 증상을 바꾸지 못함).
+
+**남은 일**: `--draw`의 입력을 번들의 실제 디스크립터·텍스처 값으로 채우는 확장(합성 입력 한계 해소)은 미구현. 기기 시험은 6bf2cb8 APK로 poll 횟수 확인 1회만 요청.

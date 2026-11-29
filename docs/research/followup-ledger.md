@@ -719,3 +719,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 남음: 앱 강제 종료·재시작 후 공유, ZIP/AIR 내보내기의 실행 일치(이번 범위 밖), 원본 직접 부팅의 300/600초 전달(복제본 시작 경로로만 시험; 직접 시작은 같은 값을 같은 방식으로 받지만 별도 시험 안 함).
 - -13 (6d8317de): S26 Turnip A8xx에서 -13이 안 나온 것은 해결이 아님. 6개 빌드 후 정지/DEVICE_LOST라서 Qualcomm에서 -13이던 파이프라인에 도달했는지 모름. 상태: 미해결/검증 보류. 독립 검증(Qualcomm vs Turnip 두 종류에서 같은 pipefail 번들을 재현 빌드)은 파이프라인 재현 러너가 시스템 Vulkan에만 연결되어 있어(Turnip 미연결) 이번에 만들지 않음 — 별도 작업(재현 러너 Turnip 연결)으로 남김.
 - 구분: g7-gpu-pending, g7-pipe-slow는 원인 분석용 진단이며 GPU 정지 자체의 수정이 아님.
+
+## 후속 45 — 진단 보완(1728448b): 단계별 시간 + 정지 exec의 전체 파이프라인 순서 + 정점 입력 증거
+- g7-pipe-slow-vk: vkCreateGraphicsPipelines 하나만의 소요 시간, VkResult, vs/fs SPIR-V 크기와 FNV-1a 해시(1초 이상일 때). 셰이더 모듈은 resolve 단계(별도 측정)에서 만들어지므로, 26~34초 중 드라이버 컴파일 몫이 따로 보임. 재시도 변형 빌드 시간은 여전히 g7-pipe-slow(전체)와의 차이로만 알 수 있음.
+- g7-gpu-pending: 마지막 파이프라인 하나가 아니라 exec 안의 (파이프라인, 패스, 페치) 변화를 draw 순서대로 최대 24개 기록(첫 draw 번호, 패스 번호, pipe_ref, fbfetch, 타깃 크기, 샘플). 마지막 항목을 원인으로 단정하지 않음. AIR 해시/Render Pass 객체 상세는 아직 없음.
+- 정점 입력: 'source offset unknown'은 이번 두 로그(S8 Local Read, S26 A8xx)에 0건이라 이번엔 동작을 바꾸지 않음. 설계상 '추측 금지' 거절이므로 근거 없이 짝짓기 규칙을 바꾸지 않고, 거절될 때 g7-vin-evidence로 재구성된 입력 전체(src_known/unfed/buf/off)와 디코딩된 속성 전체(fmt/off/buf)·stride를 남김. 다음에 나오면 그 줄로 규칙 수정 여부를 판단.
+- 구현 보류(규모): 재현 러너의 Turnip 연결(별도 러너 빌드·스텁 필요), 4K 표면 readback 및 단계별 픽셀 비교. 기기 시험 없이 가능한 일이나 이번 턴에 착수하지 못함 — 장부에 미구현으로 남김.
+- 이 변경은 모두 진단이며 GPU 정지/DEVICE_LOST, -13의 수정이 아님.

@@ -1133,3 +1133,17 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **한계**: 동일 본문이 fbfetch가 없는 파이프라인에서 Turnip/Qualcomm으로 빌드·실행되는지는 이 비교로 알 수 없다(번들에는 fbfetch 사용 파이프라인만 있음). 그 대조(같은 FS를 fbfetch 읽기 없이 만든 변형)는 `pipeline-repro` 변형 매트릭스에서 이미 d2(stub VS + 실제 FS) FAIL로 기록되어 Qualcomm에는 해당 정보가 있다(원장 79·80, fbfetch 여부와 무관하게 FS 본문을 따라 실패).
 
 **lavapipe 정확성 시험(검토 2·6)**: `LAGFX_SSA_TEST_BIG=1 tests/spv-ssa-lavapipe`를 시작했다(원본과 SSA 승격본의 비트 단위 출력 비교, 시드 3개, 음성 대조 포함). 작은 변형들은 모두 bit-identical이고 음성 대조(OpFAdd→OpFSub)는 예상대로 차이를 보였다. 큰 셰이더(login_xgc, uber_a2xghfc)는 변형당 수 분: 이 기록 시점에 약 8분 경과, 결과 미확정(아래 갱신 참조). 이 시험은 SSA 승격의 의미 보존만 보며 **GPU fence 완료·기기 정확성은 검증하지 않는다**.
+
+## 130. Raster-order OFF 기기 실행(clone-003, Turnip A8xx, async ON; Henge 7ca5d83 / lagfx d803327)
+
+**설정 확인(로그)**: `raster_order=OFF (LAGFX_VK_NO_RASTER_ORDER=1…)` 노트, 라이브러리 쪽 `raster_order_enabled=0`(요청이 실제로 적용됨), `pipe_async=ON`, gpu_exec=ON, 180 s 정상 종료. 새 빌드라 `rom_sha256=fd4973e42e609751830df6f3dd2d2b2ad2309fe38f0ca0f5aba02dcbefe45f91`, `rom_bytes=214904` 기록됨(003 값; 004 값과의 비교는 004 실행 자료가 있어야 함).
+
+**결과**: 같은 셰이더 쌍(vs 7628 B hash 832025a0…, fs 255588 B hash 42efc320…)의 `vkCreateGraphicsPipelines`가 **38409 ms**(VkResult 0)로 여전히 느리고(async=1, build_ms 38419), 그 파이프라인(pipe_ref=28, fetch)을 쓰는 exec(1920×1080, draws=1, fetch_draws=1)에서 `VK_ERROR_DEVICE_LOST`(8줄, exec-fail-bundle 4건)가 다시 발생. 즉 **raster-order 접근을 끄고 framebuffer-fetch draw를 분할해도 증상이 그대로**다.
+
+**검토 6 조건 확인**: 이 draw는 실제로 분할되어 실행됐다(`fbf_split draws=1 subdraws=2 capped=0 unsupported=0` — 상한 초과로 거부된 것이 아님). 따라서 "DEVICE_LOST가 사라진 것이 draw 거부 때문"인 경우는 해당 없고, 반대로 분할 실행에서도 DEVICE_LOST가 난다. **Raster-order 가설은 Turnip에서도 약화**(Qualcomm은 원장 79·80으로 이미 약화). 단 모든 요인 배제는 아니다: fetch 입력 attachment 자체의 사용(IADROP 형 시험), 큰 FS 본문 등은 남음.
+
+**mapped_unsupported(site 8)의 성격**: 118건 전부 site 8(create_image 실패)이고, `g7-gpu-unsup`의 마지막 0 줄(501610행)이 DEVICE_LOST(501669행)보다 앞서므로 **장치 상실 이후에 생긴 후속 결과**로 보인다(순서 근거; 직접 인과 증명은 아님). `g7-mapdesc-undecoded` 줄이 0건인 것은 이 진단이 site 0(디스크립터 해석 실패)에만 로그를 남기기 때문이고 site 0 카운터가 0이므로 정상이다 — 즉 지금까지 "해석 못 하는 mapped 디스크립터 160건"이라 본 수치는 이번 Turnip 실행들에서는 DEVICE_LOST 후속 create_image 실패였고, 해석 실패 종류 조사는 해당 없음(기본 드라이버 실행 자료에서 site 0이 0이었는지는 별도 확인 필요).
+
+**다음 후보(호스트)**: 증상이 raster-order·async·크기와 무관하게 이 FS+fetch 파이프라인에서 반복 → 남은 후보는 ① fetch 읽기(입력 attachment 2개)를 제거한 같은 FS 변형이 Turnip에서 빌드·실행되는가(기기 필요, 번들 변형 도구 `spv-variant` 존재), ② FS 본문 자체. 다음 기기 시험은 IADROP류 변형 1회로 제한.
+
+**lavapipe 정확성(원장 129 이어서)**: `LAGFX_SSA_TEST_BIG=1` 실행은 약 9분 시점에서 login_xgc까지 완료·uber 변형 진행 중(미완료 — 결과 미확정).

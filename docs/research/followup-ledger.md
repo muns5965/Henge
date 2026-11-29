@@ -1200,3 +1200,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **F 분석**: `mapped_unsupported=118`(site 8, create_image 실패)은 `g7-gpu-unsup` 501610행 값 0 → DEVICE_LOST(501669행) 이후 534962행에서 118로 처음 관측. 개별 실패 로그·vkCreateImage 코드는 남지 않아 형태(fourcc/format/크기) **미확인**. 가장 그럴듯한 원인은 장치 상실 후 create_image 말미의 submit_wait 즉시 실패(직접 증거 없음, 추정). `g7-gpu-fmt refused(...)`는 전부 0이라 포맷 거부는 아님. 로그 보강(site 8의 실패 단계·VkResult 기록)은 미구현.
 **I 분석(003 vs 004, 읽기 전용)**: 호스트 입력은 같고 cmdline만 다름(003: 196 B `rp0=…arm64eBaseSystem.dmg`, 004·001: 0). 003은 iBoot 초기에 aux 512 KiB 통째 쓰기가 추가되고 NVRAM 'system' 파티션 첫 항목이 `boop-storage-non…`(001/004는 `auto-boot=true`). 이 NVRAM은 `3VVN`이 아니라 헤더 `5a820200 'nvram'`(iBoot 형식; `store_headers=0`과 로그 헤더 바이트를 직접 확인)이라 기존 `g7nv_preseed`는 항상 쓰지 못함. 호스트에 정상/Recovery 선택 코드는 없음. 004의 ROM 해시·GPT·LocalPolicy 자료 없음. 계획: ① aux NVRAM 영역(0xa00000~0xb00000) 읽기 전용 덤프 도구 → ② 003/004 평문 항목 비교 → ③ 파서 확정 후 쓰기·새 복제본에서만 시험. 1단계 미구현.
 **미완료**: B(Android VM 없는 draw 실행) 에이전트 진행 중. UberShader 축소·fetch 제거 변형·lavapipe 시험 계측/재개·site 8 로그 보강·NVRAM 덤프 도구 미구현. 기기·CI 미검증.
+
+## 136. barrier pipe-hold 상한 + 보고 형식 고정
+
+- lagfx bca923f: `a64_pipe_wait_mask` 면제에 상한(`LAGFX_ARM64_BARRIER_PIPE_MS`, 기본 120000 ms) 추가. 상한을 넘으면 기존 호출 횟수 예산이 다시 적용되어 명령이 통과한다. 면제 시작 시각은 슬롯별로 기록하고 blocker 해제·let-through 시 초기화. 단위시험 4d(마스크가 영원히 켜진 상태에서 60 ms 후 면제 종료 → 1 timeout). 전체 meson 216 OK / 0 Fail / 2 SKIP. 기기 미검증.
+- 미확인: 빌드 실패·취소·종료 시 마스크가 모든 경로에서 해제되는지는 읽기로만 확인(set 1곳, clear 3곳), 경로별 시험 없음 → 항목 4 부분 구현. barrier timeout이 DEVICE_LOST와 무관하다고 결론짓지 않음(미해결).
+- 보고 형식과 전체 관리 항목 목록을 `report-format-and-master-list.md`에 고정.
+- Henge LAGFX_SHA를 bca923f로 갱신.

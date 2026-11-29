@@ -56,6 +56,8 @@ typedef struct HvVirtioUsb {
     uint32_t seq_anom;             /* packets whose sequence was not last+1 when written to the guest (see deliver_requests) */
     uint16_t seq_hist[8]; uint32_t seq_hist_n;
     uint32_t lost_eps;             /* bit per endpoint index (see hv_vusb_take_lost): a response for it was dropped because the response ring was full */
+    int single, verify;            /* comparison modes from the environment (default off): HV_VUSB_SINGLE=1 = the poll tick alone moves the queues (the notify only returns); HV_VUSB_VERIFY=1 = read every delivered request back from guest memory */
+    uint32_t out_short, out_mismatch, out_pushfail;   /* requests whose write into guest memory was short / read back different: refused with ABORT, never completed as good */
     uint32_t out_truncated;        /* requests that did not fit the guest buffer and were refused (never reset): see hv_vusb_truncated_total */
     uint32_t in_lost;              /* responses dropped for that reason, in total (never reset) */
     int online;                    /* a front-end is connected */
@@ -89,6 +91,8 @@ int hv_vusb_send(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uin
 int hv_vusb_send_session(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len, uint32_t *session);
 /* An IN transfer request: header only, len = the most the host takes. Returns 0, or one of HV_VUSB_E_*. */
 int hv_vusb_send_in(HvVirtioUsb *d, uint8_t ep, uint32_t len);
+/* Like send / send_in, but only into the connection `session` (HV_VUSB_E_OFFLINE when the current one is another or none). data NULL with type DATA = an IN request. */
+int hv_vusb_send_bound(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len, uint32_t session);
 /* Wait up to timeout_ms for the next response on `ep` (or any endpoint if
    ep == 0xff; reset responses always match). 1: got one (free m->data),
    0: timed out, -1: the guest disconnected. */

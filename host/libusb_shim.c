@@ -296,7 +296,7 @@ void hv_libusb_set_queue_wait_ms(int ms) { g_queue_wait_ms = ms > 0 ? ms : 60000
 #define SHIM_QUEUE_WAIT_MS g_queue_wait_ms
 static int send_when_room(Xfer *x, int64_t end, uint8_t type, uint8_t ep, const void *data, uint32_t len) {
     for (;;) {
-        int r = type == HV_VUSB_REQ_DATA && !data ? hv_vusb_send_in(g_usb, ep, len) : hv_vusb_send(g_usb, type, ep, data, len);
+        int r = hv_vusb_send_bound(g_usb, type, ep, data, len, x->dev->session);   /* only into the connection this transfer was submitted on */
         if (r != HV_VUSB_E_FULL) return r;
         if (__atomic_load_n(&x->cancel, __ATOMIC_ACQUIRE)) return -100;
         if (shim_mono_ms() >= end) return HV_VUSB_E_FULL;
@@ -328,7 +328,7 @@ static int settle_debt(Xfer *x, int ix, uint8_t ep, int64_t end, uint32_t epoch)
         pthread_mutex_unlock(&g_mu);
         if (!left) return 0;
         HvVusbMsg m;
-        int r = hv_vusb_recv(g_usb, ep, &m, 100);
+        int r = hv_vusb_recv_ex(g_usb, ep, 0, &m, 100, x->dev->session, NULL);
         if (r < 0) return LIBUSB_TRANSFER_NO_DEVICE;
         if (r > 0) {
             free(m.data);
@@ -397,8 +397,26 @@ static void run(Xfer *x) {
             complete(x, LIBUSB_TRANSFER_COMPLETED, 0);
             return;
         }
+        static int window = -1;   /* HV_USB_OUT_WINDOW=N (N >= 1): at most N pieces of one OUT transfer unanswered at a time; unset/0 = unlimited (the default) */
+        if (window < 0) { const char *w = getenv("HV_USB_OUT_WINDOW"); window = w ? atoi(w) : 0; if (window < 0) window = 0; if (window) fprintf(stderr, "libusb shim: OUT window %d (comparison mode)\n", window); }
         for (int off = 0; off < t->length || (off == 0 && t->length == 0); off += chunk) {
             int n = t->length - off < chunk ? t->length - off : chunk;
+            while (window > 0 && acks >= window) {   /* take one answer before the next piece goes out (same endings and debts as the answer loop below) */
+                HvVusbMsg wm;
+                int wr = hv_vusb_recv_ex(g_usb, ep, 0, &wm, slice, d->session, NULL);
+                if (wr < 0) { complete(x, LIBUSB_TRANSFER_NO_DEVICE, 0); return; }
+                if (wr > 0) {
+                    int good = wm.type == HV_VUSB_RSP_DATA; int stall = wm.type == HV_VUSB_RSP_STALL; free(wm.data);
+                    if (!good) { debt_add(ix, epoch, acks - 1); complete(x, stall ? LIBUSB_TRANSFER_STALL : LIBUSB_TRANSFER_ERROR, 0); return; }
+                    acks--;
+                    if (__atomic_load_n(&x->cancel, __ATOMIC_ACQUIRE)) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_CANCELLED, 0); return; }
+                    if (limit && shim_mono_ms() >= end) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_TIMED_OUT, 0); return; }
+                    continue;
+                }
+                if (hv_vusb_take_lost(g_usb, ep)) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_ERROR, 0); return; }
+                if (__atomic_load_n(&x->cancel, __ATOMIC_ACQUIRE)) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_CANCELLED, 0); return; }
+                if (limit && shim_mono_ms() >= end) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_TIMED_OUT, 0); return; }
+            }
             int sr = send_when_room(x, end, HV_VUSB_REQ_DATA, ep, t->buffer + off, (uint32_t)n);
             if (sr != 0) {   /* a piece that was queued before stays queued: its answer is not taken back, and is owed to the endpoint */
                 debt_add(ix, epoch, acks);
@@ -442,7 +460,7 @@ static void run(Xfer *x) {
     }
     for (;;) {
         HvVusbMsg m;
-        int r = hv_vusb_recv(g_usb, ep, &m, slice);
+        int r = hv_vusb_recv_ex(g_usb, ep, 0, &m, slice, d->session, NULL);
         if (r < 0) {
             complete(x, LIBUSB_TRANSFER_NO_DEVICE, 0);
             return;

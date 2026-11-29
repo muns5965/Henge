@@ -231,7 +231,9 @@ int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
     return -1;
 }
 
-void hv_virtq_push(HvVirtio *v, int qi, const HvVirtqElem *e, uint32_t written) {
+/* Completes the element: 0 when the used ring now shows it, -1 when it was not outstanding or the used ring cannot be reached. The element stays outstanding when the ring cannot be written (its
+   state is not given up before the completion exists), so a caller that gets -1 knows the guest did NOT see this completion. */
+int hv_virtq_push(HvVirtio *v, int qi, const HvVirtqElem *e, uint32_t written) {
     HvVirtq *q = &v->q[qi];
     if (e->head >= q->size || !q->out[e->head]) {
         /* Not something the driver gave us (or given back already): pushing it
@@ -240,22 +242,28 @@ void hv_virtq_push(HvVirtio *v, int qi, const HvVirtqElem *e, uint32_t written) 
         if (said++ < 10)
             fprintf(stderr, "virtio %04x q%d: completion of head %u that is not outstanding (dropped)\n",
                     v->pci.config[2] | v->pci.config[3] << 8, qi, e->head);
-        return;
+        return -1;
+    }
+    uint8_t *used = hv_phys_ptr(v->m, q->used, 4 + 8u * q->size);
+    if (!used) {
+        static int said;
+        if (said++ < 10) fprintf(stderr, "virtio %04x q%d: used ring not reachable: completion of head %u NOT delivered\n", v->pci.config[2] | v->pci.config[3] << 8, qi, e->head);
+        return -1;
     }
     q->out[e->head] = 0;
-    uint8_t *used = hv_phys_ptr(v->m, q->used, 4 + 8u * q->size);
-    if (!used) return;
     uint16_t idx;
     memcpy(&idx, used + 2, 2);
     uint32_t id = e->head;
     memcpy(used + 4 + 8u * (idx % q->size), &id, 4);
     memcpy(used + 8 + 8u * (idx % q->size), &written, 4);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
     idx++;
-    memcpy(used + 2, &idx, 2);
+    /* the used entry and the guest data written before this are visible to the guest before it can see the new index: one release store (the index is 2-byte aligned in a virtio ring) */
+    if (((uintptr_t)(used + 2) & 1) == 0) __atomic_store_n((uint16_t *)(used + 2), idx, __ATOMIC_RELEASE);
+    else { __atomic_thread_fence(__ATOMIC_RELEASE); memcpy(used + 2, &idx, 2); }   /* a misaligned ring (not allowed by the spec): the old way */
+    return 0;
 }
 
-static uint32_t copy(HvVirtio *v, const HvVirtqElem *e, int writable, uint32_t off, uint8_t *buf, uint32_t len) {
+static uint32_t copy_ex(HvVirtio *v, const HvVirtqElem *e, int writable, int to_guest, uint32_t off, uint8_t *buf, uint32_t len) {
     uint32_t done = 0;
     for (int s = 0; s < e->nseg && done < len; s++) {
         const HvVirtqSeg *g = &e->seg[s];
@@ -268,7 +276,7 @@ static uint32_t copy(HvVirtio *v, const HvVirtqElem *e, int writable, uint32_t o
         if (n > len - done) n = len - done;
         uint8_t *p = hv_phys_ptr(v->m, g->addr + off, n);
         if (!p) break;
-        if (writable) memcpy(p, buf + done, n);
+        if (to_guest) memcpy(p, buf + done, n);
         else memcpy(buf + done, p, n);
         done += n;
         off = 0;
@@ -277,11 +285,15 @@ static uint32_t copy(HvVirtio *v, const HvVirtqElem *e, int writable, uint32_t o
 }
 
 uint32_t hv_virtq_read(HvVirtio *v, const HvVirtqElem *e, uint32_t off, void *buf, uint32_t len) {
-    return copy(v, e, 0, off, buf, len);
+    return copy_ex(v, e, 0, 0, off, buf, len);
 }
 
 uint32_t hv_virtq_write(HvVirtio *v, const HvVirtqElem *e, uint32_t off, const void *buf, uint32_t len) {
-    return copy(v, e, 1, off, (uint8_t *)buf, len);
+    return copy_ex(v, e, 1, 1, off, (uint8_t *)buf, len);
+}
+/* Reads back what is in the guest's writable buffer (a check that a write landed where the guest will look). */
+uint32_t hv_virtq_peek_written(HvVirtio *v, const HvVirtqElem *e, uint32_t off, void *buf, uint32_t len) {
+    return copy_ex(v, e, 1, 0, off, (uint8_t *)buf, len);
 }
 
 uint32_t hv_virtq_writable(const HvVirtqElem *e) {

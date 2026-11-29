@@ -943,3 +943,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - `G7RunService.isActive()/lockHeld()`(startForeground 성공~onDestroy, WakeLock 보유)를 추가. 복원 시작 3초 뒤 복원 로그에 `g7-service: after 3 s: foreground_active=<0|1> wakelock_held=<0|1>`을 남기고, 하나라도 0이면 화면에 주의 문구를 띄운다. 실행 자체는 막지 않는다(서비스가 거부되는 기기에서 복원을 아예 못 하게 되는 것은 사용자 정책 결정이라 보류; 서비스 활성화 후 실행기를 시작하는 구조는 미구현).
 - 비교 기준: 새 S26 로그의 `g7-mem`(t=30/60/90/120s)을 기존 로그(RSS 810→1547→436→50 MiB, swap 600→2043 MiB, disk_done=4698에서 정지)와 같은 시간축으로 대조하고, `runner_oom_score_adj`·`app_oom_score_adj`는 `status:` 줄(60 s 간격)에서 읽는다. WakeLock·서비스가 스왑·자식 CPU 제한을 막는다고 단정하지 않는다.
 - 호스트에서 컴파일 못 하는 Android 코드 → CI APK로 확인 필요.
+78. **Y700 USBMUX: 전송 경로 정확성 점검(검토 '근본 해결' 반영)** — 병렬 전송량 유지, 비교용 모드는 기본 꺼짐
+- **고친 것(소스에서 확인된 결함)**
+  1. `hv_virtq_push`: used 링에 닿지 못해도 outstanding 상태를 먼저 해제하고 호출자에게 알리지 않았다. 이제 링 확인 후에만 상태를 풀고 `0/-1`을 돌려주며, `deliver_requests`는 실패 시 그 엔드포인트에 ABORT(정상 완료로 처리하지 않음). 다른 호출자는 반환값을 무시해도 동작 동일.
+  2. `deliver_requests`: `hv_virtq_write`의 실제 기록 길이를 검증하지 않았다(게스트 메모리 일부가 매핑되지 않으면 짧게 쓰고도 정상 완료). 이제 `6+payload`와 다르면 버퍼를 빈 채로 돌려주고 ABORT, 카운터 `out_short`. 시험 `short_session`(buffer 뒷부분 미매핑 → ABORT).
+  3. used 인덱스 갱신을 fence+memcpy에서 `__atomic_store_n(RELEASE)`로(2바이트 정렬일 때; 아니면 기존 방식).
+  4. **연결 세션 귀속**: 벌크 전송이 `hv_vusb_send`/`hv_vusb_recv`로 '현재' 세션을 쓰고 있어, 전송 도중 연결이 재설정되면 옛 전송의 조각이 새 연결 스트림에 들어가거나 새 연결의 응답을 받을 수 있었다. `hv_vusb_send_bound`(같은 락 아래에서 세션 확인 후 큐잉)와 `hv_vusb_recv_ex(..., d->session)`으로 전송이 제출된 연결에만 묶었다. 시험 `session_bind`(옛 세션 조각 거부, 옛 세션이 새 응답 못 받음).
+  5. 앞 단계: `send_packet`의 해제된 버퍼 읽기(UAF) 수정(ledger 76).
+- **확인했지만 결함이 아닌 것/바꾸지 않은 것**: `g_active[]`는 쓰기만 하고 어디서도 역참조하지 않아 해제된 전송 객체를 읽는 경로가 없다(주소만 남음). `hv_virtq_pop`의 '이미 outstanding인 head 재등장'은 게스트의 프로토콜 위반이며 거부하면 큐가 멈추므로 경고를 유지(동작 불변). 게스트 JIT의 메모리 배리어 구현은 이번에 검토하지 못했다.
+- **비교 시험용(기본 꺼짐, 해결책으로 채택하지 않음)**: `HV_USB_OUT_WINDOW=N`(OUT 미완료 조각 수 제한), `HV_VUSB_SINGLE=1`(poll 틱만 큐 처리), `HV_VUSB_VERIFY=1`(전달한 요청을 게스트 메모리에서 되읽어 비교, 불일치 시 ABORT+`GUEST MEMORY MISMATCH`).
+- **시험(호스트)**: usb-stream 전체(plain+ASan, 실제 virtq 링) 통과, 비교 모드 4종도 stream 시나리오 통과·불일치 0; usb-ctrl/usb-faults/irecv/fdr-session/dnload 통과. 수정 전 재현은 없음(Y700 순번 오류를 재현한 것이 아니다). 기기 미검증.

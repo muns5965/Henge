@@ -171,9 +171,31 @@ static void deliver_requests(HvVirtioUsb *d) {
         hdr[5] = m->type;
         uint32_t n = hv_virtq_write(v, &e, 0, hdr, 6);
         if (payload) n += hv_virtq_write(v, &e, 6, m->data, payload);
+        int bad = 0;
+        if (n != 6 + payload) { bad = 1; if (++d->out_short == 1 || d->out_short % 1024 == 0) fprintf(stderr, "virtio-usb: SHORT WRITE to the guest: ep %#x len %u wrote %u of %u bytes: refused, not delivered (%u so far)\n", m->ep, m->len, n, 6 + payload, d->out_short); }
+        else if (d->verify) {   /* test mode: what the guest will read must be what was sent */
+            uint8_t back[6]; int same = hv_virtq_peek_written(v, &e, 0, back, 6) == 6 && memcmp(back, hdr, 6) == 0;
+            for (uint32_t o = 0; same && o < payload; ) {
+                uint8_t chunk[4096]; uint32_t k = payload - o < sizeof chunk ? payload - o : (uint32_t)sizeof chunk;
+                same = hv_virtq_peek_written(v, &e, 6 + o, chunk, k) == k && memcmp(chunk, (const uint8_t *)m->data + o, k) == 0;
+                o += k;
+            }
+            if (!same) { bad = 1; if (++d->out_mismatch == 1 || d->out_mismatch % 1024 == 0) fprintf(stderr, "virtio-usb: GUEST MEMORY MISMATCH: ep %#x len %u read back different from what was written (%u so far)\n", m->ep, m->len, d->out_mismatch); }
+        }
+        if (bad) {   /* an incomplete or wrong buffer must not become a completed transfer: the guest gets it back empty, the host's transfer ends with ABORT */
+            refused |= ep_bit(m->ep);
+            hv_virtq_push(v, REQQ, &e, 0);
+            msg_free(m);
+            d->out_head++;
+            any = 1;
+            continue;
+        }
         if (d->log) fprintf(stderr, "virtio-usb: request type %u ep %#x len %u\n", m->type, m->ep, m->len);
         check_seq(d, m, payload);
-        hv_virtq_push(v, REQQ, &e, n);
+        if (hv_virtq_push(v, REQQ, &e, n) != 0) {   /* the guest never saw this request: the host's transfer must not complete as good */
+            if (++d->out_pushfail == 1 || d->out_pushfail % 1024 == 0) fprintf(stderr, "virtio-usb: completion of a request (ep %#x len %u) could not be delivered to the guest: ABORT (%u so far)\n", m->ep, m->len, d->out_pushfail);
+            refused |= ep_bit(m->ep); any = 1;
+        }
         msg_free(m);
         d->out_head++;
         any = 1;
@@ -189,6 +211,7 @@ static void deliver_requests(HvVirtioUsb *d) {
 
 static void notify(HvVirtio *v, int q) {
     HvVirtioUsb *d = v->dev;
+    if (d->single) return;   /* HV_VUSB_SINGLE=1: the poll tick (one thread) owns both queues; a notify only means 'work is there' and the next tick finds it */
     if (q == RSPQ) drain_responses(d);
     else if (q == REQQ) deliver_requests(d);
 }
@@ -224,6 +247,9 @@ HvVirtioUsb *hv_virtio_usb_create(HvMachine *m, HvPcie *bus) {
     d->vio.dev = d;
     d->vio.notify = notify;
     d->log = getenv("HV_VUSB_LOG") != NULL;
+    d->single = getenv("HV_VUSB_SINGLE") != NULL && atoi(getenv("HV_VUSB_SINGLE")) > 0;
+    d->verify = getenv("HV_VUSB_VERIFY") != NULL && atoi(getenv("HV_VUSB_VERIFY")) > 0;
+    if (d->single || d->verify) fprintf(stderr, "virtio-usb: comparison mode: single=%d verify=%d\n", d->single, d->verify);
     pthread_mutex_init(&d->mu, NULL);
     pthread_mutex_init(&d->rsp_mu, NULL);
     d->seq_last = -1;
@@ -266,6 +292,24 @@ int hv_vusb_send_session(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *d
         free(m.data);
         return err;
     }
+    hv_machine_wake(d->vio.m);
+    return 0;
+}
+
+/* A request that belongs to one connection: queued only while that session is the current one, under the same lock that checks it, so a transfer that began before a reset can never put
+   a piece into the new connection's stream. data == NULL with type DATA is an IN request (no payload on the wire); otherwise `len` bytes of `data` go out. */
+int hv_vusb_send_bound(HvVirtioUsb *d, uint8_t type, uint8_t ep, const void *data, uint32_t len, uint32_t session) {
+    HvVusbMsg m = {.type = type, .ep = ep, .len = len};
+    if (data && len) {
+        m.data = malloc(len);
+        if (!m.data) return HV_VUSB_E_NOMEM;
+        memcpy(m.data, data, len);
+    }
+    pthread_mutex_lock(&d->mu);
+    int err = !d->online || d->session != session ? HV_VUSB_E_OFFLINE : d->out_tail - d->out_head >= HV_VUSB_RING ? HV_VUSB_E_FULL : 0;
+    if (!err) d->out[d->out_tail++ % HV_VUSB_RING] = m;
+    pthread_mutex_unlock(&d->mu);
+    if (err) { free(m.data); return err; }
     hv_machine_wake(d->vio.m);
     return 0;
 }

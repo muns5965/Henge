@@ -12,7 +12,7 @@ static int bufs, bufsize = 8, irqs;
 static uint8_t got[8192][8]; static int ngot;
 int hv_virtq_pop(HvVirtio *v, int q, HvVirtqElem *e) { (void)v; (void)q; (void)e; if (!bufs) return 0; bufs--; return 1; }
 uint32_t hv_virtq_write(HvVirtio *v, const HvVirtqElem *e, uint32_t off, const void *b, uint32_t len) { (void)v; (void)e; (void)off; uint32_t n = len < (uint32_t)bufsize ? len : (uint32_t)bufsize; if (n == 8 && ngot < 8192) memcpy(got[ngot++], b, 8); return n; }
-void hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t w) { (void)v; (void)q; (void)e; (void)w; }
+int hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t w) { (void)v; (void)q; (void)e; (void)w; return 0; }
 void hv_virtio_interrupt(HvVirtio *v) { (void)v; irqs++; }
 
 static int bad;

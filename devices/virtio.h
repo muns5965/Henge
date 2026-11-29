@@ -53,7 +53,7 @@ void hv_virtio_init(HvVirtio *v, HvMachine *m, int device_id, uint32_t class_cod
 
 /* 1 and an element if the driver made one available, 0 if not, -1 if the ring is broken. */
 int hv_virtq_pop(HvVirtio *v, int q, HvVirtqElem *e);
-void hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t written);
+int hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t written);
 void hv_virtio_interrupt(HvVirtio *v);
 /* The device's config changed (a new value the driver should read): ISR bit 1 and a new generation. */
 void hv_virtio_config_changed(HvVirtio *v);
@@ -63,5 +63,6 @@ void hv_virtio_config_changed(HvVirtio *v);
 uint32_t hv_virtq_read(HvVirtio *v, const HvVirtqElem *e, uint32_t off, void *buf, uint32_t len);
 uint32_t hv_virtq_write(HvVirtio *v, const HvVirtqElem *e, uint32_t off, const void *buf, uint32_t len);
 uint32_t hv_virtq_writable(const HvVirtqElem *e);
+uint32_t hv_virtq_peek_written(HvVirtio *v, const HvVirtqElem *e, uint32_t off, void *buf, uint32_t len);
 
 #endif

@@ -37,11 +37,12 @@ static int bad;
 
 #ifndef VIRTQ
 int hv_virtq_pop(HvVirtio *v, int q, HvVirtqElem *e) { (void)v, (void)q, (void)e; return 0; }
-void hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t w) { (void)v, (void)q, (void)e, (void)w; }
+int hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t w) { (void)v, (void)q, (void)e, (void)w; return 0; }
 void hv_virtio_interrupt(HvVirtio *v) { (void)v; }
 void hv_virtio_init(HvVirtio *v, HvMachine *m, int id, uint32_t cc, int nq, uint64_t f) { (void)v, (void)m, (void)id, (void)cc, (void)nq, (void)f; }
 uint32_t hv_virtq_read(HvVirtio *v, const HvVirtqElem *e, uint32_t o, void *b, uint32_t l) { (void)v, (void)e, (void)o, (void)b, (void)l; return 0; }
 uint32_t hv_virtq_write(HvVirtio *v, const HvVirtqElem *e, uint32_t o, const void *b, uint32_t l) { (void)v, (void)e, (void)o, (void)b, (void)l; return 0; }
+uint32_t hv_virtq_peek_written(HvVirtio *v, const HvVirtqElem *e, uint32_t o, void *b, uint32_t l) { (void)v, (void)e, (void)o, (void)b, (void)l; return 0; }
 uint32_t hv_virtq_writable(const HvVirtqElem *e) { (void)e; return 0; }
 void hv_machine_wake(HvMachine *m) { (void)m; }
 #else
@@ -357,6 +358,34 @@ static void many_refused(void) {
 }
 #endif
 #ifdef VIRTQ
+/* A guest buffer whose second part is not mapped: header written, payload not. The request must NOT complete as good (ABORT for the endpoint, buffer back empty), and a connection
+   change must keep a transfer of the old connection out of the new one (send_bound / recv_ex by session). Device level. */
+static void short_and_session(void) {
+    g_u = hv_virtio_usb_create(NULL, NULL);
+    if (!g_u) { printf("FAIL harness (create)\n"); bad++; return; }
+    g_u->vio.q[0].enabled = g_u->vio.q[1].enabled = 1;
+    g_u->vio.status = 4;
+    gq_setup(0, 0x100000, 0x200000);
+    gq_setup(1, 0x180000, 0x300000);
+    gq_post(0, 0, (uint64_t)GM_SIZE - 8, 16, 1);   /* 16 bytes, only the first 8 are inside guest memory */
+    for (int i = 0; i < 400 && !hv_vusb_online(g_u, NULL); i++) { hv_virtio_usb_poll(g_u); usleep(2000); }
+    uint32_t s1 = 0; hv_vusb_online(g_u, &s1);
+    uint8_t pl[10]; memset(pl, 0x33, sizeof pl);
+    EXPECT(hv_vusb_send_bound(g_u, HV_VUSB_REQ_DATA, 1, pl, sizeof pl, s1) == 0, "short_write: a request for the current connection is queued");
+    for (int i = 0; i < 50; i++) hv_virtio_usb_poll(g_u);
+    HvVusbMsg m = {0}; int got = hv_vusb_recv_ex(g_u, 1, 0, &m, 500, s1, NULL); free(m.data);
+    EXPECT(g_u->out_short == 1 && got == 1 && m.type == HV_VUSB_RSP_ABORT, "short_write: the write that did not fit into guest memory was refused and answered with ABORT (short %u, got %d, type %d)", g_u->out_short, got, m.type);
+    hv_vusb_set_online(g_u, 0);
+    for (int i = 0; i < 100 && !hv_vusb_online(g_u, NULL); i++) { hv_vusb_set_online(g_u, 1); }
+    uint32_t s2 = 0; hv_vusb_online(g_u, &s2);
+    EXPECT(s2 != s1, "session_bind: a new connection has another session (%u -> %u)", s1, s2);
+    EXPECT(hv_vusb_send_bound(g_u, HV_VUSB_REQ_DATA, 1, pl, sizeof pl, s1) == HV_VUSB_E_OFFLINE, "session_bind: a piece of the OLD connection is refused, nothing enters the new stream");
+    hv_vusb_put_response(g_u, HV_VUSB_RSP_DATA, 1, "x", 1);
+    HvVusbMsg n2 = {0};
+    EXPECT(hv_vusb_recv_ex(g_u, 1, 0, &n2, 50, s1, NULL) == -1, "session_bind: a transfer of the old connection does not take the new connection's answer");
+    EXPECT(hv_vusb_recv_ex(g_u, 1, 0, &n2, 50, s2, NULL) == 1, "session_bind: the new connection's own transfer gets it"); free(n2.data);
+    hv_vusb_set_online(g_u, 0);
+}
 /* The sequence check on what is written to the guest: mux v2 packets numbered 5,6,7,7,9 (a repeat and a hole) must count two anomalies; 0,1,2 after a setup packet none. Device level. */
 static void mux_pkt(uint8_t *b, uint32_t proto, uint16_t seq) {
     memset(b, 0, 40);
@@ -409,6 +438,7 @@ static int scenario_one(const char *sc) {
     else if (!strcmp(sc, "many_refused")) many_refused();
 #ifdef VIRTQ
     else if (!strcmp(sc, "seq_check")) seq_check();
+    else if (!strcmp(sc, "short_session")) short_and_session();
 #endif
     else if (!strcmp(sc, "big_buf")) { setenv("HV_VQ_BUF", "70000", 1); run("big_buf", 3); }
 #endif
@@ -417,7 +447,7 @@ static int scenario_one(const char *sc) {
 }
 static const char *const ALL[] = {"stream", "single", "stall_heavy",
 #ifdef VIRTQ
-    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check",
+    "exact_buf", "small_buf", "big_buf", "many_refused", "seq_check", "short_session",
 #endif
     NULL};
 static int scenario_run(const char *sc) {

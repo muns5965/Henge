@@ -194,13 +194,17 @@ final class G7ExecDumpExport {
         m.append("run_id=").append(run.id).append('\n');
         m.append("run_started_local_ms=").append(run.ms).append('\n');
         String runHenge = run.noDump() ? null : info(run.dir, "henge_commit"), runLagfx = run.noDump() ? null : info(run.dir, "lagfx_commit");
-        m.append("run_henge_commit=").append(runHenge == null ? "UNKNOWN" : runHenge).append("   (the build that PRODUCED this run, from run-info.txt)\n");
-        m.append("run_libapplegfx_vulkan_commit=").append(runLagfx == null ? "UNKNOWN" : runLagfx).append('\n');
+        String logHenge = logOpt(cboot, "g7-gpu-options:", "build henge=([0-9a-f]{7,40})"), logLagfx = logOpt(cboot, "g7-gpu-options:", "lagfx=([0-9a-f]{7,40})");   // the run's own VM log header: present also for a logs-only run (no run-info.txt)
+        m.append("run_henge_commit=").append(runHenge != null ? runHenge + "   (the build that PRODUCED this run, from run-info.txt)" : logHenge != null ? logHenge + "   (from g7-gpu-options in the run's own VM log; no run-info.txt)" : "UNKNOWN").append('\n');
+        m.append("run_libapplegfx_vulkan_commit=").append(runLagfx != null ? runLagfx : logLagfx != null ? logLagfx + "   (from g7-gpu-options in the run's own VM log)" : "UNKNOWN").append('\n');
+        m.append("run_spv_ssa=").append(opt(logOpt(cboot, "g7-gpu-options:", "spv_ssa=(ON|OFF)"), "not recorded in this run's VM log (an APK before the option)")).append('\n');
+        m.append("run_vk_driver=").append(opt(logOpt(cboot, "g7-run-config:", "vk_driver=([A-Za-z0-9_.\\-]+)"), "not recorded in this run's VM log")).append('\n');
         String runJit = run.noDump() ? null : info(run.dir, "jit_mb");
         String logJit = logOpt(cboot, "g7-jit-config:", "jit_mb=(\\d+)");
         m.append("run_jit_mb=").append(runJit != null ? runJit : logJit != null ? logJit + " (from g7-jit-config in the run's own VM log)" : "UNKNOWN (older run: the runner default 64 was always passed)").append('\n');
         String runExact = run.noDump() ? null : info(run.dir, "jit_exact");
-        m.append("run_jit_exact=").append(runExact == null ? "UNKNOWN (older run: the exact seen-set was never switched on)" : runExact).append('\n');
+        String logExact = logOpt(cboot, "g7-gpu-options:", "jit_exact=(ON|OFF)");
+        m.append("run_jit_exact=").append(runExact != null ? runExact : logExact != null ? logExact + " (from g7-gpu-options in the run's own VM log)" : "UNKNOWN (older run: the exact seen-set was never switched on)").append('\n');
         String runPeak = run.noDump() ? null : info(run.dir, "jit_exact_peak_mib");
         m.append("run_jit_exact_peak_mib=").append(runPeak == null ? "UNKNOWN (a run before the peak budget was passed: the engine's unlimited default applied if exact was ON)" : runPeak).append('\n');
         String why = "not recorded in this run's VM log";

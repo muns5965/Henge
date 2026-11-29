@@ -792,3 +792,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 추가 진단: 새로 빌드되는 파이프라인마다 'g7-pipe-built: pipe_ref, vtx_inputs, pso_attrs, vtx_stride, vertex_reads_buffer, framebuffer_fetch, n_bind, build_ms' 한 줄(파이프라인당 1회). dummy_vb 메시지의 서식 오류('20%' 뒤 공백이 서식으로 해석돼 'Stage 20vertex'로 찍힘)를 수정.
 - 검토 수치 정정: 'SSA ON이 컴파일을 +108% 늦춘다'는 단정 불가. 이전 SSA OFF 실행들이 26/28.6/36.5/17.5 s로 흔들렸고 ON은 36.4 s 1회뿐. 부수 지적(OFF 변수 3,171은 OpVariable 전체라 기준이 같음; 검토문의 '기준 다름' 주석은 해당 없음).
 - 미해결 유지: DEVICE_LOST, -13, 컴파일 지연. 하지 않은 것: Vertex Input 수정(정점 입력이 있는 파이프라인이 더미를 읽는지 확인된 뒤에), 4K readback, 픽셀 비교.
+
+## 후속 54 — 검토(4373dd4b/ef501cb3, 같은 내용 2건): 캡처 0건 원인, Export 메타데이터 UNKNOWN, 누수 경로
+- 캡처 0건(소스 확인): 번들은 lagfx_pipeline_build()가 '실패'(-13 등)일 때만 쓰이는 구조였고(pipeline_build.c, pipeline_bundle.c), Turnip은 생성이 성공해서 쓸 기회가 없었음. 이미 후속 53에서 '1초 이상 걸린 성공 빌드'도 번들로 저장하도록 바꿈(다음 실행부터 적용, 이번 ZIP에는 없음). 번들 형식에 DEVICE_LOST 시점의 draw 상태·디스크립터·렌더 타깃은 없음(파이프라인 desc 기준): 이 부분은 이번에 구현하지 않음. 대신 실패 exec의 파이프라인 순서(g7-gpu-pending)와 파이프라인별 g7-pipe-built 줄이 로그에 남음.
+- Export 메타데이터: run_henge_commit / run_libapplegfx_vulkan_commit / run_jit_exact가 UNKNOWN이던 원인은 이 값들을 dump 폴더의 run-info.txt에서만 읽어서(GPU 덤프 OFF 실행엔 파일이 없음). 실행 로그 머리(g7-gpu-options: build henge=… lagfx=…; jit_exact=…)에서 읽도록 보완하고 run_spv_ssa, run_vk_driver를 추가. 원본(run-info.txt)이 있으면 그 값 우선. JVM 시험 추가·통과.
+- 'resources leaked'(arm64_resources.c): fence 대기가 DEVICE_LOST 등으로 실패한 exec의 자원은 일부러 해제하지 않음(GPU 작업 상태를 알 수 없음). DEVICE_LOST 이후에는 새 제출이 막혀(sticky) 누수는 그 exec 1건으로 한정됨. Vulkan 명세상 손실된 장치의 객체 파괴는 허용되나, Turnip A8xx에서 안전한지 기기 시험 없이 바꾸지 않음. 누수는 설계상 선택이며 미해결 오류 목록에는 넣지 않음.
+- ANR 감시: 맞는 지적 — 'g7-ui-stall 0건'은 화면 스레드가 응답했다는 뜻일 뿐 로그 화면이 실제로 갱신됐다는 증거는 아님. 화면 갱신 예약·마지막 갱신 시각 검증은 하지 않았음(미착수).
+- 두 ZIP이 같은 실행의 같은 로그라는 점은 확인(같은 run_id 20261129-131523, 로그 동일).

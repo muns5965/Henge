@@ -910,3 +910,12 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **E 항목(COMPLETED인데 actual_length 부족)**: `host/libusb_shim.c`는 OUT 전송을 모든 조각의 응답을 받은 뒤에만 COMPLETED로 끝내며 이때 `actual_length`를 항상 `t->length`로 보고한다(응답에 바이트 수가 없으므로 부분 완료를 만들 수 없다). 부분 길이는 IN에서만 정상적으로 생긴다. 그래서 `usb.c tx_callback`이 상태만 보는 것은 이 규약과 모순이 없다. 코드 변경 없음, 실기기 로그에서 이상이 보일 때만 재검토.
 - **UI 3단계 일부(G7Progress)**: 복원 도구의 `Sending <종류> for <이름>...` 줄에서 이미지 이름을 읽어 '이미지 전송' 단계 행에 `이미지 전송 · <이름>`으로 표시한다. 실패 줄(`Sending file data for … failed`)은 이름으로 쓰지 않고, 새 실행은 이름을 지운다. 전체 크기는 이 로그 줄에 없어서 표시하지 않았다(러너가 크기를 출력해야 함). `tests/java/G7ProgressTest.java`에 4건 추가, 전체 통과.
 - **범위 표기**: 호스트 Java 시험까지. 기기에서 실제 복원 로그에 그 줄이 나오는지는 미검증. 실행 환경 한계로 GPU(Compute 203, FS -13, Barrier)·입력장치·iPad 2단계는 이번에 착수하지 못했다.
+
+## 후속 72 — 병렬 에이전트 1차 병합 (D 입력, F iPad 2단계, A Compute, C 동기화, G 텍스처; H UI는 진행 중)
+- **D(Henge)**: `inject move`(버튼 없는 포인터 이동, 새 이동이 이전 이동을 대체), 키 이름 6개, Android 키→게스트 키 매핑·하드웨어 키·hover 이동, 미리보기 클릭 기본 켬. 호스트 시험 통과. 기기 미검증, `G7ExecActivity`는 APK 빌드에서 처음 컴파일된다. 포인터 오버레이 렌더링과 절대 좌표 장치는 미구현.
+- **F(Henge)**: 안드로이드 실패 번들 ZIP 가져오기(순수 C 파서, CRC·deflate 검증), 기본 MSL 5종 Metal 실행·PNG 저장, 결과 ZIP 내보내기. 원시 AIR·SPIR-V는 Metal 공개 API로 실행 불가라 사유만 기록. 호스트 C 시험 통과, Swift·Metal은 CI·기기 미검증.
+- **A(lagfx)**: arm64 compute 세그먼트 디코더·실행(`LAGFX_ARM64_COMPUTE=1`과 `LAGFX_ARM64_EXEC=1` 둘 다 켰을 때만). 필드 순서가 확정되지 않은 태그는 '가정 레이아웃'으로 표시, 모르는 상태 변경 태그에서는 dispatch를 건너뜀. lavapipe 호스트 시험 통과. 기본 꺼짐이므로 기기 동작은 바뀌지 않는다.
+- **C(lagfx)**: 무한 대기(`vkDeviceWaitIdle`·UINT64_MAX)를 유한 대기+retire로 교체, 신호 없는 fence 2회 후 장치를 영구 lost로 표시하고 이후 제출을 즉시 거절, blit 배리어 교체. **동작 변경**: 완료 큐 하드 타임아웃 기본값이 꺼짐(0)에서 30000 ms로 바뀜. S8에서 정상적으로 느린 draw를 실패로 처리할 위험이 있어 기기에서 확인 필요(환경변수 0으로 끌 수 있음).
+- **G(lagfx)**: 공용 픽셀 변환(반올림), 4K readback 크기 64비트 계산, R8G8 readback이 4바이트로 잘못 계산되던 오류 수정. 422f 평면 배치는 근거가 없어 가정 그대로(코드 변경 없음). 4K는 lavapipe까지만 검증.
+- **병합 검증**: lagfx 병합 후 전체 meson 시험 207 통과, 0 실패, 1 건너뜀. `tests/meson.build`에서 A·C·G의 항목이 겹쳐 수동으로 합쳤다. Henge는 D 병합 후 입력·런처 시험과 규칙 검사 통과, F 병합 후 `ios/RefTest/tests/run.sh` 통과. lagfx SHA를 15d2f2a로 올려 APK를 다시 빌드한다.
+- **B(FS -13)**: 이 병합에 없음(아직 보고 안 됨).

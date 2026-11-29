@@ -769,3 +769,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 시험: JVM — 쓰기가 멈춘 스트림을 꽂아도 tail()이 1초 안에 반환(통과), 풀어 주면 쓰기 완료. 소스 규칙 통과, APK CI 46222283718 성공(컴파일 확인). 화면 스레드 쪽 변경(비트맵 교체)은 기기에서 실행해 보지 않았음.
 - 아직 모름: 이번 ANR이 위 두 후보 때문인지. 다음 ANR이 나면 로그의 g7-ui-stall 스택이 답. '갱신 일시정지'는 cbootPoll의 refreshCloneView를 건너뛰므로 프레임 읽기를 막지만, 락 경합(b)은 일시정지와 무관.
 - 미착수·미확인: MainActivity 쪽 화면 스레드 작업(IPSW 화면 등) 점검은 이번 범위 밖. showSummary(디렉터리·/proc 읽기)는 poll()/netPoll() 경로(복제본 부팅 경로 아님)에서 화면 스레드로 도는 것을 확인했으나 이번에 옮기지 않음.
+
+## 후속 51 — S26 A8xx 새 로그(933c87a1/171e2bef, APK 9b4f604, lagfx fc3f99d, SSA OFF = 시험 A) 및 ANR 감시 보완(d7fa6fa9)
+- 설정 확인: spv_ssa=OFF, turnip-a8xx, GPU 실행 ON. g7-ui-stall 기록 0건(이번 실행에서 화면 스레드 2초 정지는 감지되지 않음; 감시가 동작했는지 자체는 로그로 구분 불가 — 정지가 없으면 아무것도 안 찍는 설계).
+- g7-spv-stats가 기기 모듈(해시 880f6031205e078a, 354,024 B)에서 처음 찍힘: words 88,506, 명령 20,541, 함수 56, 호출 162, 블록 723, switch 14, phi 0, Function 변수 3,171. 워드 상위: OpStore 14.4%, OpVariable 14.3%, OpConstant 10.3%, OpVectorShuffle 8.7%, OpLoad 8.7%. 가장 큰 함수 42,150 words. 후속 49의 픽스처 분석(353,900 B, 88,475 words)과 거의 같아서 그 분석이 기기 셰이더에도 해당함이 확인됨(차이는 124 B, image_rw 2건 등 소폭).
+- 컴파일 시간: 이번 17.5 s(pipe_ref=30, fbfetch=1). 이전 로그 36.5/28.6/26 s. 같은 셰이더 해시인데 시간이 크게 달라 단일 값으로 '드라이버 컴파일 36 s'를 말할 수 없음(기기 부하·열·메모리 영향 가능, 미확인). 컴파일이 짧아졌어도 같은 exec에서 DEVICE_LOST.
+- 새 진단 첫 출력(exec FAILED): 실패한 exec = draw 2건, [seq0 pipe_ref=12 fetch=0] → [seq1 pipe_ref=30 fetch=1], 같은 pass, 1920x1080 샘플 0. 즉 DEVICE_LOST가 난 exec에 fetch 없는 draw 하나와 fetch draw 하나가 같이 있음. 어느 draw가 원인인지는 이 로그만으로 구분 불가. 이후 exec의 FAILED 항목(pipe 35/37, 68)은 DEVICE_LOST 이후 연쇄.
+- ANR 감시 보완(d7fa6fa9 수용): 2초 시점에 'begin' 기록을 감시 스레드가 즉시 기록(화면 스레드가 복구하지 못해도 남음), 복구 시 'end' 기록. 프레임 로더는 스레드 재사용(단일 작업 스레드), 액티비티 종료·실행 교체 후 도착한 결과는 버림. 비트맵 재사용은 읽기 간 1초 이상 간격(읽기 제한)이라 RenderThread 사용이 끝난 뒤에 쓰기 시작하는 것으로 보나 명시적 확인은 없음(미검증). 로그 기록 큐·전용 스레드는 하지 않음.
+- 남음: 시험 B(SSA ON) 로그. 다음 비교 항목: g7-spv-stats 크기(-23% 예상), pipe-slow-vk 시간, DEVICE_LOST 여부. ON에서 컴파일이 줄어도 DEVICE_LOST가 나면 해결이 아님.

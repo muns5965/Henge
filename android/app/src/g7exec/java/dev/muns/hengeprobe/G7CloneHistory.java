@@ -77,7 +77,19 @@ public final class G7CloneHistory {
         sb.append("\n  ").append(made > 0 ? fmtDate(made) + " 생성" : "생성 시각 모름");
         sb.append(", 출처 ").append(from == null ? "기록 없음" : from.equals("install-pair") ? "설치 쌍" : from);
         if (alloc >= 0) sb.append(", 실제 ").append(G7Storage.fmt(alloc));
+        sb.append("\n  ").append(originText(G7Clone.originInfoOf(priv, name), G7Clone.markerSourceState(cloneDir), G7Storage.stateOf(new File(cloneDir, "g7_state.txt"))));
         sb.append("\n  ").append(summary(bootsOf(filesDir, name)));
+        return sb.toString();
+    }
+
+    /** What is recorded about how the clone came to be: the copy time, the state the source was in when copied (source_state: in_progress = its restore was not finished), and the state file the clone carries now (g7_state). All of it is read from files, nothing is guessed. */
+    static String originText(String[] oi, String markerState, String g7State) {
+        String ss = oi[1] != null ? oi[1] : markerState;
+        long t = oi[2] == null ? 0 : parse(oi[2]);
+        StringBuilder sb = new StringBuilder("복제 기록: ");
+        sb.append(t > 0 ? fmtDate(t) + " 복제" : "복제 시각 기록 없음");
+        sb.append(", 복제 당시 원본 상태 ").append(ss == null ? "기록 없음" : ss.equals("in_progress") ? "in_progress(복원 미완료)" : "done(복원 완료)");
+        sb.append(", 이 복제본의 g7_state ").append(g7State);
         return sb.toString();
     }
 
@@ -88,7 +100,7 @@ public final class G7CloneHistory {
         if (b.recoveryEver && !b.recoveryLast) sb.append("(이전에 복구 모드 있음)");
         sb.append(b.stage2 ? ", iBootStage2 도달" : ", iBootStage2 미관측");
         sb.append(b.kernelEstimate ? ", 커널 진입(CPU 샘플 추정)" : ", 커널 진입 미관측");
-        sb.append(b.cmdlineLen < 0 ? ", 커널 인자 기록 없음" : b.baseSystemBoot ? ", 커널 인자에 BaseSystem.dmg 루트(복구 환경 계열로 보이나 로그만으로는 확정 못 함)" : b.cmdlineLen == 0 ? ", 커널 인자 없음(BaseSystem 루트 아님)" : ", 커널 인자 " + b.cmdlineLen + "바이트(BaseSystem 루트 아님)");
+        sb.append(b.cmdlineLen < 0 ? ", 커널 인자 기록 없음" : b.baseSystemBoot ? ", 마지막 부팅의 커널 인자에 BaseSystem.dmg 루트(복구 환경 계열로 보이나 로그만으로는 확정 못 함)" : b.cmdlineLen == 0 ? ", 마지막 부팅의 커널 인자 없음(BaseSystem 루트 아님)" : ", 커널 인자 " + b.cmdlineLen + "바이트(BaseSystem 루트 아님)");
         sb.append(", 화면 프레임 최대 ").append(b.maxFrames).append(", GPU 명령 최대 ").append(b.maxGpuCmds);
         sb.append(", 마지막 종료 ").append(b.lastStop).append("/디스크 flush ").append(b.lastFlush);
         sb.append(" — macOS 정상 부팅: ").append("not-determined".equals(b.macosBoot) || "?".equals(b.macosBoot) ? "확인 안 됨" : b.macosBoot);

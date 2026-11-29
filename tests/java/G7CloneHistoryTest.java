@@ -19,6 +19,17 @@ public class G7CloneHistoryTest {
         log(files, 1795955018766L, "clone-004", "g7-boot-fb: boot_args tail (INFER: offsets) machineType=0 deviceTreeP=0xfffffe00173f0000 deviceTreeLength=557200 cmdline_len=0 terminated=1 nonprintable=0 shown=0 cmdline=\"\"\nui_runner_vm_clone status: pid 1 cmds popped 0 | frames published 269 (pvg 0)\n");
         log(files, 1795955000000L, "clone-007", "Supervisor iBootStage1\n");
         G7CloneHistory.Boots b3 = G7CloneHistory.bootsOf(files.toFile(), "clone-003"), b4 = G7CloneHistory.bootsOf(files.toFile(), "clone-004"), b7 = G7CloneHistory.bootsOf(files.toFile(), "clone-007");
+        // clone_origins.txt as G7Clone writes it: the LAST line of a name wins; source_state and the copy time are read, never guessed
+        Files.write(priv.resolve("clone_origins.txt"), ("clone-003 from=clone-001 source_state=in_progress t=1795900000000\nclone-004 from=install-pair source_state=done t=1795910000000\nclone-004 from=install-pair source_state=in_progress t=1795920000000\nclone-009 from=bogus source_state=done t=1\n").getBytes("UTF-8"));
+        String[] o3 = G7Clone.originInfoOf(priv.toFile(), "clone-003"), o4 = G7Clone.originInfoOf(priv.toFile(), "clone-004"), o9 = G7Clone.originInfoOf(priv.toFile(), "clone-009"), o0 = G7Clone.originInfoOf(priv.toFile(), "clone-123");
+        check("origin info: from / source_state / time of clone-003", "clone-001".equals(o3[0]) && "in_progress".equals(o3[1]) && "1795900000000".equals(o3[2]));
+        check("origin info: the LAST line of a name wins", "install-pair".equals(o4[0]) && "in_progress".equals(o4[1]) && "1795920000000".equals(o4[2]));
+        check("origin info: a malformed 'from' and an unknown clone give nothing", o9[0] == null && o9[1] == null && o0[0] == null && o0[2] == null);
+        String t3 = G7CloneHistory.originText(o3, null, "done");
+        check("origin text names in_progress as an unfinished restore and shows g7_state", t3.contains("in_progress(복원 미완료)") && t3.contains("g7_state done") && t3.contains("복제 기록"));
+        check("origin text without any record says so, and the marker's source_state is the fallback", G7CloneHistory.originText(o0, null, "unknown").contains("복제 시각 기록 없음") && G7CloneHistory.originText(o0, null, "unknown").contains("원본 상태 기록 없음") && G7CloneHistory.originText(o0, "done", "done").contains("done(복원 완료)"));
+        Path cdm = Files.createDirectories(files.resolve("cdm")); Files.write(cdm.resolve("clone_state.txt"), "state=clone_complete\nsource_state=done\nlogical_disk_bytes=1\n".getBytes("UTF-8"));
+        check("marker source_state is read from clone_state.txt", "done".equals(G7Clone.markerSourceState(cdm.toFile())) && G7Clone.markerSourceState(files.resolve("nope").toFile()) == null);
         check("clone-003: the BaseSystem.dmg root in the kernel command line is read (196 bytes)", b3.cmdlineLen == 196 && b3.baseSystemBoot && G7CloneHistory.summary(b3).contains("BaseSystem.dmg 루트") && G7CloneHistory.summary(b3).contains("확정 못 함"));
         check("clone-004: an empty command line is read as such, not as a BaseSystem boot", b4.cmdlineLen == 0 && !b4.baseSystemBoot && G7CloneHistory.summary(b4).contains("커널 인자 없음"));
         check("a log without any boot_args line says the command line was not logged", b7.cmdlineLen == -1 && !b7.baseSystemBoot && G7CloneHistory.summary(b7).contains("커널 인자 기록 없음"));

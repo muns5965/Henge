@@ -211,6 +211,31 @@ public final class G7Clone {
         } catch (IOException | RuntimeException e) { return null; }
     }
 
+    /** What priv/clone_origins.txt says about clone `name` (its LAST line): {from ("install-pair"/"clone-NNN"), source_state ("in_progress"/"done"), t (epoch ms as text)}; any part the record lacks is null; all null without a record. Read only. */
+    static String[] originInfoOf(File priv, String name) {
+        String[] r = new String[3];
+        try {
+            for (String l : new String(Files.readAllBytes(new File(priv, "clone_origins.txt").toPath()), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                String[] w = l.split(" ");
+                if (w.length < 2 || !w[0].equals(name) || !w[1].matches("from=(install-pair|clone-[0-9]{3})")) continue;
+                r = new String[3]; r[0] = w[1].substring(5);
+                for (String x : w) {
+                    if (x.matches("source_state=(in_progress|done)")) r[1] = x.substring(13);
+                    else if (x.matches("t=[0-9]{1,15}")) r[2] = x.substring(2);
+                }
+            }
+        } catch (IOException | RuntimeException e) { return new String[3]; }
+        return r;
+    }
+
+    /** The source_state line of a clone's own marker (clone_state.txt), "in_progress"/"done", or null. Read only. */
+    static String markerSourceState(File cloneDir) {
+        try {
+            for (String l : new String(Files.readAllBytes(new File(cloneDir, MARKER).toPath()), java.nio.charset.StandardCharsets.UTF_8).split("\n")) if (l.matches("source_state=(in_progress|done)")) return l.substring(13);
+        } catch (IOException | RuntimeException e) { /* fall through */ }
+        return null;
+    }
+
     /** The ECID TAG a state file carries ("ecid_tag=<16 hex>" on its second line), or "none". */
     static String tagOf(File stateFile) {
         try {

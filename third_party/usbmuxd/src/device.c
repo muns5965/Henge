@@ -127,6 +127,7 @@ struct mux_device
 	int version;
 	uint16_t rx_seq;
 	uint16_t tx_seq;
+	mutex_t tx_mu;   /* Henge: sequence number stamp + hand-over to the USB layer + increment are ONE step (client thread data and the USB-side ACKs both call send_packet) */
 };
 
 static struct collection device_list;
@@ -238,6 +239,7 @@ static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *he
 	}
 
 	buffer = malloc(total);
+	mutex_lock(&dev->tx_mu);
 	struct mux_header *mhdr = (struct mux_header *)buffer;
 	mhdr->protocol = htonl(proto);
 	mhdr->length = htonl(total);
@@ -248,7 +250,7 @@ static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *he
 			dev->rx_seq = 0xFFFF;
 		}
 		mhdr->tx_seq = htons(dev->tx_seq);
-		mhdr->rx_seq = htons(dev->rx_seq);
+		mhdr->rx_seq = htons(__atomic_load_n(&dev->rx_seq, __ATOMIC_RELAXED));
 	}
 	memcpy(buffer + mux_header_size, header, hdrlen);
 	if(data && length)
@@ -262,6 +264,7 @@ static int send_packet(struct mux_device *dev, enum mux_protocol proto, void *he
 	res = usb_send_ex(dev->usbdev, buffer, total, &queued);
 	{ int k = hv_txring_n % HV_TXRING; hv_txring[k].n = hv_txring_n; hv_txring[k].seq = hv_seq_sent; hv_txring[k].total = total; hv_txring[k].proto = (int)proto; hv_txring[k].queued = queued; hv_txring_n++; }
 	if (dev->version >= 2 && queued) dev->tx_seq++;
+	mutex_unlock(&dev->tx_mu);
 	if (res < 0) {
 		usbmuxd_log(LL_ERROR, "usb_send failed while sending packet (len %d) to device %d: %d%s", total, dev->id, res, queued ? " (queued; the zero-length packet after it failed)" : " (not queued; its sequence number was not used)");
 		if (!queued) free(buffer);   /* a queued buffer belongs to the transfer (freed by its completion callback) */
@@ -825,7 +828,7 @@ void device_data_input(struct usb_device *usbdev, unsigned char *buffer, uint32_
 	uint32_t payload_length;
 
 	if (dev->version >= 2) {
-		dev->rx_seq = ntohs(mhdr->rx_seq);
+		__atomic_store_n(&dev->rx_seq, (uint16_t)ntohs(mhdr->rx_seq), __ATOMIC_RELAXED);   /* Henge: read by send_packet on another thread */
 	}
 
 	switch(ntohl(mhdr->protocol)) {
@@ -874,6 +877,7 @@ int device_add(struct usb_device *usbdev)
 	dev->pktlen = 0;
 	dev->preflight_cb_data = NULL;
 	dev->version = 0;
+	mutex_init(&dev->tx_mu);
 	struct version_header vh;
 	vh.major = htonl(2);
 	vh.minor = htonl(0);
@@ -910,6 +914,7 @@ void device_remove(struct usb_device *usbdev)
 			collection_remove(&device_list, dev);
 			mutex_unlock(&device_list_mutex);
 			free(dev->pktbuf);
+			mutex_destroy(&dev->tx_mu);
 			free(dev);
 			return;
 		}

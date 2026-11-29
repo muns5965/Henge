@@ -977,3 +977,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **수정**: `HvVirtio.q_mu`로 `common_write`(reset 포함)와 `hv_virtq_pop/push`를 직렬화. reset 때문에 outstanding 상태가 지워진 뒤의 push는 이미 `-1`(ASSERT 아님)로 끝나고 요청 쪽은 ABORT.
 - **시험**: `ring_reset`에 드라이버식 큐 설정 쓰기 스레드(같은 값을 MMIO 경로로 반복)를 추가. 락 제거 상태에서 TSan 경합 3건, 락 적용 후 0건(수정 전후 비교). usb-stream plain·usb-faults 통과. **완전한 virtio reset 후 드라이버 재초기화를 흉내 내는 시험은 만들지 못했다.**
 - **미확인**: 인터럽트 설정 이후의 전체 경로(PCI→GIC→vCPU)의 동기화는 이번에도 증명하지 않았다.
+84. **Y700 실기기 로그(g7_run_1795947718682)로 확정한 원인: send_packet의 송신 순번 경합**
+- **로그 근거**: tx-ring에 `n=57601 seq=57600 len=16259`와 `n=57602 seq=57600 len=36`(같은 번호 2회), 다음이 `seq=57602`(57601 누락). virtio-usb의 SEQUENCE 검사(`after 57600 came 57600`)와 게스트의 `Expected 57601 received 57600/57602/57603…`가 같은 지점에서 일치. 즉 **호스트 송신 단계에서 이미 중복 번호가 만들어졌다**(게스트 오독 아님).
+- **원인**: `send_packet()`이 `tx_seq` 읽기→헤더 생성→`usb_send_ex`→`tx_seq++`를 한 단계로 묶지 않았다. 호출은 클라이언트 스레드(`device_client_process`가 `device_list_mutex`를 풀고 `send_tcp`로 데이터 송신)와 USB 수신 쪽(`device_data_input`의 ACK)에서 동시에 올 수 있다. 내가 전에 `tx_seq++`를 "USB 전달 성공 뒤"로 옮긴 변경(제출 실패 시 번호 구멍 방지)이 경합 구간을 헤더 생성~제출 완료로 넓혔다. 원래 코드도 락은 없었으므로 이전 44.54%/54.86% 실패가 모두 이것이었는지는 **확정하지 않는다**.
+- **수정**: `struct mux_device.tx_mu`(device_add에서 init, device_remove에서 destroy). `send_packet`에서 순번 읽기·헤더 생성·`usb_send_ex`·`tx_seq++`·tx-ring 기록을 tx_mu 한 번으로 보호(제출은 비동기 그대로, 완료 대기 없음). `rx_seq`는 수신 스레드가 쓰고 송신 쪽이 읽으므로 relaxed atomic. 락 순서: tx_mu 안에서 다른 락을 잡지 않는다(`usb_send_ex`는 libusb 제출+자기 collection만), libusb 완료 콜백은 별도 이벤트 스레드라 send_packet에 재진입하지 않는다.
+- **시험(호스트)**: `tests/test_usbmuxd_send.c` 9번 — 4스레드가 60000부터(16비트 순환 포함) 4×10000개 동시 송신, 와이어의 순번을 모아 중복·누락 0, 다음 번호 일치 확인. 락 제거 시 실패(3회 모두 exit 1), 적용 시 plain/ASan/TSan 모두 통과(TSan 경고 0). 기존 1~8번(제출 실패·ZLP·즉시 완료 콜백) 유지.
+- **미확인**: 새 APK로 실기기 복원 성공은 미검증. 기존 UPLOAD_FS 2% 정체는 이 순번 오류 이후의 상태로 보이나 별도 회귀 가능성은 새 APK 로그로 확인해야 한다. hv_txring 덤프 읽기는 여전히 락 없는 진단 경로.

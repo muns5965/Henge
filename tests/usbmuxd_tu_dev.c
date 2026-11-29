@@ -3,7 +3,7 @@
 
 struct mux_device *hv_t_mkdev(struct usb_device *u, int version) {
     struct mux_device *d = calloc(1, sizeof *d);
-    d->usbdev = u; d->version = version; d->id = 1; d->rx_seq = 0xFFFF;
+    d->usbdev = u; d->version = version; d->id = 1; d->rx_seq = 0xFFFF; mutex_init(&d->tx_mu);
     return d;
 }
 int hv_t_send(struct mux_device *d, int proto, void *hdr, const void *data, int len) { return send_packet(d, (enum mux_protocol)proto, hdr, data, len); }

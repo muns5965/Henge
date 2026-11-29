@@ -9,6 +9,7 @@
 #define _GNU_SOURCE 1
 #include <libusb.h>
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -25,10 +26,12 @@ static int bad;
 /* ---- mock libusb ---- */
 static int g_script[8], g_nscript, g_si;   /* results the next submits return (0 = accept); past the end: accept */
 static struct libusb_transfer *g_x[32]; static int g_nx;   /* accepted, not yet completed */
+static int g_rec, g_nwire; static unsigned g_wire[200000];
 static int g_allocs, g_frees, g_submits, g_sync;   /* g_sync: a submit completes inside the call (the completion frees the buffer before send_packet returns) */
-struct libusb_transfer *libusb_alloc_transfer(int n) { (void)n; g_allocs++; return calloc(1, sizeof(struct libusb_transfer)); }
-void libusb_free_transfer(struct libusb_transfer *t) { g_frees++; free(t); }
+struct libusb_transfer *libusb_alloc_transfer(int n) { (void)n; __atomic_fetch_add(&g_allocs, 1, __ATOMIC_RELAXED); return calloc(1, sizeof(struct libusb_transfer)); }
+void libusb_free_transfer(struct libusb_transfer *t) { __atomic_fetch_add(&g_frees, 1, __ATOMIC_RELAXED); free(t); }
 int libusb_submit_transfer(struct libusb_transfer *t) {
+    if (g_rec) { int k = __atomic_fetch_add(&g_nwire, 1, __ATOMIC_RELAXED); if (k < 200000) g_wire[k] = hv_t_wire_txseq(t->buffer); t->status = LIBUSB_TRANSFER_COMPLETED; t->actual_length = t->length; t->callback(t); return 0; }
     g_submits++;
     int r = g_si < g_nscript ? g_script[g_si++] : 0;
     if (r == 0 && g_sync) { t->status = LIBUSB_TRANSFER_COMPLETED; t->actual_length = t->length; t->callback(t); return 0; }
@@ -51,6 +54,8 @@ static void reset_counts(void) { g_nscript = g_si = g_nx = 0; g_allocs = g_frees
 #define PROTO_VERSION 0
 #define PROTO_SETUP 2
 #define PROTO_TCP 6
+
+static void *sender9(void *p) { char hdr[64] = {0}; char b[40] = {0}; for (int i = 0; i < 10000; i++) hv_t_send((struct mux_device *)p, PROTO_TCP, hdr, b, i % 3 ? 36 : 3); return NULL; }
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -126,6 +131,15 @@ int main(void) {
       int r = hv_t_send(d, PROTO_SETUP, hdr, "abc", 3);
       EXPECT(r > 0 && g_allocs == g_frees && g_nx == 0, "8 immediate completion: send ok, every buffer and transfer freed (allocs %d frees %d)", g_allocs, g_frees);
       g_sync = 0; hv_t_freeusb(u); free(d); }
+    /* ---- 9. two threads send at once (client data and the USB-side ACKs both call send_packet): every packet must leave with its own number, 0..N-1 each exactly once ---- */
+    { reset_counts(); g_rec = 1; g_nwire = 0; struct usb_device *u = hv_t_mkusb(512); struct mux_device *d = hv_t_mkdev(u, 2); hv_t_settx(d, 60000);   /* start near the 16-bit end: the run wraps */
+      pthread_t th[4]; for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, sender9, d);
+      for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+      int n = g_nwire, dup = 0, miss = 0; static unsigned char seen[200000];
+      for (int i = 0; i < n && i < 200000; i++) { unsigned k = (g_wire[i] - 60000u) & 0xffff; if (k >= 200000 || seen[k]++) dup++; }
+      for (int i = 0; i < n; i++) if (!seen[i]) miss++;
+      EXPECT(n == 4 * 10000 && dup == 0 && miss == 0 && hv_t_txseq(d) == (uint16_t)(60000 + n), "9 four concurrent senders: %d packets, %d duplicate numbers, %d holes, next number %u", n, dup, miss, hv_t_txseq(d));
+      g_rec = 0; hv_t_freeusb(u); free(d); }
     printf(bad ? "FAILED %d\n" : "ALL PASSED\n", bad);
     return bad != 0;
 }

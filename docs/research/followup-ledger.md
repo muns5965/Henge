@@ -1107,3 +1107,19 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **구현**: Henge 시작 대화상자에 실험 항목 'Raster-order 접근 끄기'(`LAGFX_VK_NO_RASTER_ORDER=1`, 기본 꺼짐, 기억 안 함, 상속값 제거, 실행 노트 `raster_order=…`). 근거: 번들 파이프라인은 raster-order 접근 활성 + 입력 attachment 2·color 2·n_bind 32(검토 지적)이고, 저장소의 pipe13-analysis.md가 이 노브(c4)를 계획만 해 두었으나 Henge에서 켤 방법이 없었다. 가설: framebuffer-fetch를 raster-order 플래그 없이 만들면 Turnip A8xx의 36~54 s 컴파일 또는 DEVICE_LOST가 달라질 수 있다 — 달라진다는 근거는 없고 **가르는 시험**일 뿐이다. 부작용: 겹치는 조각에서 오래된 값을 읽을 수 있어 제품 적용 아님. JVM 시험 2건 추가, 전체 743 PASS / 0 FAIL(`tools/g7-exec-launcher-test.sh`).
 
 **상태**: 구현·호스트시험 있음(Henge 쪽 환경변수 전달만; lagfx 쪽 `LAGFX_VK_NO_RASTER_ORDER` 처리는 기존 코드). CI 미확인. 기기 미검증. **미구현/미확인**: 큰 FS를 줄이는 변환기 수정(후속 52로 크기 감소가 증상을 바꾸지 못함 → 우선순위 낮음), fbfetch 변환 전후 구조 비교, lavapipe 정확성 비교(후속 49: 변형당 수 분).
+
+## 128. 127 검토 반영: CI·번들/픽스처 차이·raster-order OFF의 실행 경로 차이 (구현 아님, 호스트 분석)
+
+**CI**: 7ca5d83의 Android G7 lagfx APK, Android engine build, Build Henge IPA 모두 success(직전 43606ab의 APK 실패는 Maven Central 의존성 해석 실패 — 코드 원인 아님, turnip·turnip-a8xx 작업은 성공).
+
+**구분(검토 8)**: 127의 Raster-order 항목은 **실험 수단 추가**이지 문제 해결이 아니다. UberShader·Framebuffer fetch는 미완료로 유지.
+
+**번들 FS 255,588 B vs 픽스처 354 KB(검토 2)**: 번들의 `fs.bc`(75600 B)와 저장소 픽스처 `tests/fixtures/uber_a2xghfc_231501.air.bc`는 **바이트 동일**(cmp 차이 없음, llvm-dis 8139줄·함수 56개 동일). 현재 변환기로 픽스처를 번역하면 255,496 B(번들은 255,588 B, 92 B 차이 — 이후 파이프라인 단계(정점 출력 시그니처 등)로 추정, 미확인). 원장 49·52의 354 KB는 옛 변환기(lagfx fc3f99d)의 출력이므로, **같은 AIR 입력에서 변환기 버전 사이에 SPIR-V가 약 28% 줄었다**(어느 커밋 때문인지는 추적하지 않음). 줄어든 뒤에도 Turnip 지연·DEVICE_LOST, Qualcomm -13이 그대로라는 또 하나의 자료이며 크기 가설을 더 약화시킨다(여전히 인과 배제는 아님).
+
+**호스트 재현(`pipeline-repro`, lavapipe llvmpipe)**: 이 번들의 파이프라인은 3.7 s에 3회 모두 빌드 성공(기록은 0 = 성공, 호스트와 기기의 장치·capability mask 차이는 도구가 경고). 즉 호스트 SPIR-V 검증·lavapipe 컴파일에서는 문제가 재현되지 않는다 — 실패는 기기 드라이버 쪽에서만 관측된다.
+
+**Qualcomm에서 raster-order 가설은 이미 약함(원장 79·80)**: 기기 매트릭스에서 ROAA 플래그가 없는 변형까지 모두 -13, 실패는 FS 모듈 본문을 따라간다. 따라서 이번 Raster-order 시험은 사실상 **Turnip(A8xx)의 지연·DEVICE_LOST** 질문에만 새 정보를 준다.
+
+**Raster-order OFF가 바꾸는 실행 경로(검토 4, 소스 확인 — lagfx instance.c:875, arm64_exec_run.c:605·1555)**: ① 장치 생성 때 `rasterizationOrderColorAttachmentAccess` 기능·확장을 켜지 않음(로그 `raster_order_enabled=0`로 확인 가능; 이전 실행은 `raster_order_enabled=1`). ② fetch 파이프라인의 color-blend `RASTERIZATION_ORDER_ATTACHMENT_ACCESS` 플래그가 꺼짐(파이프라인 키도 달라짐). ③ fetch draw에서 (primitive×instance)>1이면 **primitive마다 sub-draw로 쪼개고 사이에 by-region barrier**를 넣음(상한 16384, 초과 시 draw 거부=`fbf_split_capped`, 화면 누락). 따라서 결과 해석 시 컴파일 시간뿐 아니라 `fbf_split_draws/subdraws/capped`, `draws_skipped`, barrier 수를 같이 봐야 한다(검토의 판정표 수용).
+
+**미실시(검토 3·6)**: framebuffer-fetch 변환 전후 SPIR-V 구조 비교, lavapipe 비트 단위 정확성 시험(변형당 수 분; 이번 턴에는 시작하지 않음). 둘 다 미완료로 남김.

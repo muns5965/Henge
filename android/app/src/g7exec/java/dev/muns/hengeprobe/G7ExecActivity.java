@@ -17,6 +17,7 @@ import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
@@ -43,7 +44,7 @@ public class G7ExecActivity extends Activity {
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
     private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
-    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button advToggle; private LinearLayout adv, dockView;
+    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button advToggle, prepBtn, prepStop; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
@@ -287,6 +288,11 @@ public class G7ExecActivity extends Activity {
             LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(0, 0, 0, (int) (12 * dpx));
             stepsText = new TextView(this); stepsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); card.addView(stepsText);
             stepBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); stepBar.setMax(100); stepBar.setVisibility(View.GONE); card.addView(stepBar);
+            prepBtn = new Button(this); prepBtn.setAllCaps(false); prepBtn.setText("설치 파일 준비 (IPSW · ROM · ECID)"); card.addView(prepBtn);
+            prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
+            prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
+            prepBtn.setOnClickListener(v -> confirmPrep());
+            prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); prepStop.setEnabled(false); });
             adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
             java.util.List<View> keep = java.util.Arrays.asList(titleV, status, cloneBar, consent, start, cancel);
             java.util.List<View> move = new ArrayList<>();
@@ -1264,7 +1270,7 @@ public class G7ExecActivity extends Activity {
         b.append(mark(pf.rom)).append("ROM ").append(pf.rom ? "준비됨" : "없음").append('\n');
         b.append(mark(pf.ecid)).append("VM 고유 ECID ").append(pf.ecid ? "준비됨" : "없음").append('\n');
         b.append(pf.pending ? "✖ 설치 디스크·AUX: 끝나지 않은 격리가 있음(자세히 보기에서 복구)\n" : pf.clean ? "✔ 설치 디스크·AUX: 새로 만들 수 있음\n" : "• 설치 디스크·AUX: 이미 있음(자동 재개·덮어쓰기 없음)\n");
-        if (!(pf.ipsw && pf.rom && pf.ecid)) b.append("※ 없는 항목은 지금은 'Henge JIT Probe'에서 준비합니다.\n");
+        if (!(pf.ipsw && pf.rom && pf.ecid)) b.append("※ 없는 항목은 아래 '설치 파일 준비' 버튼으로 이 화면에서 준비합니다.\n");
         boolean live = r != null && !r.finished();
         if (r != null && r.progress.started()) {
             b.append("\n복원 진행").append(live ? "" : " (마지막 실행, 끝남)").append('\n');
@@ -1278,6 +1284,9 @@ public class G7ExecActivity extends Activity {
             }
             b.append("전체 경과 ").append(r.progress.elapsed(now)).append("\n※ 퍼센트는 현재 단계 기준입니다(전체 진행률은 제공되지 않음).");
         }
+        boolean missing = !(pf.ipsw && pf.rom && pf.ecid);
+        int pv = missing && !prepRunning && !live ? View.VISIBLE : View.GONE;
+        if (prepBtn.getVisibility() != pv) prepBtn.setVisibility(pv);
         String t = b.toString();
         if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
         int vis = live && r.progress.hasStep() ? View.VISIBLE : View.GONE;
@@ -1287,6 +1296,83 @@ public class G7ExecActivity extends Activity {
             if (pc < 0) { if (!stepBar.isIndeterminate()) stepBar.setIndeterminate(true); }
             else { if (stepBar.isIndeterminate()) stepBar.setIndeterminate(false); if (stepBar.getProgress() != pc) stepBar.setProgress(pc); }
         }
+    }
+
+    /** The preparation of what a new device lacks (ECID, ROM, IPSW) from this screen: the same code as the developer app (VmEcid, RomPrep, IpswDownload); nothing that exists is replaced or re-downloaded. */
+    private void confirmPrep() {
+        if (prepRunning) return;
+        final G7ExecLauncher.Preflight pf = G7ExecLauncher.preflight(nativeDirRef, extDirRef, privDir);
+        StringBuilder m = new StringBuilder("지금 없는 항목만 준비합니다. 이미 있는 파일은 다시 받거나 바꾸지 않습니다.\n\n");
+        m.append(pf.ecid ? "• ECID: 이미 있음\n" : "• ECID: 이 기기에서 무작위로 만들어 vm_ecid.txt에 저장합니다(네트워크 없음, DFU 시험 불필요).\n");
+        m.append(pf.rom ? "• ROM: 이미 있음\n" : "• ROM: Apple 서버(updates.cdn-apple.com)에서 859,848바이트 조각을 받아 풀고 크기·SHA-256을 확인합니다.\n");
+        m.append(pf.ipsw ? "• IPSW: 이미 있음\n" : "• IPSW: Apple 서버에서 약 15.7 GiB를 받습니다(이어받기 지원, 받은 뒤 SHA-256 확인). 와이파이를 권장하며, 앱을 앞에 두고 화면을 켜 두세요.\n");
+        m.append("\n이 앱 저장소의 여유 공간: ").append(String.format(java.util.Locale.US, "%.1f GiB", privDir.getUsableSpace() / 1073741824.0));
+        final CheckBox ok = new CheckBox(this); ok.setText("위 내용(Apple 서버에서 받기 포함)에 동의합니다."); ok.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); int pd = (int) (16 * getResources().getDisplayMetrics().density); box.setPadding(pd, pd, pd, 0);
+        TextView mt = new TextView(this); mt.setText(m.toString()); mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); box.addView(mt); box.addView(ok);
+        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("설치 파일 준비").setView(box).setNegativeButton("취소", null).setPositiveButton("준비 시작", null).create();
+        dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!ok.isChecked()) { Toast.makeText(this, "동의에 체크해야 시작합니다.", Toast.LENGTH_SHORT).show(); return; }
+            dlg.dismiss(); runPrep(!pf.ecid, !pf.rom, !pf.ipsw);
+        }));
+        dlg.show();
+    }
+
+    private void prepShow(final String t) {
+        runOnUiThread(() -> { if (!t.equals(prepShown)) { prepShown = t; prepText.setText(t); } });
+    }
+
+    private void runPrep(final boolean needEcid, final boolean needRom, final boolean needIpsw) {
+        if (prepRunning) return;
+        prepRunning = true; prepCancel = false;
+        prepBtn.setVisibility(View.GONE); prepText.setVisibility(View.VISIBLE); prepStop.setVisibility(View.VISIBLE); prepStop.setEnabled(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        final File vmDir = privDir, nativeDir = nativeDirRef, cacheDir = getCacheDir(), filesDir = getFilesDir();
+        new Thread(() -> {
+            final StringBuilder done = new StringBuilder();
+            boolean fail = false;
+            if (needEcid) {   // local only; an existing but unreadable file is reported and NEVER replaced
+                VmEcid.Result er = VmEcid.loadOrCreate(vmDir);
+                boolean good = er.status == VmEcid.Status.CREATED || er.status == VmEcid.Status.LOADED;
+                done.append(good ? "✔ ECID 준비됨\n" : "✖ ECID: " + er.status + " — " + er.detail + "\n");
+                fail = !good;
+            }
+            if (!fail && needRom) {
+                prepShow(done + "▶ ROM 받는 중…");
+                StringBuilder acc = new StringBuilder();
+                File rom = RomPrep.ensure(filesDir, cacheDir, nativeDir, acc);
+                done.append(rom != null ? "✔ ROM 준비됨\n" : "✖ ROM 준비 실패\n" + acc + "\n");
+                fail = rom == null;
+            }
+            if (!fail && needIpsw && !prepCancel) {
+                File exe = new File(nativeDir, "libipswdl.so");
+                if (!exe.exists()) { done.append("✖ IPSW: libipswdl.so가 이 APK에 없습니다.\n"); fail = true; }
+                else {
+                    runOnUiThread(() -> prepStop.setEnabled(true));
+                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(4); prepDl = d;
+                    final String base = done.toString(); final long[] lastUi = {0};
+                    IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
+                        @Override public void onProgress(long dn, long total) {
+                            long now = System.currentTimeMillis();
+                            if (now - lastUi[0] < 1000 || total <= 0) return;
+                            lastUi[0] = now;
+                            prepShow(base + String.format(java.util.Locale.US, "▶ IPSW 받는 중: %.2f / %.2f GiB (%.1f%%)", dn / 1073741824.0, total / 1073741824.0, 100.0 * dn / total));
+                        }
+                        @Override public void onLine(String line) { }
+                    });
+                    prepDl = null;
+                    boolean good = r.code == 0;
+                    done.append(good ? "✔ IPSW 준비됨(SHA-256 확인)\n" : r.code == 8 ? "• IPSW: 중단했습니다. 받은 부분은 남아 있고 다시 누르면 이어받습니다.\n" : "✖ IPSW: 코드 " + r.code + " " + r.text + "\n");
+                    fail = !good;
+                }
+            }
+            final String result = done.toString() + (fail ? "준비가 끝나지 않았습니다. 위 항목을 확인하고 다시 시도하세요." : "준비가 끝났습니다.");
+            prepRunning = false;
+            runOnUiThread(() -> {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                prepStop.setVisibility(View.GONE); prepText.setText(result); prepShown = result; stepsShown = ""; refreshSteps();
+            });
+        }, "g7-prep").start();
     }
 
     private void setAdvanced(boolean open) { adv.setVisibility(open ? View.VISIBLE : View.GONE); advToggle.setText(open ? "자세히 보기 / 고급 설정 ▲ 접기" : "자세히 보기 / 고급 설정 ▼"); if (open) showSummary(); }

@@ -850,3 +850,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **시험**: tests/java/G7ProgressTest 확장(보고된 단계만 행으로, 완료 시간, 재진입 합산, 잘못된 %, begin 초기화) 호스트 JVM 통과. Activity 코드는 CI 컴파일로만 확인, **기기에서 화면 확인 안 함**(레이아웃·접기 동작·깜빡임 개선 여부 미검증).
 - **미구현(2단계)**: IPSW 다운로드·ROM 준비·ECID 생성의 G7 실행 앱 통합(현재 카드에 '없으면 Henge JIT Probe에서 준비'라고 안내), 복원 완료 후 VM 부팅 버튼 자동 전환, DFU 시험 없이 ECID만 생성하는 경로 확인. 공통 모듈 분리가 필요(MainActivity 2443줄에 얽혀 있음).
 - GPU 쪽 작업은 후속 60(Info) 그대로, 이번 UI 작업과 별개.
+
+## 후속 62 — UI 2단계 시작: 이 화면에서 ECID·ROM·IPSW 준비 (검토 UI 3건 + S26/Y700 로그)
+- **변경**: MainActivity.ensureRom을 `RomPrep.ensure`(새 클래스, 본문 그대로)로 분리하고 MainActivity는 위임. G7ExecActivity 단계 카드에 '설치 파일 준비 (IPSW · ROM · ECID)' 버튼(없는 항목이 있고 복원 중이 아닐 때만 표시): 동의 상자(Apple 서버에서 받는 내용·여유 공간 표시) → 없는 항목만 순서대로: ECID(VmEcid.loadOrCreate, DFU 시험 불필요, 있으나 읽을 수 없는 파일은 보고만 하고 교체 안 함) → ROM(RomPrep) → IPSW(기존 IpswDownload, 4연결, 이어받기·SHA-256 확인은 기존 프로그램 그대로, '준비 중단' 버튼). 이미 있는 파일은 다시 받지 않음. 완료되면 단계 카드가 다시 계산됨.
+- **미검증**: 기기 동작 전부(CI 컴파일만). 와이파이 확인은 넣지 않고 동의 문구에서 권장만 함. '복원 완료 후 VM 부팅 화면 자동 전환'(3단계)은 미착수.
+- **S26 순정 드라이버 로그(lagfx fc3f99d, 이전 빌드)**: 109 exec, draw 531 중 506 처리·25 생략, DEVICE_LOST 0, 같은 FS가 BGRA8·RGBA16F 모두 -13(약 15 ms 즉시 거부), M11a(VS+스텁 FS) 성공·M11b(FS) 실패, 마지막 guest 명령 +20.9초 이후 158초간 명령 없음. 422f/Info/Compute 요청 없음 → 이번 구현 검증 안 됨.
+- **Y700 복원 로그(g7_run_1795931269333)**: 복원 **실패**. UPLOAD_IMG(Cryptex1,SystemOS 043-18205-098.dmg.aea) 2,301,575,168 / 5,167,382,528 바이트(44.5%)에서 14:54:36.35 usbmuxd 계층이 'detected duplicate packet. Expected 47247/47248 received 47248…47258'을 연속 기록한 뒤 전송이 멈추고, 정확히 600초 뒤 15:04:36.48 `_restore_send_file_data: Failed to send data (-3)` → 'Unable to successfully restore device'. 이후 VM은 유휴(disk_done 고정). 패킷 시퀀스 어긋남(손실/중복 처리) 지점이 원인 후보이나 이 로그만으로 확정 불가; 해당 코드는 이 저장소 소스에 없음(미확인 위치).

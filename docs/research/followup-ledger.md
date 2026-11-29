@@ -749,3 +749,16 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 구현: g7-spv-stats — 64 KiB 이상 SPIR-V를 드라이버에 넘기기 전에 모듈당 1회 기록(명령 수, 함수 수, 호출, 블록, 분기, 루프, phi, undef, 샘플, 로드/스토어, 가장 큰 함수 4개). 값 추측 없이 단어열만 센다. 저장소의 실제 .spv로 계수 점검(함수 2개 일치). 다음 기기 로그에서 354 KB가 어디서 오는지 수치로 나옴.
 - 하지 않은 것: function constant 값 추측 접기, 최적화 패스. 의미 보존·렌더 결과 비교 수단이 없는 상태에서 넣지 않음.
 - 미해결 유지: Device Lost, -13, 36 s 컴파일, Vertex Input, 4K readback.
+
+## 후속 49 — 354 KB 셰이더를 실제로 열어 봄(093c9dec/877abb4b 수용) + S26 A8xx 3번째 재현
+- 시험 대상: 저장소 픽스처 tests/fixtures/uber_a2xghfc_231501.air.bc를 변환기로 번역한 SPIR-V = 353,900 B(기기 로그의 354,024 B와 124 B 차이: 같은 UberShader A2Xghfc, 바이트 동일은 아님, 기기 쪽 정점 출력 시그니처 변환 차이로 추정(미확인)). spirv-val 통과.
+- 구성(실측, 88,475 words): 함수 56개, 호출 162, 블록 723, OpSwitch 14, 진입 함수 하나가 42,140 words(48%), 둘째 10,141 words. phi 0개. Function 변수 3,172개. 워드 기준 상위: OpStore 14.5%, OpVariable 14.3%, OpConstant 10.3%, OpVectorShuffle 8.7%, OpLoad 8.7%. 즉 저장/변수/적재만 약 37%.
+- 해석(가설): 모든 지역값이 메모리(Function 변수)로 번역돼 크기가 부풀었다. 변환기에 이미 있는 SSA 승격(LAGFX_SPV_SSA)은 명령 20,534→12,417(모드 1), MAXPHI=8이면 353,900→271,992 B(-23%).
+- spirv-opt 일반 최적화는 도움이 안 됨(tools/spv-opt-experiment.sh): -O/-Os 9.5 MB(모든 함수를 인라인해 함수 1개), 지역 SSA 재작성만 1.06 MB(467갈래 switch 합류의 넓은 phi), DCE·죽은 분기 제거는 353,900 B 그대로(죽은 코드 없음). 따라서 '경로 B(값 없이 일반 최적화)'는 이 셰이더에서 효과 없음 확인. 부수 근거: 드라이버가 helper를 인라인하면 실효 크기가 수십 배라는 점은 36 s 컴파일과 앞뒤가 맞으나 확정 아님.
+- 기존 시험: lavapipe 비트 단위 비교(LAGFX_SSA_TEST_BIG=1)는 이 UberShader에서 변형 하나당 수 분이라 이번에 9분 안에 끝나지 않아 결과 없음(미검증으로 표기).
+- 구현: g7-spv-stats를 지적대로 보완 — 워드 기준 상위 opcode 10개(개수·워드·바이트·%), 함수별 워드, 첫 함수 이전 워드, image/access_chain 분류 수정(OpImage는 제외, Fetch/Gather는 샘플 쪽), 중복 억제 64개로 확대하고 가득 차면 한 번만 알림. '드라이버에 넘기기 전'은 'vkCreateGraphicsPipelines 직전(셰이더 모듈은 이미 있을 수 있음)'으로 정정.
+- 시작 대화상자에 실험 항목 'SPIR-V SSA 승격 실험'(기본 꺼짐, 기억 안 함): LAGFX_SPV_SSA=3, MAXPHI=8. 목적은 다음 기기 시험에서 크기 -23%가 Turnip 컴파일 시간과 DEVICE_LOST에 영향을 주는지 보는 것. 제품 적용 아님(동일 결과 미증명). JVM 시험 추가·통과.
+- 새 S26 A8xx 로그(4c9fdd94/5aa96d76, APK e69b0aa, lagfx 46d3575; g7-spv-stats는 아직 없음): 같은 FS 880f…가 pipe_ref=30으로 28.6 s 빌드(VkResult 0) → 같은 exec의 인덱스 draw 3건 → fence 대기 -4 DEVICE_LOST(exec 12). 이전 두 로그와 합쳐 S26 A8xx에서 3번 연속 같은 순서. 이 exec 직전에는 draw 26건이 정상 처리.
+- 정정: 후속 41에서 dummy_vb를 '한 번만 찍힌다'로 정리했지만 이 로그에서는 DEVICE_LOST exec의 draw 3건 모두에서 찍힘. 다만 9dda9568 로그는 dummy_vb 0건인데도 DEVICE_LOST라 필요조건은 아님(원인 확정 불가, 계속 미해결).
+- 정정(검토 지적): 후속 48의 '46218824117'은 IPA 빌드, APK CI는 46218824169.
+- 미해결 유지: Device Lost, -13, 28~36 s 컴파일. Vertex Input, 4K readback, 단계별 픽셀 비교는 이번에도 미착수(다음 작업).

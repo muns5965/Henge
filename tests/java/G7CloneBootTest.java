@@ -52,6 +52,11 @@ public class G7CloneBootTest {
           check("g7-gpu-options names the GPU-exec state, default OFF", !G7CloneBoot.gpuExec && G7CloneBoot.lastGpuNote.startsWith("gpu_exec=OFF") && !env.containsKey("LAGFX_ARM64_EXEC"));
           G7CloneBoot.gpuExec = true; java.util.Map<String, String> e3 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e3, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
           check("g7-gpu-options names the GPU-exec state when ON", G7CloneBoot.lastGpuNote.startsWith("gpu_exec=ON") && "1".equals(e3.get("LAGFX_ARM64_EXEC"))); G7CloneBoot.gpuExec = false;
+          { java.util.List<String> cmd = java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r");
+            java.util.Map<String, String> s0 = new java.util.HashMap<>(); s0.put("LAGFX_SPV_SSA", "4"); s0.put("LAGFX_SPV_SSA_MAXPHI", "99"); G7CloneBoot.spvSsa = false; G7CloneBoot.lagfxEnv(s0, cmd);
+            check("spv_ssa OFF removes an inherited LAGFX_SPV_SSA / MAXPHI and says OFF", !s0.containsKey("LAGFX_SPV_SSA") && !s0.containsKey("LAGFX_SPV_SSA_MAXPHI") && G7CloneBoot.lastGpuNote.contains("spv_ssa=OFF"));
+            java.util.Map<String, String> s1 = new java.util.HashMap<>(); G7CloneBoot.spvSsa = true; G7CloneBoot.lagfxEnv(s1, cmd);
+            check("spv_ssa ON sets LAGFX_SPV_SSA=3 and MAXPHI=8 and says ON", "3".equals(s1.get("LAGFX_SPV_SSA")) && "8".equals(s1.get("LAGFX_SPV_SSA_MAXPHI")) && G7CloneBoot.lastGpuNote.contains("spv_ssa=ON")); G7CloneBoot.spvSsa = false; }
           { File dd = Files.createTempDirectory("dd").toFile(); G7CloneBoot.captureData = true;
             java.util.Map<String, String> e4 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e4, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
             check("render replay requested without gpu exec/dump: no env, the log says it is not active", !e4.containsKey("LAGFX_ARM64_DUMP_DATA") && G7CloneBoot.lastGpuNote.contains("render_replay=REQUESTED BUT NOT ACTIVE"));

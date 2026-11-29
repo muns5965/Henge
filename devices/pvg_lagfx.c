@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "libapplegfx-vulkan.h"
+#include "poll_limit.h"
 #include "machine.h"
 
 #define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
@@ -268,8 +269,8 @@ void hv_pvg_lagfx_poll(HvPvgLagfx *g) {
         /* The tick can arrive far more often than every 10 ms (measured 17,000 calls/s while an async pipeline build held an exec: 12 % of the 10 s window
            inside the library, device lock taken each time). A fence that signalled is noticed at most 1 ms late; the stamp is only retired at the next call. */
         struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-        const long long now = (long long)ts.tv_sec * 1000000000ll + ts.tv_nsec, last = atomic_load(&g->last_completion_poll_ns);
-        if (last == 0 || now - last >= HV_PVG_LAGFX_POLL_MIN_NS || now < last) { atomic_store(&g->last_completion_poll_ns, now); lagfx_device_poll_completions(g->dev); }
+        const long long now = (long long)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+        if (hv_poll_due(&g->last_completion_poll_ns, now, HV_PVG_LAGFX_POLL_MIN_NS)) lagfx_device_poll_completions(g->dev);
     }
     g_leave(g);
 }

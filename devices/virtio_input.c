@@ -118,22 +118,105 @@ size_t hv_virtio_input_status(const HvVirtioInput *d, char *buf, size_t n) {
                      (unsigned long long)__atomic_load_n(&d->config_queries, __ATOMIC_RELAXED), A(select_seen), A(ev_subsel_seen), A(abs_info_seen),
                      (unsigned long long)__atomic_load_n(&d->status_buf_returned, __ATOMIC_RELAXED));
 #undef A
+    if (w > 0 && (size_t)w < n) {
+        int w2 = snprintf(buf + w, n - (size_t)w, " backlog: coalesce=%d coalesced_groups=%llu dropped_events=%llu dropped_motion_groups=%llu pending=%u",
+                          d->coalesce, (unsigned long long)__atomic_load_n(&d->coalesced_groups, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&d->dropped, __ATOMIC_RELAXED),
+                          (unsigned long long)__atomic_load_n(&d->dropped_motion_groups, __ATOMIC_RELAXED), (unsigned)(__atomic_load_n(&d->tail, __ATOMIC_RELAXED) - __atomic_load_n(&d->head, __ATOMIC_RELAXED)));
+        if (w2 > 0) w += w2;
+    }
     return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
 }
 
-void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_t value) {
-    if (!d) return;
-    pthread_mutex_lock(&d->mu);
+/* Ring helpers (under mu). */
+#define RG(i) (d->ring[(i) % HV_VINPUT_RING])
+static int is_motion(const HvVirtioInput *d, uint32_t i) { return RG(i).type == HV_EV_REL && (RG(i).code == HV_REL_X || RG(i).code == HV_REL_Y); }
+
+/* The group [s, e] (e = index of its SYN) is pure pointer motion: only REL_X / REL_Y and the closing SYN. */
+static int motion_group(const HvVirtioInput *d, uint32_t s, uint32_t e) {
+    if (e == s) return 0;
+    for (uint32_t i = s; i < e; i++) if (!is_motion(d, i)) return 0;
+    return RG(e).type == HV_EV_SYN;
+}
+
+/* Index of the first event of the group that ends at the SYN at e, never before head. */
+static uint32_t group_start(const HvVirtioInput *d, uint32_t e) {
+    uint32_t s = e;
+    while (s > d->head && RG(s - 1).type != HV_EV_SYN) s--;
+    return s;
+}
+
+/* Overflow with coalescing on: drop the oldest whole group that has no key/button edge in it (keeps SYN framing and every edge): first a pure-motion group, else a pure
+   REL group (wheel); 0 if there is none. */
+static int drop_oldest_group(HvVirtioInput *d) {
+    for (int pass = 0; pass < 2; pass++) {
+        uint32_t s = d->head;
+        while (s != d->tail) {
+            uint32_t e = s;
+            while (e != d->tail && RG(e).type != HV_EV_SYN) e++;
+            if (e == d->tail) break;   /* the rest is an unfinished group */
+            int ok = e > s && RG(e).type == HV_EV_SYN;
+            for (uint32_t i = s; ok && i < e; i++) ok = pass == 0 ? is_motion(d, i) : RG(i).type == HV_EV_REL;
+            if (ok) {
+                uint32_t n = e - s + 1;
+                for (uint32_t i = s; i + n != d->tail; i++) RG(i) = RG(i + n);
+                d->tail -= n;
+                d->dropped += n; d->dropped_motion_groups++;
+                return 1;
+            }
+            s = e + 1;
+        }
+    }
+    return 0;
+}
+
+/* The group that was just closed (SYN at tail-1) and the one before it are both pure motion and neither was handed to the guest: replace them by one group with the summed deltas.
+   Sums are exact (relative motion); a sum beyond +-HV_VINPUT_COALESCE_MAX on an axis is not merged. */
+static void coalesce_tail(HvVirtioInput *d) {
+    uint32_t e2 = d->tail - 1, s2 = group_start(d, e2);
+    if (!motion_group(d, s2, e2) || s2 == d->head || RG(s2 - 1).type != HV_EV_SYN) return;
+    uint32_t e1 = s2 - 1, s1 = group_start(d, e1);
+    if (!motion_group(d, s1, e1)) return;
+    int64_t sum[2] = {0, 0};
+    for (uint32_t i = s1; i < e2; i++) sum[RG(i).code] += (int32_t)RG(i).value;
+    for (int a = 0; a < 2; a++) if (sum[a] > HV_VINPUT_COALESCE_MAX || sum[a] < -HV_VINPUT_COALESCE_MAX) return;
+    d->tail = s1;
+    d->coalesced_groups++;
+    for (int a = 0; a < 2; a++) if (sum[a]) { RG(d->tail).type = HV_EV_REL; RG(d->tail).code = (uint16_t)a; RG(d->tail).value = (uint32_t)(int32_t)sum[a]; d->tail++; }
+    if (d->tail != s1) { RG(d->tail).type = HV_EV_SYN; RG(d->tail).code = 0; RG(d->tail).value = 0; d->tail++; }
+}
+
+static void push_locked(HvVirtioInput *d, uint16_t type, uint16_t code, int32_t value) {
     if (d->tail - d->head == HV_VINPUT_RING) {
-        d->head++; /* full: lose the oldest */
-        d->dropped++;
+        if (!(d->coalesce && drop_oldest_group(d))) { d->head++; d->dropped++; }   /* full: lose the oldest */
     }
     uint32_t i = d->tail++ % HV_VINPUT_RING;
     d->ring[i].type = type;
     d->ring[i].code = code;
     d->ring[i].value = (uint32_t)value;
+    if (d->coalesce && type == HV_EV_SYN) coalesce_tail(d);
+}
+
+void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_t value) {
+    if (!d) return;
+    pthread_mutex_lock(&d->mu);
+    push_locked(d, type, code, value);
     pthread_mutex_unlock(&d->mu);
     hv_machine_wake(d->vio.m);
+}
+
+void hv_virtio_input_send_group(HvVirtioInput *d, const HvVinputEvent *ev, unsigned n) {
+    if (!d || !ev || !n) return;
+    pthread_mutex_lock(&d->mu);
+    for (unsigned i = 0; i < n; i++) push_locked(d, ev[i].type, ev[i].code, ev[i].value);
+    pthread_mutex_unlock(&d->mu);
+    hv_machine_wake(d->vio.m);
+}
+
+void hv_virtio_input_set_coalesce(HvVirtioInput *d, int on) {
+    if (!d) return;
+    pthread_mutex_lock(&d->mu);
+    d->coalesce = on ? 1 : 0;
+    pthread_mutex_unlock(&d->mu);
 }
 
 uint64_t hv_virtio_input_recycled(const HvVirtioInput *d) {

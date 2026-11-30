@@ -26,6 +26,10 @@ enum { HV_VINPUT_KEYBOARD, HV_VINPUT_MOUSE };
 #define HV_BTN_MIDDLE 0x112
 
 #define HV_VINPUT_RING 4096
+/* Largest summed REL_X / REL_Y delta (per axis) that coalescing may build; beyond it two motion groups stay separate. */
+#define HV_VINPUT_COALESCE_MAX 200
+
+typedef struct { uint16_t type, code; int32_t value; } HvVinputEvent;
 
 typedef struct HvVirtioInput {
     HvVirtio vio;
@@ -44,11 +48,20 @@ typedef struct HvVirtioInput {
        ev_subsel_seen bit t = EV_BITS asked for event type t (1 KEY, 2 REL, 3 ABS); abs_info_seen bit c = ABS_INFO asked for axis c; both only on a write that
        carries subsel (a select-only write may still hold the previous subsel). */
     uint32_t select_seen, ev_subsel_seen, abs_info_seen;
+    /* Backlog handling, default OFF (hv_virtio_input_set_coalesce): while the guest has not taken the events, two consecutive pure-motion groups
+       (REL_X/REL_Y + SYN) are merged into one with the summed deltas, and a full ring drops its oldest whole motion group instead of the oldest
+       single event (which could be a SYN or a button/key edge). Off = the original behaviour, event for event. */
+    int coalesce;
+    uint64_t coalesced_groups, dropped_motion_groups;
 } HvVirtioInput;
 
 HvVirtioInput *hv_virtio_input_create(HvMachine *m, HvPcie *bus, int kind);
 /* Any thread: queue one event (send HV_EV_SYN, 0, 0 after each group). */
 void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_t value);
+/* Any thread: queue events as ONE atomic group (no other thread's events can land between them). Put the closing HV_EV_SYN last. */
+void hv_virtio_input_send_group(HvVirtioInput *d, const HvVinputEvent *ev, unsigned n);
+/* Default OFF. On: merge undelivered motion groups and drop whole motion groups on overflow (see HvVirtioInput.coalesce). Any thread. */
+void hv_virtio_input_set_coalesce(HvVirtioInput *d, int on);
 /* CPU thread: hand queued events to the guest's buffers. */
 void hv_virtio_input_poll(HvVirtioInput *d);
 /* Events delivered beyond the guest's initially posted buffers = buffers the guest driver re-posted after consuming (0 if never ran out). */

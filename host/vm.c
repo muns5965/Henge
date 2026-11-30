@@ -1068,9 +1068,12 @@ void hv_vm_key_hid(uint8_t usage, int down) {
 static void move_now(void *ctx) {
     int64_t packed = (int64_t)(intptr_t)ctx;
     int32_t dx = (int32_t)(packed >> 32), dy = (int32_t)packed;
-    if (dx) hv_virtio_input_send(board.mouse, HV_EV_REL, HV_REL_X, dx);
-    if (dy) hv_virtio_input_send(board.mouse, HV_EV_REL, HV_REL_Y, dy);
-    hv_virtio_input_send(board.mouse, HV_EV_SYN, 0, 0);
+    /* One atomic group (REL_X, REL_Y, SYN): the wheel path runs on the caller's thread and must not land between them. */
+    HvVinputEvent g[3]; unsigned n = 0;
+    if (dx) g[n++] = (HvVinputEvent){HV_EV_REL, HV_REL_X, dx};
+    if (dy) g[n++] = (HvVinputEvent){HV_EV_REL, HV_REL_Y, dy};
+    g[n++] = (HvVinputEvent){HV_EV_SYN, 0, 0};
+    hv_virtio_input_send_group(board.mouse, g, n);
 }
 
 void hv_vm_mouse_move(int dx, int dy) {
@@ -1082,8 +1085,8 @@ static void left_update(void) {
     int down = left_user || left_click;
     if (down == left_sent) return;
     left_sent = down;
-    hv_virtio_input_send(board.mouse, HV_EV_KEY, HV_BTN_LEFT, down);
-    hv_virtio_input_send(board.mouse, HV_EV_SYN, 0, 0);
+    HvVinputEvent g[2] = {{HV_EV_KEY, HV_BTN_LEFT, down}, {HV_EV_SYN, 0, 0}};
+    hv_virtio_input_send_group(board.mouse, g, 2);
 }
 
 static void button_now(void *ctx) {
@@ -1104,8 +1107,8 @@ static void button_now(void *ctx) {
             rctrl_hold(&rctrl_click, 0);
         }
     } else if (button == 2) {
-        hv_virtio_input_send(board.mouse, HV_EV_KEY, HV_BTN_MIDDLE, down);
-        hv_virtio_input_send(board.mouse, HV_EV_SYN, 0, 0);
+        HvVinputEvent g[2] = {{HV_EV_KEY, HV_BTN_MIDDLE, down}, {HV_EV_SYN, 0, 0}};
+        hv_virtio_input_send_group(board.mouse, g, 2);
     }
 }
 
@@ -1118,8 +1121,8 @@ void hv_vm_mouse_button(int button, int down) {
 static void wheel(uint16_t axis, int amount) {
     while (amount) {
         int piece = amount > 100 ? 100 : amount < -100 ? -100 : amount;
-        hv_virtio_input_send(board.mouse, HV_EV_REL, axis, piece);
-        hv_virtio_input_send(board.mouse, HV_EV_SYN, 0, 0);
+        HvVinputEvent g[2] = {{HV_EV_REL, axis, piece}, {HV_EV_SYN, 0, 0}};
+        hv_virtio_input_send_group(board.mouse, g, 2);
         amount -= piece;
     }
 }

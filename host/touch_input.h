@@ -40,6 +40,19 @@ enum { HV_TOUCH_DOWN = 0, HV_TOUCH_UP = 1, HV_TOUCH_MOVE = 2, HV_TOUCH_CANCEL = 
 #define HV_TOUCH_STEP_MAX 200
 #define HV_TOUCH_STALE_STEPS 5        /* this many consecutive steps with no change in the guest's pointer feedback = the feedback is frozen (see fb_ok in touch_input.c) */
 
+/* Bounded open loop (the guest pointer never gets where we aim: feedback absent, frozen, jittering, or the guest ignores the mouse). Closed-loop steps for one stationary aim are
+   limited to HV_TOUCH_LOOP_BUDGET without the pointer arriving; then the module goes OPEN LOOP for HV_TOUCH_OPEN_MS (doubling each time it happens again without a confirmed
+   arrival, up to HV_TOUCH_OPEN_MAX_MS): it ignores the feedback, homes at most HV_TOUCH_OPEN_MAX_HOMES times per episode and dead-reckons 1:1, so what it can still send is bounded by
+   the distance, not by time. All moves go through a token bucket (HV_TOUCH_RATE_HZ steady, HV_TOUCH_RATE_BURST burst) so no mode can flood the guest. After the episode the closed
+   loop gets HV_TOUCH_RETRY_STEPS more steps. A confirmed arrival (feedback within 1.5 px) clears all of it. */
+#define HV_TOUCH_LOOP_BUDGET 40
+#define HV_TOUCH_RETRY_STEPS 8
+#define HV_TOUCH_OPEN_MS 4000
+#define HV_TOUCH_OPEN_MAX_MS 32000
+#define HV_TOUCH_OPEN_MAX_HOMES 1
+#define HV_TOUCH_RATE_HZ 100          /* move events per second, steady state */
+#define HV_TOUCH_RATE_BURST 64        /* at most this many in one go (dead reckoning sends up to 40 steps in one tick) */
+
 typedef struct HvTouch {
     HvInputSink sink;
     float vx, vy, vw, vh;          /* the rectangle of the view that shows the display */
@@ -71,6 +84,10 @@ typedef struct HvTouch {
     float ev_last_x, ev_last_y;
     int64_t ev_last_ms;
     int stale, nofb_sends; unsigned stale_count;   /* feedback judged frozen (ignored, dead reckoning used); steps sent in a row without it changing; how often that was decided */
+    double best_dist;              /* closest the guest pointer has been to the current aim since the last progress reset (loop budget)  */
+    int loop_steps;                /* closed-loop steps sent since the last confirmed arrival / new touch */
+    int open_loop, open_homes; int64_t open_since_ms, open_len_ms; unsigned open_count;   /* open-loop episode state; open_len_ms = the length the next episode gets */
+    double tokens; int64_t tok_ms; int tok_init; unsigned rate_limited;   /* token bucket for move events; how many moves it refused */
     int tgt_seq; float tgt_src_x, tgt_src_y;   /* how many times the target was set, and the view point that set it last (diagnostics only) */
 } HvTouch;
 
@@ -101,6 +118,7 @@ typedef struct {
     double pointer_x, pointer_y;
     int drag, button_held;
     int feedback_stale; unsigned stale_count;   /* the guest's pointer feedback was judged frozen (unchanged over HV_TOUCH_STALE_STEPS steps) and is ignored: dead reckoning, pointer_confirmed 0 */
+    int open_loop; unsigned open_count, rate_limited; int loop_steps;   /* bounded open loop: in an episode now; episodes so far; moves the rate limit refused; closed-loop steps since the last confirmed arrival */
     int tgt_seq;                 /* number of times the target was set (every call that converts a view point, same point or not; UP, two-finger and ignored events do not). A cancel keeps it. */
     float tgt_src_x, tgt_src_y;  /* the view point the current target was converted from; meaningful only while has_target */
 } HvTouchDiag;

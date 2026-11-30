@@ -1317,3 +1317,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 검토 지적을 소스에서 확인: (1) `m->hung` 배열 realloc 실패 시 fence가 추적되지 않아 `hung_busy()`가 그 작업을 모름; (2) `hung_busy()`가 NOT_READY 외 모든 결과(예: OUT_OF_HOST_MEMORY)를 '완료'로 취급. 수정(lagfx 4dce3eaf5a527a907ce7e2bc89967dc296d3913c): 추적 실패 시 `hung_untracked`를 켜고 bounded queue-idle 관측 전까지 busy 유지; 완료로 보는 결과는 SUCCESS·DEVICE_LOST뿐, 그 외 오류는 fence를 유지하고 객체 해제 보류. 호스트 시험: OOM 훅 12로 untracked 경로 시험 추가. 오류 결과(OUT_OF_HOST_MEMORY 등) 경로는 주입 수단이 없어 시험하지 못함(코드 검토만).
 - 검토 지적 중 미반영: render_forget_view의 submit 오류와 wait 오류 구분, pipeline async 종료 시 abandoned 검사와 객체 파괴 사이 수명 — 별도 검토 필요(미착수). #24 원인은 계속 미해결.
 - Y700: 검토 의견은 TB320FC·Adreno 730이라고 하나 원본 export-info는 우리 쪽에도 없어 귀속 미확정.
+
+## 151 — 150번 검토 반영(시험 보강·forget_view 오류 구분·#24 재분류)
+- 시험 보강(호스트): 실제로 막힌 큐(VkEvent 대기 cb) 위에서 hook 12로 timed-out 원샷을 추적 불가로 만든 뒤 — untracked 유지, 삭제 요청한 객체는 주차(해제 안 됨), flush에도 해제 안 됨, 큐를 풀면 다음 probe에서 플래그 해제·정리 — 확인. 이전 OOM 시험은 큐가 idle이라 '해제 방지'를 직접 보이지 못했다는 지적이 맞았다.
+- render_forget_view: submit 성공 후 wait가 TIMEOUT뿐 아니라 다른 오류(OUT_OF_HOST_MEMORY 등)를 내도 probe fence를 파괴하지 않고 idle_pending으로 유지(큐가 아직 신호할 수 있음). submit 자체 실패·fence 생성 실패는 이전처럼 파괴. 오류 주입 시험은 만들지 못함(코드 검토만).
+- 미반영 지적: pipeline async 종료 시 abandoned 검사와 Vulkan 객체 파괴 사이의 수명, DEVICE_LOST 반환과 기존 device_lost 래치의 연동 확인(FAULT 후에도 device_lost를 켜지 않는 기존 동작은 그대로) — 미착수.
+- #24: 원인 미확정이므로 '구현 완료·검증 대기'에서 '부분 구현'으로 재분류(대기 15→14, 부분 8→9).
+- export-info의 기기 줄에 SoC(제조사·모델, API 31+) 추가. GPU 식별(deviceName·deviceID·chip id)은 G7GpuIdentity 줄이 이미 담당. 호스트 Java 검사만(android.* 미검사).

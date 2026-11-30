@@ -1294,7 +1294,7 @@ public class G7ExecActivity extends Activity {
         // the dialog may have stayed open while a boot started: a run in progress is still writing its logs and dump, so re-check right now, not only when the dialog opened
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅이 실행 중입니다. 실행이 끝난 뒤에 내보낼 수 있습니다."); return; }
         status.setText("ZIP을 만드는 중… (" + dr.id + ")");
-        final String ver = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", SDK " + android.os.Build.VERSION.SDK_INT + ", device " + android.os.Build.DEVICE + ", board " + android.os.Build.BOARD + ", hardware " + android.os.Build.HARDWARE
+        final String ver = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", SDK " + android.os.Build.VERSION.SDK_INT + ", device " + android.os.Build.DEVICE + ", board " + android.os.Build.BOARD + ", hardware " + android.os.Build.HARDWARE + ", soc " + (android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL : "n/a")
                 + (android.os.Build.VERSION.SDK_INT >= 31 ? ", soc " + android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL : "");
         new Thread(() -> {
             String msg; File zip = null;

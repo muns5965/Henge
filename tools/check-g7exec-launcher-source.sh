@@ -211,6 +211,14 @@ grep -q 'adapter\|setAdapter(new android.widget.ArrayAdapter<>(this, android.R.l
 grep -q 'of %.0f MB jit' core/dispatch.c || bad "core/dispatch.c: the stats line must show the JIT region size"
 grep -q 'g7-jit: t=' host/ui_runner_vm_clone.c || bad "host/ui_runner_vm_clone.c: the g7-jit window line is missing"
 for f in ' req=%llu' ' dup=%llu' ' ef_det=%llu' ' first_s=%.2f'; do grep -q -- "$f" host/ui_runner_vm_clone.c || bad "host/ui_runner_vm_clone.c: the g7-jit line lost the integ7 engine counters ($f)"; done
+# the boot environment comparison (G7BootEnvCompare): read-only; its only write is the new text report (CREATE_NEW); nothing deleted/moved, no process, no write-mode open; the activity only calls it
+BE=$XJ/G7BootEnvCompare.java
+[ -f "$BE" ] || bad "G7BootEnvCompare.java is missing"
+x=$(grep -nE 'ProcessBuilder|Runtime\.getRuntime|\.exec\(|\.delete\(|deleteIfExists|renameTo|Files\.(delete|move|copy)|FileOutputStream|FileWriter|RandomAccessFile\([^)]*"rw|StandardOpenOption\.(APPEND|TRUNCATE_EXISTING|WRITE|DELETE_ON_CLOSE)|setWritable|setLastModified|createNewFile|mkdir' "$BE"); [ -z "$x" ] || { bad "G7BootEnvCompare must only read (plus the one new report):"; echo "$x"; }
+[ "$(grep -c 'Files\.write(' "$BE")" = 1 ] && grep -q 'StandardOpenOption.CREATE_NEW);' "$BE" || bad "G7BootEnvCompare: exactly one write, the report, with CREATE_NEW"
+[ "$(grep -c 'new RandomAccessFile(' "$BE")" = 2 ] && [ "$(grep -c 'new RandomAccessFile([a-z]*, "r")' "$BE")" = 2 ] || bad "G7BootEnvCompare: RandomAccessFile only in mode \"r\""
+grep -q 'G7BootEnvCompare.report(' "$A" && grep -q 'G7BootEnvCompare.listClones(' "$A" || bad "the activity must call G7BootEnvCompare"
+! grep -qE 'boot-mode|boot-volume|recovery' "$BE" || bad "G7BootEnvCompare must not assume variable names (no NVRAM write, no recovery selection)"
 # the execution manifest overlay: one activity, only the activity of this build
 [ "$(grep -c '<activity' $X/AndroidManifest.xml)" = 1 ] || bad "the g7exec manifest declares exactly one activity"
 # the general manifest does not mention it

@@ -325,6 +325,10 @@ def parse_lagfx(path):
                     pending_refs.append((i, int(m.group(1)), int(m.group(2))))
             elif "g7-gpu-pending: exec FAILED" in ln:
                 mark("exec_failed_pending", i)
+            elif "g7-gpu-pending: exec not finished after the bounded wait" in ln:
+                # fence never signalled inside the bounded wait: a hang, even when the run ends
+                # before the driver reports DEVICE_LOST (run 1795954472564 / clone-004).
+                mark("exec_unfinished_pending", i)
             elif "g7-gpu-pipe: resolved=" in ln:
                 last["pipe"] = (i, kvs(ln))
             elif "g7-gpu-run: execs=" in ln:
@@ -547,7 +551,8 @@ def summarize(run_id, cb, lg, lg_name, cb_name, lg_variants, cb_variants, exp):
     lost = first.get("device_lost_seen")
     efail = first.get("exec_failed_pending")
     fencef = first.get("fence_wait_failed")
-    gpu_fault_lines = [x for x in (lost, efail, fencef, first.get("cq_hard_timeout_line")) if x]
+    unfin = first.get("exec_unfinished_pending")
+    gpu_fault_lines = [x for x in (lost, efail, fencef, unfin, first.get("cq_hard_timeout_line")) if x]
     gfail = min(gpu_fault_lines) if gpu_fault_lines else None
     o["gpu_fault_first_line"] = gfail or ""
     cls = ""
@@ -566,6 +571,8 @@ def summarize(run_id, cb, lg, lg_name, cb_name, lg_variants, cb_variants, exp):
             ok_line = o["uber_last_ok_line"]
             if gfail and gfail > min(x["line"] for x in uber_ok_vk):
                 cls = "FINAL_FAIL:uber_built_then_gpu_fault"
+                if not (lost or efail or fencef) and unfin:
+                    cls = "FINAL_FAIL:uber_built_then_fence_unfinished"
             else:
                 cls = "UBER_OK_NO_FAULT"
         elif ub_fail:

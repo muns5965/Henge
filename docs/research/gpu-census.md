@@ -33,7 +33,8 @@ Stage definitions used for the classification column (`class`):
 * `PIPE_REJECT`: pre-build reject (`shader needs device capabilities ... pipeline not built` or `framebuffer-fetch pipeline not built (no_local_read)`).
 * `PIPE_FAIL`: `vkCreateGraphicsPipelines` returned an error for the Uber pair.
 * `FINAL_FAIL`: the Uber pipeline was built (VkResult 0) and afterwards DEVICE_LOST / `exec FAILED` / fence wait failed / `cq: GPU FAULT (hard timeout)` appeared at a later log line.
-* `UBER_OK_NO_FAULT`: Uber built, no fault line until the end of the log.
+* `FINAL_FAIL:uber_built_then_fence_unfinished`: the Uber pipeline was built and the exec that uses it logged `g7-gpu-pending: exec not finished after the bounded wait (fence NOT signalled)`, but the run ended (180 s stop) before the driver reported DEVICE_LOST / a hard timeout. A hang, not a success (added in ledger 145).
+* `UBER_OK_NO_FAULT`: Uber built, no fault line and no unfinished-fence line until the end of the log.
 * `UBER_NOT_REACHED`: no Uber event of any kind in the log.
 
 ## 1. Main table - every run
@@ -112,16 +113,16 @@ Ordinary pipelines compile in single-digit milliseconds on both drivers; the com
 |---|---|---|---|---|---|---|---|
 | QC / A840 | 5 | 0 | **5 (100%)**, 12 events, -13 | 0 | - | - | failure returns after 20-331 ms (only logged when >= 20 ms; `g7-gpu-slow phase=pipe_fail`) |
 | QC / A730 | 10 | 9 (5 translate refused `Int64`, 1 caps-mask reject, 3 never reached) | 1 (512 KB variant) | 0 | - | - | - |
-| TU27 / A840 | 10 | 0 | 0 | **10 (100%)** | **9 (90%)** | 1 | n=10: mean 31.6 s, median 32.4 s, min 17.5 s, max 53.9 s |
+| TU27 / A840 | 10 | 0 | 0 | **10 (100%)** | **10 (100%)**: 9 DEVICE_LOST + 1 fence never signalled (clone-004, run ended before DEVICE_LOST; corrected in ledger 145) | 0 | n=10: mean 31.6 s, median 32.4 s, min 17.5 s, max 53.9 s |
 | TU27 / A725 | 1 | 0 | 0 | 1 | 1 (DEVICE_LOST) | 0 | 25.0 s |
-| TU26 / A725 | 1 | 0 | 0 | 1 | 1 (cq hard timeout, no DEVICE_LOST) | 0 | 31.8 s |
-| TU26 / A730 | 3 | 1 (no_local_read reject) | 0 | 2 (1 confirmed by `g7-pipe-slow-vk`, 1 INFERRED) | 0 | 2 | 34.2 s (inferred), 34.4 s |
+| TU26 / A725 | 1 | 0 | 0 | 1 | 1 (fence unfinished at :24901 then cq hard timeout, no DEVICE_LOST) | 0 | 31.8 s |
+| TU26 / A730 | 3 | 1 (no_local_read reject) | 0 | 2 (1 confirmed by `g7-pipe-slow-vk`, 1 INFERRED) | 1 (1795927374589: fence unfinished, no DEVICE_LOST line) | 1 (1795881659671, only 21 draws) | 34.2 s (inferred), 34.4 s |
 
 Key log evidence (library-log line numbers, file names without the upload prefix):
 * QC / A840 fails fast with -13 for the exact SPIR-V pair 832025a0/42efc320: `g7_lagfx_1795969796135.txt:20093` (`vkCreateGraphicsPipelines failed (-13)`), `:20166` (result, `module=accepted`, `color_format=97`), `:40341-40342` (second event, `color_format=44`). Same -13 with the 255412 B variant (`g7_lagfx_1795955018767.txt:63728, 80292, 155916, 184659`; `phase=pipe_fail ms=274.8` at `:63842`) and with the 354024 B variant (`g7_lagfx_1795845677474.txt:21394`, `g7_lagfx_1795932205302.txt:27810`). So the stock failure does not depend on the SPIR-V variant produced by the translator.
 * TU27 / A840 builds the pair but the GPU then dies: `g7_lagfx_1795970112184.txt:383203` (`vkCreateGraphicsPipelines alone took 53932 ms (VkResult 0)`, hash 832025a0/42efc320), `:383259` (`g7-pipe-built pipe_ref=40 ... build_ms=53938 async=1`), `:383278` `VK_ERROR_DEVICE_LOST seen`, `:383279` `vk wait: VkResult -4`, `:383280` `fence wait failed`, `:383285` `g7-gpu-pending: exec FAILED`. Same pattern in `g7_lagfx_1795975331621.txt:501617` (38409 ms) -> `:501669` DEVICE_LOST; `g7_lagfx_1795959628507.txt:21436` (22216 ms) -> `:21517`; `g7_lagfx_1795969353072.txt:20596` (36212 ms) -> `:41055`.
 * The Uber pipe_ref (framebuffer_fetch=1, n_bind=32) is the fetch pipeline listed in the first pending exec after the build in 7 of 7 runs with a `g7-pipe-built` line (e.g. 1795959628507: built `pipe_ref=40` at :21441, pending `seq=1 pipe_ref=40 framebuffer_fetch=1` at :21464, DEVICE_LOST :21517). That is circumstantial: the pending listing appears to be printed when the long build stalls the engine (INFER), and the one OK run has the same listing (`1795954472565:210159`) without a fault (below).
-* The only TU27 / A840 run that did not fault: `g7_lagfx_1795954472565.txt:210146` (20121 ms, VkResult 0), `:210150` built `pipe_ref=86`, `:210200` `g7-draw: new ... pso=86 vs=b3ff20df fs=a08c83bf reason=ok ... first=136885ms`, then 4271 draws ok, 2119 swaps all `written_back` until the 181 s stop. It is run `clone-004`; the build happens at guest +137 s instead of +20-40 s.
+* CORRECTED (ledger 145): the TU27 / A840 run that logged no DEVICE_LOST is `g7_lagfx_1795954472565.txt` (clone-004): `:210146` build 20121 ms (VkResult 0), `:210150` built `pipe_ref=86`, `:210200` first and only Uber draw (`pso=86`, `pass=4255` = the last pass, `first=136885ms`), `:210155-210157` `exec not finished after the bounded wait (fence NOT signalled ...) draws=2 fetch_draws=1 last_pipe_ref=86 target=1920x1080`, final `cq_pending=1 vk_wait_timeouts=1 held_exec_mask=0x2 last_cmd_age_ms=22237`. The 4271 draws / 2119 swaps counted before it are the guest's other work; the Uber draw itself never completed. The run was stopped at 181 s, about 21 s after the hang began, so the DEVICE_LOST that follows the hang in the other nine runs (e.g. 1795959628507: hang :21462, DEVICE_LOST :21517) had no time to appear. Its first Uber draw also came very late (+137 s vs +23-56 s), because this guest was slower to reach that draw.
 * TU26 / A725 (`g7_lagfx_1795951220809.txt:24885`, 31759 ms): no DEVICE_LOST, but `:266130` `cq: GPU FAULT (hard timeout)`; 2333 swaps, 0 `written_back`, 0 gpu-resolved (`g7-pvg-ops`).
 * QC / A730 never reaches `vkCreate` for the Uber pair on the old lagfx: `g7_lagfx_1795861789542.txt:18862` / `:50792` (`'A2Xghfc' ... not translated (status -4, Int64 narrowing refusal ...)`; the A730 stock driver has no shaderInt64), `g7_lagfx_1795844695556.txt:20591` (`pipeline 40: shader needs device capabilities ... (mask 0x1)` right after the VfxXgh/A2Xghfc read).
 
@@ -151,11 +152,11 @@ Turnip a8xx (Mesa 27.0.0-devel) on A840, Uber pair, same device:
 | `pipe_async=OFF` explicit | 1795969353071 | 1/1 | DEVICE_LOST (:41055) - one run only |
 | `pipe_async=ON` | 1795970112183, 1795975331620 | 2/2 | DEVICE_LOST 2/2 (:383278, :501669); async did not avoid the stall (build_ms 53.9 s / 38.4 s) nor the fault |
 | `pipe_async=ON` + raster-order OFF (`LAGFX_VK_NO_RASTER_ORDER=1`, `raster_order_enabled=0`) + compute OFF | 1795975331620 | 1/1 | DEVICE_LOST - one run, three changes at once, so no single-factor conclusion |
-| clone-004 (sync) | 1795954472564 | 1/1 | **no fault** - one-off; every other condition above faulted |
+| clone-004 (sync) | 1795954472564 | 1/1 | **fence never signalled** (`g7-gpu-pending: exec not finished after the bounded wait`, :210157, `pipe_ref=86 fetch_draws=1 target=1920x1080`; `cq_pending=1 vk_wait_timeouts=1`). The earlier "no fault" reading was wrong: the Uber draw was the last pass of the run, and the run was stopped 21 s later, before the driver reported DEVICE_LOST. Same sequence as the DEVICE_LOST runs (hang first, DEVICE_LOST after), just cut off. |
 | `libvulkan_freedreno` a7xx Mesa 26.0.0 on A730 (`vk_driver=turnip`, clone-001) | 1795881659671, 1795927374589 | 2/2 (inferred / `g7-pipe-slow-vk`) | no fault 2/2, but only 21-30 draws and 2-3 swaps happened (they end before the guest does much) |
 | Mesa 26.0.0 on A725 / Mesa 27 on A725 | 1795951220809 / 1795950764794 | 1/1 each | hard timeout / DEVICE_LOST - one run each |
 
-Repeated: QC / A840 -13 (5/5 runs), QC / A730 `Int64` translate refusal (5/5 old runs that read the pair), TU27 / A840 DEVICE_LOST (9/10). One-off: the clone-004 OK run; the A725 results; every SSA / async-off / raster-off + compute-off result.
+Repeated: QC / A840 -13 (5/5 runs), QC / A730 `Int64` translate refusal (5/5 old runs that read the pair), TU27 / A840 final failure (10/10: 9 DEVICE_LOST + 1 unfinished fence). No run is known to have completed an Uber draw. One-off: the A725 results; every SSA / async-off / raster-off + compute-off result.
 
 ## 4. Older vs newer lagfx / APK
 

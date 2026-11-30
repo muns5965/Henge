@@ -1272,3 +1272,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 **통합**: lagfx 5f94fa7(meson 222 OK / 0 Fail / 2 SKIP): GPU 로그 첫 줄 `g7-run-id:`(번들 상태 해시에는 넣지 않도록 되돌림). Henge: SHM 16 MiB 한도 제거(sparse 파일, 최대 8192x4320, 버전 2, 검증 함수, 호스트 95건·기존 스위트 통과), `g7-exec-launcher-test.sh` 호출별 private 작업 디렉터리·FAIL 있으면 종료 코드 실패(동시 2회 + 삭제 루프에서 FAIL 0).
 - 미검증: SHM의 JNI/runner 코드 NDK 미컴파일, 4K 기기 실행·락 시간 미측정, `G7RunExportTest` 실패 원인은 재현 못 해 확정 못 함(격리로 가능 원인 제거).
 - 지시 중 '기존 핵심 개발 항목 20개' 목록은 저장소에 없어 항목별 작동 성공률 표는 아직 작성하지 못함.
+
+## 145. 센서스 정정(clone-004) + 핵심 20개 항목 명문화
+- **정정**: ledger 144/센서스의 "TU27/A840 10회 중 9회 DEVICE_LOST, 1회(clone-004) 무오류"는 틀렸다. clone-004 런(1795954472564)의 lagfx 로그 `:210157`에 `exec not finished after the bounded wait (fence NOT signalled) draws=2 fetch_draws=1 last_pipe_ref=86 target=1920x1080`, 최종 `cq_pending=1 vk_wait_timeouts=1 held_exec_mask=0x2`가 있다. Uber draw는 그 런의 마지막 pass(4255)였고 첫 Uber draw 21 s 뒤에 시험이 끝나 DEVICE_LOST가 나올 시간이 없었다. 다른 런은 같은 순서(hang → 이후 DEVICE_LOST; 예: 1795959628507은 :21460 hang, :21517 DEVICE_LOST, 1795969353071은 :20620 hang, :41055 DEVICE_LOST)이다.
+- 결론: TU27/A840 Uber **10/10 최종 실패**(9 DEVICE_LOST + 1 fence 미완료). 정상 Uber draw 완료 런 0건. 같은 유형으로 TU26/A730 1795927374589, TU26/A725 1795951220809도 fence 미완료로 재분류. `tools/gpu-census.py`에 `FINAL_FAIL:uber_built_then_fence_unfinished` 분류 추가.
+- 검토 지시 "clone-004만 오류 없음 → 조건 비교"의 전제가 사라졌다. 003과 004의 차이는 성공/실패가 아니라 첫 Uber draw 시점(+23~56 s 대 +137 s)과 관측 시간뿐이다.
+- 핵심 20개 항목은 `report-format-and-master-list.md` 섹션 C에 명문화(검토자 목록 복원).

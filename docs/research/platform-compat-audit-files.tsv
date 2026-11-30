@@ -1,0 +1,785 @@
+path	status	added	deleted	class	compiled_by
+.github/workflows/android-apk.yml	A	248	0	Android-only	Android
+.github/workflows/android-engine.yml	A	564	0	Android-only	Android
+.github/workflows/android-g7exec.yml	A	192	0	Android-only	Android
+.github/workflows/android-g7lagfx.yml	A	247	0	Android-only	Android
+.github/workflows/android-gpu-s4.yml	A	104	0	Android-only	Android
+.github/workflows/android-jit-probe.yml	A	65	0	Android-only	Android
+.github/workflows/android-turnip-a8xx-build.yml	A	69	0	Android-only	Android
+.github/workflows/android-turnip-build.yml	A	95	0	Android-only	Android
+.github/workflows/build-reftest-ipa.yml	A	62	0	tool/doc/test-only	CI only
+.github/workflows/g4-ui-link-check.yml	A	88	0	tool/doc/test-only	CI only
+.github/workflows/vm-installed-link-check.yml	A	74	0	tool/doc/test-only	CI only
+.gitignore	M	26	0	tool/doc/test-only	tooling
+Makefile	M	23	0	COMMON ENGINE (build)	macOS, iOS (Makefile)
+README.ko.md	A	80	0	tool/doc/test-only	none
+README.md	M	60	78	tool/doc/test-only	none
+android/app/build.gradle	A	100	0	Android-only	Android
+android/app/src/g7exec/AndroidManifest.xml	A	35	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.m8.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.m8c.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.asm.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.inline.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.local-single-block.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.locals.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.scalar.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.ssa.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.u2.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.u3.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.u5.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/05e8e53f8e9cad84.red.unify.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.m8.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.m8c.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.asm.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.inline.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.local-single-block.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.locals.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.scalar.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.ssa.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.u2.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.u3.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.u5.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/6a6414ac78d724c1.red.unify.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/MANIFEST.txt	A	41	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.m8.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.m8c.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.O.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.asm.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.inline.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.local-single-block.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.locals.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.scalar.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.ssa.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.u2.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.u3.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.u5.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/assets/red/ce5c70c189b74076.red.unify.fs.spv	A	0	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7AirCaptureExport.java	A	111	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7AuxCompare.java	A	156	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7BootEnvCompare.java	A	336	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7BootMode.java	A	51	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7BootStage.java	A	64	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7Clone.java	A	366	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7CloneBoot.java	A	645	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7CloneHistory.java	A	137	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7CloneMonitor.java	A	136	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7CloneProgress.java	A	73	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7DiskLayout.java	A	77	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExecActivity.java	A	1680	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExecDumpExport.java	A	388	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExecLauncher.java	A	567	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExitInfo.java	A	81	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExitTrace.java	A	43	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7FrameFile.java	A	98	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7GpuCompat.java	A	81	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7GpuIdentity.java	A	126	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7InputMap.java	A	111	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7Isolation.java	A	220	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7LogProvider.java	A	47	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7NetProbe.java	A	148	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7NetState.java	A	105	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7NvramNameHints.java	A	25	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7NvramWrite.java	A	105	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7PipeRepro.java	A	707	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7Progress.java	A	232	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7RestartPolicy.java	A	45	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7RunId.java	A	84	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7RunService.java	A	143	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7RunVerdict.java	A	78	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7Storage.java	A	359	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7UiPolicy.java	A	35	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ZipVerify.java	A	197	0	Android-only	Android
+android/app/src/g7exec/java/dev/muns/hengeprobe/VulkanProbe.java	A	18	0	Android-only	Android
+android/app/src/g7exec/jniLibs/arm64-v8a/.gitkeep	A	0	0	Android-only	Android
+android/app/src/main/AndroidManifest.xml	A	63	0	Android-only	Android
+android/app/src/main/cpp/CMakeLists.txt	A	42	0	Android-only	Android
+android/app/src/main/cpp/keycheck.c	A	9	0	Android-only	Android
+android/app/src/main/cpp/mem_jni.c	A	636	0	Android-only	Android
+android/app/src/main/cpp/mt_jni.c	A	586	0	Android-only	Android
+android/app/src/main/cpp/probe_jni.c	A	241	0	Android-only	Android
+android/app/src/main/cpp/ui_jni.c	A	474	0	Android-only	Android
+android/app/src/main/cpp/vkprobe_jni.c	A	82	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/AddrRefFinder.java	A	348	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/ConstFinder.java	A	301	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/DisplayTestActivity.java	A	297	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G0Verdict.java	A	55	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G2Verdict.java	A	57	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G3Verdict.java	A	59	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G4Verdict.java	A	60	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G5Verdict.java	A	61	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G6Verdict.java	A	62	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G7ProbeActivity.java	A	76	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/G7ProbeLauncher.java	A	134	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/IpswDownload.java	A	112	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/MainActivity.java	A	2357	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/NativeStart.java	A	31	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/RomBranchFinder.java	A	197	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/RomPrep.java	A	113	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/RomSlice.java	A	227	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/RomSliceResultSlot.java	A	81	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/SnapshotViewActivity.java	A	291	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/StopOnce.java	A	16	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmDisplayActivity.java	A	542	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmDisplayG4Activity.java	A	526	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmEcid.java	A	65	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmInstalledDiag.java	A	91	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRomCheck.java	A	57	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerActivity.java	A	43	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerG4Activity.java	A	58	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerG4Launcher.java	A	102	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerG4Run.java	A	76	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerG4Verdict.java	A	73	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerInstalledActivity.java	A	43	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerInstalledLauncher.java	A	113	0	Android-only	Android
+android/app/src/main/java/dev/muns/hengeprobe/VmRunnerLauncher.java	A	82	0	Android-only	Android
+android/build.gradle	A	3	0	Android-only	Android
+android/gradle.properties	A	2	0	Android-only	Android
+android/settings.gradle	A	16	0	Android-only	Android
+core/cpu.h	M	56	2	COMMON ENGINE	macOS, iOS, Android, Linux
+core/dispatch.c	M	233	23	COMMON ENGINE	macOS, iOS, Android, Linux
+core/dispatch.h	M	3	0	COMMON ENGINE	macOS, iOS, Android, Linux
+core/emitfail.h	A	99	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+core/exception.c	M	102	10	COMMON ENGINE	macOS, iOS, Android, Linux
+core/jitstats.h	A	138	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+core/machine.c	M	76	6	COMMON ENGINE	macOS, iOS, Android, Linux
+core/machine.h	M	106	1	COMMON ENGINE	macOS, iOS, Android, Linux
+core/memop.c	M	1	0	COMMON ENGINE	macOS, iOS, Android, Linux
+core/mmu.c	M	1	0	COMMON ENGINE	macOS, iOS, Android, Linux
+core/sysreg.c	M	9	2	COMMON ENGINE	macOS, iOS, Android, Linux
+core/translate.c	M	41	5	COMMON ENGINE	macOS, iOS, Android, Linux
+core/translate.h	M	16	0	COMMON ENGINE	macOS, iOS, Android, Linux
+core/waitdiag.h	A	137	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+devices/aes.c	M	10	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/bdif.c	M	131	4	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/bdif.h	M	2	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/cfg.h	M	9	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/gicv3.c	M	74	2	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/gicv3.h	M	23	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/metallib.c	M	8	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/poll_limit.h	A	25	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+devices/pvg_half.h	A	91	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+devices/pvg_lagfx.c	A	275	0	Vulkan/lagfx-only (HV_WITH_LAGFX)	Android, Linux when HV_WITH_LAGFX
+devices/pvg_lagfx.h	A	31	0	Vulkan/lagfx-only (HV_WITH_LAGFX)	Android, Linux when HV_WITH_LAGFX
+devices/pvg_lite.c	M	866	35	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/pvg_lite.h	M	98	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/pvg_metal.m	M	2	34	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/pvg_vbldiag.h	A	133	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+devices/usb_diag_gate.h	A	21	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+devices/virtio.c	M	73	18	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio.h	M	7	1	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_balloon.c	M	25	1	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_blk.c	M	105	3	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_blk.h	M	10	0	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_input.c	M	15	4	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_input.h	M	9	1	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_usb.c	M	232	22	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/virtio_usb.h	M	40	2	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/vmapple.c	M	24	4	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/xhci.c	M	29	5	COMMON ENGINE	macOS, iOS, Android, Linux
+devices/xhci.h	M	15	0	COMMON ENGINE	macOS, iOS, Android, Linux
+docs/android-g7-restore-guide-ko.md	A	35	0	tool/doc/test-only	none
+docs/android-install-integration-design.md	A	200	0	tool/doc/test-only	none
+docs/android-port-notes.md	A	317	0	tool/doc/test-only	none
+docs/archive/README-android-2026-11-25.md	A	62	0	tool/doc/test-only	none
+docs/async-lifetime-design.md	A	188	0	tool/doc/test-only	none
+docs/baseline-observations-2026-11-11.md	A	118	0	tool/doc/test-only	none
+docs/boot-diagnostic-contract-2026-11-15.md	A	436	0	tool/doc/test-only	none
+docs/ecid-seed-installed-boot-2026-11-22.md	A	94	0	tool/doc/test-only	none
+docs/fake-device-impl-scope.md	A	114	0	tool/doc/test-only	none
+docs/fake-device-s1-baseline-2026-11-11.md	A	56	0	tool/doc/test-only	none
+docs/fake-device-s2-t5-survey-2026-11-11.md	A	79	0	tool/doc/test-only	none
+docs/fake-device-s3-proxy-baseline-2026-11-11.md	A	47	0	tool/doc/test-only	none
+docs/fake-device-s4-test-hook-design-2026-11-11.md	A	91	0	tool/doc/test-only	none
+docs/fake-device-t1b-t3-baseline-2026-11-11.md	A	28	0	tool/doc/test-only	none
+docs/fake-device-test-spec.md	A	235	0	tool/doc/test-only	none
+docs/g4-real-device-baseline-2026-11-22.md	A	88	0	tool/doc/test-only	none
+docs/g6-stop-e-design-2026-11-20.md	A	96	0	tool/doc/test-only	none
+docs/g6-vs-general-launcher-gap-2026-11-22.md	A	99	0	tool/doc/test-only	none
+docs/g7-analysis-notes.md	A	77	0	tool/doc/test-only	none
+docs/g7-device-run.md	A	43	0	tool/doc/test-only	none
+docs/g7-new-destinations.md	A	29	0	tool/doc/test-only	none
+docs/gpu-research/README.md	A	51	0	tool/doc/test-only	none
+docs/gpu-research/android-port.md	A	22	0	tool/doc/test-only	none
+docs/gpu-research/component-validation.md	A	212	0	tool/doc/test-only	none
+docs/gpu-research/implementation-plan.md	A	33	0	tool/doc/test-only	none
+docs/gpu-research/metal-shader.md	A	88	0	tool/doc/test-only	none
+docs/gpu-research/open-issues.md	A	23	0	tool/doc/test-only	none
+docs/gpu-research/project-comparison.md	A	44	0	tool/doc/test-only	none
+docs/gpu-research/pvg-protocol.md	A	99	0	tool/doc/test-only	none
+docs/gpu-research/s7-integration-design.md	A	41	0	tool/doc/test-only	none
+docs/gpu-research/sources/henge.md	A	9	0	tool/doc/test-only	none
+docs/gpu-research/sources/indium.md	A	9	0	tool/doc/test-only	none
+docs/gpu-research/sources/libapplegfx-vulkan.md	A	7	0	tool/doc/test-only	none
+docs/gpu-research/sources/metal2vulkan.md	A	8	0	tool/doc/test-only	none
+docs/gpu-research/sources/pvg-vulkan.md	A	9	0	tool/doc/test-only	none
+docs/gpu-research/sources/reims-vgpu.md	A	9	0	tool/doc/test-only	none
+docs/gpu-research/target-architecture.md	A	62	0	tool/doc/test-only	none
+docs/gpu-research/test-matrix.md	A	104	0	tool/doc/test-only	none
+docs/gpu-research/vulkan-backend.md	A	142	0	tool/doc/test-only	none
+docs/host-contract-fixes-2026-11-11.md	A	29	0	tool/doc/test-only	none
+docs/host-ownership-and-publish-2026-11-12.md	A	47	0	tool/doc/test-only	none
+docs/host-state-contracts-2026-11-11.md	A	22	0	tool/doc/test-only	none
+docs/i3-i6-contract-2026-11-12.md	A	40	0	tool/doc/test-only	none
+docs/i3-i6-decision-table-2026-11-12.md	A	167	0	tool/doc/test-only	none
+docs/i3-i6-entry-analysis-2026-11-12.md	A	126	0	tool/doc/test-only	none
+docs/i6-result-2026-11-12.md	A	26	0	tool/doc/test-only	none
+docs/integ7-henge-runbook.md	A	50	0	tool/doc/test-only	none
+docs/integ7c-build.md	A	33	0	tool/doc/test-only	none
+docs/reftest-stage2.md	A	10	0	tool/doc/test-only	none
+docs/registry-impl-and-regression-2026-11-11.md	A	46	0	tool/doc/test-only	none
+docs/research/boot-mode-nvram-evidence.md	A	64	0	tool/doc/test-only	none
+docs/research/boot-ram-jit-input-wt6.md	A	42	0	tool/doc/test-only	none
+docs/research/census.md	A	295	0	tool/doc/test-only	none
+docs/research/evidence/2026-11-28/air-atomic-matrix.tsv	A	199	0	tool/doc/test-only	none
+docs/research/evidence/2026-11-28/asan-arm64-msaa-guest-unit.txt	A	46	0	tool/doc/test-only	none
+docs/research/evidence/2026-11-28/asan-spv-msfetch-unit.txt	A	3	0	tool/doc/test-only	none
+docs/research/evidence/2026-11-28/full-suite-summary.txt	A	180	0	tool/doc/test-only	none
+docs/research/evidence/2026-11-28/llc-version.txt	A	4	0	tool/doc/test-only	none
+docs/research/evidence/2026-11-28/shader-translate-failure.txt	A	4	0	tool/doc/test-only	none
+docs/research/fbfetch-vs-minus13.md	A	100	0	tool/doc/test-only	none
+docs/research/followup-ledger.md	A	1326	0	tool/doc/test-only	none
+docs/research/format-audit.md	A	61	0	tool/doc/test-only	none
+docs/research/g7-boot-timeline.tsv	A	35	0	tool/doc/test-only	none
+docs/research/gpu-census-runs.tsv	A	35	0	tool/doc/test-only	none
+docs/research/gpu-census-staged.md	A	96	0	tool/doc/test-only	none
+docs/research/gpu-census-uber-events.tsv	A	29	0	tool/doc/test-only	none
+docs/research/gpu-census-uber-timeline.tsv	A	15	0	tool/doc/test-only	none
+docs/research/gpu-census.md	A	239	0	tool/doc/test-only	none
+docs/research/gpu-exec-verdicts.tsv	A	33	0	tool/doc/test-only	none
+docs/research/gpu-identity-table.tsv	A	36	0	tool/doc/test-only	none
+docs/research/green-frame-evidence.md	A	32	0	tool/doc/test-only	none
+docs/research/jit-reverification.md	A	181	0	tool/doc/test-only	none
+docs/research/l8-sampler-provenance.md	A	130	0	tool/doc/test-only	none
+docs/research/license-audit.md	A	80	0	tool/doc/test-only	none
+docs/research/oss-adreno-similar.md	A	88	0	tool/doc/test-only	none
+docs/research/oss-adreno13.md	A	71	0	tool/doc/test-only	none
+docs/research/oss-air-builtins.md	A	220	0	tool/doc/test-only	none
+docs/research/oss-air-sync-atomics.md	A	338	0	tool/doc/test-only	none
+docs/research/oss-angle.md	A	49	0	tool/doc/test-only	none
+docs/research/oss-bootfb.md	A	138	0	tool/doc/test-only	none
+docs/research/oss-display-events.md	A	146	0	tool/doc/test-only	none
+docs/research/oss-display-gamma.md	A	186	0	tool/doc/test-only	none
+docs/research/oss-external-13-verified.md	A	46	0	tool/doc/test-only	none
+docs/research/oss-macos-gg-qemu.md	A	21	0	tool/doc/test-only	none
+docs/research/oss-mmio.md	A	131	0	tool/doc/test-only	none
+docs/research/oss-opcodes.md	A	238	0	tool/doc/test-only	none
+docs/research/oss-render-tags.md	A	327	0	tool/doc/test-only	none
+docs/research/oss-research-summary.md	A	52	0	tool/doc/test-only	none
+docs/research/oss-sampler-bits.md	A	122	0	tool/doc/test-only	none
+docs/research/oss-turnip-validation.md	A	162	0	tool/doc/test-only	none
+docs/research/pipe13-analysis.md	A	45	0	tool/doc/test-only	none
+docs/research/readback-sync-audit.md	A	194	0	tool/doc/test-only	none
+docs/research/recovery-boot-selection.md	A	79	0	tool/doc/test-only	none
+docs/research/red-compare.md	A	96	0	tool/doc/test-only	none
+docs/research/reduce-ch10-ch11-analysis.md	A	99	0	tool/doc/test-only	none
+docs/research/reduce-round2-rows.tsv	A	114	0	tool/doc/test-only	none
+docs/research/reduce-round2-spirvopt.tsv	A	45	0	tool/doc/test-only	none
+docs/research/reduce-round2.md	A	56	0	tool/doc/test-only	none
+docs/research/report-format-and-master-list.md	A	91	0	tool/doc/test-only	none
+docs/research/s8-y700-compat.md	A	115	0	tool/doc/test-only	none
+docs/research/turnip-hang-triage.md	A	14	0	tool/doc/test-only	none
+docs/research/uber-13-host-analysis.md	A	101	0	tool/doc/test-only	none
+docs/research/uber-conditions.md	A	132	0	tool/doc/test-only	none
+docs/research/unnorm-usage-gaps-data.md	A	81	0	tool/doc/test-only	none
+docs/restore-architecture.md	A	293	0	tool/doc/test-only	none
+docs/restore-lifetime-integrated-design.md	A	422	0	tool/doc/test-only	none
+docs/stage1-evidence-2026-11-12.md	A	95	0	tool/doc/test-only	none
+docs/stop-b-design.md	A	195	0	tool/doc/test-only	none
+docs/tss-integration-design.md	A	276	0	tool/doc/test-only	none
+docs/upstream-parity-audit-2026-11-25.md	A	90	0	tool/doc/test-only	none
+docs/upstream/README.md	A	98	0	tool/doc/test-only	none
+host/apple_root_ca.h	A	32	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/clone_dir.h	A	208	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/crypto_portable.c	A	195	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/crypto_portable.h	A	15	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/curl_last.h	A	39	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/curl_mbedtls.c	A	1063	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/disk.c	M	88	10	COMMON ENGINE	macOS, iOS, Android, Linux
+host/disk.h	M	26	0	COMMON ENGINE	see note
+host/disk_policy.c	A	87	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/disk_policy.h	A	31	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/display_buf.c	A	179	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/display_buf.h	A	70	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/dnload_probe.c	A	317	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/dnload_probe.h	A	78	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/enter.S	M	30	23	COMMON ENGINE	macOS, iOS, Android, Linux
+host/frame_shm.c	A	253	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/frame_shm.h	A	90	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g4_ui_stop.h	A	22	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_diag.h	A	194	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_fb0.h	A	87	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/g7_fbprobe.h	A	167	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/g7_frame_file.h	A	60	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_ipsw_check.c	A	30	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_ipsw_check.h	A	12	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_mem.h	A	112	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_nvram.h	A	634	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_phase.h	A	79	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_preflight.c	A	473	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_preflight.h	A	94	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_probe.c	A	59	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_restore.c	A	113	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_restore.h	A	87	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_runner.c	A	88	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_runner_real.c	A	267	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_runner_real.h	A	11	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_tssdiag.h	A	46	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/g7_watch.h	A	61	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/gpucompat_turnip.c	A	18	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/input_inject.c	A	231	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/input_inject.h	A	53	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install.c	M	256	6	COMMON ENGINE	macOS, iOS (restore stack), Android
+host/install.h	M	2	0	COMMON ENGINE	macOS, iOS (restore stack), Android
+host/install_g0.c	A	324	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g0.h	A	36	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g1.c	A	322	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g1.h	A	58	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g2.c	A	413	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g2.h	A	43	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g3.c	A	475	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g3.h	A	38	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g4.c	A	526	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g4.h	A	42	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g5.c	A	488	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g5.h	A	52	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g6.c	A	613	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g6.h	A	52	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_g7.c	A	36	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_g7.h	A	27	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/install_plan.c	A	87	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/install_plan.h	A	64	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ipsw_dl.c	A	752	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ipsw_dl.h	A	79	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/irecv_probe.c	A	340	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/irecv_probe.h	A	28	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/jit_region.c	M	100	5	COMMON ENGINE	macOS, iOS, Android, Linux
+host/key_map.c	A	32	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/key_map.h	A	16	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/key_map_table.h	A	87	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/libusb_shim.c	M	321	27	COMMON ENGINE	macOS, iOS (restore stack), Android
+host/main.c	M	5	3	COMMON ENGINE	macOS (hengevm)
+host/net_guard.c	A	398	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/net_guard.h	A	79	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/net_probe.c	A	71	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/pipe_repro_turnip.c	A	24	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/platform.h	A	68	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/pointer_overlay.h	A	70	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/pvg_metal_stub.c	A	31	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/remote_zip.c	A	315	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/remote_zip.h	A	50	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/render_gate.c	A	69	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/render_gate.h	A	54	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/restore_preflight.c	A	571	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/restore_preflight.h	A	39	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/restore_registry.c	A	460	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/restore_registry.h	A	140	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/restore_session.c	A	249	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/restore_session.h	A	51	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/restore_transition.c	A	101	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/restore_transition.h	A	66	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/romextract.c	A	91	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/runner_g7_core.c	A	57	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/runner_g7_core.h	A	66	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/runner_vm_core.c	A	238	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/runner_vm_core.h	A	106	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/stubs_portable.c	A	20	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/surface_hold.h	A	29	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/touch_input.c	A	217	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/touch_input.h	A	112	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/tss_probe.c	A	61	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/tss_probe.h	A	15	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/tss_probe_core.c	A	298	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/tss_probe_core.h	A	29	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/tss_stage.c	A	96	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/tss_stage.h	A	54	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ui_runner.c	A	157	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ui_runner_vm.c	A	427	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ui_runner_vm_clone.c	A	651	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ui_runner_vm_g4.c	A	397	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/ui_runner_vm_installed.c	A	261	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/usb_desc.c	A	109	0	COMMON ENGINE	see note
+host/usb_desc.h	A	47	0	COMMON ENGINE	header-only, included by Apple-compiled sources
+host/usb_host.c	M	269	1	COMMON ENGINE	macOS, iOS, Android, Linux
+host/usb_host.h	M	70	0	COMMON ENGINE	see note
+host/vk_turnip.c	A	123	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/vk_turnip.h	A	11	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+host/vm.c	M	724	29	COMMON ENGINE	macOS, iOS, Android, Linux
+host/vm.h	M	145	0	COMMON ENGINE	see note
+host/vmrun.c	A	743	0	Android/Linux-only (new host file, not in any Apple build list)	Android, Linux
+ios/RefTest/App/Bridge.h	A	5	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/FailureImport.swift	A	72	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/HengeRefTestApp.swift	A	107	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/MetalCheck.swift	A	58	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/RunSession.swift	A	38	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/Shaders/blit.metal.txt	A	54	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/Shaders/clear.metal.txt	A	39	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/Shaders/color_fill.metal.txt	A	42	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/Shaders/composite_over.metal.txt	A	58	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/Shaders/cursor.metal.txt	A	62	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/App/StockRun.swift	A	177	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/Core/rt_bundle.c	A	294	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/Core/rt_bundle.h	A	48	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/project.yml	A	51	0	Apple-only (iOS RefTest app, new)	iOS
+ios/RefTest/tests/MakeFixture.java	A	30	0	tool/doc/test-only	host test builds only
+ios/RefTest/tests/run.sh	A	30	0	tool/doc/test-only	host test builds only
+ios/RefTest/tests/test_bundle.c	A	70	0	tool/doc/test-only	host test builds only
+javac.20261125_111351.args	A	8	0	tool/doc/test-only	tooling
+tests/bm_probe.c	A	84	0	tool/doc/test-only	host test builds only
+tests/curl_tool.c	A	108	0	tool/doc/test-only	host test builds only
+tests/devices_programs.S	M	4	4	tool/doc/test-only	host test builds only
+tests/exc_programs.S	M	4	4	tool/doc/test-only	host test builds only
+tests/fake_device/fake_dev.c	A	315	0	tool/doc/test-only	host test builds only
+tests/fake_device/fake_dev.h	A	42	0	tool/doc/test-only	host test builds only
+tests/fake_device/stubs.c	A	17	0	tool/doc/test-only	host test builds only
+tests/fake_device/wrap_join.c	A	5	0	tool/doc/test-only	host test builds only
+tests/fake_device/wrap_thread.c	A	12	0	tool/doc/test-only	host test builds only
+tests/frame_probe_check.c	A	70	0	tool/doc/test-only	host test builds only
+tests/g1_tss_server.py	A	80	0	tool/doc/test-only	host test builds only
+tests/gpu-validation/README.md	A	51	0	tool/doc/test-only	none
+tests/gpu-validation/air2spv_probe.c	A	126	0	tool/doc/test-only	host test builds only
+tests/gpu-validation/air2spv_stub_compare.c	A	16	0	tool/doc/test-only	host test builds only
+tests/gpu-validation/draw_triangle.c	A	266	0	tool/doc/test-only	host test builds only
+tests/gpu-validation/expected-results.md	A	69	0	tool/doc/test-only	none
+tests/gpu-validation/run_triangle_chain.sh	A	99	0	tool/doc/test-only	host test builds only
+tests/gpu-validation/stage1_pixels.c	A	295	0	tool/doc/test-only	host test builds only
+tests/harness.S	M	18	12	tool/doc/test-only	host test builds only
+tests/harness.h	M	115	11	tool/doc/test-only	host test builds only
+tests/ipsw_dl_tool.c	A	64	0	tool/doc/test-only	host test builds only
+tests/java-starton/dev/muns/hengeprobe/BuildConfig.java	A	8	0	tool/doc/test-only	host test builds only
+tests/java/AddrRefFinderTest.java	A	421	0	tool/doc/test-only	host test builds only
+tests/java/G0VerdictTest.java	A	54	0	tool/doc/test-only	host test builds only
+tests/java/G7AirCaptureExportTest.java	A	60	0	tool/doc/test-only	host test builds only
+tests/java/G7AuxCompareTest.java	A	58	0	tool/doc/test-only	host test builds only
+tests/java/G7BootEnvCompareTest.java	A	135	0	tool/doc/test-only	host test builds only
+tests/java/G7BootStageTest.java	A	29	0	tool/doc/test-only	host test builds only
+tests/java/G7CloneBootTest.java	A	428	0	tool/doc/test-only	host test builds only
+tests/java/G7CloneHistoryTest.java	A	78	0	tool/doc/test-only	host test builds only
+tests/java/G7CloneMonitorTest.java	A	56	0	tool/doc/test-only	host test builds only
+tests/java/G7CloneTest.java	A	170	0	tool/doc/test-only	host test builds only
+tests/java/G7ExecDumpExportTest.java	A	103	0	tool/doc/test-only	host test builds only
+tests/java/G7ExecIsolationTest.java	A	160	0	tool/doc/test-only	host test builds only
+tests/java/G7ExecLauncherTest.java	A	368	0	tool/doc/test-only	host test builds only
+tests/java/G7ExecStartOnTest.java	A	27	0	tool/doc/test-only	host test builds only
+tests/java/G7ExecStorageTest.java	A	278	0	tool/doc/test-only	host test builds only
+tests/java/G7ExitInfoTest.java	A	32	0	tool/doc/test-only	host test builds only
+tests/java/G7ExitTraceTest.java	A	34	0	tool/doc/test-only	host test builds only
+tests/java/G7FrameFileTest.java	A	160	0	tool/doc/test-only	host test builds only
+tests/java/G7GpuCompatTest.java	A	49	0	tool/doc/test-only	host test builds only
+tests/java/G7GpuIdentityTest.java	A	59	0	tool/doc/test-only	host test builds only
+tests/java/G7InputMapTest.java	A	70	0	tool/doc/test-only	host test builds only
+tests/java/G7NetProbeTest.java	A	83	0	tool/doc/test-only	host test builds only
+tests/java/G7NvramCrossCheck.java	A	20	0	tool/doc/test-only	host test builds only
+tests/java/G7NvramWriteTest.java	A	108	0	tool/doc/test-only	host test builds only
+tests/java/G7PipeReproCapListTest.java	A	68	0	tool/doc/test-only	host test builds only
+tests/java/G7PipeReproDrawTest.java	A	173	0	tool/doc/test-only	host test builds only
+tests/java/G7PipeReproTest.java	A	285	0	tool/doc/test-only	host test builds only
+tests/java/G7ProbeLauncherTest.java	A	119	0	tool/doc/test-only	host test builds only
+tests/java/G7ProgressTest.java	A	154	0	tool/doc/test-only	host test builds only
+tests/java/G7RestartPolicyTest.java	A	52	0	tool/doc/test-only	host test builds only
+tests/java/G7RunExportTest.java	A	154	0	tool/doc/test-only	host test builds only
+tests/java/G7RunIdTest.java	A	57	0	tool/doc/test-only	host test builds only
+tests/java/G7RunVerdictTest.java	A	69	0	tool/doc/test-only	host test builds only
+tests/java/G7UiPolicyTest.java	A	19	0	tool/doc/test-only	host test builds only
+tests/java/G7ZipVerifyTest.java	A	199	0	tool/doc/test-only	host test builds only
+tests/java/G7ZipVerifyTzTest.java	A	43	0	tool/doc/test-only	host test builds only
+tests/java/NativeStartTest.java	A	28	0	tool/doc/test-only	host test builds only
+tests/java/RomBranchFinderTest.java	A	197	0	tool/doc/test-only	host test builds only
+tests/java/RomSliceResultSlotTest.java	A	166	0	tool/doc/test-only	host test builds only
+tests/java/RomSliceTest.java	A	199	0	tool/doc/test-only	host test builds only
+tests/java/StopOnceTest.java	A	67	0	tool/doc/test-only	host test builds only
+tests/java/VmEcidTest.java	A	68	0	tool/doc/test-only	host test builds only
+tests/java/VmRomCheckTest.java	A	118	0	tool/doc/test-only	host test builds only
+tests/java/VmRunnerG4LauncherTest.java	A	91	0	tool/doc/test-only	host test builds only
+tests/java/VmRunnerG4RunTest.java	A	62	0	tool/doc/test-only	host test builds only
+tests/java/VmRunnerG4VerdictTest.java	A	58	0	tool/doc/test-only	host test builds only
+tests/java/VmRunnerInstalledLauncherTest.java	A	100	0	tool/doc/test-only	host test builds only
+tests/java/VmRunnerLauncherTest.java	A	88	0	tool/doc/test-only	host test builds only
+tests/java/android-stub/android/content/res/AssetManager.java	A	7	0	tool/doc/test-only	host test builds only
+tests/java/dev/muns/hengeprobe/BuildConfig.java	A	8	0	tool/doc/test-only	host test builds only
+tests/jit_programs.S	M	6	6	tool/doc/test-only	host test builds only
+tests/mem_programs.S	M	4	4	tool/doc/test-only	host test builds only
+tests/remote_zip_tool.c	A	55	0	tool/doc/test-only	host test builds only
+tests/roms/frame_probe.S	A	65	0	tool/doc/test-only	host test builds only
+tests/roms/panic_probe.S	A	76	0	tool/doc/test-only	host test builds only
+tests/roms/psci_off_probe.S	A	28	0	tool/doc/test-only	host test builds only
+tests/roms/psci_reset_probe.S	A	18	0	tool/doc/test-only	host test builds only
+tests/roms/psci_reset_stack_probe.S	A	50	0	tool/doc/test-only	host test builds only
+tests/stage1_closure_main.c	A	6	0	tool/doc/test-only	host test builds only
+tests/strace_control.c	A	20	0	tool/doc/test-only	host test builds only
+tests/test_4k_chain.c	A	102	0	tool/doc/test-only	host test builds only
+tests/test_aux_persist.c	A	51	0	tool/doc/test-only	host test builds only
+tests/test_c0b0.c	A	704	0	tool/doc/test-only	host test builds only
+tests/test_c1shm.c	A	391	0	tool/doc/test-only	host test builds only
+tests/test_c1vm.c	A	467	0	tool/doc/test-only	host test builds only
+tests/test_c1vm_proc.c	A	301	0	tool/doc/test-only	host test builds only
+tests/test_client_release.c	A	76	0	tool/doc/test-only	host test builds only
+tests/test_clone_dir.c	A	127	0	tool/doc/test-only	host test builds only
+tests/test_curl.py	A	353	0	tool/doc/test-only	host test builds only
+tests/test_disk_policy.c	A	82	0	tool/doc/test-only	host test builds only
+tests/test_disk_stats.c	A	58	0	tool/doc/test-only	host test builds only
+tests/test_dnload.c	A	272	0	tool/doc/test-only	host test builds only
+tests/test_download.c	A	53	0	tool/doc/test-only	host test builds only
+tests/test_download.py	A	155	0	tool/doc/test-only	host test builds only
+tests/test_emitfail.c	A	253	0	tool/doc/test-only	host test builds only
+tests/test_exc.c	M	2	1	tool/doc/test-only	host test builds only
+tests/test_fake_restore.c	A	275	0	tool/doc/test-only	host test builds only
+tests/test_fdr_session.c	A	320	0	tool/doc/test-only	host test builds only
+tests/test_frame_shm_size.c	A	150	0	tool/doc/test-only	host test builds only
+tests/test_g4_ui_stop.c	A	88	0	tool/doc/test-only	host test builds only
+tests/test_g7_abort.c	A	109	0	tool/doc/test-only	host test builds only
+tests/test_g7_diag.c	A	52	0	tool/doc/test-only	host test builds only
+tests/test_g7_fb0.c	A	65	0	tool/doc/test-only	host test builds only
+tests/test_g7_fbprobe.c	A	80	0	tool/doc/test-only	host test builds only
+tests/test_g7_framefile.c	A	76	0	tool/doc/test-only	host test builds only
+tests/test_g7_frames.c	A	42	0	tool/doc/test-only	host test builds only
+tests/test_g7_ipsw_check.c	A	30	0	tool/doc/test-only	host test builds only
+tests/test_g7_mem.c	A	73	0	tool/doc/test-only	host test builds only
+tests/test_g7_net.c	A	150	0	tool/doc/test-only	host test builds only
+tests/test_g7_net_session.c	A	73	0	tool/doc/test-only	host test builds only
+tests/test_g7_nvram.c	A	313	0	tool/doc/test-only	host test builds only
+tests/test_g7_phase.c	A	41	0	tool/doc/test-only	host test builds only
+tests/test_g7_preflight.c	A	473	0	tool/doc/test-only	host test builds only
+tests/test_g7_restore.c	A	138	0	tool/doc/test-only	host test builds only
+tests/test_g7_runner.c	A	180	0	tool/doc/test-only	host test builds only
+tests/test_g7_tssdiag.c	A	33	0	tool/doc/test-only	host test builds only
+tests/test_g7_watch.c	A	48	0	tool/doc/test-only	host test builds only
+tests/test_gicwatch.c	A	124	0	tool/doc/test-only	host test builds only
+tests/test_gpu_exec_verdict.py	A	58	0	tool/doc/test-only	host test builds only
+tests/test_i45.c	A	172	0	tool/doc/test-only	host test builds only
+tests/test_input_inject.c	A	116	0	tool/doc/test-only	host test builds only
+tests/test_install_g0.c	A	171	0	tool/doc/test-only	host test builds only
+tests/test_install_g1.c	A	140	0	tool/doc/test-only	host test builds only
+tests/test_install_plan.c	A	264	0	tool/doc/test-only	host test builds only
+tests/test_install_start.c	A	123	0	tool/doc/test-only	host test builds only
+tests/test_ipsw_dl.py	A	448	0	tool/doc/test-only	host test builds only
+tests/test_irecv.c	A	204	0	tool/doc/test-only	host test builds only
+tests/test_jit.c	M	2	0	tool/doc/test-only	host test builds only
+tests/test_jit_linux.c	A	48	0	tool/doc/test-only	host test builds only
+tests/test_jitstats.c	A	228	0	tool/doc/test-only	host test builds only
+tests/test_mem.c	M	93	3	tool/doc/test-only	host test builds only
+tests/test_net_probe.c	A	13	0	tool/doc/test-only	host test builds only
+tests/test_net_probe.py	A	60	0	tool/doc/test-only	host test builds only
+tests/test_netguard.c	A	162	0	tool/doc/test-only	host test builds only
+tests/test_pointer_overlay.c	A	43	0	tool/doc/test-only	host test builds only
+tests/test_poll_limit.c	A	79	0	tool/doc/test-only	host test builds only
+tests/test_preflight.c	A	234	0	tool/doc/test-only	host test builds only
+tests/test_pvg.c	A	1428	0	tool/doc/test-only	host test builds only
+tests/test_reconnect.c	A	98	0	tool/doc/test-only	host test builds only
+tests/test_registry.c	A	266	0	tool/doc/test-only	host test builds only
+tests/test_remote_zip.py	A	278	0	tool/doc/test-only	host test builds only
+tests/test_restore_stack.c	A	104	0	tool/doc/test-only	host test builds only
+tests/test_session_reg.c	A	366	0	tool/doc/test-only	host test builds only
+tests/test_shim_ctrl.c	A	391	0	tool/doc/test-only	host test builds only
+tests/test_shutdown.c	A	119	0	tool/doc/test-only	host test builds only
+tests/test_stage1_blocking.c	A	320	0	tool/doc/test-only	host test builds only
+tests/test_surface_hold.c	A	21	0	tool/doc/test-only	host test builds only
+tests/test_tatsu.c	A	32	0	tool/doc/test-only	host test builds only
+tests/test_tatsu.py	A	118	0	tool/doc/test-only	host test builds only
+tests/test_touch_display.c	A	52	0	tool/doc/test-only	host test builds only
+tests/test_touch_transform.c	A	57	0	tool/doc/test-only	host test builds only
+tests/test_transition.c	A	243	0	tool/doc/test-only	host test builds only
+tests/test_tss_hook.c	A	50	0	tool/doc/test-only	host test builds only
+tests/test_tss_probe.c	A	23	0	tool/doc/test-only	host test builds only
+tests/test_tss_probe.py	A	165	0	tool/doc/test-only	host test builds only
+tests/test_tss_retry.c	A	85	0	tool/doc/test-only	host test builds only
+tests/test_tss_stage.py	A	242	0	tool/doc/test-only	host test builds only
+tests/test_usb_ctrl.c	A	356	0	tool/doc/test-only	host test builds only
+tests/test_usb_diag_gate.c	A	30	0	tool/doc/test-only	host test builds only
+tests/test_usb_faults.c	A	402	0	tool/doc/test-only	host test builds only
+tests/test_usb_stream.c	A	599	0	tool/doc/test-only	host test builds only
+tests/test_usbdesc.c	A	71	0	tool/doc/test-only	host test builds only
+tests/test_usbmuxd_send.c	A	147	0	tool/doc/test-only	host test builds only
+tests/test_use_tag.c	A	56	0	tool/doc/test-only	host test builds only
+tests/test_virtio_input_events.c	A	59	0	tool/doc/test-only	host test builds only
+tests/test_vm.c	A	190	0	tool/doc/test-only	host test builds only
+tests/test_xhci_keys.c	A	124	0	tool/doc/test-only	host test builds only
+tests/tss_dryrun.c	A	150	0	tool/doc/test-only	host test builds only
+tests/tss_stage_tool.c	A	136	0	tool/doc/test-only	host test builds only
+tests/usbmuxd_stubs.c	A	13	0	tool/doc/test-only	host test builds only
+tests/usbmuxd_tu_dev.c	A	14	0	tool/doc/test-only	host test builds only
+tests/usbmuxd_tu_usb.c	A	12	0	tool/doc/test-only	host test builds only
+tests/vm_fake.c	A	108	0	tool/doc/test-only	host test builds only
+third_party/apple_ca/AppleRootCA.pem	A	28	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/apple_ca/README.henge	A	7	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/curl_include/curl/curl.h	M	39	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/common.c	M	1	1	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/common.h	M	10	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/download.c	M	139	2	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/fdr.c	M	12	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/hv_stop.h	A	136	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/idevicerestore.c	M	249	5	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/idevicerestore.h	M	5	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/img4.c	M	113	144	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/img4.h	M	12	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/ipsw.c	M	21	3	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/recovery.c	M	118	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/idevicerestore/src/restore.c	M	331	21	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice-glue/include/libimobiledevice-glue/socket.h	M	11	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice-glue/src/socket.c	M	19	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/include/libimobiledevice/restore.h	M	1	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/hv_life.c	A	16	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/hv_life.h	A	30	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/idevice.c	M	31	4	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/idevice.h	M	2	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/property_list_service.c	M	13	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/restore.c	M	15	1	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/restore.h	M	2	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/reverse_proxy.c	M	165	19	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libimobiledevice/src/reverse_proxy.h	M	7	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libirecovery/include/libirecovery.h	M	6	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libirecovery/src/libirecovery.c	M	50	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libtatsu/src/tss.c	M	244	2	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/libusbmuxd/src/libusbmuxd.c	M	193	74	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/lzfse/LICENSE	A	27	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/README.henge	A	4	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse.h	A	136	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse_decode.c	A	72	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse_decode_base.c	A	630	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse_fse.c	A	216	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse_fse.h	A	631	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse_internal.h	A	616	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzfse_tunables.h	A	60	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzvn_decode_base.c	A	711	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/lzfse/src/lzvn_decode_base.h	A	68	0	Android/Linux-only (new vendored, not in Apple build list)	Android, Linux
+third_party/restore_config/config.h	M	9	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/usbmuxd/src/device.c	M	42	6	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/usbmuxd/src/main.c	M	9	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/usbmuxd/src/usb.c	M	11	1	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+third_party/usbmuxd/src/usb.h	M	1	0	COMMON ENGINE (vendored restore stack)	macOS, iOS restore libs, Android
+tools/apk-version-test.sh	A	36	0	tool/doc/test-only	tooling
+tools/bmprobe-build.sh	A	24	0	tool/doc/test-only	tooling
+tools/build-asm-rom.sh	A	33	0	tool/doc/test-only	tooling
+tools/build-frame-probe-rom.sh	A	40	0	tool/doc/test-only	tooling
+tools/c0b0-test.sh	A	28	0	tool/doc/test-only	tooling
+tools/c1-test.sh	A	31	0	tool/doc/test-only	tooling
+tools/c1vm-test.sh	A	297	0	tool/doc/test-only	tooling
+tools/check-apk-update.sh	A	17	0	tool/doc/test-only	tooling
+tools/check-apple-ca.sh	A	18	0	tool/doc/test-only	tooling
+tools/check-c13-source.sh	A	56	0	tool/doc/test-only	tooling
+tools/check-g4ui-launcher-source.sh	A	96	0	tool/doc/test-only	tooling
+tools/check-g7-native-manifest.sh	A	21	0	tool/doc/test-only	tooling
+tools/check-g7-probe-launcher-source.sh	A	24	0	tool/doc/test-only	tooling
+tools/check-g7-probe-safe.sh	A	23	0	tool/doc/test-only	tooling
+tools/check-g7exec-apk.sh	A	59	0	tool/doc/test-only	tooling
+tools/check-g7exec-java.sh	A	49	0	tool/doc/test-only	tooling
+tools/check-g7exec-launcher-source.sh	A	240	0	tool/doc/test-only	tooling
+tools/check-g7exec-runner-stdout.sh	A	37	0	tool/doc/test-only	tooling
+tools/check-install-plan-isolation.sh	A	18	0	tool/doc/test-only	tooling
+tools/check-installed-launcher-source.sh	A	60	0	tool/doc/test-only	tooling
+tools/check-jit-drop-sites.sh	A	72	0	tool/doc/test-only	tooling
+tools/check-no-test-flags.sh	A	176	0	tool/doc/test-only	tooling
+tools/check-restore-g7-build.sh	A	20	0	tool/doc/test-only	tooling
+tools/check-runner-safe.sh	A	19	0	tool/doc/test-only	tooling
+tools/check-runner-vm-clone-lagfx-safe.sh	A	111	0	tool/doc/test-only	tooling
+tools/check-runner-vm-clone-safe.sh	A	110	0	tool/doc/test-only	tooling
+tools/check-runner-vm-clone-turnip-safe.sh	A	112	0	tool/doc/test-only	tooling
+tools/check-runner-vm-installed-safe.sh	A	90	0	tool/doc/test-only	tooling
+tools/check-runner-vm-safe.sh	A	88	0	tool/doc/test-only	tooling
+tools/check-test-contracts.sh	A	91	0	tool/doc/test-only	tooling
+tools/ci-version-code.sh	A	13	0	tool/doc/test-only	tooling
+tools/client-release-test.sh	A	16	0	tool/doc/test-only	tooling
+tools/clone-dir-test.sh	A	11	0	tool/doc/test-only	tooling
+tools/curl-test.sh	A	7	0	tool/doc/test-only	tooling
+tools/curltool-build.sh	A	23	0	tool/doc/test-only	tooling
+tools/devices-build.sh	A	69	0	tool/doc/test-only	tooling
+tools/disk-policy-test.sh	A	9	0	tool/doc/test-only	tooling
+tools/disk-stats-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/dnload-test.sh	A	21	0	tool/doc/test-only	tooling
+tools/download-test.sh	A	16	0	tool/doc/test-only	tooling
+tools/engine-build.sh	A	47	0	tool/doc/test-only	tooling
+tools/fake-restore-test.sh	A	23	0	tool/doc/test-only	tooling
+tools/fdr-session-test.sh	A	13	0	tool/doc/test-only	tooling
+tools/frame-4k-chain-test.sh	A	21	0	tool/doc/test-only	tooling
+tools/frame-shm-size-test.sh	A	19	0	tool/doc/test-only	tooling
+tools/g7-boot-timeline.py	A	128	0	tool/doc/test-only	tooling
+tools/g7-diag-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/g7-exec-launcher-test.sh	A	104	0	tool/doc/test-only	tooling
+tools/g7-fb0-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/g7-fbprobe-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/g7-frames-test.sh	A	44	0	tool/doc/test-only	tooling
+tools/g7-frameview-test.sh	A	19	0	tool/doc/test-only	tooling
+tools/g7-gpu-identity-test.sh	A	10	0	tool/doc/test-only	tooling
+tools/g7-input-test.sh	A	15	0	tool/doc/test-only	tooling
+tools/g7-install-libs-build.sh	A	20	0	tool/doc/test-only	tooling
+tools/g7-ipsw-check-test.sh	A	6	0	tool/doc/test-only	tooling
+tools/g7-mem-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/g7-net-test.sh	A	27	0	tool/doc/test-only	tooling
+tools/g7-nvram-dump-test.sh	A	68	0	tool/doc/test-only	tooling
+tools/g7-nvram-dump.py	A	206	0	tool/doc/test-only	tooling
+tools/g7-nvram-edit-test.sh	A	79	0	tool/doc/test-only	tooling
+tools/g7-nvram-edit.py	A	219	0	tool/doc/test-only	tooling
+tools/g7-nvram-test.sh	A	9	0	tool/doc/test-only	tooling
+tools/g7-preflight-test.sh	A	32	0	tool/doc/test-only	tooling
+tools/g7-probe-build.sh	A	11	0	tool/doc/test-only	tooling
+tools/g7-probe-test.sh	A	94	0	tool/doc/test-only	tooling
+tools/g7-restore-test.sh	A	30	0	tool/doc/test-only	tooling
+tools/g7-runner-build.sh	A	40	0	tool/doc/test-only	tooling
+tools/g7-runner-test.sh	A	95	0	tool/doc/test-only	tooling
+tools/g7-tssdiag-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/g7-watch-test.sh	A	8	0	tool/doc/test-only	tooling
+tools/g7exec-apk-check-test.sh	A	93	0	tool/doc/test-only	tooling
+tools/gen-vk-stubs.py	A	19	0	tool/doc/test-only	tooling
+tools/gpu-census-test.py	A	171	0	tool/doc/test-only	tooling
+tools/gpu-census-test.sh	A	94	0	tool/doc/test-only	tooling
+tools/gpu-census.py	A	1413	0	tool/doc/test-only	tooling
+tools/gpu-exec-verdict-test.sh	A	3	0	tool/doc/test-only	tooling
+tools/gpu-identity-table-test.py	A	79	0	tool/doc/test-only	tooling
+tools/gpu-identity-table-test.sh	A	5	0	tool/doc/test-only	tooling
+tools/gpu-identity-table.py	A	222	0	tool/doc/test-only	tooling
+tools/gpu_exec_verdict.py	A	185	0	tool/doc/test-only	tooling
+tools/gpucompat-turnip-build.sh	A	31	0	tool/doc/test-only	tooling
+tools/host-test-all.sh	A	30	0	tool/doc/test-only	tooling
+tools/i45-test.sh	A	17	0	tool/doc/test-only	tooling
+tools/install-g0-test.sh	A	22	0	tool/doc/test-only	tooling
+tools/install-g1-test.sh	A	97	0	tool/doc/test-only	tooling
+tools/install-plan-test.sh	A	18	0	tool/doc/test-only	tooling
+tools/install-start-test.sh	A	21	0	tool/doc/test-only	tooling
+tools/ipswdl-build.sh	A	13	0	tool/doc/test-only	tooling
+tools/ipswdl-test.sh	A	13	0	tool/doc/test-only	tooling
+tools/irecv-test.sh	A	52	0	tool/doc/test-only	tooling
+tools/jitstats-test.sh	A	22	0	tool/doc/test-only	tooling
+tools/lagfx-clone-build.sh	A	45	0	tool/doc/test-only	tooling
+tools/lagfx-host-tests.sh	A	40	0	tool/doc/test-only	tooling
+tools/net-probe-test.sh	A	15	0	tool/doc/test-only	tooling
+tools/netguard-test.sh	A	13	0	tool/doc/test-only	tooling
+tools/pipe-repro-turnip-build.sh	A	29	0	tool/doc/test-only	tooling
+tools/poll-limit-test.sh	A	6	0	tool/doc/test-only	tooling
+tools/preflight-test.sh	A	89	0	tool/doc/test-only	tooling
+tools/pvg-test.sh	A	40	0	tool/doc/test-only	tooling
+tools/registry-test.sh	A	21	0	tool/doc/test-only	tooling
+tools/remote-zip-test.sh	A	19	0	tool/doc/test-only	tooling
+tools/restore-android-check.sh	A	94	0	tool/doc/test-only	tooling
+tools/restore-g7-build.sh	A	57	0	tool/doc/test-only	tooling
+tools/restore-selftest-build.sh	A	53	0	tool/doc/test-only	tooling
+tools/restore-selftest.sh	A	16	0	tool/doc/test-only	tooling
+tools/session-reg-test.sh	A	15	0	tool/doc/test-only	tooling
+tools/stage1-link-trace.sh	A	21	0	tool/doc/test-only	tooling
+tools/stage1-test.sh	A	18	0	tool/doc/test-only	tooling
+tools/surface-hold-test.sh	A	7	0	tool/doc/test-only	tooling
+tools/tatsu-test.sh	A	38	0	tool/doc/test-only	tooling
+tools/touch-display-test.sh	A	15	0	tool/doc/test-only	tooling
+tools/tss-dryrun-test.sh	A	55	0	tool/doc/test-only	tooling
+tools/tss-probe-test.sh	A	31	0	tool/doc/test-only	tooling
+tools/tss-stage-test.sh	A	28	0	tool/doc/test-only	tooling
+tools/ui-runner-build.sh	A	13	0	tool/doc/test-only	tooling
+tools/ui-runner-vm-build.sh	A	29	0	tool/doc/test-only	tooling
+tools/ui-runner-vm-clone-build.sh	A	30	0	tool/doc/test-only	tooling
+tools/ui-runner-vm-g4-install-build.sh	A	56	0	tool/doc/test-only	tooling
+tools/ui-runner-vm-installed-build.sh	A	30	0	tool/doc/test-only	tooling
+tools/usb-ctrl-test.sh	A	32	0	tool/doc/test-only	tooling
+tools/usb-diag-gate-test.sh	A	15	0	tool/doc/test-only	tooling
+tools/usb-faults-test.sh	A	22	0	tool/doc/test-only	tooling
+tools/usb-stream-test.sh	A	27	0	tool/doc/test-only	tooling
+tools/usbmuxd-send-test.sh	A	18	0	tool/doc/test-only	tooling
+tools/use-tag-test.sh	A	11	0	tool/doc/test-only	tooling
+tools/vkdev-diff.sh	A	15	0	tool/doc/test-only	tooling
+tools/vmrun-install-g0-build.sh	A	30	0	tool/doc/test-only	tooling
+tools/vmrun-install-g2-build.sh	A	32	0	tool/doc/test-only	tooling
+tools/vmrun-install-g3-build.sh	A	34	0	tool/doc/test-only	tooling
+tools/vmrun-install-g4-build.sh	A	36	0	tool/doc/test-only	tooling
+tools/vmrun-install-g5-build.sh	A	37	0	tool/doc/test-only	tooling
+tools/vmrun-install-g6-build.sh	A	37	0	tool/doc/test-only	tooling
+tools/vmrun-irecv-build.sh	A	28	0	tool/doc/test-only	tooling
+tools/vmrun-preflight-build.sh	A	26	0	tool/doc/test-only	tooling
+tools/vmrun-tss-build.sh	A	48	0	tool/doc/test-only	tooling
+tools/vmrun-tss-lpol-build.sh	A	48	0	tool/doc/test-only	tooling

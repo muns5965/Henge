@@ -10,6 +10,7 @@ OUT=${1:?out dir}; mkdir -p "$OUT"
 NM=${NM:-nm}; READELF=${READELF:-readelf}
 [ -f "$ADRENO_LIBDIR/libadrenotools.so" ] || { echo "FAILED  no libadrenotools.so in $ADRENO_LIBDIR"; exit 1; }
 $CC -std=gnu11 -O2 -DLAGFX_NO_PROCESS -Dmain=lagfx_repro_main -I"$LAGFX_DIR/include" -I"$LAGFX_DIR/src" -c "$LAGFX_DIR/examples/pipeline-repro.c" -o "$OUT/repro_main.o"
+$CC -std=gnu11 -O2 -I"$LAGFX_DIR/include" -I"$LAGFX_DIR/src" -I"$LAGFX_DIR/examples" -c "$LAGFX_DIR/examples/repro-judge.c" -o "$OUT/repro_judge.o"
 $NM "$OUT/repro_main.o" "$LAGFX_A" 2>/dev/null | grep -E ' U vk' | awk '{print $2}' | sort -u > "$OUT/vk_used.txt"
 python3 tools/gen-vk-stubs.py "$OUT/vk_used.txt" "$OUT/vk_stubs.S" "$OUT/vk_names.c"
 $CC -c "$OUT/vk_stubs.S" -o "$OUT/vk_stubs.o"
@@ -17,7 +18,7 @@ $CC -std=gnu11 -O2 -Wall -Wextra -Werror -c "$OUT/vk_names.c" -o "$OUT/vk_names.
 $CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -I"$ADRENO_INC" -I"$VULKAN_INC" -c host/vk_turnip.c -o "$OUT/vk_turnip.o"
 $CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -c host/pipe_repro_turnip.c -o "$OUT/pipe_repro_turnip.o"
 echo "ok      Turnip stubs for the repro tool ($(wc -l < "$OUT/vk_used.txt") Vulkan entry points)"
-$CC -pie -o "$OUT/pipeline_repro_tu" "$OUT/pipe_repro_turnip.o" "$OUT/repro_main.o" "$OUT/vk_turnip.o" "$OUT/vk_stubs.o" "$OUT/vk_names.o" "$LAGFX_A" -L"$ADRENO_LIBDIR" -ladrenotools -llog -lm -Wl,-rpath,'$ORIGIN'
+$CC -pie -o "$OUT/pipeline_repro_tu" "$OUT/pipe_repro_turnip.o" "$OUT/repro_main.o" "$OUT/repro_judge.o" "$OUT/vk_turnip.o" "$OUT/vk_stubs.o" "$OUT/vk_names.o" "$LAGFX_A" -L"$ADRENO_LIBDIR" -ladrenotools -llog -lm -Wl,-rpath,'$ORIGIN'
 # static checks: no libvulkan, no network / process-start import, allowed libraries only, $ORIGIN runpath
 NEEDED=$($READELF -d "$OUT/pipeline_repro_tu" | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')
 echo "NEEDED: $NEEDED"

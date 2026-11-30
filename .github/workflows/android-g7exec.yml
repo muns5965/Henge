@@ -140,6 +140,7 @@ jobs:
           test -n "$ANDROID_HOME" && ls "$ANDROID_HOME"/platforms/android-34/android.jar
           ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" tools/check-g7exec-java.sh
           # Android-only C (JNI) + __ANDROID__ branches, host-side syntax/type check with NDK-shaped stubs
+          sudo apt-get install -y -qq --no-install-recommends libvulkan-dev   # vulkan/vulkan.h for vkprobe_jni.c (the runner image has no Vulkan headers)
           bash -n tools/check-android-jni-c.sh
           tools/check-android-jni-c.sh
       - uses: gradle/actions/setup-gradle@v4

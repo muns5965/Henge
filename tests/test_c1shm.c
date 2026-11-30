@@ -151,13 +151,18 @@ static void test_dead_owner(void) {
     CHECK(hv_shm_create(p, &a) == 0, "create");
     static uint8_t buf[(16u << 20)];
     int stuck = 0, torn_seen = 0, frames_seen = 0, killed = 0;
-    for (int i = 0; i < 80; i++) {
+    /* 80 kills at staggered moments; if none of them has landed inside the lock yet (a loaded host runs the child's copy loop for only a few
+       of them), keep killing - bounded by 400 - until one was recovered, so the check below measures the recovery, not the scheduler. */
+    for (int i = 0; i < 400; i++) {
+        if (i >= 80) { HvShmStats ss; if (hv_shm_stats(a, &ss) == 0 && ss.recovered >= 1) break; }
         pid_t pid = fork();
         if (pid == 0) {
             HvShm *c = NULL; if (hv_shm_open(p, &c) != 0) _exit(2);
             uint32_t w = 1920, h = 1080; uint8_t *px = malloc((size_t)w * h * 4);
             for (unsigned f = 1;; f++) { memset(px, (int)(f & 0xff), (size_t)w * h * 4); hv_shm_publish(c, px, w, h, w * 4); }
         }
+        { HvShmStats s0, s1; uint64_t f0 = hv_shm_stats(a, &s0) == 0 ? s0.frames : 0;   /* the child must have published once (a sanitizer build needs long to start): bounded 3 s */
+          for (int w = 0; w < 300; w++) { if (hv_shm_stats(a, &s1) == 0 && s1.frames > f0) break; msleep(10); } }
         msleep(8 + (i * 7) % 23);          /* different moments in the copy loop */
         kill(pid, SIGKILL); int st; waitpid(pid, &st, 0); killed++;
         uint64_t seen = 0; uint32_t w, h; HvShmStats s;
@@ -361,6 +366,7 @@ static void test_app_dies(void) {
     }
     s = NULL; CHECK(hv_shm_open(p, &s) == 0, "reopen after the deaths");
     HvShmStats a, b; hv_shm_stats(s, &a); msleep(150); hv_shm_stats(s, &b);
+    for (int w = 0; w < 50 && b.heartbeat <= a.heartbeat; w++) { msleep(100); hv_shm_stats(s, &b); }   /* a starved host may not schedule the runner within 150 ms: wait up to 5 s more */
     CHECK(b.heartbeat > a.heartbeat, "the runner kept running (heartbeat %llu -> %llu)", (unsigned long long)a.heartbeat, (unsigned long long)b.heartbeat);
     write(r.in, "quit\n", 5); int code = finish(&r, 5, out, sizeof out);
     CHECK(code == 0, "and stopped cleanly (%d)", code);

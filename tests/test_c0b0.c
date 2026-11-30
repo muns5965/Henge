@@ -672,6 +672,9 @@ static void test_gate_race(void) {
         hv_gate_open(&r.g);
         pthread_t u[4];
         for (int i = 0; i < 4; i++) pthread_create(&u[i], NULL, race_user, &r);
+        /* a user must have entered at least once before the destroyer starts: under CPU starvation (a loaded 2-core host) the four threads may not even be scheduled
+           within the fixed sleep below, which made "the users did work" fail without any gate defect. Bounded wait (5 s), then the original staggered delay. */
+        for (int w = 0; w < 5000 && atomic_load(&r.used) == 0; w++) usleep(1000);
         usleep(500 + round * 100);
         int got = 0, tries = 0;
         while (!got && tries < 100000) { got = hv_gate_try_destroy(&r.g) == 1; if (!got) usleep(10); tries++; }

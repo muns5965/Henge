@@ -90,4 +90,5 @@ chk("5 hang->lost lower..upper", r["ux_hang_to_lost_s"], "0.0..2.8")
 chk("S5 table present in the markdown", "### S5. Uber exec timeline" in md, True)
 sys.exit(bad)
 PY
+python3 -I tools/gpu-census-test.py || fail=1
 echo "gpu-census-test: $( [ $fail = 0 ] && echo PASS || echo FAIL )"; exit $fail

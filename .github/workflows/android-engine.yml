@@ -154,11 +154,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: "Platform compatibility gate (informational: common-engine files changed vs origin/main must be in docs/research/platform-compat-audit.md)"
-        continue-on-error: true
+      - name: "Platform compatibility gate (blocking: common-engine files changed vs origin/main must be in docs/research/platform-compat-audit.md; a missing base is a failure)"
         run: |
-          git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main || echo "could not fetch origin/main; the gate will skip"
-          sh tools/platform-compat-gate.sh origin/main
+          git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+          PLATFORM_COMPAT_REQUIRE_BASE=1 sh tools/platform-compat-gate.sh origin/main
       - name: Build the engine core and link test_mmu
         run: CC=clang EXTRA_LIBS="-lpthread -lm" tools/engine-build.sh build-linux
       - name: Run the engine tests natively (each test reported on its own)

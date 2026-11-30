@@ -12,7 +12,10 @@ BASE=${1:-origin/main}
 DOC=${PLATFORM_COMPAT_DOC:-docs/research/platform-compat-audit.md}
 COMMON=${PLATFORM_COMPAT_COMMON:-"core devices host/vm.c host/vm.h host/disk.c host/disk.h host/jit_region.c host/enter.S host/usb_host.c host/usb_host.h host/libusb_shim.c host/install.c host/install.h host/main.c host/platform.h third_party ios/Henge Makefile"}
 HIGH=${PLATFORM_COMPAT_HIGH_RISK:-"core/ devices/xhci.c devices/virtio.c devices/virtio_input.c devices/virtio_blk.c devices/virtio_usb.c devices/pvg_lite.c devices/pvg_metal.m devices/vmapple.c devices/bdif.c devices/gicv3.c host/vm.c host/disk.c host/jit_region.c host/enter.S host/usb_host.c host/libusb_shim.c host/install.c host/main.c third_party/ ios/Henge/"}
-git rev-parse --verify -q "$BASE^{commit}" >/dev/null || { echo "platform-compat-gate: base '$BASE' not available (shallow checkout?): skipped"; exit 0; }
+if ! git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
+  if [ "${PLATFORM_COMPAT_REQUIRE_BASE:-0}" = 1 ]; then echo "platform-compat-gate: FAIL base '$BASE' not available and PLATFORM_COMPAT_REQUIRE_BASE=1 (CI must fetch it)"; exit 1; fi
+  echo "platform-compat-gate: base '$BASE' not available (shallow checkout?): skipped (set PLATFORM_COMPAT_REQUIRE_BASE=1 to make this a failure)"; exit 0
+fi
 [ -f "$DOC" ] || { echo "platform-compat-gate: $DOC missing"; exit 1; }
 # shellcheck disable=SC2086
 changed=$(git diff --name-only "$BASE" HEAD -- $COMMON)

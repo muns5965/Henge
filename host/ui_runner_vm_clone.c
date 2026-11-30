@@ -12,7 +12,7 @@
    Output: the same status lines as the installed runner, plus memory lines from read-only procfs: g7-process once at start, g7-mem-stage at each big start-up allocation, g7-mem every 10 s, g7-mem-pss on the first sample and then about every 100 s, "FRAME" lines on the stdin word "frame" (a downsampled copy of what the machine shows
    and a pixel-statistics class: an estimate), and a final VERDICT line that separates "the machine stopped (confirmed)" from "macOS booted" (never claimed here).
    host/ui_runner_vm_installed.c is unchanged: it still boots read-only.
-   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
+   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
    Exit codes: 0 stopped and confirmed; 1 settings refused or machine not made; 2 bad arguments; 3 stop not confirmed. Output lines start with "ui_runner_vm_clone". */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -178,6 +178,7 @@ static void input_path_line(void) {
     fflush(stdout);
 }
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
+static int g_nvram_capture;   /* --nvram-capture: log variable NAME + LENGTH of the CHRP 'nvram' partitions in aux requests (read-only, default OFF) */
 static int cursor_wake_fd = -1;           /* read end of the pointer-moved doorbell pipe (hv_vm_cursor_wake_open), -1 = none */
 static unsigned long cursor_wake_loops;   /* loop passes that the doorbell woke (log only) */
 
@@ -301,13 +302,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
+        else if (!strcmp(argv[i], "--nvram-capture")) g_nvram_capture = 1;   /* default OFF: one-shot capture of NVRAM variable names+lengths seen in aux requests (host/g7_nvram.h g7nv_chrp_scan); changes nothing */
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cpus") && more) cpus = atol(argv[++i]);
         else if (!strcmp(argv[i], "--jit-mb") && more) jit_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture)\n", argv[i]);
             return 2;
         }
     }
@@ -462,6 +464,8 @@ int main(int argc, char **argv) {
     {
         const char *lg = getenv("G7_NVRAM_LOG");
         g7nv_init(&g_nv, stdout, !(lg && lg[0] == '0'));
+        g_nv.capture = g_nvram_capture;
+        printf("g7-nvram: chrp capture %s (variable name + length only, %d lines max, read-only; --nvram-capture, default OFF)\n", g_nv.capture ? "ON" : "OFF", G7NV_CAP_LINES);
         char ftxt[512] = "", spec[512] = "", mp[PATH_MAX + 32];
         int have_file = 0, marker_bad = 0; char mwhy[300] = "";
         snprintf(mp, sizeof mp, "%s/nvram_preseed", ecid_dir);
@@ -490,7 +494,7 @@ int main(int argc, char **argv) {
             }
         }
         fflush(stdout);
-        if (g_nv.on && hv_vm_aux_disk()) hv_disk_set_trace(hv_vm_aux_disk(), g7nv_trace, &g_nv);
+        if ((g_nv.on || g_nv.capture) && hv_vm_aux_disk()) hv_disk_set_trace(hv_vm_aux_disk(), g7nv_trace, &g_nv);
     }
 
     hv_vm_start(1, on_exit_cb);

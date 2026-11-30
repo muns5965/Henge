@@ -54,6 +54,17 @@ $E "$T/aux1.img" --out "$T/o7.img" --set 'x=1' 2>&1 | grep -q 'in place' && $D "
 # write twice (the copy is the input of the next edit): generations 7 then 8, still consistent
 $E "$T/o1.img" --out "$T/o8.img" --set 'system:auto-boot=false' >/dev/null 2>&1 && $D "$T/o8.img" | grep -q 'generation=8 adler=ok  ACTIVE' && ok "second edit: generation 8, bank flips back" || bad "second edit"
 { [ "$(grep -c 'os.O_EXCL' tools/g7-nvram-edit.py)" = 1 ] && [ "$(grep -cE '"(wb|ab|r\+b|w|a|r\+)"' tools/g7-nvram-edit.py)" = 1 ] && grep -q 'os.fdopen(fd, "wb")' tools/g7-nvram-edit.py; } && ok "the only write-mode handle is the O_EXCL --out (source inspection)" || bad "edit tool has another write-mode open"
+# --plan: read-only report of what would be written (names/lengths, no values), creates nothing, agrees with the real edit
+ls "$T" | sort > "$T/.before.lst"; sha1=$(sha256sum "$T/aux2.img" | cut -d' ' -f1)
+pl=$($E "$T/aux2.img" --plan --set 'system:auto-boot=zz-secret-value' --set 'system:new-var=abc' --delete 'system:fixture-sys-a' 2>&1); rc=$?
+ls "$T" | sort > "$T/.after.lst"
+[ $rc -eq 0 ] && cmp -s "$T/.before.lst" "$T/.after.lst" && [ "$(sha256sum "$T/aux2.img" | cut -d' ' -f1)" = "$sha1" ] && ok "--plan: exit 0, no file created, image unchanged" || bad "plan side effects (rc=$rc)"
+echo "$pl" | grep -q 'bank flip' && echo "$pl" | grep -q 'generation 6 -> 7' && echo "$pl" | grep -qE 'CHANGE  system/auto-boot  length 5 -> 15' && echo "$pl" | grep -qE 'ADD     system/new-var  new length 3' && echo "$pl" | grep -qE 'DELETE  system/fixture-sys-a  old length 3' && echo "$pl" | grep -qE 'same    common/fixture-common-var' && ok "--plan lists CHANGE / ADD / DELETE / same with lengths and the generation step" || bad "plan content ($pl)"
+echo "$pl" | grep -q 'zz-secret-value' && bad "plan printed a value" || ok "--plan prints names and lengths, never values"
+$E "$T/aux2.img" --plan --out "$T/pp.img" --set a=b >/dev/null 2>&1; r1=$?; $E "$T/aux2.img" --set a=b >/dev/null 2>&1; r2=$?
+[ $r1 -eq 1 ] && [ $r2 -eq 1 ] && [ ! -e "$T/pp.img" ] && ok "--plan with --out, or neither: usage error, nothing created" || bad "plan/out exclusivity ($r1 $r2)"
+$E "$T/empty.img" --plan --set a=b >/dev/null 2>&1; [ $? -eq 2 ] && ok "--plan on an image without a valid partition: refused (2)" || bad "plan empty"
+$E "$T/aux2.img" --plan --set "system:big=$(head -c 3000 /dev/zero | tr '\0' x)" >/dev/null 2>&1; [ $? -eq 2 ] && ok "--plan reports a value that does not fit as refused (2)" || bad "plan overflow"
 if command -v javac >/dev/null 2>&1; then
   J=android/app/src/g7exec/java; W="$T/j"; mkdir -p "$W"
   if javac -encoding UTF-8 -sourcepath $J:android/app/src/main/java -d "$W" tests/java/G7NvramCrossCheck.java tests/java/dev/muns/hengeprobe/BuildConfig.java >"$W/javac.log" 2>&1; then

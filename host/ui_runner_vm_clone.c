@@ -327,7 +327,7 @@ int main(int argc, char **argv) {
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL; HvClone cl;
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
-    long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
+    long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0, shm_frame_ms = 100;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
     
     for (int i = 1; i < argc; i++) {
         int more = i + 1 < argc;
@@ -338,6 +338,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--direct")) direct = 1;
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
         else if (!strcmp(argv[i], "--frame-file-auto-ms") && more) { frame_auto_ms = atol(argv[++i]); if (hv_frame_auto_init(&g_fauto, frame_auto_ms) != 0) { fprintf(stderr, "ui_runner_vm_clone: --frame-file-auto-ms must be 0 (off) or %u..%u\n", HV_FRAME_AUTO_MIN_MS, HV_FRAME_AUTO_MAX_MS); return 2; } }   /* default OFF: publish g7_frame.bin by itself when the picture changed (host/frame_auto.h) */
+        else if (!strcmp(argv[i], "--shm-frame-ms") && more) { shm_frame_ms = atol(argv[++i]); if (shm_frame_ms < 16 || shm_frame_ms > 1000) { fprintf(stderr, "ui_runner_vm_clone: --shm-frame-ms must be 16..1000 (default 100): how often the runner looks for a new picture and publishes it to the shared file\n"); return 2; } }
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
@@ -351,7 +352,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms)\n", argv[i]);
             return 2;
         }
     }
@@ -647,7 +648,7 @@ int main(int argc, char **argv) {
         hv_runner_pump_cmds(g_run);
         hv_runner_pump_pointer(g_run);
         double t = now();
-        if (t >= next_frame) { hv_runner_pump_frame(g_run); next_frame = t + 0.1; }
+        if (t >= next_frame) { hv_runner_pump_frame(g_run); next_frame = t + (double)shm_frame_ms / 1000.0; }
         if (frame_auto_ms) frame_auto_look((uint64_t)(t * 1000.0));
         hv_shm_heartbeat(g_shm);
         if (t >= next_mem) {   /* one memory line every 10 s (read-only procfs), the slower PSS on the first and every 10th */

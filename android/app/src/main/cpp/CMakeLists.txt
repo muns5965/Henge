@@ -40,3 +40,12 @@ add_library(henge_vkprobe SHARED vkprobe_jni.c)
 target_compile_options(henge_vkprobe PRIVATE -O1 -Wall -Wextra)
 target_link_libraries(henge_vkprobe vulkan log)
 target_link_options(henge_vkprobe PRIVATE -Wl,-z,max-page-size=16384)
+
+# G7Exec live screen: reads the runner's shared picture file (frame_shm.c unchanged) and writes it into a Bitmap.
+add_library(henge_g7shm SHARED
+    g7shm_jni.c
+    ${HENGE_ROOT}/host/frame_shm.c)
+target_include_directories(henge_g7shm PRIVATE ${HENGE_ROOT}/host)
+target_compile_options(henge_g7shm PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_libraries(henge_g7shm jnigraphics log)
+target_link_options(henge_g7shm PRIVATE -Wl,-z,max-page-size=16384)

@@ -382,6 +382,49 @@ public class G7ExecActivity extends Activity {
     // ---- live full-screen mode: the same running VM, the same frame loader and the same input path as the page; only the presentation is new ----
     private G7LiveView liveView; private android.app.Dialog liveDlg; private int liveOldOrientation; private boolean liveDouble;
     private long liveMoveMs; private int liveMoveX = -99, liveMoveY = -99;
+    // the live picture from the runner's shared file (about 30 FPS when the runner publishes that fast); the page's file loader stays the fallback
+    private volatile boolean liveShmStop, liveShmOn; private Thread liveShmThread; private TextView liveFps;
+    private final java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap> liveBack = new java.util.concurrent.atomic.AtomicReference<>();
+    private android.graphics.Bitmap liveFront;
+
+    private void startLiveShm() {
+        if (!G7ShmFrame.LOADED || liveShmThread != null) { if (liveFps != null) liveFps.setText(G7ShmFrame.LOADED ? "" : "화면: 파일(공유 메모리 라이브러리 없음)"); return; }
+        final String path = new File(getFilesDir(), "g7_cloneboot.shm").getPath();
+        liveShmStop = false;
+        liveShmThread = new Thread(() -> {
+            G7ShmFrame f = new G7ShmFrame(); int[] wh = new int[2]; long t0 = android.os.SystemClock.uptimeMillis(); int n = 0; android.graphics.Bitmap spare = null;
+            try {
+                while (!liveShmStop) {
+                    if (!f.open(path)) { try { Thread.sleep(300); } catch (InterruptedException ie) { return; } continue; }
+                    int rc = f.next(wh);
+                    if (rc != 1) { try { Thread.sleep(rc == 0 ? 4 : 100); } catch (InterruptedException ie) { return; } continue; }
+                    android.graphics.Bitmap b = liveBack.getAndSet(null);
+                    if (b == null) b = spare;   // the screen thread still holds both: use the spare once
+                    if (b == null || b.getWidth() != wh[0] || b.getHeight() != wh[1]) b = android.graphics.Bitmap.createBitmap(wh[0], wh[1], android.graphics.Bitmap.Config.ARGB_8888);
+                    if (f.blit(b) != 0) continue;
+                    final android.graphics.Bitmap nb = b; final int w = wh[0], h = wh[1];
+                    spare = null;
+                    runOnUiThread(() -> {
+                        if (liveView == null) return;
+                        android.graphics.Bitmap old = liveFront; liveFront = nb; liveShmOn = true;
+                        liveView.setFrame(nb, w, h);
+                        if (old != null && old.getWidth() == w && old.getHeight() == h) liveBack.set(old);
+                    });
+                    n++; long now = android.os.SystemClock.uptimeMillis();
+                    if (now - t0 >= 1000) { final String t = String.format(java.util.Locale.US, "화면: 공유 메모리 %.0f fps", n * 1000.0 / (now - t0)); n = 0; t0 = now; runOnUiThread(() -> { if (liveFps != null) liveFps.setText(t); }); }
+                    try { Thread.sleep(2); } catch (InterruptedException ie) { return; }
+                }
+            } finally { f.close(); }
+        }, "g7-live-shm");
+        liveShmThread.setDaemon(true);
+        liveShmThread.start();
+    }
+    private void stopLiveShm() {
+        liveShmStop = true; liveShmOn = false;
+        Thread t = liveShmThread; liveShmThread = null;
+        if (t != null) { t.interrupt(); try { t.join(500); } catch (InterruptedException ignored) { } }
+        liveBack.set(null); liveFront = null;
+    }
 
     private void openLiveScreen() {
         G7CloneBoot.Run r = G7CloneBoot.current();
@@ -423,6 +466,8 @@ public class G7ExecActivity extends Activity {
         bar.addView(tg); bar.addView(items);
         fl.addView(bar, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
         fl.addView(label, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.START));
+        liveFps = new TextView(this); liveFps.setTextColor(android.graphics.Color.WHITE); liveFps.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10); liveFps.setBackgroundColor(0x44000000); liveFps.setPadding(8, 2, 8, 2);
+        fl.addView(liveFps, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.START));
         d.setContentView(fl);
         d.setOnDismissListener(di -> { if (liveDlg == d) liveCleanup(); });
         liveDlg = d;
@@ -435,6 +480,7 @@ public class G7ExecActivity extends Activity {
         }
         if (cbBitmap != null && cbShownW > 0) liveView.setFrame(cbBitmap, cbShownW, cbShownH);
         else label.setText("화면을 기다리는 중입니다(첫 화면이 게시되면 표시됩니다)");
+        startLiveShm();
         r.injectNote("app: live full-screen opened (landscape, VM kept running)");
         r.requestFrame();
     }
@@ -442,7 +488,8 @@ public class G7ExecActivity extends Activity {
     @Override protected void onPause() { if (liveDlg != null) { if (liveView != null) liveView.releaseDrag(); liveSendUp(); } super.onPause(); }
     private void closeLiveScreen() { if (liveView != null) liveView.releaseDrag(); liveSendUp(); android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
     private void liveCleanup() {
-        liveDlg = null; liveView = null; liveKb = null; liveDouble = false;
+        stopLiveShm();
+        liveDlg = null; liveView = null; liveKb = null; liveFps = null; liveDouble = false;
         try { setRequestedOrientation(liveOldOrientation); } catch (RuntimeException ignored) { }
         G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null) r.injectNote("app: live full-screen closed");
     }
@@ -459,8 +506,9 @@ public class G7ExecActivity extends Activity {
     private void liveSendUp() { G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null && !r.finished()) r.sendInject(G7InputMap.up()); }
     private void liveSend(String label, String cmd) {
         G7CloneBoot.Run r = G7CloneBoot.current();
-        if (r == null || r.finished() || cbShownW <= 0) return;
-        String w = r.sendInject(G7InputMap.display(cbShownW, cbShownH)); if (w != null) { injNote("입력 보내기 실패: " + w); return; }
+        int gw = liveView != null && liveView.srcW() > 0 ? liveView.srcW() : cbShownW, gh = liveView != null && liveView.srcW() > 0 ? liveView.srcH() : cbShownH;   // the picture the finger sees is the guest pixel space
+        if (r == null || r.finished() || gw <= 0) return;
+        String w = r.sendInject(G7InputMap.display(gw, gh)); if (w != null) { injNote("입력 보내기 실패: " + w); return; }
         String why = r.sendInject(cmd);
         if (why != null) injNote(label + " 실패: " + why);
     }
@@ -559,7 +607,7 @@ public class G7ExecActivity extends Activity {
                         cbDrawable = new android.graphics.drawable.BitmapDrawable(getResources(), cbBitmap); cbDrawable.setFilterBitmap(true);   // bilinear: the picture is shown smaller than it is
                         cbImage.setImageDrawable(cbDrawable);
                         cbShownW = fw; cbShownH = fh; cbShownInfo = finfo; cbImage.invalidate();
-                        if (liveView != null) liveView.setFrame(cbBitmap, fw, fh);
+                        if (liveView != null && !liveShmOn) liveView.setFrame(cbBitmap, fw, fh);
                     }
                 } finally { cbFrameBusy.set(false); }
             });
@@ -864,7 +912,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox bec = shortBox("부팅 환경 내보내기 (--boot-env-export, 기본 꺼짐, 기억 안 함; 가상 머신을 만들지 않고 복제본의 디스크·AUX를 읽기 전용으로 열어 GPT 파티션, APFS 볼륨(이름·UUID·역할), Preboot/Recovery 항목 이름, NVRAM 변수 이름·길이와 시스템 구역 원시 바이트, LocalPolicy 파일 이름·sha256을 'g7-bootenv:' 줄로 이 실행 로그에 기록하고 끝남. 아무것도 쓰지 않으며 ECID는 기록하지 않음. 복제본 전용, 부팅하지 않음. 두 복제본의 로그를 tools/g7-bootenv-compare.py로 비교)"); bec.setChecked(false);
         final CheckBox xic = shortBox("xHCI 이벤트를 인터럽터 0으로 (--xhci-intr-zero, 기본 꺼짐, 기억 안 함; QEMU vmapple의 conditional-intr-mapping과 같은 동작: macOS가 이벤트 링 1·2를 지정해도 모든 xHCI 이벤트를 링 0으로 보냄. 키보드 입력이 게스트에 안 닿는 원인 후보에 대한 실험이며 효과는 미검증)"); xic.setChecked(false);   // default OFF, not remembered
         final CheckBox utc = shortBox("USB 태블릿 포인터 (--usb-tablet, 기본 꺼짐, 기억 안 함; xHCI 두 번째 포트에 절대 좌표 USB 태블릿(QEMU usb-tablet 형식)을 추가하고, 켜면 포인터 입력을 virtio 마우스 대신 이 태블릿으로 보냄. 끄면 지금까지와 같음. 효과는 미검증)"); utc.setChecked(false);   // default OFF, not remembered
-        final CheckBox ffc = shortBox("빠른 화면 게시 (--frame-file-auto-ms 250, 기본 꺼짐=1000ms, 기억 안 함; 실시간 전체 화면용. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
+        final CheckBox ffc = shortBox("빠른 화면 게시 (--shm-frame-ms 33 + --frame-file-auto-ms 250, 기본 꺼짐=100/1000ms, 기억 안 함; 실시간 전체 화면용: 공유 메모리로 약 30 FPS를 시도하고 안 되면 파일로 되돌아갑니다. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
         final CheckBox suc = shortBox("Uber 건너뛰기 (임시 호환 경로, LAGFX_SKIP_UBER=1, 기본 꺼짐, 기억 안 함; VfxXgh/A2Xghfc 파이프라인을 만들지 않고 해당 draw를 건너뜀. 정식 해결이 아님; 건너뛴 draw 수는 g7-uber-skip 줄에 기록; Qualcomm 시동 디스크 화면과 비교용)"); suc.setChecked(false);
         final CheckBox dmc = shortBox("Dispatch 루프 상한 256 진단 (LAGFX_DISPATCH_MAX_ITERS=256, 기본 꺼짐, 기억 안 함; 번역된 Uber의 dispatch 루프 종료 조건을 65536에서 256으로 낮춤; 렌더 결과가 달라질 수 있는 진단 전용)"); dmc.setChecked(false);
         final CheckBox pcc = shortBox("파이프라인 캐시 파일 실험 (LAGFX_PIPELINE_CACHE=<앱 외부 파일 폴더>/g7_pipeline_cache.bin, 기본 꺼짐, 기억 안 함; 17~54초 컴파일의 결과를 파일에 저장해 다음 실행에서 드라이버가 재사용할 수 있게 함. 첫 컴파일은 줄이지 않고 DEVICE_LOST와 무관하며, Turnip이 실제로 재사용하는지는 기기 검증 안 됨)"); pcc.setChecked(false);
@@ -910,7 +958,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? 250 : 1000; G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
+                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? 250 : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
                     G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
                     G7CloneBoot.statsExact = jex.isChecked();
                     G7CloneBoot.jitRelease = jrc.isChecked();

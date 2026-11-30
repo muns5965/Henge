@@ -1,0 +1,67 @@
+/* The G7Exec screen's reader of the runner's shared picture file (host/frame_shm.h, the repository's own frame_shm.c, unchanged). The runner already publishes the guest picture into that file
+   (hv_runner_pump_frame, every --shm-frame-ms); this is only the app-side read: copy the newest picture out under the file's lock, then turn BGRA into the bitmap's RGBA. Nothing is written to the file
+   from here (the app side never touches the frame, pointer or state words; only a command ring, which this library does not use). */
+#include <jni.h>
+#include <android/bitmap.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "frame_shm.h"
+
+typedef struct { HvShm *shm; uint8_t *buf; size_t cap; uint64_t seen; uint32_t w, h; } G7S;
+
+JNIEXPORT jlong JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeOpen(JNIEnv *e, jclass c, jstring path) {
+    (void)c;
+    const char *p = (*e)->GetStringUTFChars(e, path, NULL);
+    if (!p) return 0;
+    HvShm *s = NULL;
+    int rc = hv_shm_open(p, &s);
+    (*e)->ReleaseStringUTFChars(e, path, p);
+    if (rc != 0 || !s) return 0;
+    G7S *g = calloc(1, sizeof *g);
+    if (!g) { hv_shm_close(s); return 0; }
+    g->shm = s;
+    return (jlong)(intptr_t)g;
+}
+
+JNIEXPORT void JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeClose(JNIEnv *e, jclass c, jlong h) {
+    (void)e; (void)c;
+    G7S *g = (G7S *)(intptr_t)h;
+    if (!g) return;
+    hv_shm_close(g->shm);
+    free(g->buf);
+    free(g);
+}
+
+/* 1: a newer picture was copied into the library's buffer (size in wh[0], wh[1]); 0: nothing newer; -1: no picture yet / lock not taken / bad arguments. */
+JNIEXPORT jint JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeNext(JNIEnv *e, jclass c, jlong h, jintArray wh) {
+    (void)c;
+    G7S *g = (G7S *)(intptr_t)h;
+    if (!g || !wh || (*e)->GetArrayLength(e, wh) < 2) return -1;
+    uint32_t w = 0, hh = 0;
+    int rc = hv_shm_read_frame_grow(g->shm, &g->seen, &g->buf, &g->cap, &w, &hh);
+    if (rc != 1) return rc == 0 ? 0 : -1;
+    g->w = w; g->h = hh;
+    jint v[2] = { (jint)w, (jint)hh };
+    (*e)->SetIntArrayRegion(e, wh, 0, 2, v);
+    return 1;
+}
+
+/* Copies the buffered picture into the bitmap (ARGB_8888, same size), BGRA to RGBA with alpha 255. 0 ok; -2 the bitmap has another size (allocate one of the picture's size); -1 error. */
+JNIEXPORT jint JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeBlit(JNIEnv *e, jclass c, jlong h, jobject bmp) {
+    (void)c;
+    G7S *g = (G7S *)(intptr_t)h;
+    AndroidBitmapInfo bi;
+    if (!g || !g->buf || g->w == 0 || g->h == 0 || !bmp) return -1;
+    if (AndroidBitmap_getInfo(e, bmp, &bi) != ANDROID_BITMAP_RESULT_SUCCESS || bi.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return -1;
+    if (bi.width != g->w || bi.height != g->h) return -2;
+    void *px = NULL;
+    if (AndroidBitmap_lockPixels(e, bmp, &px) != ANDROID_BITMAP_RESULT_SUCCESS || !px) return -1;
+    for (uint32_t y = 0; y < g->h; y++) {
+        const uint32_t *s = (const uint32_t *)(g->buf + (size_t)y * g->w * 4u);
+        uint32_t *d = (uint32_t *)((uint8_t *)px + (size_t)y * bi.stride);
+        for (uint32_t x = 0; x < g->w; x++) { uint32_t v = s[x]; d[x] = 0xff000000u | (v & 0x0000ff00u) | ((v >> 16) & 0xffu) | ((v & 0xffu) << 16); }
+    }
+    AndroidBitmap_unlockPixels(e, bmp);
+    return 0;
+}

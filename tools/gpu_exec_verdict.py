@@ -130,14 +130,14 @@ def classify(lines, uber_ref=None):
         rv = "NO_GPU_EXEC"
     elif verd:
         rv = max(verd, key=RANK.index)
+    elif P["lost"] or P["hard"]:
+        rv = "DEVICE_LOST" if P["lost"] else "HARD_TIMEOUT"
     elif last.get("submit_pending", 0) > 0:   # fence unsigned at the last sample but no "not finished" episode line (older log)
         rv = "UNCONFIRMED"
-    elif last.get("submit_failed", 0) > 0 and not (P["lost"] or P["hard"]):
+    elif last.get("submit_failed", 0) > 0:
         rv = "FAILED_OTHER"
     elif P["images"] and max(P["images"]) < 1.0 and last.get("submits", 0) - last.get("submit_pending", 0) > 0:
         rv = "OUTPUT_ERROR"
-    elif P["lost"] or P["hard"]:
-        rv = "DEVICE_LOST" if P["lost"] else "HARD_TIMEOUT"
     else:
         rv = "NORMAL_OK"
     out["run_verdict"] = rv

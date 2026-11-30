@@ -1,0 +1,38 @@
+package dev.muns.hengeprobe;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+/** export-info GPU identity lines from a run's own logs: S8-class (stock 730, 1.1), Y700-style Turnip with chip id 0x7030002, GPU-off run, truncated extension list. */
+public class G7GpuIdentityTest {
+    static int failed = 0;
+    static void check(String n, boolean ok) { System.out.println((ok ? "PASS " : "FAIL ") + n); if (!ok) failed++; }
+    static File w(File d, String n, String s) throws Exception { File f = new File(d, n); Files.write(f.toPath(), s.getBytes(StandardCharsets.UTF_8)); return f; }
+    public static void main(String[] a) throws Exception {
+        File d = Files.createTempDirectory("gid").toFile();
+        String s8 = "LAGFX [WARN] g7-vkdev: id name='Adreno (TM) 730' type=integrated vendor=0x5143 device=0x7030001 api=1.1.128 driverVersion=0x80267062 driverName='Qualcomm Technologies Inc. Adreno Vulkan Driver' driverInfo='Driver Build: 0c393b63cf' driverID=0 conformance=1.1.0.0\n"
+            + "LAGFX [WARN] g7-vkdev: exts n=3 part=1/2 VK_KHR_swapchain/70 VK_EXT_extended_dynamic_state/1\n"
+            + "LAGFX [WARN] g7-vkdev: exts n=3 part=2/2 VK_KHR_maintenance1/2\n"
+            + "LAGFX [WARN] g7-probe: api=1.1.128 v12{f16=0 i8=0 sb8=0 bda=0} v11{sb16=1 vptr=1 vptrsb=1} v13{dynr=0 sync2=0} ext{dynr=0 bda=0 sync2=0}\n";
+        String o = G7GpuIdentity.lines(w(d, "g7_lagfx_1.txt", s8), null);
+        check("S8: name, chip id 0x7030001, api 1.1.128, stock driver", o.contains("gpu_name=Adreno (TM) 730") && o.contains("gpu_device_id=0x7030001") && o.contains("Adreno 730 (v1)") && o.contains("gpu_vulkan_api=1.1.128") && o.contains("Qualcomm Technologies Inc. Adreno Vulkan Driver"));
+        check("S8: dynamicRendering ABSENT is stated with the legacy env", o.contains("gpu_lagfx_hard_requirement_dynamicRendering=ABSENT") && o.contains("LAGFX_VK_LEGACY_RENDERPASS_GPU=1"));
+        check("S8: extension list parsed from both parts, sorted, count matches", o.contains("gpu_extensions_reported=3 gpu_extensions_parsed=3") && o.contains("gpu_extensions=VK_EXT_extended_dynamic_state,VK_KHR_maintenance1,VK_KHR_swapchain") && !o.contains("MISMATCH"));
+        String y = "LAGFX [WARN] g7-vkdev: id name='Turnip Adreno (TM) 725' type=integrated vendor=0x5143 device=0x7030002 api=1.4.368 driverVersion=0x6863063 driverName='turnip Mesa driver' driverInfo='Mesa 27.0.0-devel (git-674c54fd70)' driverID=18 conformance=1.4.6.1\n"
+            + "LAGFX [INFO] g7-probe: api=1.4.368 v12{f16=1 i8=1 sb8=1 bda=1} v11{sb16=1 vptr=1 vptrsb=1} v13{dynr=1 sync2=1} ext{dynr=1 bda=1 sync2=1}\n"
+            + "LAGFX [WARN] g7-vkdev: exts n=5 part=1/1 VK_KHR_swapchain/70\n";
+        o = G7GpuIdentity.lines(w(d, "g7_lagfx_2.txt", y), null);
+        check("Y700-style Turnip: device id 0x7030002 with the 725/730 note, api 1.4.368, dynamicRendering present", o.contains("gpu_device_id=0x7030002") && o.contains("'Adreno 725'") && o.contains("settles 725 vs 730") && o.contains("gpu_vulkan_api=1.4.368") && o.contains("dynamicRendering=present") && o.contains("gpu_driver_id=18"));
+        check("a list shorter than the reported count is flagged", o.contains("gpu_extensions_reported=5 gpu_extensions_parsed=1") && o.contains("MISMATCH"));
+        String cb = "g7-turnip: dev0 name='Turnip Adreno (TM) 725' api=1.4.368 driverVersion=0x6863063\ng7-turnip: dev0 driverName='turnip Mesa driver' driverID=18 driverInfo='Mesa 27.0.0-devel (git-x)'\n";
+        o = G7GpuIdentity.lines(null, w(d, "g7_cboot_3.txt", cb));
+        check("no library log (GPU OFF) but a Turnip VM log: name from g7-turnip, says there is no chip id", o.contains("gpu_name=Turnip Adreno (TM) 725") && o.contains("no chip id there") && o.contains("gpu_vulkan_api=1.4.368"));
+        o = G7GpuIdentity.lines(null, w(d, "g7_cboot_4.txt", "g7-cboot-start: 1\n"));
+        check("nothing logged: UNKNOWN plus the way to get it, one line", o.startsWith("gpu_name=UNKNOWN") && o.contains("GPU 호환 검사") && o.indexOf('\n') == o.length() - 1);
+        o = G7GpuIdentity.lines(new File(d, "missing"), null);
+        check("missing files never throw", o.startsWith("gpu_name=UNKNOWN"));
+        System.out.println(failed == 0 ? "ALL PASS" : "FAILED " + failed);
+        System.exit(failed == 0 ? 0 : 1);
+    }
+}

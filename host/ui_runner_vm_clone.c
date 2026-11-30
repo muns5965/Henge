@@ -159,6 +159,7 @@ static void inj_log(void *ctx, const char *line) {
     printf("ui_runner_vm_clone INJECT: %s | kbd reports delivered-to-guest-buffer %llu pending %llu | mouse events delivered-to-guest-buffer %llu pending %llu dropped %llu short_writes %llu | guest pointer %s", line, kd, kp, md, mq, mx, ms, pk ? "" : "not reported");
     if (pk) printf("%d,%d", px, py);
     printf(" | guest consumption: unknown\n");
+    if (b && b->usb) { char st[640]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
     fflush(stdout);
 }
 static int g_input_line_done;

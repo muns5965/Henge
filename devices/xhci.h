@@ -2,6 +2,8 @@
 #define HENGEVM_XHCI_H
 
 #include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include "pcie.h"
 
@@ -51,6 +53,14 @@ typedef struct HvXhci {
     uint8_t state[8];      /* modifiers, reserved, six keys: the current report */
     uint64_t delivered;
     uint64_t coalesced;   /* reports that did not fit the full queue and were folded into the newest queued one (the final key state is never dropped) */
+    /* guest-consumption evidence (research: input path); all counters only grow, read them with __atomic loads from any thread */
+    uint64_t key_events;       /* hv_xhci_key calls that changed or re-sent state (usage != 0): what the host UI / injector asked for */
+    uint64_t reports_queued;   /* reports put in the queue (key_events - coalesced) */
+    uint64_t in_doorbells;     /* guest rang the keyboard interrupt-IN endpoint doorbell: its driver has an IN transfer posted */
+    uint64_t starved_polls;    /* run_ep_in calls that ended with reports still waiting because the guest had no TRB posted (the "guest never posts buffers" signature) */
+    uint64_t kbd_events;       /* transfer events written for the IN endpoint (one per delivered report) */
+    uint64_t erdp_writes;      /* guest writes to an event-ring dequeue pointer (low half): its xHCI driver processed events */
+    uint64_t erdp_at_first_kbd;/* erdp_writes at the moment of the first keyboard transfer event; guest_consumed = erdp_writes > this, once kbd_events > 0 */
 } HvXhci;
 
 HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus);
@@ -60,5 +70,9 @@ void hv_xhci_key(HvXhci *x, uint8_t usage, int down);
 void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down);
 /* CPU thread: hand waiting reports to the guest. */
 void hv_xhci_poll(HvXhci *x);
+/* Any thread: one log line (no newline) with the keyboard path counters and the verdict of what they prove:
+   "guest_consumed=yes" means the guest's xHCI driver advanced an event-ring dequeue pointer AFTER the first keyboard report completion (it read the completion event);
+   "no" with delivered>0 means the report is in a guest buffer but no later event-ring read was seen yet; "no_buffer" means nothing was delivered. It never says an application acted on a key. */
+size_t hv_xhci_input_status(const HvXhci *x, char *buf, size_t n);
 
 #endif

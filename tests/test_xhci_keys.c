@@ -101,6 +101,24 @@ int main(void) {
     hv_xhci_key_linux(x, 0, 1); hv_xhci_key_linux(x, 255, 1); hv_xhci_key_linux(x, 300, 1);
     EXPECT(pend(x) == 0, "unmapped / out-of-range codes produce no report");
     free(x);
+    /* guest-consumption evidence counters and the status line (hv_xhci_input_status) */
+    x = mk_ready(); x->pci.opaque = x; x->dcbaap = 0x5000; x->configured = 1;
+    { char st[700]; hv_xhci_input_status(x, st, sizeof st);
+      EXPECT(strstr(st, "guest_consumed=no_buffer") && strstr(st, "delivered=0") && strstr(st, "key_events=0"), "fresh: no_buffer, nothing delivered"); }
+    bar_write(&x->pci, 0, RT + 0x20 + 0x18, 0x4000, 4);   /* an ERDP write BEFORE any keyboard event (e.g. command / port events) */
+    hv_xhci_key_linux(x, 28, 1); hv_xhci_key_linux(x, 28, 0); hv_xhci_poll(x);
+    EXPECT(x->starved_polls >= 1 && x->kbd_events == 0 && x->key_events == 2 && x->reports_queued == 2, "keys without a posted buffer: starved poll counted, 2 key events queued, no keyboard event");
+    post(0, 3);
+    bar_write(&x->pci, 0, DB + 4 * 1, KBD_DCI_IN, 4);   /* the guest rings the IN endpoint doorbell after posting */
+    { char st[700]; hv_xhci_input_status(x, st, sizeof st);
+      EXPECT(x->in_doorbells == 1 && x->delivered == 2 && x->kbd_events == 2 && strstr(st, "in_doorbells=1") && strstr(st, "delivered=2") && strstr(st, "guest_consumed=no "),
+             "doorbell counted, 2 reports delivered, but no ERDP write since the first keyboard event: guest_consumed=no (buffer filled, completion not yet read)"); }
+    bar_write(&x->pci, 0, RT + 0x20 + 0x18, 0x4000 + 32, 4);   /* the guest's xHCI driver finished processing: ERDP moves past the two events */
+    { char st[700]; hv_xhci_input_status(x, st, sizeof st);
+      EXPECT(x->erdp_writes == 2 && strstr(st, "erdp_writes_after_first_kbd_event=1") && strstr(st, "guest_consumed=yes"), "ERDP write after the keyboard events: guest_consumed=yes (event read); the pre-key ERDP write did not count"); }
+    { char st[40]; size_t w = hv_xhci_input_status(x, st, sizeof st);
+      EXPECT(w == sizeof st - 1 && st[w] == 0, "status line truncates safely into a small buffer"); }
+    free(x);
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);
     return bad != 0;
 }

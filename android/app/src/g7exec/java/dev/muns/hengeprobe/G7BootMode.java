@@ -1,0 +1,51 @@
+package dev.muns.hengeprobe;
+
+import java.io.File;
+
+/**
+ * [G7-EXEC] Boot-mode choice of the clone-boot dialog (normal / Recovery / automatic) as CODE STRUCTURE. Only what is confirmed is connected: NORMAL (what every run does today, nothing is changed).
+ * RECOVERY and AUTO are listed but UNCONFIRMED: no boot-mode variable or option has been confirmed for this guest (docs/research/recovery-boot-selection.md section 4), so a start with one of them is
+ * refused before anything is spawned or written. When a variable is confirmed later, flip {@link #CONFIRMED} for that mode and add the single write; the guards in {@link #refuse} already require
+ * a NEW clone (a recorded copy, no earlier boot, not the original) and the clone-write consent. No Android classes, nothing is written here.
+ */
+public final class G7BootMode {
+    private G7BootMode() { }
+
+    public static final int NORMAL = 0, RECOVERY = 1, AUTO = 2;
+    public static final String[] LABELS = {"일반 부팅 (현재 동작, 기본)", "Recovery 부팅 (미확정 - 사용 불가)", "자동 선택 (미확정 - 사용 불가)"};
+    static final String[] RUNNER_NAMES = {"normal", "recovery", "auto"};
+    /** true = a variable/option for this mode is confirmed AND wired. Only NORMAL is. */
+    static final boolean[] CONFIRMED = {true, false, false};
+
+    public static boolean valid(int mode) { return mode >= NORMAL && mode <= AUTO; }
+    public static boolean confirmed(int mode) { return valid(mode) && CONFIRMED[mode]; }
+    public static String runnerName(int mode) { return valid(mode) ? RUNNER_NAMES[mode] : "?"; }
+
+    /** One line for the dialog under the spinner. */
+    public static String note(int mode) {
+        if (!valid(mode)) return "알 수 없는 부팅 모드";
+        if (mode == NORMAL) return "일반 부팅: 부팅 모드를 바꾸지 않습니다(지금까지와 같음).";
+        return "미확정: 이 게스트에서 Recovery/정상을 가르는 NVRAM 변수나 옵션이 확인되지 않아 시작하지 않습니다. 공개 자료의 변수명(예: recovery-boot-mode)은 Apple silicon에서 확인된 바 없습니다.";
+    }
+
+    /** null = allowed; otherwise the Korean reason shown instead of starting. */
+    public static String refuse(int mode, boolean direct, File cloneDir, File priv, File filesDir) { return refuse(mode, direct, cloneDir, priv, filesDir, CONFIRMED); }
+
+    static String refuse(int mode, boolean direct, File cloneDir, File priv, File filesDir, boolean[] confirmed) {
+        if (!valid(mode)) return "알 수 없는 부팅 모드라 시작하지 않았습니다.";
+        if (mode == NORMAL) return null;
+        if (!confirmed[mode]) return "부팅 모드 '" + LABELS[mode] + "'는 확인된 변수·옵션이 없어 시작하지 않았습니다. 일반 부팅으로 바꿔 시작하지 않았습니다.";
+        if (direct || cloneDir == null) return "일반 부팅이 아닌 모드는 원본 직접 부팅에서 허용되지 않습니다. 시작하지 않았습니다.";
+        String fresh = freshCloneProblem(priv, filesDir, cloneDir.getName());
+        return fresh == null ? null : "부팅 모드를 바꾸려면 새 복제본이어야 합니다: " + fresh + " 시작하지 않았습니다.";
+    }
+
+    /** A clone is NEW when clone_origins.txt records where it was copied from and no saved boot log mentions it. null = new. Read only. */
+    static String freshCloneProblem(File priv, File filesDir, String cloneName) {
+        if (cloneName == null || !cloneName.matches("clone-[0-9]{3}")) return "복제본 이름이 올바르지 않습니다.";
+        if (G7Clone.originOf(priv, cloneName) == null) return "복제본 출처 기록(clone_origins.txt)이 없습니다.";
+        G7CloneHistory.Boots b = G7CloneHistory.bootsOf(filesDir, cloneName);
+        if (b.runs > 0) return "이미 " + b.runs + "번 부팅한 복제본입니다(부팅 기록 있음).";
+        return null;
+    }
+}

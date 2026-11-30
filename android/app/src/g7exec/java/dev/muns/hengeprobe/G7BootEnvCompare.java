@@ -46,7 +46,7 @@ public final class G7BootEnvCompare {
     }
 
     // ---------- NVRAM parser (port of tools/g7-nvram-dump.py) ----------
-    public static final class Entry { public final byte[] name, value; Entry(byte[] n, byte[] v) { name = n; value = v; } public String key() { return new String(name, StandardCharsets.ISO_8859_1); } }
+    public static final class Entry { public final byte[] name, value, raw; Entry(byte[] n, byte[] v) { this(n, v, null); } Entry(byte[] n, byte[] v, byte[] r) { name = n; value = v; raw = r; }   /* raw = the value bytes exactly as stored (escapes included); null for an entry built in memory */ public String key() { return new String(name, StandardCharsets.ISO_8859_1); } }
     public static final class Section { public String name; public int offset, bytes; public final List<Entry> entries = new ArrayList<>(); }
     public static final class Part {
         public int offset; public boolean little = true, ok, adlerOk; public int units; public long generation, adlerStored, adlerCalc; public boolean active;
@@ -92,7 +92,7 @@ public final class G7BootEnvCompare {
             if (z >= to) break;
             int eq = -1; for (int k = i; k < z; k++) if (b[k] == '=') { eq = k; break; }
             if (eq < 0) break;   // as the crate / the Python tool: the first candidate without '=' ends the section (also the zero padding)
-            out.add(new Entry(Arrays.copyOfRange(b, i, eq), unescape(Arrays.copyOfRange(b, eq + 1, z))));
+            byte[] rawV = Arrays.copyOfRange(b, eq + 1, z); out.add(new Entry(Arrays.copyOfRange(b, i, eq), unescape(rawV), rawV));
             i = z + 1;
         }
         return out;
@@ -268,6 +268,32 @@ public final class G7BootEnvCompare {
         r.append("주의: 변수 이름의 의미는 가정하지 않았습니다. 이 비교는 값이 같은지/다른지만 보여 줍니다.\n");
     }
 
+
+    /** Recovery-selection CANDIDATES between two clones: every variable of the active partitions whose value differs or that exists on one side only (no name is assumed to mean anything). Each line = "key | kind | hint-or-empty". Empty list = no difference in the active partitions (or no comparison possible). */
+    static List<String> bootDiffCandidates(Env a, Env b) {
+        List<String> out = new ArrayList<>();
+        if (a.regionError != null || b.regionError != null || active(a.parts) == null || active(b.parts) == null) return out;
+        Map<String, String> fa = flat(a), fb = flat(b);
+        TreeSet<String> keys = new TreeSet<>(fa.keySet()); keys.addAll(fb.keySet());
+        for (String k : keys) {
+            String va = fa.get(k), vb = fb.get(k);
+            if (va != null && va.equals(vb)) continue;
+            String kind = va == null ? a.name + "에 없음" : vb == null ? b.name + "에 없음" : "값이 다름";
+            String hint = G7NvramNameHints.hintFor(k);
+            out.add(k + " | " + kind + " | " + (hint == null ? "" : hint));
+        }
+        return out;
+    }
+
+    static void appendBootDiffCandidates(StringBuilder r, Env a, Env b) {
+        r.append("\n[Recovery 선택 후보: 두 복제본의 활성 NVRAM에서 서로 다른 변수]\n");
+        if (a.regionError != null || b.regionError != null || active(a.parts) == null || active(b.parts) == null) { r.append("한쪽 이상의 활성 파티션을 읽지 못해 후보를 뽑지 못했습니다.\n"); return; }
+        List<String> c = bootDiffCandidates(a, b);
+        if (c.isEmpty()) r.append("차이 나는 변수가 없습니다. 두 복제본의 부팅 경로 차이가 NVRAM 변수가 아닌 다른 곳(커널 인자, 디스크/볼륨, LocalPolicy)에 있을 수 있습니다(미확인).\n");
+        else { r.append("후보 ").append(c.size()).append("개(이름: 값이 다르거나 한쪽에만 있음). 어느 것도 Recovery 선택 변수라고 확인된 것은 아닙니다:\n"); for (String l : c) r.append("  ").append(l).append('\n'); }
+        r.append("사용 순서(제안): 변수 하나만 바꾼 새 복제본 사본으로 시험 -> 덤프 비교 -> 기기 부팅. 실제 값 쓰기는 이 앱에서 연결하지 않았습니다.\n");
+    }
+
     static void appendDiskDiff(StringBuilder r, Env a, Env b) {
         r.append("\n[GPT 비교]\n");
         r.append(a.diskLines.equals(b.diskLines) ? "두 복제본의 파티션 표 요약이 같습니다.\n" : "파티션 표 요약이 다릅니다(위 각 복제본 목록을 비교하세요).\n");
@@ -292,6 +318,7 @@ public final class G7BootEnvCompare {
         }
         appendDiskDiff(r, env[0], env[1]);
         appendDiff(r, env[0], env[1]);
+        appendBootDiffCandidates(r, env[0], env[1]);
         return r.toString();
     }
 

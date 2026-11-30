@@ -673,6 +673,12 @@ public class G7ExecActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
         });
         final android.widget.Spinner usbSp = new android.widget.Spinner(this); usbSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, um));
+        final android.widget.Spinner bmSp = new android.widget.Spinner(this); bmSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7BootMode.LABELS)); bmSp.setSelection(G7BootMode.NORMAL);   // never remembered; Recovery/auto are listed but unconfirmed (G7BootMode): the start is refused with the reason
+        final TextView bmNote = new TextView(this); bmNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); bmNote.setText(G7BootMode.note(G7BootMode.NORMAL));
+        bmSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { bmNote.setText(G7BootMode.note(i)); bmNote.setTextColor(G7BootMode.confirmed(i) ? 0xFF555555 : 0xFF9A6700); }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
         final android.widget.Spinner limSp = new android.widget.Spinner(this); limSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lm));
         limSp.setSelection(0);   // 3 minutes: the length the GPU tests use (index into G7CloneBoot.RUN_SECONDS_CHOICES)
         final String[] jm = new String[G7CloneBoot.JIT_MB_CHOICES.length];
@@ -722,7 +728,7 @@ public class G7ExecActivity extends Activity {
         dd.setOnCheckedChangeListener((b, c) -> ddShow.run()); ddShow.run();
         final CheckBox ok = shortBox("복제본 디스크·AUX 쓰기 동의(원본은 쓰지 않음)");
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(pad * 2, pad, pad * 2, pad);
-        box.addView(labelRow("복제본", cloneSp)); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
+        box.addView(labelRow("복제본", cloneSp)); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
         box.addView(nrc); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
@@ -744,6 +750,7 @@ public class G7ExecActivity extends Activity {
                     final int seconds = G7CloneBoot.RUN_SECONDS_CHOICES[limIdx];
                     G7Storage.setPatternMarker(privDir, pat.isChecked());
                     G7Storage.setPreseedMarker(privDir, nvp.isChecked());   // "0" when unchecked, so an old marker can never carry over
+                    G7CloneBoot.bootMode = Math.max(0, Math.min(G7BootMode.AUTO, bmSp.getSelectedItemPosition()));   // an unconfirmed mode is refused by G7CloneBoot.start with the reason
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];

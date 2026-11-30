@@ -12,6 +12,12 @@
 #include "poll_limit.h"
 #include "machine.h"
 
+/* lagfx_device_new_v2() / lagfx_abi_version() exist only in libraries that implement lagfx_device_ext_t. The original lagfx_device_new ignores the ext, so
+   against an older library the ARM64 protocol / 16 KiB ring settings would be lost silently (x86, 4 KiB); refuse that instead. Weak references, so this file
+   also links (and then refuses at run time) against such a library. */
+#pragma weak lagfx_abi_version
+#pragma weak lagfx_device_new_v2
+
 #define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
 struct HvPvgLagfx {
     HvMachine *m;
@@ -178,6 +184,15 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     HvPvgLagfx *g = calloc(1, sizeof *g);
     if (!g) { if (why) *why = "out of memory"; return NULL; }
     g->m = m; g->gic = gic; g->gfx_irq = gfx_irq;
+    if (!lagfx_device_new_v2 || !lagfx_abi_version || lagfx_abi_version() < LAGFX_API_VERSION) {
+        unsigned have = lagfx_abi_version ? lagfx_abi_version() : 0u;
+        snprintf(reason, sizeof reason, "libapplegfx-vulkan too old for lagfx_device_ext_t (lagfx_device_new_v2 / lagfx_abi_version %s, need %u): it would ignore the ARM64 protocol / 16 KiB ring settings",
+                 (lagfx_device_new_v2 && lagfx_abi_version) ? "is lower" : "missing", (unsigned)LAGFX_API_VERSION);
+        fprintf(stderr, "hengevm: lagfx: REFUSED: %s (have %u)\n", reason, have);
+        if (why) *why = reason;
+        free(g);
+        return NULL;
+    }
     lagfx_device_descriptor_t d;
     memset(&d, 0, sizeof d);
     d.shell.opaque = g;
@@ -188,16 +203,13 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     d.shell.read_memory = cb_read_memory;
     d.shell.write_memory = cb_write_memory;
     d.shell.raise_interrupt = cb_raise_interrupt;
-    /* The settings added after the library's original ABI travel in the versioned extension (d.ext); lagfx_device_descriptor_t / lagfx_shell_callbacks_t keep
+    /* The settings added after the library's original ABI travel in the versioned extension (lagfx_device_new_v2); lagfx_device_descriptor_t / lagfx_shell_callbacks_t keep
        the original layout. The library copies the values in lagfx_device_new and does not keep the pointer. */
-    lagfx_device_ext_t ext;
-    memset(&ext, 0, sizeof ext);
-    ext.struct_size = sizeof ext;
+    lagfx_device_ext_t ext = LAGFX_DEVICE_EXT_INIT;   /* struct_size + magic; every other field 0 */
     ext.display_command = cb_display_command;
     ext.get_surface_desc = cb_get_surface_desc;
     /* This machine's guest is the ARM64 vmapple one: cumulative root-ring pointer, Apple's Device Info table, 0x25/0x20 as Apple's pvg_metal.m reads them. */
     ext.protocol_mode = LAGFX_PROTO_ARM64_VMAPPLE;
-    d.ext = &ext;
     d.mmio_region_size = 0x10000;   /* the gfx window the machine registered */
     d.thread_count = 0;             /* library default */
     /* The guest's ring and shared-page numbers are 16 KiB page numbers (devices/pvg_lite.c shifts them by 14). A test setting until a real command has been
@@ -207,7 +219,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
 #endif
     ext.ring_page_shift = HV_PVG_LAGFX_RING_PAGE_SHIFT;
     char *err = NULL;
-    g->dev = lagfx_device_new(&d, &err);
+    g->dev = lagfx_device_new_v2(&d, &ext, &err);
     if (!g->dev) {
         snprintf(reason, sizeof reason, "lagfx_device_new failed: %s", err ? err : "no reason given");
         free(err);

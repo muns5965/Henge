@@ -12,6 +12,8 @@
      click / dclick      the same at the pointer where it is now
      move X Y            move the pointer to guest pixel X,Y the same way and stop there (no button)
      display W H         the guest picture size X,Y are in (default 1920x1080)
+     down X Y            move to X,Y the same way, then press and HOLD the left button (drag: send "move X Y" while held)
+     up                  release the held left button (also "abort", and a guard releases it after HV_INJECT_HELD_MAX_MS without any command)
      abort               forget the running and queued jobs (a held button or key is released)
    The preset coordinates are in host/input_inject.h's callers only (the Java screen); nothing here knows a screen. */
 #include <stddef.h>
@@ -24,6 +26,7 @@
 #define HV_INJECT_HOLD_MS 60
 #define HV_INJECT_KEY_MS 40
 #define HV_INJECT_DOUBLE_GAP_MS 150
+#define HV_INJECT_HELD_MAX_MS 20000   /* a left button held by "down" with no command for this long is released (the app died or lost the finger) */
 
 typedef struct { int kind; int x, y; int count; uint16_t codes[HV_INJECT_STEPS]; int ncodes; char text[40]; } HvInjectJob;
 
@@ -32,7 +35,7 @@ typedef struct HvInject {
     HvTouch touch;                     /* moves the pointer; its own sink is the same */
     void (*log)(void *ctx, const char *line); void *log_ctx;
     HvInjectJob q[HV_INJECT_QUEUE]; int qhead, qtail;
-    HvInjectJob cur; int active, phase, clicks_done; int64_t phase_ms, start_ms; int held_btn; int arrive_confirmed; int strict; int strict_skipped; int held_key[HV_INJECT_STEPS]; int dw, dh;
+    HvInjectJob cur; int active, phase, clicks_done; int64_t phase_ms, start_ms; int held_btn; int64_t held_ms; int arrive_confirmed; int strict; int strict_skipped; int held_key[HV_INJECT_STEPS]; int dw, dh;
     /* counters (what this module itself called, NOT what the guest did) */
     uint64_t jobs_done, keys_down, keys_up, btn_down, btn_up, refused;
     /* input paths: set by the runner from the machine it really built (default both 1). A path that is 0 makes key / click / dclick answer -2 (REJECTED) and nothing is queued or counted as sent. */

@@ -46,6 +46,9 @@ public final class G7InputMap {
     public static String click(int x, int y) { return "inject click " + x + " " + y; }
     /** Pointer only (no button): the runner moves the guest pointer to x,y and stops. */
     public static String move(int x, int y) { return "inject move " + x + " " + y; }
+    /** Press and HOLD the left button at x,y (a drag starts); "move" while held drags; up releases. */
+    public static String down(int x, int y) { return "inject down " + x + " " + y; }
+    public static String up() { return "inject up"; }
     public static String dclick(int x, int y) { return "inject dclick " + x + " " + y; }
     /** "strict on|off": a click with coordinates only happens after the guest's own pointer feedback shows the target reached (default off). A click WITHOUT coordinates is "click here" and is not covered. */
     public static String strict(boolean on) { return "inject strict " + (on ? "on" : "off"); }
@@ -123,6 +126,6 @@ public final class G7InputMap {
 
     /** The only lines the runner is sent: anything else is refused here, before it reaches the process. */
     private static final java.util.regex.Pattern OK = java.util.regex.Pattern.compile(
-        "^inject (key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,4}|move [0-9]{1,5} [0-9]{1,5}|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
+        "^inject (key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,4}|move [0-9]{1,5} [0-9]{1,5}|down [0-9]{1,5} [0-9]{1,5}|up|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
     public static boolean allowed(String line) { return line != null && OK.matcher(line).matches(); }
 }

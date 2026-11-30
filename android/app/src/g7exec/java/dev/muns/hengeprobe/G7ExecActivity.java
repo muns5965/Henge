@@ -405,17 +405,23 @@ public class G7ExecActivity extends Activity {
                 if (liveDouble) { liveDouble = false; liveSend("실시간 더블클릭", G7InputMap.dclick(gx, gy)); label.setText("더블클릭 " + gx + "," + gy); }
                 else { liveSend("실시간 탭", G7InputMap.click(gx, gy)); label.setText("클릭 " + gx + "," + gy); }
             }
+            public void dragStart(int gx, int gy) { liveSend("실시간 드래그 시작", G7InputMap.down(gx, gy)); label.setText("드래그 시작 " + gx + "," + gy); }
+            public void dragEnd(int gx, int gy) { liveMoveMs = 0; liveSend("실시간 드래그 이동", G7InputMap.move(gx, gy)); liveSend("실시간 드래그 끝", G7InputMap.up()); label.setText("드래그 끝 " + gx + "," + gy); }
             public void info(String t) { label.setText(t); }
         });
         fl.addView(liveView, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setAlpha(0.75f);
+        // the menu sits at the right edge, middle (macOS's menu bar and Dock stay free) and is collapsed to one small button until it is needed
+        final LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.VERTICAL); bar.setAlpha(0.75f);
+        final LinearLayout items = new LinearLayout(this); items.setOrientation(LinearLayout.VERTICAL); items.setVisibility(android.view.View.GONE);
+        Button tg = new Button(this); tg.setText("\u2630"); tg.setAllCaps(false); tg.setMinWidth(0); tg.setMinimumWidth(0);
+        tg.setOnClickListener(v -> items.setVisibility(items.getVisibility() == android.view.View.VISIBLE ? android.view.View.GONE : android.view.View.VISIBLE));
         Button kb = new Button(this); kb.setText("키보드"); kb.setAllCaps(false); kb.setOnClickListener(v -> liveKeyboard());
         Button dbl = new Button(this); dbl.setText("더블클릭"); dbl.setAllCaps(false); dbl.setOnClickListener(v -> { liveDouble = true; label.setText("다음 탭은 더블클릭"); });
         Button one = new Button(this); one.setText("확대 초기화"); one.setAllCaps(false); one.setOnClickListener(v -> liveView.resetZoom());
         Button x = new Button(this); x.setText("닫기"); x.setAllCaps(false); x.setOnClickListener(v -> closeLiveScreen());
-        bar.addView(kb); bar.addView(dbl); bar.addView(one); bar.addView(x);
-        android.widget.FrameLayout.LayoutParams bl = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.END);
-        fl.addView(bar, bl);
+        items.addView(kb); items.addView(dbl); items.addView(one); items.addView(x);
+        bar.addView(tg); bar.addView(items);
+        fl.addView(bar, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
         fl.addView(label, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.START));
         d.setContentView(fl);
         d.setOnDismissListener(di -> { if (liveDlg == d) liveCleanup(); });
@@ -433,7 +439,8 @@ public class G7ExecActivity extends Activity {
         r.requestFrame();
     }
 
-    private void closeLiveScreen() { android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
+    @Override protected void onPause() { if (liveDlg != null) { if (liveView != null) liveView.releaseDrag(); liveSendUp(); } super.onPause(); }
+    private void closeLiveScreen() { if (liveView != null) liveView.releaseDrag(); liveSendUp(); android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
     private void liveCleanup() {
         liveDlg = null; liveView = null; liveKb = null; liveDouble = false;
         try { setRequestedOrientation(liveOldOrientation); } catch (RuntimeException ignored) { }
@@ -448,6 +455,8 @@ public class G7ExecActivity extends Activity {
         liveSend("실시간 이동", G7InputMap.move(gx, gy));
     }
 
+    /** Always release a possibly held button (screen closed, app paused): harmless when nothing is held. */
+    private void liveSendUp() { G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null && !r.finished()) r.sendInject(G7InputMap.up()); }
     private void liveSend(String label, String cmd) {
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (r == null || r.finished() || cbShownW <= 0) return;

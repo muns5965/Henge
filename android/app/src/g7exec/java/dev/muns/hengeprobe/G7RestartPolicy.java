@@ -27,6 +27,7 @@ public final class G7RestartPolicy {
         if (cancelled) return no("중지를 요청해서 재시작하지 않습니다.");
         if (v == null) return no("결과 줄이 없거나 해석되지 않아 재시작하지 않습니다.");
         if (!v.structured) return no("러너가 종료 계기를 구조화해 알려주지 않아 재시작하지 않습니다.");
+        if (v.guestPanic) return no("게스트 커널 패닉이 보고되어 재시작하지 않습니다(결과값 " + v.outcome + "과 무관).");
         if (!v.isRestart()) return no("게스트의 재시작 요청(SYSTEM_RESET)이 아니라서 재시작하지 않습니다(" + v.outcome + ").");
         if (!v.stopConfirmed) return no("VM 종료가 확인되지 않아 재시작하지 않습니다.");
         if (!v.diskFlush.equals("ok")) return no("디스크 flush가 성공하지 않아 재시작하지 않습니다.");

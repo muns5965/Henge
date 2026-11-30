@@ -35,6 +35,7 @@ public class G7RestartPolicyTest {
         check(!p.decide(old, false, t + 1).restart, "older runner without outcome: no restart");
         String[][] no = {{"shutdown", "SYSTEM_OFF"}, {"halt-other", "none"}, {"host-stop", "none"}, {"not-confirmed", "none"}, {"engine-fatal", "none"}, {"guest-panic", "none"}, {"guest-panic", "SYSTEM_RESET"}};
         for (String[] n : no) check(!p.decide(G7RunVerdict.parse(line(1, "guest-initiated", "ok", n[0], n[1], "1", 50, 0)), false, t + 2).restart, n[0] + " never restarts");
+        check(!p.decide(G7RunVerdict.parse(line(1, "guest-initiated", "ok", "restart", "SYSTEM_RESET", "1", 50, 0) + " guest_panic=1"), false, t + 2).restart, "outcome=restart with guest_panic=1 never restarts");
         check(!p.decide(G7RunVerdict.parse(line(0, "guest-initiated", "not-attempted", "restart", "SYSTEM_RESET", "n/a", 50, 0)), false, t + 3).restart, "unconfirmed stop: no restart");
         check(!p.decide(G7RunVerdict.parse(line(1, "guest-initiated", "FAILED", "restart", "SYSTEM_RESET", "1", 50, 0)), false, t + 4).restart, "flush failed: no restart");
         check(!p.decide(G7RunVerdict.parse(line(1, "guest-initiated", "ok", "restart", "SYSTEM_RESET", "0", 50, 0)), false, t + 5).restart, "threads/workers not finished: no restart");

@@ -76,5 +76,6 @@ public final class G7RunVerdict {
         return stopConfirmed && diskFlush.equals("ok") && quiesced == 1;
     }
 
-    public boolean isRestart() { return RESTART.equals(outcome); }
+    /** A restart only when the outcome says so AND the runner did not report a guest panic (guest_panic=1 forbids it whatever the outcome says). */
+    public boolean isRestart() { return RESTART.equals(outcome) && !guestPanic; }
 }

@@ -5,6 +5,7 @@ public class G7RunVerdictTest {
     static int fail;
     static void check(boolean ok, String what) { System.out.println((ok ? "PASS " : "FAIL ") + what); if (!ok) fail++; }
 
+    static boolean RESTART_OUTCOME(G7RunVerdict v) { return G7RunVerdict.RESTART.equals(v.outcome); }
     static final String HEAD = "ui_runner_vm_clone VERDICT: vm_stop_confirmed=1 stop_kind=guest-initiated disk_flush=ok macos_boot=not-determined";
     static final String STRUCT = HEAD + " outcome=restart psci=SYSTEM_RESET quiesced=1 uptime_s=42 disk_writes=17 disk_write_refused=2";
     static final String SPLIT = " root_writes=10 root_write_bytes=40960 root_write_refused=1 root_write_failed=0 root_flush=ok root_flush_calls=1 root_flush_failed=0"
@@ -40,6 +41,9 @@ public class G7RunVerdictTest {
         G7RunVerdict gpf = G7RunVerdict.parse(ef + SPLIT + " guest_panic=1 " + TAIL);
         check(gpf != null && gpf.guestPanic && G7RunVerdict.ENGINE_FATAL.equals(gpf.outcome), "guest_panic=1 is kept next to a higher-priority outcome");
         check(G7RunVerdict.parse(gp + SPLIT + TAIL) != null && !G7RunVerdict.parse(gp + SPLIT + TAIL).guestPanic, "no guest_panic field: false");
+        // 4d. guest_panic=1 forbids a restart whatever the outcome says
+        G7RunVerdict rp = G7RunVerdict.parse(STRUCT + SPLIT + " guest_panic=1 " + TAIL);
+        check(rp != null && rp.guestPanic && RESTART_OUTCOME(rp) && !rp.isRestart(), "outcome=restart with guest_panic=1 is not a restart");
         // 5. an incomplete split block is NOT half-read: the old fields still parse, the split block is ignored
         String half = STRUCT + " root_writes=10 root_write_bytes=40960" + TAIL;
         G7RunVerdict h = G7RunVerdict.parse(half);
@@ -61,13 +65,13 @@ public class G7RunVerdictTest {
             String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("host/ui_runner_vm_clone.c")), java.nio.charset.StandardCharsets.UTF_8);
             int i = src.indexOf("printf(\"ui_runner_vm_clone VERDICT:"); int e = src.indexOf("\",", i);
             String fmt = src.substring(i + 8, e).replace("\\n", "");
-            String[] vals = {"guest-initiated", "ok", "restart", "SYSTEM_RESET", "1", "42", "17", "2", "10", "4096", "1", "0", "ok", "1", "0", "7", "512", "1", "3", "skipped", "2", "0", "1"};
+            String[] vals = {"guest-initiated", "ok", "restart", "SYSTEM_RESET", "1", "42", "17", "2", "10", "4096", "1", "0", "ok", "1", "0", "7", "512", "1", "3", "skipped", "2", "0", "0"};
             fmt = fmt.replaceFirst("%d", "1");
             StringBuilder sb = new StringBuilder(); int vi = 0; java.util.regex.Matcher pm = java.util.regex.Pattern.compile("%llu|%d|%s").matcher(fmt); int last = 0;
             while (pm.find()) { sb.append(fmt, last, pm.start()).append(vals[vi++]); last = pm.end(); }
             sb.append(fmt.substring(last));
             G7RunVerdict r = G7RunVerdict.parse(sb.toString());
-            check(vi == vals.length && r != null && r.guestPanic && r.isRestart() && r.diskWrites == 17 && r.root != null && r.root.writeBytes == 4096 && r.aux != null && r.aux.failed == 3 && r.aux.flush.equals("skipped"), "the runner's real VERDICT format (" + vi + " fields) parses, root and AUX apart");
+            check(vi == vals.length && r != null && !r.guestPanic && r.isRestart() && r.diskWrites == 17 && r.root != null && r.root.writeBytes == 4096 && r.aux != null && r.aux.failed == 3 && r.aux.flush.equals("skipped"), "the runner's real VERDICT format (" + vi + " fields) parses, root and AUX apart");
             check(sb.toString().contains("do not prove that the guest boot device"), "the runner's text says the counts do not prove persistence");
         } catch (java.io.IOException ex) { System.out.println("SKIP runner source not readable from the current directory: " + ex); }
         System.out.println(fail == 0 ? "G7RUNVERDICT OK" : "G7RUNVERDICT FAILED");

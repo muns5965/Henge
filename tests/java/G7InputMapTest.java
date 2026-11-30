@@ -25,6 +25,7 @@ public class G7InputMapTest {
         check(p1 != null && p2 != null && Math.abs(p1[0] - p2[0]) <= 1 && Math.abs(p1[1] - p2[1]) <= 1, "a quarter point is the same guest point in both view shapes");
         check(G7InputMap.previewToGuest(1, 1, 0, 10, sw, sh, 1920, 1080) == null && G7InputMap.previewToGuest(1, 1, 10, 10, 0, sh, 1920, 1080) == null, "bad sizes give null");
         // commands
+        check(G7InputMap.allowed(G7InputMap.down(300, 200)) && G7InputMap.allowed(G7InputMap.up()) && !G7InputMap.allowed("inject down") && !G7InputMap.allowed("inject up 5") && !G7InputMap.allowed("inject down 1 2 3"), "drag commands: down X Y and up are allowed, malformed ones are not");
         check(G7InputMap.allowed(G7InputMap.key("shift+tab")) && G7InputMap.allowed(G7InputMap.key("enter")) && G7InputMap.allowed(G7InputMap.click(960, 397)) && G7InputMap.allowed(G7InputMap.dclick(1190, 550))
             && G7InputMap.allowed("inject click") && G7InputMap.allowed("inject dclick") && G7InputMap.allowed("inject abort") && G7InputMap.allowed(G7InputMap.display(1920, 1080)), "the command builders make lines the runner accepts");
         check(G7InputMap.allowed(G7InputMap.strict(true)) && G7InputMap.allowed(G7InputMap.strict(false)) && G7InputMap.strict(true).equals("inject strict on") && !G7InputMap.allowed("inject strict maybe") && !G7InputMap.allowed("inject strict on\nquit"), "strict on/off builders make lines the runner accepts, anything else is refused");

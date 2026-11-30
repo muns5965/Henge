@@ -111,6 +111,21 @@ int main(void) {
     /* the new key names */
     { const char *nm[] = {"backspace", "delete", "home", "end", "pageup", "pagedown"}; unsigned wc[] = {14, 111, 102, 107, 104, 109};
       for (int i = 0; i < 6; i++) { char c[32], w[24]; fresh(&j); snprintf(c, sizeof c, "key %s", nm[i]); hv_inject_command(&j, c, T, m, sizeof m); run(&j, 1, 120); snprintf(w, sizeof w, "K%uv", wc[i]); EXPECT(strstr(ev, w) && count("K") == 2, "%s -> code %u down+up", nm[i], wc[i]); } }
+    /* drag: down X Y holds the button at the target, moves while held, up releases; abort and the stuck-button guard release too */
+    fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); hv_inject_command(&j, "move 600 400", T, m, sizeof m); hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 4000);
+    { int dx = -1, dy = -1, ux = -1, uy = -1; const char *pd = strstr(ev, "B0v("), *pu = strstr(ev, "B0^("); if (pd) sscanf(pd, "B0v(%d,%d)", &dx, &dy); if (pu) sscanf(pu, "B0^(%d,%d)", &ux, &uy);
+      EXPECT(count("B0v") == 1 && count("B0^") == 1 && pd < pu && abs(dx - 300) <= 3 && abs(dy - 200) <= 3 && abs(ux - 600) <= 3 && abs(uy - 400) <= 3 && !hv_inject_busy(&j), "drag: one down at 300,200, a move while held, one up at 600,400: %s", ev); }
+    fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); run(&j, 1, 1500); hv_inject_command(&j, "abort", T, m, sizeof m);
+    EXPECT(count("B0v") == 1 && count("B0^") == 1 && !j.held_btn, "abort releases a held button");
+    fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); run(&j, 1, 1500 + HV_INJECT_HELD_MAX_MS + 200);
+    EXPECT(count("B0v") == 1 && count("B0^") == 1 && strstr(lg, "stuck-button guard") != NULL, "no command for a long time while held: the guard releases the button");
+    fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); run(&j, 1, 1500);
+    for (int i = 0; i < 6; i++) { char c[40]; snprintf(c, sizeof c, "move %d 250", 310 + 20 * i); hv_inject_command(&j, c, T, m, sizeof m); run(&j, 1, 3000 > 0 ? 400 : 0); }
+    hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 800);
+    EXPECT(count("B0v") == 1 && count("B0^") == 1 && strstr(lg, "stuck-button guard") == NULL, "commands while held keep the guard quiet (drag over several moves)");
+    fresh(&j); hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 100);
+    EXPECT(count("B0") == 0 && strstr(lg, "no button was held") != NULL, "up without a held button: nothing is sent");
+    { HvInputSink s0 = {k, mv, bt, NULL, NULL}; fresh(&j); hv_inject_set_paths(&j, 1, NULL, 0, "no mouse"); (void)s0; EXPECT(hv_inject_command(&j, "down 5 5", T, m, sizeof m) == -2 && hv_inject_command(&j, "up", T, m, sizeof m) == -2, "no mouse device: down and up are REJECTED"); }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

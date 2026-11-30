@@ -18,6 +18,8 @@ final class G7LiveView extends View {
     interface Sink {
         void pointer(int gx, int gy, boolean force);   // the guest pointer should be here (throttled by the sink)
         void tap(int gx, int gy);                       // a short tap
+        void dragStart(int gx, int gy);                 // a long press: the left button goes down here and stays down
+        void dragEnd(int gx, int gy);                   // the finger left (or the gesture was cancelled): the button is released here
         void info(String text);                         // one line of state for the corner label
     }
 
@@ -26,7 +28,12 @@ final class G7LiveView extends View {
     private final Matrix mat = new Matrix();
     private Bitmap bmp; private int srcW, srcH;
     private Sink sink;
-    private static final long TAP_MS = 280;
+    private static final long TAP_MS = 280, LONG_MS = 450;
+    private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int[] lastG;   // the newest guest point of the finger
+    private final Runnable longPress = this::onLong;
+    private void onLong() { if (mode == 1 && !moved && lastG != null) { mode = 4; if (sink != null) sink.dragStart(lastG[0], lastG[1]); } }
+    private void endDrag() { h.removeCallbacks(longPress); if (mode == 4) { mode = 0; if (sink != null && lastG != null) sink.dragEnd(lastG[0], lastG[1]); } }
     private final float slop;
     private int mode;   // 0 idle, 1 one finger (pointer), 2 zoom/pan (until all fingers are up)
     private float downX, downY, lastCx, lastCy, lastDist; private long downMs; private boolean moved;
@@ -60,12 +67,14 @@ final class G7LiveView extends View {
         int act = e.getActionMasked();
         switch (act) {
             case MotionEvent.ACTION_DOWN: {
-                mode = 1; moved = false; downX = e.getX(); downY = e.getY(); downMs = e.getEventTime();
-                int[] g = guest(downX, downY); if (g != null && sink != null) sink.pointer(g[0], g[1], true);
+                moved = false; downX = e.getX(); downY = e.getY(); downMs = e.getEventTime();
+                int[] g = srcW <= 0 ? null : xf.viewToGuest(downX, downY, srcW, srcH);   // the first touch counts only on the picture itself (the black margin is not a click target)
+                lastG = g; mode = g == null ? 3 : 1; if (g != null) h.postDelayed(longPress, LONG_MS);   // 3: started in the margin: no pointer action until a second finger turns it into a zoom/pan
+                if (g != null && sink != null) sink.pointer(g[0], g[1], true);
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN: {
-                mode = 2; moved = true;   // a second finger: this is a zoom/pan gesture, never a click
+                endDrag(); h.removeCallbacks(longPress); mode = 2; moved = true;   // a second finger: this is a zoom/pan gesture, never a click
                 lastCx = (e.getX(0) + e.getX(1)) / 2f; lastCy = (e.getY(0) + e.getY(1)) / 2f; lastDist = dist(e);
                 return true;
             }
@@ -76,9 +85,9 @@ final class G7LiveView extends View {
                     xf.pan(cx - lastCx, cy - lastCy);
                     lastCx = cx; lastCy = cy; lastDist = d;
                     invalidate(); report();
-                } else if (mode == 1) {
-                    if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) moved = true;
-                    int[] g = guest(e.getX(), e.getY()); if (g != null && sink != null) sink.pointer(g[0], g[1], false);
+                } else if (mode == 1 || mode == 4) {
+                    if (mode == 1 && (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop)) { moved = true; h.removeCallbacks(longPress); }
+                    int[] g = guest(e.getX(), e.getY()); if (g != null) { lastG = g; if (sink != null) sink.pointer(g[0], g[1], false); }
                 }
                 return true;
             }
@@ -89,17 +98,25 @@ final class G7LiveView extends View {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                h.removeCallbacks(longPress);
+                if (mode == 4) { int[] g = guest(e.getX(), e.getY()); if (g != null) lastG = g; endDrag(); return true; }
                 if (mode == 1 && !moved && e.getEventTime() - downMs <= TAP_MS) {
-                    int[] g = guest(downX, downY); if (g != null && sink != null) sink.tap(g[0], g[1]);
+                    int[] g = xf.viewToGuest(downX, downY, srcW, srcH); if (g != null && sink != null) sink.tap(g[0], g[1]);
+                } else if (mode == 1) {   // a move gesture: the last place is always sent, so the guest pointer ends where the finger was lifted (inside a drag the edge correction applies)
+                    int[] g = guest(e.getX(), e.getY()); if (g != null && sink != null) sink.pointer(g[0], g[1], true);
                 }
                 mode = 0; return true;
             }
-            case MotionEvent.ACTION_CANCEL: mode = 0; return true;
+            case MotionEvent.ACTION_CANCEL: endDrag(); h.removeCallbacks(longPress); mode = 0; return true;
             default: return true;
         }
     }
 
     private static float dist(MotionEvent e) { float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1); return (float) Math.sqrt(dx * dx + dy * dy); }
+
+    @Override protected void onDetachedFromWindow() { endDrag(); super.onDetachedFromWindow(); }
+    /** Releases a held drag now (the screen closes, the app pauses). */
+    void releaseDrag() { endDrag(); }
 
     /** External mouse / DeX hover over the live picture: the guest pointer follows it. */
     @Override public boolean onGenericMotionEvent(MotionEvent e) {

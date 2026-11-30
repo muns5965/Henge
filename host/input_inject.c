@@ -6,7 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
-enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3 };
+enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3, J_DOWN = 4, J_UP = 5 };
 /* Linux input codes (the numbers hv_vm_key takes; the same table host/key_map_table.h maps Android keys to). */
 static const struct { const char *name; uint16_t code; } KEYS[] = {
     {"enter", 28}, {"tab", 15}, {"space", 57}, {"esc", 1}, {"up", 103}, {"down", 108}, {"left", 105}, {"right", 106},
@@ -65,7 +65,7 @@ static int push(HvInject *j, const HvInjectJob *job) {
 }
 
 int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, size_t cap) {
-    (void)now_ms;
+    if (j->held_btn) j->held_ms = now_ms;   /* any command while the button is held counts as the sender being alive (stuck-button guard) */
 #define REFUSE(...) do { if (msg && cap) snprintf(msg, cap, __VA_ARGS__); j->refused++; return -1; } while (0)
     char w[16] = "", a[48] = ""; int x = 0, y = 0;
     int n = sscanf(line, "%15s %47s", w, a);
@@ -93,7 +93,7 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         if (msg && cap) snprintf(msg, cap, "display %dx%d", dw, dh);
         return 0;
     }
-    if ((!strcmp(w, "key") && !j->key_ok) || ((!strcmp(w, "click") || !strcmp(w, "dclick") || !strcmp(w, "move")) && !j->mouse_ok)) {
+    if ((!strcmp(w, "key") && !j->key_ok) || ((!strcmp(w, "click") || !strcmp(w, "dclick") || !strcmp(w, "move") || !strcmp(w, "down") || !strcmp(w, "up")) && !j->mouse_ok)) {
         const char *why = !strcmp(w, "key") ? j->key_why : j->mouse_why;
         if (msg && cap) snprintf(msg, cap, "%s; input cannot reach the guest", why);
         j->rejected_no_path++;
@@ -119,6 +119,13 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
             job.x = x; job.y = y;
         } else job.x = job.y = -1;   /* here */
         snprintf(job.text, sizeof job.text, "%s %d,%d", w, job.x, job.y);
+    } else if (!strcmp(w, "down")) {   /* press and HOLD the left button at X Y (moves while held are a drag); released by "up", "abort", or the stuck-button guard */
+        if (n < 2 || sscanf(line, "%*s %d %d", &x, &y) != 2) REFUSE("down needs X Y");
+        if (x < 0 || y < 0 || x >= j->dw || y >= j->dh) REFUSE("%d,%d is outside the %dx%d picture", x, y, j->dw, j->dh);
+        job.kind = J_DOWN; job.x = x; job.y = y;
+        snprintf(job.text, sizeof job.text, "down %d,%d", x, y);
+    } else if (!strcmp(w, "up")) {   /* release the held left button (nothing held: a no-op that is logged) */
+        job.kind = J_UP; snprintf(job.text, sizeof job.text, "up");
     } else if (!strcmp(w, "move")) {   /* pointer only: no button, so hover / menus / "pointer follows my finger" work without clicking */
         if (n < 2 || sscanf(line, "%*s %d %d", &x, &y) != 2) REFUSE("move needs X Y");
         if (x < 0 || y < 0 || x >= j->dw || y >= j->dh) REFUSE("%d,%d is outside the %dx%d picture", x, y, j->dw, j->dh);
@@ -152,12 +159,21 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     hv_touch_tick(&j->touch, now);
     { HvTouchDiag sd; hv_touch_diag(&j->touch, &sd);
       if (sd.stale_count != j->stale_seen) { j->stale_seen = sd.stale_count; say(j, "guest pointer feedback FROZEN at %d,%d (unchanged over %d steps although moves were sent): ignored, dead reckoning from here (arrival is an ESTIMATE, not proven)", px, py, HV_TOUCH_STALE_STEPS); } }
+    if (j->held_btn && !j->active && j->qhead == j->qtail && now - j->held_ms > HV_INJECT_HELD_MAX_MS) {
+        if (j->sink.mouse_button) j->sink.mouse_button(0, 0);
+        j->held_btn = 0; j->btn_up++; say(j, "stuck-button guard: no command for %d ms while the left button was held: released", HV_INJECT_HELD_MAX_MS);
+    }
     if (!j->active) {
         if (j->qhead == j->qtail) return;
         j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now;
         say(j, "start: %s (guest pointer feedback %s)", j->cur.text, known ? "known" : "NOT available, dead reckoning");
     }
     HvInjectJob *c = &j->cur;
+    if (c->kind == J_UP) {
+        if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; say(j, "button left UP (drag end)"); }
+        else say(j, "up: no button was held");
+        finish(j); return;
+    }
     if (c->kind == J_KEY) {
         if (j->phase == 0) {
             for (int i = 0; i < c->ncodes; i++) { if (j->sink.key) j->sink.key(c->codes[i], 1); j->held_key[i] = c->codes[i]; j->keys_down++; say(j, "key down code %u -> hv_vm_key (virtual USB HID keyboard report queued)", c->codes[i]); }
@@ -213,8 +229,10 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         break;
     }
     case 2:
+        if (c->kind == J_DOWN && j->held_btn) { say(j, "down: the button is already held"); finish(j); break; }
         if (j->sink.mouse_button) j->sink.mouse_button(0, 1);
         j->held_btn = 1; j->btn_down++; say(j, "button left DOWN -> hv_vm_mouse_button (virtio-input event queued)");
+        if (c->kind == J_DOWN) { j->held_ms = now; finish(j); break; }   /* held until "up" */
         j->phase = 3; j->phase_ms = now;
         break;
     case 3:

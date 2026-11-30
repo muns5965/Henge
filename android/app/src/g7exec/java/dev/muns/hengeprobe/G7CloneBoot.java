@@ -140,6 +140,7 @@ public final class G7CloneBoot {
     static volatile boolean holdLastSurface = false; // --hold-last-surface (default OFF): keep the last non-black PVG surface instead of the bar-only boot framebuffer; a held picture is NOT a fresh render (see the 'hold-last-surface:' log line)
     static volatile boolean nvramCapture = false;   // --nvram-capture (default OFF, not remembered): the runner logs the NAME + LENGTH of every NVRAM variable it can see in the aux disk requests (read-only, 300 lines max); decides nothing, changes nothing (docs/research/boot-mode-nvram-evidence.md)
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
+    static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
     static volatile boolean skipUber = false;       // LAGFX_SKIP_UBER=1 (TEMPORARY compatibility path, default OFF: the Uber pair VfxXgh/A2Xghfc is not built and its draws are skipped; NOT a fix)
     static volatile boolean dispatchCap256 = false; // LAGFX_DISPATCH_MAX_ITERS=256 (diagnostic, default OFF: shorter dispatch-loop guard in the translated Uber)
     static volatile File pipeCacheFile = null;   // LAGFX_PIPELINE_CACHE=<file> (experiment: a persistent VkPipelineCache so a repeat of the 17-54 s Turnip compile can be answered by the driver's cache; null = OFF, never remembered; the file lives in the app's external files folder, one per device/driver (the driver ignores a foreign blob))
@@ -205,6 +206,8 @@ public final class G7CloneBoot {
         if (skipUber) env.put("LAGFX_SKIP_UBER", "1");
         if (dispatchCap256) env.put("LAGFX_DISPATCH_MAX_ITERS", "256");
         note.append("skip_uber=" + (skipUber ? "ON (LAGFX_SKIP_UBER=1; TEMPORARY compatibility path, not a fix: Uber draws are skipped and counted in g7-uber-skip)" : "OFF (unset)") + "; dispatch_max_iters=" + (dispatchCap256 ? "256 (LAGFX_DISPATCH_MAX_ITERS=256; diagnostic)" : "default 65536 (unset)") + "; ");
+        env.remove("HV_JIT_RELEASE"); if (jitRelease) env.put("HV_JIT_RELEASE", "1");   // an inherited value must not switch it on
+        note.append("jit_release=" + (jitRelease ? "ON (HV_JIT_RELEASE=1; device effect not verified)" : "OFF (unset)") + "; ");
         env.remove("LAGFX_PIPELINE_CACHE");   // an inherited value must not switch the experiment on
         { File pc = pipeCacheFile; if (pc != null) env.put("LAGFX_PIPELINE_CACHE", pc.getPath()); note.append("pipeline_cache=" + (pc != null ? "ON (LAGFX_PIPELINE_CACHE=" + pc.getPath() + "; experiment: whether the driver answers a repeat compile from it is not verified on a device; does not shorten the first compile and does not address DEVICE_LOST)" : "OFF (unset)") + "; "); }
         note.append("pipe_async=" + (pipeAsync ? "ON (LAGFX_PIPE_ASYNC=1; experiment, device behaviour not verified" + (captureData && gpuExec ? "; render_replay capture is ON, so the library compiles synchronously: the option has no effect" : "") + ")" : "OFF (unset)") + "; ");

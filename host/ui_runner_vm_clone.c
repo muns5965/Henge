@@ -612,6 +612,7 @@ int main(int argc, char **argv) {
                        (unsigned long long)js->duplicate_translation_count, (double)js->duplicate_translation_words * 4 / (1 << 20), (double)js->duplicate_translation_ticks / 24e6,
                        (unsigned long long)js->emit_fail_region, (unsigned long long)js->emit_fail_deterministic, (unsigned long long)js->emit_fail_retry_exhausted,
                        (double)js->first_translation_ticks / 24e6, (double)js->retranslation_ticks / 24e6);
+                if (hv_knob[HV_K_JITREL]) printf("g7-jit-release: t=%llus enabled=1 (HV_JIT_RELEASE; dead code pages are given back at each whole flush) calls=%llu released_mb=%.0f refused=%llu\n", (unsigned long long)(t - tstart), (unsigned long long)js->jit_release_calls, (double)js->jit_release_bytes / (1 << 20), (unsigned long long)js->jit_release_fail);
                 pf = js->block_flushes; preq = js->flush_requests; pfull = js->flush_full; pdrop = js->flushed_blocks; pmaj = maj;
             }
             fflush(stdout); nmem++; next_mem = t + 10.0;

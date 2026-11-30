@@ -188,10 +188,16 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     d.shell.read_memory = cb_read_memory;
     d.shell.write_memory = cb_write_memory;
     d.shell.raise_interrupt = cb_raise_interrupt;
-    d.shell.display_command = cb_display_command;
-    d.shell.get_surface_desc = cb_get_surface_desc;
+    /* The settings added after the library's original ABI travel in the versioned extension (d.ext); lagfx_device_descriptor_t / lagfx_shell_callbacks_t keep
+       the original layout. The library copies the values in lagfx_device_new and does not keep the pointer. */
+    lagfx_device_ext_t ext;
+    memset(&ext, 0, sizeof ext);
+    ext.struct_size = sizeof ext;
+    ext.display_command = cb_display_command;
+    ext.get_surface_desc = cb_get_surface_desc;
     /* This machine's guest is the ARM64 vmapple one: cumulative root-ring pointer, Apple's Device Info table, 0x25/0x20 as Apple's pvg_metal.m reads them. */
-    d.protocol_mode = LAGFX_PROTO_ARM64_VMAPPLE;
+    ext.protocol_mode = LAGFX_PROTO_ARM64_VMAPPLE;
+    d.ext = &ext;
     d.mmio_region_size = 0x10000;   /* the gfx window the machine registered */
     d.thread_count = 0;             /* library default */
     /* The guest's ring and shared-page numbers are 16 KiB page numbers (devices/pvg_lite.c shifts them by 14). A test setting until a real command has been
@@ -199,7 +205,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
 #ifndef HV_PVG_LAGFX_RING_PAGE_SHIFT
 #define HV_PVG_LAGFX_RING_PAGE_SHIFT 14
 #endif
-    d.ring_page_shift = HV_PVG_LAGFX_RING_PAGE_SHIFT;
+    ext.ring_page_shift = HV_PVG_LAGFX_RING_PAGE_SHIFT;
     char *err = NULL;
     g->dev = lagfx_device_new(&d, &err);
     if (!g->dev) {

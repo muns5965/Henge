@@ -18,20 +18,29 @@ SHA = hashlib.sha256(DATA).hexdigest()
 M = {}            # server behaviour, set per test
 REQS = []         # (path, range, if_range)
 LK = threading.Lock()
-ACT = [0, 0]      # connections being served now, the most at one time since fresh()
+ACT = [0, 0]      # connections the client can still see as open, the most at one time since fresh() (see release_act)
+SRV = [0]         # handlers still running (decremented after the response, for the max_conc server limit)
 
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
+    # ACT counts requests the client can still see as open. The slot is given back BEFORE the last bytes of the body are written (release_act): once the
+    # client has read the end of one segment it may open the next connection at once, and a decrement after the final write raced with that (max 9 > par 8).
+    def release_act(self):
+        if not self.act_held: return
+        self.act_held = False
+        with LK: ACT[0] -= 1
     def do_GET(self):
-        with LK: ACT[0] += 1; ACT[1] = max(ACT[1], ACT[0]); over = M.get("max_conc") and ACT[0] > M["max_conc"]
+        self.act_held = True
+        with LK: ACT[0] += 1; ACT[1] = max(ACT[1], ACT[0]); SRV[0] += 1; over = M.get("max_conc") and SRV[0] > M["max_conc"]
         try:
             if over:
                 REQS.append((self.path, self.headers.get("Range"), self.headers.get("If-Range")))
                 self.send_response(M.get("over_status", 429)); self.send_header("Content-Length", "0"); self.send_header("Connection", "close"); self.end_headers(); return
             self.serve()
         finally:
-            with LK: ACT[0] -= 1
+            self.release_act()
+            with LK: SRV[0] -= 1
     def serve(self):
         rng, ifr = self.headers.get("Range"), self.headers.get("If-Range")
         REQS.append((self.path, rng, ifr))
@@ -67,6 +76,7 @@ class H(http.server.BaseHTTPRequestHandler):
             while sent < body_len:
                 n = min(chunk, body_len - sent)
                 if drop is not None and sent + n > drop: n = drop - sent
+                if sent + n >= body_len or (drop is not None and sent + n >= drop): self.release_act()
                 if big: piece = (b"\0" * n) if start + sent + n <= BIG_PRE else TAIL[start + sent - BIG_PRE: start + sent - BIG_PRE + n]
                 else: piece = DATA[start + sent: start + sent + n]
                 self.wfile.write(piece); sent += n
@@ -335,7 +345,7 @@ check("  and a new parallel run resumes from it and verifies; the bytes beyond t
 d = fresh("t18"); M["max_conc"] = 2; M["slow"] = 1
 out, rc, _ = run(pargs(d, 8, retries=3, base=20))
 check("server answers 429 above 2 connections, 8 asked for: connections are lowered (THROTTLE), the download completes and verifies", rc == 0 and read(P(d)) == DATA and "THROTTLE connections lowered" in out and sum(1 for q in REQS) > 27, (rc, len(REQS), out[-500:]))
-d = fresh("t18b"); M["max_conc"] = 1; M["over_status"] = 503
+d = fresh("t18b"); M["max_conc"] = 1; M["over_status"] = 503; M["slow"] = 1   # slow: the first request is still open when the others arrive, so the 503 is certain
 out, rc, _ = run(pargs(d, 4, retries=3, base=20))
 check("server allows 1 connection and answers 503 to the others: ends with one connection, completes and verifies", rc == 0 and read(P(d)) == DATA and "THROTTLE connections lowered to 1" in out, (rc, out[-500:]))
 d = fresh("t18c"); M["status"] = 503

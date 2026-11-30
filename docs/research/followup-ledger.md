@@ -1311,3 +1311,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - #24 SIGSEGV 원인은 여전히 미증명(종료 wait-idle 제거 재현 0/40). 방어 수정 후 ASAN·TSAN 시나리오별 200회 총 2,400회 lagfx 프레임 보고 0(TSAN의 lavapipe 내부 보고는 제3자로 분류).
 - #27: android-engine.yml에 `lagfx-host-tests` job 추가(CI 실행은 이 푸시 이후 확인).
 - 통합: lagfx meson 229건 중 OK 227·실패 0·skip 2, push 33015e6, Henge pin 갱신. 기기 검증 없음.
+
+## 150 — Agent F 코드에 대한 검토 지적 반영 + 엔진 CI
+- 엔진 CI(59a6677) 성공(신규 `lagfx-host-tests` 잡 포함), APK·IPA 성공.
+- 검토 지적을 소스에서 확인: (1) `m->hung` 배열 realloc 실패 시 fence가 추적되지 않아 `hung_busy()`가 그 작업을 모름; (2) `hung_busy()`가 NOT_READY 외 모든 결과(예: OUT_OF_HOST_MEMORY)를 '완료'로 취급. 수정(lagfx 4dce3eaf5a527a907ce7e2bc89967dc296d3913c): 추적 실패 시 `hung_untracked`를 켜고 bounded queue-idle 관측 전까지 busy 유지; 완료로 보는 결과는 SUCCESS·DEVICE_LOST뿐, 그 외 오류는 fence를 유지하고 객체 해제 보류. 호스트 시험: OOM 훅 12로 untracked 경로 시험 추가. 오류 결과(OUT_OF_HOST_MEMORY 등) 경로는 주입 수단이 없어 시험하지 못함(코드 검토만).
+- 검토 지적 중 미반영: render_forget_view의 submit 오류와 wait 오류 구분, pipeline async 종료 시 abandoned 검사와 객체 파괴 사이 수명 — 별도 검토 필요(미착수). #24 원인은 계속 미해결.
+- Y700: 검토 의견은 TB320FC·Adreno 730이라고 하나 원본 export-info는 우리 쪽에도 없어 귀속 미확정.

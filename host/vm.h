@@ -91,6 +91,9 @@ int hv_vm_boot_display_source(const HvBootDisplay *d);
 void hv_vm_set_poll(void (*poll)(void));
 /* 1: when the PVG surface reads all black, keep showing the last non-black PVG surface (the boot logo) instead of the boot framebuffer. Default 0; env HV_HOLD_LAST_SURFACE=1 when no runner set it. */
 void hv_vm_set_hold_last_surface(int on);
+/* 1 (Android runners): with no GPU frame, show the guest's last-swapped PVG surface before the boot_args framebuffer, and run the boot_args survey log (g7_boot_fb_tick). Default 0 = origin/main: GPU frame, else boot_args. Call before hv_vm_create. */
+void hv_vm_set_pvg_surface_fallback(int on);
+int hv_vm_pvg_surface_fallback(void);
 void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored);
 
 /* Runs CPU 0 on a new thread (unless the caller runs it: cpu0 = 0), the other

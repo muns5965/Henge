@@ -590,8 +590,10 @@ int hv_reftest_usb(const char *sc, unsigned long mb, char *out, size_t cap) {
     return bad ? 1 : 0;
 }
 #else
+void hv_libusb_set_strict_queue(int on);
 int main(int argc, char **argv) {
     const char *sc = argc > 1 ? argv[1] : "stream";
+    hv_libusb_set_strict_queue(1);   /* D18: the stalls here fill the ring on purpose; waiting for room is the Android restore runner's (strict) mode, the origin/main default fails such a transfer at once */
     if (scenario_run(sc) != 0) { printf("unknown scenario\n"); return 64; }
     printf(bad ? "FAILED %d\n" : "ALL PASSED\n", bad);
     return bad ? 1 : 0;

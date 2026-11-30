@@ -105,6 +105,13 @@ void hv_vm_set_hold_last_surface(int on) { pvg_hold_on = on != 0; }
 /* log only: hold state and how many displayed frames were the HELD picture instead of a freshly rendered one (held_frames) / how many surfaces were stored. */
 void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored) { if (on) *on = pvg_hold_on > 0; if (held_frames) *held_frames = pvg_hold.held_frames; if (stored) *stored = pvg_hold.stored; }
 static int hold_enabled(void) { if (pvg_hold_on < 0) { const char *e = getenv("HV_HOLD_LAST_SURFACE"); pvg_hold_on = e && e[0] == '1' && !e[1]; } return pvg_hold_on; }
+/* D16 (platform-compat audit): the "guest's last-swapped PVG surface" branch of hv_vm_boot_display() (an 8 MB malloc once, a copy and an all-black scan of the surface on every call) and the
+   g7_boot_fb_tick() boot_args survey (log lines; PNG files only with LAGFX_ARM64_DUMP_DIR) exist because the Android runners have no GPU backend and so never get a "pvg_frame". They are ON only
+   after hv_vm_set_pvg_surface_fallback(1), which the four Android ui_runner_vm*.c binaries call before hv_vm_create. Default OFF = origin/main: a PVG frame if the GPU has drawn one, else the boot_args
+   framebuffer (the macOS / iOS app and the Linux tools). */
+static int pvg_surface_fallback;
+void hv_vm_set_pvg_surface_fallback(int on) { pvg_surface_fallback = on != 0; }
+int hv_vm_pvg_surface_fallback(void) { return pvg_surface_fallback; }
 static uint8_t *pvg_live_buf;
 static size_t pvg_live_cap;
 static void frame_boot_args_first(const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride);
@@ -480,7 +487,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
     /* What the guest's GPU has drawn, once it has drawn anything. */
     HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
     if (!pvg) return -1;
-    g7_boot_fb_tick();   /* log only */
+    if (pvg_surface_fallback) g7_boot_fb_tick();   /* log only; Android runners (D16) */
     const uint8_t *frame;
     uint32_t fw, fh;
     if (hv_pvg_lite_frame(pvg, &frame, &fw, &fh) == 0) {
@@ -490,6 +497,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
         d->width = fw, d->height = fh, d->stride = fw * 4, d->source = HV_SCREEN_PVG;
         return 0;
     }
+    if (!pvg_surface_fallback) return boot_args_display(d);   /* macOS / iOS / Linux: origin/main's order (GPU frame, then the boot_args framebuffer) */
     /* No real GPU frame (certainly true on Android: host/pvg_metal_stub.c's hv_pvg_metal_frame() always
        returns -1 there) -- try the surface the guest itself last swapped before falling back to the raw
        boot_args scan below. Read-only and bounded exactly like that scan; see hv_pvg_lite_live_surface_bgra()'s

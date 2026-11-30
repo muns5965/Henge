@@ -23,6 +23,10 @@ int hv_pvg_lite_frame(HvPvgLite *p, const uint8_t **pixels, uint32_t *width, uin
    while the machine runs: call before hv_vm_create. */
 void hv_pvg_lite_set_test_pattern(int on);
 
+/* Strict command-length check (default OFF = origin/main behaviour): when on, a ring command whose length is not a multiple of 4 is dropped like a too-short one. Process-wide; call before hv_vm_create. Set only by the Android clone runner. */
+void hv_pvg_lite_set_strict_len4(int on);
+int hv_pvg_lite_strict_len4(void);
+
 /* Display-events experiment (VBL + display cause bit; see devices/pvg_lite.c). The clone runner scrubs every HV_* variable, so it passes its own request here (before
    hv_vm_create); without a call the device falls back to HV_PVG_DISPLAY_EVENTS. _applied returns what the device will actually use. */
 void hv_pvg_lite_set_display_events(int on);

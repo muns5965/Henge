@@ -101,6 +101,7 @@ static int op_start(const HvG7RestoreReq *q, void *ctx) {
     HvVmapple *b = hv_vm_board();
     if (!b || !b->vusb) return -1;
     if (hv_usb_wait_online(b->vusb, 60000) < 0) return -1;   /* the guest did not appear on the USB bus: the restore is not started */
+    hv_libusb_set_strict_queue(1);   /* D18: Android only; macOS / iOS keep the shim's origin/main queueing */
     return hv_install_start(b->vusb, q->ipsw, q->workdir, q->ecid, on_progress, NULL);
 }
 extern int hv_restore_failed_err;

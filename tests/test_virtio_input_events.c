@@ -42,6 +42,16 @@ int main(void) {
     EXPECT(d->dropped == 3 && d->tail - d->head == HV_VINPUT_RING, "ring full (4096) while the guest takes nothing: the 3 OLDEST events are dropped and counted");
     bufs = 5000; hv_virtio_input_poll(d);
     EXPECT(ngot == HV_VINPUT_RING && V(0) == 3, "after the drop the first delivered event is #3 (oldest 0..2 lost)");
+    free(d); d = mk();
+    for (int i = 0; i < 5; i++) hv_virtio_input_send(d, HV_EV_REL, HV_REL_X, i);
+    bufs = 3; hv_virtio_input_poll(d);
+    EXPECT(d->delivered == 3 && hv_virtio_input_recycled(d) == 0 && d->first_empty_seen && d->delivered_at_first_empty == 3, "guest posted 3 buffers: 3 delivered, out of buffers, recycled 0 (nothing proves consumption yet)");
+    bufs = 2; hv_virtio_input_poll(d);
+    EXPECT(d->delivered == 5 && hv_virtio_input_recycled(d) == 2, "the guest re-posted 2 buffers after reading ours: recycled 2 (driver-level consumption evidence)");
+    free(d); d = mk();
+    hv_virtio_input_send(d, HV_EV_REL, HV_REL_X, 1); hv_virtio_input_poll(d);   /* no buffer before any delivery */
+    bufs = 10; hv_virtio_input_poll(d);
+    EXPECT(d->delivered == 1 && hv_virtio_input_recycled(d) == 0, "an empty queue BEFORE the first delivery is not counted as 'ran out' (no false recycled)");
     printf("note: dropping the oldest event can drop a SYN or a button edge; this only happens when the guest has not posted buffers for 4096 events.\n");
     free(d);
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);

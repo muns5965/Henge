@@ -33,6 +33,12 @@ typedef struct HvVirtioInput {
     struct { uint16_t type, code; uint32_t value; } ring[HV_VINPUT_RING];
     uint32_t head, tail; /* under mu */
     uint64_t delivered, dropped, short_writes;
+    /* Guest-side consumption evidence (counts only). event_buf_empty = times the guest had no event buffer posted when we had an event;
+       delivered_at_first_empty = events delivered up to that point = the buffers the guest had initially posted. Every delivery BEYOND that
+       needs a buffer the guest re-posted after it read our used-ring entry, so recycled = delivered - delivered_at_first_empty > 0 means the guest's
+       virtio-input driver consumed events (kernel driver level; says nothing about WindowServer/HID acting on them). config_queries = guest reads of the device config. */
+    uint64_t event_buf_empty, delivered_at_first_empty, config_queries, status_buf_returned;
+    int first_empty_seen;
 } HvVirtioInput;
 
 HvVirtioInput *hv_virtio_input_create(HvMachine *m, HvPcie *bus, int kind);
@@ -40,5 +46,7 @@ HvVirtioInput *hv_virtio_input_create(HvMachine *m, HvPcie *bus, int kind);
 void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_t value);
 /* CPU thread: hand queued events to the guest's buffers. */
 void hv_virtio_input_poll(HvVirtioInput *d);
+/* Events delivered beyond the guest's initially posted buffers = buffers the guest driver re-posted after consuming (0 if never ran out). */
+uint64_t hv_virtio_input_recycled(const HvVirtioInput *d);
 
 #endif

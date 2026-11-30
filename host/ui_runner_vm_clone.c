@@ -158,7 +158,7 @@ static void inj_log(void *ctx, const char *line) {
     int px = -1, py = -1, pk = hv_vm_pointer(&px, &py) == 0;
     printf("ui_runner_vm_clone INJECT: %s | kbd reports delivered-to-guest-buffer %llu pending %llu | mouse events delivered-to-guest-buffer %llu pending %llu dropped %llu short_writes %llu | guest pointer %s", line, kd, kp, md, mq, mx, ms, pk ? "" : "not reported");
     if (pk) printf("%d,%d", px, py);
-    printf(" | guest consumption: unknown\n");
+    printf(" | mouse buffers re-posted by the guest (recycled) %llu config_queries %llu | guest consumption by an application: unknown\n", b && b->mouse ? (unsigned long long)hv_virtio_input_recycled(b->mouse) : 0ULL, b && b->mouse ? (unsigned long long)b->mouse->config_queries : 0ULL);
     if (b && b->usb) { char st[640]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
     fflush(stdout);
 }
@@ -214,6 +214,15 @@ static void status_line(const char *tag) {
         int seen = hv_vm_cursor_stats(&db, &chg, &wk, &lx, &ly, &lf);
         printf("ui_runner_vm_clone %s cursor: doorbells %llu changed %llu | wakes %llu loops %lu pipe %s | last page words %s x=%d y=%d flag=%d\n", tag,
                (unsigned long long)db, (unsigned long long)chg, (unsigned long long)wk, cursor_wake_loops, cursor_wake_fd >= 0 ? "open" : "none", seen ? "seen" : "none-yet", lx, ly, lf);
+    }
+    {   /* log only: guest-side input evidence, same shape at every status line and at the end (not only on INJECT). recycled = event buffers the guest re-posted after reading ours = its virtio-input driver consumed events;
+           guest_consumed (xHCI) = its xHCI driver read a keyboard completion event. Neither says an application acted on the input. */
+        HvVmapple *ib = hv_vm_board();
+        unsigned long long md = ib && ib->mouse ? __atomic_load_n(&ib->mouse->delivered, __ATOMIC_RELAXED) : 0, kd = ib && ib->usb ? __atomic_load_n(&ib->usb->delivered, __ATOMIC_RELAXED) : 0;
+        printf("ui_runner_vm_clone %s input: mouse delivered %llu recycled %llu empty %llu config_queries %llu | kbd reports delivered %llu\n", tag, md,
+               ib && ib->mouse ? (unsigned long long)hv_virtio_input_recycled(ib->mouse) : 0ULL, ib && ib->mouse ? (unsigned long long)ib->mouse->event_buf_empty : 0ULL,
+               ib && ib->mouse ? (unsigned long long)ib->mouse->config_queries : 0ULL, kd);
+        if (ib && ib->usb) { char st[640]; hv_xhci_input_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
     }
     fflush(stdout);
 }

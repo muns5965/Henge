@@ -81,6 +81,7 @@ static void answer(HvVirtioInput *d) {
 static void config_write(HvVirtio *v, uint32_t off, uint64_t val, unsigned size) {
     HvVirtioInput *d = v->dev;
     for (unsigned i = 0; i < size && off + i < 2; i++) v->config[off + i] = (uint8_t)(val >> (8 * i));
+    d->config_queries++;
     answer(d);
 }
 
@@ -112,6 +113,12 @@ void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_
     hv_machine_wake(d->vio.m);
 }
 
+uint64_t hv_virtio_input_recycled(const HvVirtioInput *d) {
+    if (!d) return 0;
+    uint64_t dl = __atomic_load_n(&d->delivered, __ATOMIC_RELAXED), f = __atomic_load_n(&d->delivered_at_first_empty, __ATOMIC_RELAXED);
+    return (__atomic_load_n(&d->first_empty_seen, __ATOMIC_RELAXED) && dl > f) ? dl - f : 0;
+}
+
 void hv_virtio_input_poll(HvVirtioInput *d) {
     if (!d) return;
     HvVirtio *v = &d->vio;
@@ -120,7 +127,11 @@ void hv_virtio_input_poll(HvVirtioInput *d) {
     int any = 0;
     pthread_mutex_lock(&d->mu);
     while (d->head != d->tail) {
-        if (hv_virtq_pop(v, EVENTQ, &e) <= 0) break; /* no buffer posted: keep it for later */
+        if (hv_virtq_pop(v, EVENTQ, &e) <= 0) {   /* no buffer posted: keep it for later */
+            d->event_buf_empty++;
+            if (!d->first_empty_seen && d->delivered > 0) { d->first_empty_seen = 1; d->delivered_at_first_empty = d->delivered; }
+            break;
+        }
         uint32_t i = d->head++ % HV_VINPUT_RING;
         uint8_t ev[8];
         memcpy(ev, &d->ring[i].type, 2);

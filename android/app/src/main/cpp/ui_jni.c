@@ -122,7 +122,7 @@ static jint impl_nativeStart(void) {
     g_guest.x = FRAME_W / 2; g_guest.y = FRAME_H / 2;
     g_frame = 0;
     g_want_runner = 0; g_shm_fail = 0; g_shm_known = 0;
-    HvInputSink sk = {sink_key, sink_move, sink_button, sink_wheel, sink_hwheel};
+    HvInputSink sk = {sink_key, sink_move, sink_button, sink_wheel, sink_hwheel, NULL};
     hv_touch_init(&g_touch, &sk);
     hv_touch_set_display(&g_touch, FRAME_W, FRAME_H);
     pthread_mutex_unlock(&g_mu);

@@ -18,7 +18,7 @@ static void mv(int dx, int dy) {
     gx = gx < 0 ? 0 : gx > 1919 ? 1919 : gx; gy = gy < 0 ? 0 : gy > 1079 ? 1079 : gy;
 }
 static void bt(int b, int d) { (void)b; if (d) nclicks++; }
-static HvInputSink SK = {NULL, mv, bt, NULL, NULL};
+static HvInputSink SK = {NULL, mv, bt, NULL, NULL, NULL};
 /* run ms of simulated time: feed the guest's pointer, tick */
 static void run(HvTouch *t, int64_t *now, int ms, int known) {
     for (int e = *now + ms; *now < e; *now += 10) {

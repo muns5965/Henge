@@ -580,7 +580,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     hv_runner_set_ready(g_run, 1);
-    { HvInputSink isk = {hv_vm_key, hv_vm_mouse_move, hv_vm_mouse_button, hv_vm_mouse_wheel, hv_vm_mouse_hwheel}; hv_inject_init(&g_inj, &isk, inj_log, NULL); g_inj_on = 1;
+    { HvInputSink isk = {hv_vm_key, hv_vm_mouse_move, hv_vm_mouse_button, hv_vm_mouse_wheel, hv_vm_mouse_hwheel, g_usb_tablet ? hv_vm_mouse_abs : NULL}; hv_inject_init(&g_inj, &isk, inj_log, NULL); g_inj_on = 1;
       hv_inject_set_paths(&g_inj, bd && bd->usb, "no virtual xhci HID keyboard device (board.usb is NULL)", bd && bd->mouse, "no virtual mouse device (board.mouse is NULL)"); }
     /* Android runner only: while the guest has not taken the mouse events (no buffer posted yet, or it is slow), merge the pending motion groups and never drop a button/SYN edge on overflow
        (devices/virtio_input.h). Device default stays OFF for macOS/iOS/Linux. */

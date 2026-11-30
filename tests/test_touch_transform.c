@@ -10,7 +10,7 @@ static int bad;
 static int gx, gy, gw = 1920, gh = 1080; static char ev[512]; static int ne;
 static void mv(int dx, int dy) { gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { ne += snprintf(ev + ne, sizeof ev - (size_t)ne, "%c%d;", d ? 'D' : 'U', b); }
-static HvInputSink SK = {NULL, mv, bt, NULL, NULL};
+static HvInputSink SK = {NULL, mv, bt, NULL, NULL, NULL};
 static void settle(HvTouch *t, int64_t *now) { for (int i = 0; i < 300; i++) { hv_touch_pointer(t, 1, gx, gy); hv_touch_tick(t, *now); *now += 15; } }
 static void touch_at(HvTouch *t, float x, float y, int64_t *now) { hv_touch_event(t, HV_TOUCH_DOWN, 0, x, y, *now); settle(t, now); }
 static void lift(HvTouch *t, float x, float y, int64_t *now) { hv_touch_event(t, HV_TOUCH_UP, 0, x, y, *now); settle(t, now); }

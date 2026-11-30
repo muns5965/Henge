@@ -318,7 +318,7 @@ static void test_runner_touch_loop(void) {
     Proc r = spawn(argv); HvShm *s = wait_open(p, 5);
     CHECK(s != NULL, "started"); if (!s) { finish(&r, 1, out, sizeof out); return; }
     loop_shm = s;
-    HvInputSink sk = {l_key, l_move, l_btn, l_whl, l_hwl};
+    HvInputSink sk = {l_key, l_move, l_btn, l_whl, l_hwl, NULL};
     HvTouch t; hv_touch_init(&t, &sk); hv_touch_set_display(&t, 1280, 720); hv_touch_set_view(&t, 0, 0, 1440, 2555);
     struct { float x, y; } pts[] = {{720, 1277}, {5, 5}, {1435, 2550}, {300, 2000}, {1271, 480}, {684, 1545}, {100, 100}};
     double t0 = now(); int ok = 0; int64_t ms = 1000;

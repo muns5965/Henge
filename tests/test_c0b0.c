@@ -256,7 +256,7 @@ static void s_btn(int b, int d) { if (nev < 4096) ev[nev++] = (Ev){'b', b, d}; }
 static void s_whl(int n) { if (nev < 4096) ev[nev++] = (Ev){'w', n, 0}; }
 static void s_hwl(int n) { if (nev < 4096) ev[nev++] = (Ev){'h', n, 0}; }
 static void s_key(uint16_t c, int d) { if (nev < 4096) ev[nev++] = (Ev){'k', c, d}; }
-static const HvInputSink SINK = {s_key, s_move, s_btn, s_whl, s_hwl};
+static const HvInputSink SINK = {s_key, s_move, s_btn, s_whl, s_hwl, NULL};
 static int count(int type, int a, int b) { int n = 0; for (int i = 0; i < nev; i++) if (ev[i].type == type && (a < -1000 || ev[i].a == a) && (b < -1000 || ev[i].b == b)) n++; return n; }
 #define ANY -9999
 static int sum_of(int type) { int n = 0; for (int i = 0; i < nev; i++) if (ev[i].type == type) n += ev[i].a; return n; }

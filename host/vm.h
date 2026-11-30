@@ -184,6 +184,8 @@ void hv_vm_key_hid(uint8_t usage, int down); /* HID keyboard usage, which is wha
 void hv_vm_mouse_move(int dx, int dy);
 void hv_vm_mouse_button(int button, int down); /* 0 left, 1 right, 2 middle */
 void hv_vm_mouse_wheel(int dy);
+/* Absolute pointer at guest pixel x,y of a dw x dh display; does something only when the USB tablet is the pointer (--usb-tablet), otherwise nothing. */
+void hv_vm_mouse_abs(int x, int y, int dw, int dh);
 void hv_vm_mouse_hwheel(int dx);
 /* Where the guest has its pointer, in display pixels. 0, or -1 before it has one. */
 int hv_vm_pointer(int *x, int *y);

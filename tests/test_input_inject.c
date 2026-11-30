@@ -13,11 +13,12 @@ static char lg[8192];
 static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)nev, "%s;", s); }
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
 static int nmv;
+static void ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); rec(b); gx = x; gy = y; }
 static void mv(int dx, int dy) { nmv++; gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%lld", b, d ? 'v' : '^', gx, gy, (long long)T); rec(s); }
 static void lgf(void *c, const char *l) { (void)c; strncat(lg, l, sizeof lg - strlen(lg) - 2); strcat(lg, "\n"); }
 static void run(HvInject *j, int feedback, int ms) { for (int i = 0; i < ms / 5; i++) { hv_inject_tick(j, feedback, gx, gy, T); T += 5; } }
-static void fresh(HvInject *j) { HvInputSink s = {k, mv, bt, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; }
+static void fresh(HvInject *j) { HvInputSink s = {k, mv, bt, NULL, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; }
 static int count(const char *needle) { int n = 0; for (const char *p = ev; (p = strstr(p, needle)); p++) n++; return n; }
 
 int main(void) {
@@ -125,7 +126,19 @@ int main(void) {
     EXPECT(count("B0v") == 1 && count("B0^") == 1 && strstr(lg, "stuck-button guard") == NULL, "commands while held keep the guard quiet (drag over several moves)");
     fresh(&j); hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 100);
     EXPECT(count("B0") == 0 && strstr(lg, "no button was held") != NULL, "up without a held button: nothing is sent");
-    { HvInputSink s0 = {k, mv, bt, NULL, NULL}; fresh(&j); hv_inject_set_paths(&j, 1, NULL, 0, "no mouse"); (void)s0; EXPECT(hv_inject_command(&j, "down 5 5", T, m, sizeof m) == -2 && hv_inject_command(&j, "up", T, m, sizeof m) == -2, "no mouse device: down and up are REJECTED"); }
+    { HvInputSink s0 = {k, mv, bt, NULL, NULL, NULL}; fresh(&j); hv_inject_set_paths(&j, 1, NULL, 0, "no mouse"); (void)s0; EXPECT(hv_inject_command(&j, "down 5 5", T, m, sizeof m) == -2 && hv_inject_command(&j, "up", T, m, sizeof m) == -2, "no mouse device: down and up are REJECTED"); }
+    /* absolute pointer (USB tablet): one position report per move, no closed loop, no relative moves; click = position, short settle, down, up */
+    { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; T = 1000; nmv = 0;
+      hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "move 960 540", T, m, sizeof m); run(&j, 0, 60);
+      EXPECT(count("A(960,540,1920x1080)") == 1 && nmv == 0 && !hv_inject_busy(&j), "abs move: one absolute report, no relative moves, done at once: %s", ev);
+      nev = 0; ev[0] = 0; hv_inject_command(&j, "click 300 200", T, m, sizeof m); run(&j, 0, 200);
+      { const char *pa = strstr(ev, "A(300,200"), *pb = strstr(ev, "B0v"), *pu = strstr(ev, "B0^"); int ta = pa ? atoi(strchr(pa, '@') + 1) : 0, tb = pb ? atoi(strchr(pb, '@') + 1) : 0;
+        EXPECT(pa && pb && pu && pa < pb && pb < pu && tb - ta >= HV_INJECT_ABS_SETTLE_MS && nmv == 0 && !strstr(lg, "did NOT arrive") && !strstr(lg, "ESTIMATE ONLY"), "abs click: position, then (>= settle) down, up; no arrival wait, no relative moves: %s", ev); }
+      nev = 0; ev[0] = 0; hv_inject_command(&j, "down 100 100", T, m, sizeof m); hv_inject_command(&j, "move 500 300", T, m, sizeof m); hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 0, 300);
+      { const char *p1 = strstr(ev, "A(100,100"), *p2 = strstr(ev, "B0v"), *p3 = strstr(ev, "A(500,300"), *p4 = strstr(ev, "B0^");
+        EXPECT(p1 && p2 && p3 && p4 && p1 < p2 && p2 < p3 && p3 < p4, "abs drag: position, down, absolute move, up: %s", ev); }
+      nev = 0; ev[0] = 0; hv_inject_command(&j, "dclick 700 700", T, m, sizeof m); run(&j, 0, 600);
+      EXPECT(count("B0v") == 2 && count("B0^") == 2 && count("A(700,700") == 1, "abs dclick: one position, two clicks: %s", ev); }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

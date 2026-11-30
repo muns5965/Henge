@@ -169,6 +169,15 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         say(j, "start: %s (guest pointer feedback %s)", j->cur.text, known ? "known" : "NOT available, dead reckoning");
     }
     HvInjectJob *c = &j->cur;
+    if (j->sink.mouse_abs && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
+        /* an absolute pointer device (USB tablet): one position report is the whole move; no closed loop, no arrival wait */
+        j->sink.mouse_abs(c->x, c->y, j->dw, j->dh);
+        j->abs_moves++;
+        if (c->kind == J_MOVE) { finish(j); return; }
+        say(j, "absolute pointer at guest %d,%d (one report, no closed loop)", c->x, c->y);
+        j->phase = 2; j->phase_ms = now; j->abs_wait = 1;
+        return;
+    }
     if (c->kind == J_UP) {
         if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; say(j, "button left UP (drag end)"); }
         else say(j, "up: no button was held");
@@ -229,6 +238,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         break;
     }
     case 2:
+        if (j->abs_wait) { if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break; j->abs_wait = 0; }
         if (c->kind == J_DOWN && j->held_btn) { say(j, "down: the button is already held"); finish(j); break; }
         if (j->sink.mouse_button) j->sink.mouse_button(0, 1);
         j->held_btn = 1; j->btn_down++; say(j, "button left DOWN -> hv_vm_mouse_button (virtio-input event queued)");

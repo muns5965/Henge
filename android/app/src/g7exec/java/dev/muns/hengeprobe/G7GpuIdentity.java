@@ -46,9 +46,42 @@ final class G7GpuIdentity {
         return m.find() ? m.group(1) : null;
     }
 
+    /**
+     * The Android model line as recorded in the VM log's g7-run-config ("; device=..."), built by the Android side from android.os.Build and handed to
+     * G7CloneBoot.deviceTag. Pure string work so it is host-testable. No ';' / newline (g7-run-config is ';'-separated), "n/a" for missing parts.
+     * Format (same shape as the export-info device= line): "samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450".
+     */
+    static String deviceTag(String manufacturer, String model, int sdk, String device, String hardware, String socManufacturer, String socModel) {
+        return clean(manufacturer) + " " + clean(model) + ", SDK " + sdk + ", device " + clean(device) + ", hardware " + clean(hardware) + ", soc " + clean(socManufacturer) + " " + clean(socModel);
+    }
+
+    private static String clean(String v) { return v == null || v.trim().isEmpty() ? "n/a" : v.replaceAll("[;\\r\\n,]+", " ").trim(); }
+
+    /** The device= option of the VM log's g7-run-config line, or null (older APKs did not record it). */
+    static String deviceFromCboot(String cboot) { return g(cboot, "(?m)^g7-run-config: [^\\n]*?; device=([^;\\n]+)"); }
+
+    /**
+     * ONE line that settles "which tablet / SoC / GPU": gpu_identity=android="..." soc="..." vk_name="..." vendor=.. device_id=.. chip="..." api=.. driver="..." attribution=RECORDED|NOT_RECORDED.
+     * android = the VM log's own device= (the phone that ran it); else the exporter's device (the phone that built the ZIP; marked as such); else NOT_RECORDED. Never guessed from the chip id or GPU name.
+     */
+    static String identityLine(String runDevice, String exporterDevice, String name, String vendor, String dev, String api, String dname, String dinfo) {
+        String android, how;
+        if (runDevice != null) { android = runDevice; how = "RECORDED"; }
+        else if (exporterDevice != null) { android = exporterDevice; how = "RECORDED_BY_EXPORTER_ONLY"; }
+        else { android = "NOT_RECORDED"; how = "NOT_RECORDED"; }
+        String soc = null; Matcher m = Pattern.compile("\\bsoc ([^,;]+)").matcher(android); if (m.find() && !"n/a".equals(m.group(1).trim()) && !m.group(1).trim().startsWith("n/a")) soc = m.group(1).trim();
+        return "gpu_identity=android=\"" + android + "\" soc=\"" + (soc == null ? "NOT_RECORDED" : soc) + "\" vk_name=\"" + (name == null ? "n/a" : name) + "\" vendor=" + (vendor == null ? "n/a" : vendor)
+            + " device_id=" + (dev == null ? "n/a" : dev) + " chip=\"" + (dev == null ? "n/a" : chipNote(dev)) + "\" api=" + (api == null ? "n/a" : api) + " driver=\"" + (dname == null ? "n/a" : dname)
+            + (dinfo == null ? "" : " " + dinfo) + "\" attribution=" + how + "\n";
+    }
+
     /** Lines "gpu_*=..." (each ends with a newline). lagfx = the run's library log, cboot = the run's VM log; either may be null. */
-    static String lines(File lagfx, File cboot) {
+    static String lines(File lagfx, File cboot) { return lines(lagfx, cboot, null); }
+
+    /** As above; exporterDevice = the device= text of the phone that builds the export (used only when the run's VM log has none; it is labelled as such). */
+    static String lines(File lagfx, File cboot, String exporterDevice) {
         String lg = head(lagfx, 1 << 20), cb = head(cboot, 128 * 1024);
+        String runDevice = deviceFromCboot(cb);
         StringBuilder o = new StringBuilder();
         String id = null;
         if (lg != null) { Matcher m = Pattern.compile("g7-vkdev: id [^\\n]*").matcher(lg); if (m.find()) id = m.group(); }
@@ -61,10 +94,12 @@ final class G7GpuIdentity {
             if (t != null && m.find()) { name = m.group(1); api = m.group(2); dver = m.group(3); dname = g(cb, "dev0 driverName='([^']*)'"); dinfo = g(cb, "driverInfo='([^']*)'"); did = g(cb, "driverID=(\\d+)"); src = "VM log " + cboot.getName() + " (g7-turnip dev0 lines; no chip id there)"; }
         }
         if (name == null) {
+            if (runDevice != null || exporterDevice != null) o.append(identityLine(runDevice, exporterDevice, null, null, null, null, null, null));
             o.append("gpu_name=UNKNOWN (no g7-vkdev line in the library log and no g7-turnip line in the VM log: GPU execution was OFF or the run never reached Vulkan init; ")
              .append("the 'GPU 호환 검사' (G7GpuCompat) or 'Vulkan 보고' button prints the device on its own)\n");
             return o.toString();
         }
+        o.append(identityLine(runDevice, exporterDevice, name, vendor, dev, api, dname, dinfo));
         o.append("gpu_name=").append(name).append("   (source: ").append(src).append(")\n");
         o.append("gpu_vendor_id=").append(vendor == null ? "n/a" : vendor).append(" gpu_device_id=").append(dev == null ? "n/a" : dev).append("   (").append(chipNote(dev)).append(")\n");
         o.append("gpu_vulkan_api=").append(api == null ? "n/a" : api).append(" gpu_driver_name=").append(dname == null ? "n/a" : dname).append(" gpu_driver_version=").append(dver == null ? "n/a" : dver)

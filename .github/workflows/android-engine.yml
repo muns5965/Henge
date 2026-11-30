@@ -32,6 +32,9 @@ on:
       - tools/gpu-census.py
       - tools/gpu-census-test.py
       - tools/gpu-census-test.sh
+      - tools/gpu-identity-table.py
+      - tools/gpu-identity-table-test.py
+      - tools/gpu-identity-table-test.sh
       - tools/ci-version-code.sh
       - tools/check-apk-update.sh
       - tools/check-g7exec-apk.sh
@@ -243,6 +246,9 @@ jobs:
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs
           bash -n tools/gpu-census-test.sh
           tools/gpu-census-test.sh
+          # per-run GPU identity table (attribution NOT_RECORDED unless an export-info device line exists) on synthetic logs
+          bash -n tools/gpu-identity-table-test.sh
+          tools/gpu-identity-table-test.sh
 
       - name: "Test the G4 UI launcher (plain java: every call, even a fully valid one, is refused with REFUSAL and reaches the spawner zero times while START_ENABLED=false; buildCommand's exact option list; RUN_SECONDS >= 460) and its source rules"
         run: |

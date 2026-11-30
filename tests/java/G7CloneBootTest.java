@@ -167,6 +167,7 @@ public class G7CloneBootTest {
         StringBuilder px = new StringBuilder(); for (int i = 0; i < 4 * 2; i++) px.append(i == 0 ? "ffffff" : "000000");
         String frameLine = "ui_runner_vm_clone FRAME src=1920x1080 out=4x2 class=mostly-black-small-content nonblack_pct=12 colors=2 estimate=pixel-statistics-only data=" + px;
         Fake ok = new Fake("hengevm: cpu 0 pc sample #1 pc=0x100 el=3\nui_runner_vm_clone frames published 4\nleak " + hex + "\n" + frameLine + "\nui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\nui_runner_vm_clone VERDICT: vm_stop_confirmed=1 stop_kind=time-limit disk_flush=ok macos_boot=not-determined (x)\n", 0, false);
+        G7CloneBoot.deviceTag = "samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450";
         G7CloneBoot.Start s = G7CloneBoot.startWith(sp(ok), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none);
         check("a valid clone starts: " + s.message, s.started && spawned == 1 && s.run != null);
         String cmd = String.join(" ", lastCmd);
@@ -179,6 +180,10 @@ public class G7CloneBootTest {
         { String first = lt.substring(0, lt.indexOf('\n')), ln = s.run.logName();
           check("run id: the FIRST line of the VM log is g7-run-id; its id and ms are the stamp of the log's own name; it names the clone and where it came from at the start", first.startsWith("g7-run-id: ") && G7RunId.nameMatchesId(ln, G7RunId.idOfLine(first)) && G7RunId.msOfLine(first) == Long.parseLong(ln.substring(9, 22)) && first.contains(" clone=" + clone.getName() + " ") && first.contains("clone_origin_at_start=install-pair/"));
           check("run id: g7-run-config carries it too, the stamp of the GPU log of this run is the same", lt.contains("run_id=" + G7RunId.idOfLine(first)) && lt.contains("g7-run-config: clone=" + clone.getName() + "; run_id=")); }
+        { String cfgLine = lt.substring(lt.indexOf("g7-run-config: "), lt.indexOf('\n', lt.indexOf("g7-run-config: ")));
+          check("device tag set by the Activity: g7-run-config ends with the device= option, and the other options still parse", cfgLine.endsWith("; device=samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450") && cfgLine.contains("; rom_bytes=")
+              && "samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450".equals(G7GpuIdentity.deviceFromCboot(lt))); }
+        G7CloneBoot.deviceTag = "";
         check("finished run frees the gate", s.run.finished() && !G7ExecLauncher.hasLiveRun());
         G7CloneBoot.Frame fr = s.run.frame();
         check("the picture is kept in memory (4x2 RGB, class as the runner said), not written to the log", fr != null && fr.w == 4 && fr.h == 2 && fr.rgb.length == 24 && (fr.rgb[0] & 0xff) == 255 && fr.rgb[3] == 0 && fr.cls.equals("mostly-black-small-content") && !lt.contains("ffffff000000") && lt.contains("g7-frame: src=1920x1080 out=4x2 class=mostly-black-small-content"));

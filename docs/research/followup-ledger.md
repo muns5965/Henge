@@ -1324,3 +1324,12 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 미반영 지적: pipeline async 종료 시 abandoned 검사와 Vulkan 객체 파괴 사이의 수명, DEVICE_LOST 반환과 기존 device_lost 래치의 연동 확인(FAULT 후에도 device_lost를 켜지 않는 기존 동작은 그대로) — 미착수.
 - #24: 원인 미확정이므로 '구현 완료·검증 대기'에서 '부분 구현'으로 재분류(대기 15→14, 부분 8→9).
 - export-info의 기기 줄에 SoC(제조사·모델, API 31+) 추가. GPU 식별(deviceName·deviceID·chip id)은 G7GpuIdentity 줄이 이미 담당. 호스트 Java 검사만(android.* 미검사).
+
+## 152 — 병렬 에이전트 결과 병합(G2·H2·E2·K·R) + 호환성 관리 착수 (기기 검증 없음)
+- **G2(S8/Y700 신원, #21)**: 실제 코드 — 로그에서 런별 GPU 신원 표를 만드는 도구, VM 로그 `g7-run-config`에 `device=` 추가, export-info `gpu_identity=` 줄, lagfx `caps-verdict --identity`(호스트 시험). 렌더링·게이팅은 바꾸지 않음. 사실: export-info에 기종이 남은 10개 런은 전부 SM-S948N(Adreno 840); 칩 0x7030001(14런)·0x7030002(3런)은 어느 기기인지 기록이 없음 → S8/Y700 귀속은 여전히 미확정(분석 중 유지). 중복 SoC 문구는 이미 제거된 상태였음.
+- **H2(PVG·4K·감마)**: 제품 코드 변경 없음, Java 4K 읽기 시험 1건. 감마: 이 로그에서는 파싱·읽기 실패가 없고 유일한 테이블이 항등 램프 — '적용 안 됨'은 결함이 아니라 적용할 변환이 없는 것(비항등 캡처 없음). 4K 호스트 체인 시험 통과, 오버레이 프레임은 같은 seq여도 앱이 객체 동일성으로 갱신하므로 가려지지 않음(단 '화면 요청' 버튼 때만 갱신·1초 제한). 로고·VBL 결함 증거 없음.
+- **E2(Recovery 선택, #13~#15)**: Recovery 변수는 증명되지 않아 Recovery/자동 부팅은 여전히 거부. 구현: `--nvram-capture`(기본 OFF, 변수 이름·길이 관측)·런처 체크박스·`g7-nvram-edit.py --plan`(읽기 전용)·BootEnvCompare 안내. 증거 문서 `boot-mode-nvram-evidence.md`(NVRAM 은행 2개, clone-003 계열만 system 첫 항목이 boop-storage…, 이전 문서의 +0x10000 간격 서술은 정정). 호스트 시험 통과, 러너 바이너리 안전 검사는 로컬 미실행(CI 확인 대상).
+- **K(Compute·422f)**: compute 실행 로직은 추가하지 않음(로그에 커널 정보 없음). 기본 ON 로그 전용 `g7-cmp-probe`(커널 인자 종류 판정)·`g7-422f-layout` 후보별 slack 판정 추가. `seg_t2`는 Blit 수, `compute_commands`는 링 카운터라는 해석 정정. 타일 커널은 buffers_only가 아님을 fixture로 확인. lagfx meson 227 OK·0 실패·2 skip.
+- **R(호환 감사, 신규 #41)**: origin/main 대비 Henge 784파일·lagfx 780파일 분류. 공통 엔진 70파일(+vendored 복원 34파일). 가드 없이 Apple/Linux 기본 동작을 바꾸는 변경 D1~D20 목록 — 특히 D2(SCTLR 강제 비트)·D3(CNTVOFF)·D9(pvg_lite 검증 강화)·D16(부팅 화면 복사)·D18(libusb_shim) 은 Apple 실행 미검증(소유자 판단 필요). lagfx descriptor 첫 멤버 콜백 추가로 바이너리 호환 깨짐 → mos-qemu 재빌드 또는 구조 변경 결정 필요. 증명된 결함은 못 찾아 되돌리지 않음. 이 호스트는 x86라 arm64 엔진 시험·macOS/iOS 빌드는 실행 못 함(CI가 게이트).
+- **CI 강화**: 엔진 CI의 핵심 장치 시험(linux test_devices 빌드·실행, Android devices 빌드) continue-on-error 제거 — 직전 CI에서 모두 성공 상태였음을 확인한 뒤 적용. `platform-compat-gate.sh`는 정보용 step. check-no-test-flags 허용 목록에 감사 TSV 추가(경로 이름만 담은 문서).
+- 미완: Agent C2(444 B clear -13·async 수명·DEVICE_LOST 래치) 진행 중, 결과 미병합. 핵심 20 중 해결된 항목 없음(0/20). 기기 시험 요청 없음(사용자 가시 기능 없음).

@@ -73,6 +73,9 @@ public class G7ExecActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // every boot start of this Activity writes the Android model / SoC into the VM log's g7-run-config ("device="): a raw g7_cboot log alone then says which tablet ran it
+        G7CloneBoot.deviceTag = G7GpuIdentity.deviceTag(android.os.Build.MANUFACTURER, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT, android.os.Build.DEVICE, android.os.Build.HARDWARE,
+                android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MANUFACTURER : null, android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : null);
         startUiWatchdog();
         if (b != null) {   // the system file picker can outlive this Activity (rotation, process death): the ZIP waiting to be saved is found again by its (validated) name
             String pz = b.getString("pendingExport");

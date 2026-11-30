@@ -316,7 +316,7 @@ final class G7ExecDumpExport {
         m.append("exporter_libapplegfx_vulkan_commit=").append(lagfxSha).append('\n');
         m.append("app_version=").append(appVersion).append('\n');
         m.append("device=").append(device).append('\n');
-        m.append(G7GpuIdentity.lines(lagfx, cboot));   // gpu_name / gpu_device_id / gpu_vulkan_api / driver / dynamicRendering / extension list, from this run's own logs only
+        m.append(G7GpuIdentity.lines(lagfx, cboot, device));   // gpu_name / gpu_device_id / gpu_vulkan_api / driver / dynamicRendering / extension list, from this run's own logs only
         m.append("exported_at_ms=").append(System.currentTimeMillis()).append('\n');
         m.append("dump_files=").append(files.size()).append(" dump_bytes=").append(run.bytes).append('\n');
         m.append("lagfx_log=").append(lagfx == null ? "NONE FOUND" : lagfx.getName()).append(" (matched by ").append(how).append(")\n");

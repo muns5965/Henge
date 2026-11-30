@@ -255,6 +255,8 @@ public final class G7CloneBoot {
     /** What lagfxEnv decided about the GPU switches, written at the top of the run log so a missing dump can be explained. */
     static volatile String lastGpuNote = "";
     static volatile String lastRunConfig = "";
+    /** Android model / SoC line (G7GpuIdentity.deviceTag), set by the activity from android.os.Build; written to g7-run-config as "device=" so a raw VM log alone says which tablet ran it. Empty = not set (a test, or an older caller). */
+    static volatile String deviceTag = "";
     static volatile String lastLagfxLogName = "";
 
     /** The newest lagfx log on disk (g7_lagfx_*.txt), or null. */
@@ -558,7 +560,7 @@ public final class G7CloneBoot {
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (pointerOverlay) cmd.add("--pointer-overlay");
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well
-            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length();   // log text only: lets the export read the run's own options
+            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;
             spawningRun = rid;
             try { p = sp.spawn(cmd); }

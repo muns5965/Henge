@@ -32,6 +32,27 @@ public class G7GpuIdentityTest {
         check("nothing logged: UNKNOWN plus the way to get it, one line", o.startsWith("gpu_name=UNKNOWN") && o.contains("GPU 호환 검사") && o.indexOf('\n') == o.length() - 1);
         o = G7GpuIdentity.lines(new File(d, "missing"), null);
         check("missing files never throw", o.startsWith("gpu_name=UNKNOWN"));
+        // --- one-line identity (task #21): Android model + SoC + Vulkan name / device id / chip / driver / attribution; never guessed from the chip id
+        String tag = G7GpuIdentity.deviceTag("samsung", "SM-X906B", 33, "gts8;x", "qcom", "QTI", "SM8450");
+        check("deviceTag: model, SDK, device, hardware, soc; ';' and ',' inside a value are scrubbed", tag.equals("samsung SM-X906B, SDK 33, device gts8 x, hardware qcom, soc QTI SM8450"));
+        check("deviceTag: missing parts become n/a", G7GpuIdentity.deviceTag(null, "", 29, null, null, null, null).equals("n/a n/a, SDK 29, device n/a, hardware n/a, soc n/a n/a"));
+        String cbDev = "g7-run-config: clone=c; run_id=1; usb_mode=0; vk_driver=system; rom_sha256=x; rom_bytes=5; device=" + tag + "\n";
+        check("deviceFromCboot reads the device= option; absent -> null", G7GpuIdentity.deviceFromCboot(cbDev).equals(tag) && G7GpuIdentity.deviceFromCboot("g7-run-config: clone=c; vk_driver=system\n") == null && G7GpuIdentity.deviceFromCboot(null) == null);
+        o = G7GpuIdentity.lines(w(d, "g7_lagfx_5.txt", s8), w(d, "g7_cboot_5.txt", cbDev));
+        String idl = o.substring(o.indexOf("gpu_identity="), o.indexOf('\n', o.indexOf("gpu_identity=")));
+        check("identity line (S8-class log + VM log device=): android, SoC, name, chip id 0x7030001, api, driver, RECORDED", idl.contains("android=\"" + tag + "\"") && idl.contains("soc=\"QTI SM8450\"") && idl.contains("vk_name=\"Adreno (TM) 730\"")
+            && idl.contains("vendor=0x5143 device_id=0x7030001") && idl.contains("Adreno 730 (v1)") && idl.contains("api=1.1.128") && idl.contains("Qualcomm Technologies Inc. Adreno Vulkan Driver") && idl.endsWith("attribution=RECORDED"));
+        check("identity line is exactly one line", idl.indexOf('\n') < 0 && o.indexOf("gpu_identity=") < o.indexOf("gpu_name="));
+        o = G7GpuIdentity.lines(w(d, "g7_lagfx_6.txt", y), null);
+        idl = o.substring(o.indexOf("gpu_identity="), o.indexOf('\n', o.indexOf("gpu_identity=")));
+        check("no device anywhere: attribution=NOT_RECORDED, soc NOT_RECORDED, chip 0x7030002 note still printed (725 vs 730 NOT decided)", idl.contains("android=\"NOT_RECORDED\"") && idl.contains("soc=\"NOT_RECORDED\"") && idl.endsWith("attribution=NOT_RECORDED") && idl.contains("device_id=0x7030002") && idl.contains("settles 725 vs 730"));
+        o = G7GpuIdentity.lines(w(d, "g7_lagfx_7.txt", y), null, "samsung SM-S948N, SDK 37");
+        idl = o.substring(o.indexOf("gpu_identity="), o.indexOf('\n', o.indexOf("gpu_identity=")));
+        check("only the exporter's device (older VM log): labelled RECORDED_BY_EXPORTER_ONLY, SoC still NOT_RECORDED when the line has none", idl.contains("android=\"samsung SM-S948N, SDK 37\"") && idl.contains("soc=\"NOT_RECORDED\"") && idl.endsWith("attribution=RECORDED_BY_EXPORTER_ONLY"));
+        o = G7GpuIdentity.lines(w(d, "g7_lagfx_8.txt", y), w(d, "g7_cboot_8.txt", cbDev), "OTHER PHONE");
+        check("the VM log's own device wins over the exporter's", o.contains("android=\"" + tag + "\"") && !o.contains("OTHER PHONE"));
+        o = G7GpuIdentity.lines(null, w(d, "g7_cboot_9.txt", cbDev));
+        check("GPU OFF run with a device= in the VM log: identity line (vk n/a) then the UNKNOWN line", o.startsWith("gpu_identity=android=\"" + tag + "\"") && o.contains("vk_name=\"n/a\"") && o.contains("\ngpu_name=UNKNOWN"));
         System.out.println(failed == 0 ? "ALL PASS" : "FAILED " + failed);
         System.exit(failed == 0 ? 0 : 1);
     }

@@ -1251,3 +1251,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - Henge: H(Render Replay `--capture` 선택 UI, `inputs: N REAL / M SYNTHETIC` 요약) — 소스 규칙(화면에 직접 입력 없음) 위반하던 숫자 입력칸을 선택 목록으로 교체; I(`G7BootEnvCompare` 읽기 전용 부팅 환경 비교 메뉴: ROM SHA-256, GPT, AUX NVRAM 파싱, 두 복제본 비교, 보고서 저장).
 - 미검증: 새 UI 전부 Android 컴파일(CI FULL 모드)·기기 미확인. 실제 캡처·실제 003/004 AUX로 실행한 적 없음. 강제 동기 빌드가 드라이버 내부에서 막히는 경우는 해결 불가(호출 취소 불가).
 - 정정: Y700 GPU를 Adreno 725로 적어 왔으나 확인 근거 없음(웹은 730으로 표기, 기기 로그 없음) → 미확인.
+
+## 143. 에이전트 J 통합(#16·#25·#26·#30) + CI 결과
+
+- CI: 9e513e9(H·I 병합) APK·IPA·engine 모두 success. e36e473의 engine 실패는 `tests/test_ipsw_dl.py` 시험 서버 카운터 결함(다운로더가 8을 넘겨 연결하지 않음)이었고 J가 수정(t18b 간헐 실패도 수정).
+- lagfx 2393232(meson 221 OK / 0 Fail / 2 SKIP): `lagfx_progress.h`(단계 시간·하트비트·fsync 저널·blob), `pipeline-repro --resume`, spv-ssa 계측, 진행 단위시험(SIGKILL 후 이어하기).
+- Henge: `G7RunId`(한 run_id), `G7ZipVerify`+`export-members.txt`(내보내기 형식 변경), 시험 연결.
+- 주의: `G7RunExportTest` A/B/C/F/J가 병합 직후 한 번 FAIL로 찍혔으나 /tmp 정리를 병행하던 중이었고, 정리를 멈추고 재실행하면 FAIL 0. 공용 /tmp 상태에 의존하는 불안정성 가능(원인 미조사). J도 기준선에서 B 한 번 FAIL 관측.
+- 미검증: 전부 기기·CI FULL 모드 미확인.

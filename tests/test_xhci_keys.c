@@ -103,21 +103,47 @@ int main(void) {
     free(x);
     /* guest-consumption evidence counters and the status line (hv_xhci_input_status) */
     x = mk_ready(); x->pci.opaque = x; x->dcbaap = 0x5000; x->configured = 1;
-    { char st[700]; hv_xhci_input_status(x, st, sizeof st);
+    { char st[1024]; hv_xhci_input_status(x, st, sizeof st);
       EXPECT(strstr(st, "guest_consumed=no_buffer") && strstr(st, "delivered=0") && strstr(st, "key_events=0"), "fresh: no_buffer, nothing delivered"); }
     bar_write(&x->pci, 0, RT + 0x20 + 0x18, 0x4000, 4);   /* an ERDP write BEFORE any keyboard event (e.g. command / port events) */
     hv_xhci_key_linux(x, 28, 1); hv_xhci_key_linux(x, 28, 0); hv_xhci_poll(x);
     EXPECT(x->starved_polls >= 1 && x->kbd_events == 0 && x->key_events == 2 && x->reports_queued == 2, "keys without a posted buffer: starved poll counted, 2 key events queued, no keyboard event");
     post(0, 3);
     bar_write(&x->pci, 0, DB + 4 * 1, KBD_DCI_IN, 4);   /* the guest rings the IN endpoint doorbell after posting */
-    { char st[700]; hv_xhci_input_status(x, st, sizeof st);
+    { char st[1024]; hv_xhci_input_status(x, st, sizeof st);
       EXPECT(x->in_doorbells == 1 && x->delivered == 2 && x->kbd_events == 2 && strstr(st, "in_doorbells=1") && strstr(st, "delivered=2") && strstr(st, "guest_consumed=no "),
              "doorbell counted, 2 reports delivered, but no ERDP write since the first keyboard event: guest_consumed=no (buffer filled, completion not yet read)"); }
     bar_write(&x->pci, 0, RT + 0x20 + 0x18, 0x4000 + 32, 4);   /* the guest's xHCI driver finished processing: ERDP moves past the two events */
-    { char st[700]; hv_xhci_input_status(x, st, sizeof st);
+    { char st[1024]; hv_xhci_input_status(x, st, sizeof st);
       EXPECT(x->erdp_writes == 2 && strstr(st, "erdp_writes_after_first_kbd_event=1") && strstr(st, "guest_consumed=yes"), "ERDP write after the keyboard events: guest_consumed=yes (event read); the pre-key ERDP write did not count"); }
     { char st[40]; size_t w = hv_xhci_input_status(x, st, sizeof st);
       EXPECT(w == sizeof st - 1 && st[w] == 0, "status line truncates safely into a small buffer"); }
+    free(x);
+    /* Keyboard-only navigation of a picker screen such as 'Choose Startup Disk': Tab, arrows, Space, Return, Esc must each give a key-down report with the
+       right HID usage and a key-up (all-zero) report, in order, through the posted transfer buffers. Whether that screen reacts is NOT tested (needs a guest). */
+    x = mk_ready();
+    { static const struct { uint16_t code; uint8_t usage; const char *n; } nav[] = {{15, 0x2b, "Tab"}, {106, 0x4f, "Right"}, {108, 0x51, "Down"}, {103, 0x52, "Up"}, {105, 0x50, "Left"}, {57, 0x2c, "Space"}, {28, 0x28, "Return"}, {1, 0x29, "Esc"}};
+      unsigned N = (unsigned)(sizeof nav / sizeof *nav);
+      for (unsigned i = 0; i < N; i++) { hv_xhci_key_linux(x, nav[i].code, 1); hv_xhci_key_linux(x, nav[i].code, 0); }
+      post(0, 2 * N); hv_xhci_poll(x);
+      int okseq = x->delivered == 2 * N;
+      for (unsigned i = 0; i < N && okseq; i++) {
+          const uint8_t *dn = gmem + BUFS + 16 * (2 * i), *up = gmem + BUFS + 16 * (2 * i + 1);
+          static const uint8_t zero[8];
+          if (dn[0] != 0 || dn[2] != nav[i].usage || memcmp(up, zero, 8) != 0) { okseq = 0; printf("  sequence step %u (%s): down usage %#x expected %#x\n", i, nav[i].n, dn[2], nav[i].usage); }
+      }
+      EXPECT(okseq, "picker navigation sequence Tab/Right/Down/Up/Left/Space/Return/Esc: %u reports delivered in order, each key-down carries its HID usage, each key-up is empty", 2 * N); }
+    free(x);
+    /* endpoint-0 request counters (what the guest's USB stack asked for) */
+    x = mk_ready();
+    { uint8_t out[256]; uint8_t s1[8] = {0x80, 6, 0, 1, 0, 0, 18, 0}, s2[8] = {0x80, 6, 0, 2, 0, 0, 34, 0}, s3[8] = {0x80, 6, 2, 3, 9, 4, 255, 0}, s4[8] = {0x81, 6, 0, 0x22, 0, 0, 255, 0},
+              s5[8] = {0x00, 9, 1, 0, 0, 0, 0, 0}, s6[8] = {0x21, 10, 0, 0, 0, 0, 0, 0}, s7[8] = {0x21, 11, 0, 0, 0, 0, 0, 0}, s8[8] = {0x21, 9, 0, 2, 0, 0, 1, 0}, s9[8] = {0x80, 6, 0, 6, 0, 0, 10, 0};
+      control(x, s1, out, 256); control(x, s2, out, 256); control(x, s3, out, 256); control(x, s4, out, 256); control(x, s5, out, 256);
+      control(x, s6, out, 256); control(x, s7, out, 256); control(x, s8, out, 256); int r9 = control(x, s9, out, 256);
+      char st[1024]; hv_xhci_input_status(x, st, sizeof st);
+      EXPECT(x->ctl_total == 9 && x->ctl_get_dev_desc == 1 && x->ctl_other == 1 && x->ctl_get_cfg_desc == 1 && x->ctl_get_str_desc == 1 && x->ctl_get_report_desc == 1 && x->ctl_set_config == 1 && x->ctl_set_idle == 1 && x->ctl_set_protocol == 1 && x->ctl_set_report == 1 && r9 == -1,
+             "ep0 request counters: 9 requests classified (the device-qualifier probe is counted as other and answered with a stall)");
+      EXPECT(strstr(st, "get_report_desc=1") && strstr(st, "set_idle=1") && strstr(st, "set_protocol=1") && (x->ctl_desc_types_seen & (1u << 6)), "status line shows the HID report descriptor read, SET_IDLE/SET_PROTOCOL, and that a device-qualifier (type 6) was asked"); }
     free(x);
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);
     return bad != 0;

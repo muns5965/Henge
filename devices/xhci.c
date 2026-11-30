@@ -194,6 +194,24 @@ static int control(HvXhci *x, const uint8_t setup[8], uint8_t *out, int max) {
     const uint8_t *src = NULL;
     int len = 0;
     uint8_t tmp[64];
+    {   /* counts of what the guest asks (observability) */
+#define BUMP(f) __atomic_add_fetch(&x->f, 1, __ATOMIC_RELAXED)
+        BUMP(ctl_total);
+        uint8_t dt0 = (uint8_t)(value >> 8);
+        if ((type == 0x80 || type == 0x81) && req == 6) {
+            if (dt0 < 32) __atomic_or_fetch(&x->ctl_desc_types_seen, 1u << dt0, __ATOMIC_RELAXED);
+            if (type == 0x80 && dt0 == 1) BUMP(ctl_get_dev_desc);
+            else if (type == 0x80 && dt0 == 2) BUMP(ctl_get_cfg_desc);
+            else if (type == 0x80 && dt0 == 3) BUMP(ctl_get_str_desc);
+            else if (type == 0x81 && dt0 == 0x22) BUMP(ctl_get_report_desc);
+            else BUMP(ctl_other);
+        } else if (type == 0x00 && req == 9) BUMP(ctl_set_config);
+        else if (type == 0x21 && req == 10) BUMP(ctl_set_idle);
+        else if (type == 0x21 && req == 11) BUMP(ctl_set_protocol);
+        else if (type == 0x21 && req == 9) BUMP(ctl_set_report);
+        else if (type == 0xa1 && req == 1) BUMP(ctl_get_report);
+        else BUMP(ctl_other);
+    }
     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
         uint8_t dt = value >> 8, idx = value & 0xff;
         if (dt == 1) src = device_desc, len = sizeof device_desc;
@@ -265,6 +283,7 @@ static void run_ep0(HvXhci *x, int slot) {
             stalled = reply_len < 0;
             ring_advance(r);
             if (stalled) {
+                __atomic_add_fetch(&x->ctl_stalled, 1, __ATOMIC_RELAXED);
                 transfer_event(x, at, CC_STALL, 0, slot, 1);
                 set_ep_state(x, slot, 1, 2); /* halted */
                 x->ep_running[1] = 0;
@@ -746,9 +765,12 @@ size_t hv_xhci_input_status(const HvXhci *x, char *buf, size_t n) {
     unsigned pending = (unsigned)(__atomic_load_n(&x->rtail, __ATOMIC_RELAXED) - __atomic_load_n(&x->rhead, __ATOMIC_RELAXED));
     const char *v = kev == 0 ? "no_buffer" : ew > e0 ? "yes" : "no";
     int w = snprintf(buf, n, "xhci-input: configured=%d kbd_slot=%d ep_in_running=%d key_events=%llu reports_queued=%llu coalesced=%llu delivered=%llu pending=%u in_doorbells=%llu "
-                     "starved_polls=%llu kbd_events=%llu erdp_writes=%llu erdp_writes_after_first_kbd_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves an application acted)",
+                     "starved_polls=%llu kbd_events=%llu erdp_writes=%llu erdp_writes_after_first_kbd_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves an application acted) "
+                     "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu set_report=%llu get_report=%llu other=%llu stalled=%llu desc_types_asked=0x%x (HID descriptors are read only if get_report_desc>0)",
                      x->configured, x->kbd_slot, x->kbd_slot ? x->ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), dl, pending, L(in_doorbells),
-                     L(starved_polls), kev, ew, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v);
+                     L(starved_polls), kev, ew, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v,
+                     L(ctl_total), L(ctl_get_dev_desc), L(ctl_get_cfg_desc), L(ctl_get_str_desc), L(ctl_get_report_desc), L(ctl_set_config), L(ctl_set_idle), L(ctl_set_protocol), L(ctl_set_report), L(ctl_get_report), L(ctl_other), L(ctl_stalled),
+                     (unsigned)__atomic_load_n(&x->ctl_desc_types_seen, __ATOMIC_RELAXED));
 #undef L
     return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
 }

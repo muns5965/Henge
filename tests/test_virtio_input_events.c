@@ -52,6 +52,16 @@ int main(void) {
     hv_virtio_input_send(d, HV_EV_REL, HV_REL_X, 1); hv_virtio_input_poll(d);   /* no buffer before any delivery */
     bufs = 10; hv_virtio_input_poll(d);
     EXPECT(d->delivered == 1 && hv_virtio_input_recycled(d) == 0, "an empty queue BEFORE the first delivery is not counted as 'ran out' (no false recycled)");
+    /* config queries: what the guest asked is recorded (counts only; answers unchanged) */
+    free(d); d = mk(); d->kind = HV_VINPUT_MOUSE; d->vio.dev = d;
+    config_write(&d->vio, 0, CFG_ID_NAME, 1);                    /* select only (a one-byte write at offset 0) */
+    config_write(&d->vio, 0, CFG_EV_BITS | (HV_EV_REL << 8), 2); /* select + subsel in one write */
+    config_write(&d->vio, 0, CFG_ABS_INFO, 1); config_write(&d->vio, 1, 0, 1);   /* ABS_INFO axis 0 asked: select, then subsel */
+    EXPECT(d->config_queries == 4 && (d->select_seen & (1u << CFG_ID_NAME)) && (d->select_seen & (1u << CFG_EV_BITS)) && (d->select_seen & (1u << CFG_ABS_INFO)), "config writes counted; selects name, ev_bits, abs_info recorded");
+    EXPECT(d->ev_subsel_seen == (1u << HV_EV_REL) && d->abs_info_seen == 1u, "EV_BITS asked for REL only (not KEY/ABS); ABS_INFO asked for axis 0; the select-only write recorded no subsel pair");
+    EXPECT(d->vio.config[2] == 0, "ABS_INFO query still answered with size 0 (no behaviour change)");
+    { char st[768]; d->vio.status = 4; d->vio.q[EVENTQ].enabled = 1; hv_virtio_input_status(d, st, sizeof st);
+      EXPECT(strstr(st, "virtio-input-mouse") && strstr(st, "driver_ok=1") && strstr(st, "eventq_enabled=1") && strstr(st, "config_writes=4") && strstr(st, "ev_bits_types_asked=0x4") && strstr(st, "abs_info_axes_asked=0x1"), "status line reports driver_ok, queues and the asked types"); }
     printf("note: dropping the oldest event can drop a SYN or a button edge; this only happens when the guest has not posted buffers for 4096 events.\n");
     free(d);
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);

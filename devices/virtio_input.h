@@ -2,6 +2,7 @@
 #define HENGEVM_VIRTIO_INPUT_H
 
 #include <pthread.h>
+#include <stddef.h>
 
 #include "virtio.h"
 
@@ -39,6 +40,10 @@ typedef struct HvVirtioInput {
        virtio-input driver consumed events (kernel driver level; says nothing about WindowServer/HID acting on them). config_queries = guest reads of the device config. */
     uint64_t event_buf_empty, delivered_at_first_empty, config_queries, status_buf_returned;
     int first_empty_seen;
+    /* What the guest driver asked about the device (observability only; answers are unchanged). Bit n of select_seen = a select value n was written;
+       ev_subsel_seen bit t = EV_BITS asked for event type t (1 KEY, 2 REL, 3 ABS); abs_info_seen bit c = ABS_INFO asked for axis c; both only on a write that
+       carries subsel (a select-only write may still hold the previous subsel). */
+    uint32_t select_seen, ev_subsel_seen, abs_info_seen;
 } HvVirtioInput;
 
 HvVirtioInput *hv_virtio_input_create(HvMachine *m, HvPcie *bus, int kind);
@@ -48,5 +53,8 @@ void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_
 void hv_virtio_input_poll(HvVirtioInput *d);
 /* Events delivered beyond the guest's initially posted buffers = buffers the guest driver re-posted after consuming (0 if never ran out). */
 uint64_t hv_virtio_input_recycled(const HvVirtioInput *d);
+
+/* Any thread: one log line (no newline): DRIVER_OK, queues enabled, and which config queries the guest made (see HvVirtioInput.select_seen). Never says an application used the device. */
+size_t hv_virtio_input_status(const HvVirtioInput *d, char *buf, size_t n);
 
 #endif

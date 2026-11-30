@@ -1370,3 +1370,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **새 가설과 코드**: Henge xHCI도 interrupter 4개를 광고하고 TRB가 지정한 interrupter로 이벤트를 보내며, ring이 설정되지 않았으면 이벤트를 조용히 버림(`event_to`). macOS가 ring 1·2를 지정하면 키보드 이벤트가 사라질 수 있다는 가설(증거는 아직 없음: S26 로그에 `guest_consumed` 줄 없음). `hv_xhci_set_force_intr0`(기본 OFF, 공통 엔진 기본 동작 불변, 감사 D24)와 카운터 `intr_remapped`/`intr_dropped`(상태 줄에 출력), 런타임 `--xhci-intr-zero`(clone 러너, 기본 OFF) 추가. 호스트 시험 2건(OFF: 버림+계수, ON: ring 0 도착). 효과는 미검증.
 - **USB Tablet**: QEMU의 기본 구성이라는 근거는 확인됐으나 Henge 마우스(virtio-input)가 틀렸다는 증거는 아님. 구현하지 않음; 위 interrupter 로그를 먼저 확보하는 것이 순서.
 - 핵심 20 완료 0/20, 집계 변동 없음(#22 부분 구현 유지, #15 분석 중 유지).
+
+## 158 — masked-dynamic-rendering 시험 실패 분류 (lagfx 23b0d4f, 호스트 lavapipe, 코드 변경 없음)
+- 구성 정정: `LAGFX_VK_NO_DYNAMIC_RENDERING=1`만 주고 전체 스위트를 돌리면 설계대로 init이 거부돼(`LAGFX_VK_LEGACY_RENDERPASS_GPU=1` 필요, G7CloneBoot가 GPU 실행 시 세팅) 31건이 실패 — 구성 오류이지 결함이 아님. 두 변수를 함께 주면 **227 OK / 8 실패 / 3 skip**(마스크 없음: 236 OK / 0 / 2). 리뷰가 말한 17건은 이 호스트에서 재현되지 않았고 그 수치의 출처 구성은 확인하지 못함(원장 156의 17건은 구성 미기록).
+- 8건 분류(코드 읽기+출력 확인; 제품 결함 증거 없음): ① 기본 백엔드가 dynamic rendering임을 단언하는 시험 — `vulkan init`, `vulkan render`, `translate render`, `vulkan < 1.2 feature path`(마스크 하에서 거부를 단언하는 부분도 포함) 4건; ② dynamic-rendering 전용 `lagfx_pipeline_build`(render pass 인자 없음)를 직접 부르는 저수준 하네스 — `vulkan msaa colour path`, `vulkan msaa coverage vs CPU reference`, `vulkan descriptor binding layout`(검증 메시지 3건은 원인 미확인) 3건; ③ `VK_QCOM_tile_shading` 결정 시험 1건(마스크와의 관계 미확인). 실제 레거시 렌더패스 제품 경로(`exec render, dynamicRendering masked`, `msaa guest path, legacy VkRenderPass`, `render compat legacy`)는 마스크 하에서 통과.
+- 즉 G3의 "호환 코드 없음"은 맞고, 이 시험들은 S8 대체 경로 결함의 증거도, 호환성 확보의 증거도 아님. 남은 일: ②를 레거시 경로용으로 바꾸거나 명시적 skip 사유 표기, ③ 원인 확인. 실제 S8 정상 화면은 여전히 미검증.

@@ -19,6 +19,8 @@ on:
       - research/android-port
     paths:
       - android/app/src/g7exec/**
+      - android/app/src/main/java/**
+      - tools/check-g7exec-java.sh
       - android/app/build.gradle
       # the runner is built from these too (virtual USB device, CPU core, host layer, third-party restore stack): a change in any of them must build and check this APK (a push never publishes)
       - devices/**
@@ -128,6 +130,11 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1"
+      - name: "Compile every g7exec and main Java source against the real android.jar (before Gradle; a duplicate method or a bad Android call fails here in seconds)"
+        run: |
+          bash -n tools/check-g7exec-java.sh
+          test -n "$ANDROID_HOME" && ls "$ANDROID_HOME"/platforms/android-34/android.jar
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" tools/check-g7exec-java.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'

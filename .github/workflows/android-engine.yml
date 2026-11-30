@@ -24,6 +24,8 @@ on:
       - android/app/src/g7exec/**
       - tools/check-g7exec-launcher-source.sh
       - tools/g7-exec-launcher-test.sh
+      - tools/check-g7exec-java.sh
+      - tools/poll-limit-test.sh
       - tools/g7exec-apk-check-test.sh
       - tools/apk-version-test.sh
       - tools/g7-ipsw-check-test.sh
@@ -130,6 +132,7 @@ on:
       - third_party/restore_config/**
       - third_party/curl_include/**
       - android/app/src/main/java/**
+      - android/app/src/g7exec/java/**
       - devices/**
       - third_party/**
       - .github/workflows/android-engine.yml
@@ -197,6 +200,13 @@ jobs:
           fi
           [ $rc = 0 ] && [ $rc2 = 0 ] && [ $rc3 = 0 ] && [ $rc4 = 0 ]
 
+      - name: "Test the completion-poll rate limit (devices/poll_limit.h; plain and ThreadSanitizer builds; one winner per interval, skewed timestamps, clock failure)"
+        run: |
+          bash -n tools/poll-limit-test.sh
+          # TSAN needs a lower ASLR entropy on some runner kernels
+          sudo sysctl -w vm.mmap_rnd_bits=28 > /dev/null 2>&1 || true
+          tools/poll-limit-test.sh build-poll-limit
+
       - name: Test the per-VM ECID store (plain java, no framework)
         run: |
           mkdir -p build-java
@@ -221,6 +231,9 @@ jobs:
           java -cp build-java-g7 dev.muns.hengeprobe.G7ProbeLauncherTest
           tools/check-g7exec-launcher-source.sh
           tools/g7-exec-launcher-test.sh build-java-g7exec
+          # compile ALL g7exec + main sources (Activities included) without android.jar: duplicate methods, own-class errors. The full check against android.jar runs in android-g7exec.yml before Gradle.
+          bash -n tools/check-g7exec-java.sh
+          tools/check-g7exec-java.sh
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk

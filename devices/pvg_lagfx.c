@@ -268,9 +268,7 @@ void hv_pvg_lagfx_poll(HvPvgLagfx *g) {
     if (lagfx_device_pending_completions(g->dev) != 0) {
         /* The tick can arrive far more often than every 10 ms (measured 17,000 calls/s while an async pipeline build held an exec: 12 % of the 10 s window
            inside the library, device lock taken each time). A fence that signalled is noticed at most 1 ms late; the stamp is only retired at the next call. */
-        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-        const long long now = (long long)ts.tv_sec * 1000000000ll + ts.tv_nsec;
-        if (hv_poll_due(&g->last_completion_poll_ns, now, HV_PVG_LAGFX_POLL_MIN_NS)) lagfx_device_poll_completions(g->dev);
+        if (hv_poll_due_clock(&g->last_completion_poll_ns, CLOCK_MONOTONIC, HV_PVG_LAGFX_POLL_MIN_NS)) lagfx_device_poll_completions(g->dev);   /* clock failure: polls (fail open) */
     }
     g_leave(g);
 }

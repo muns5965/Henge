@@ -1236,3 +1236,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 
 - 구현: `tools/g7-nvram-dump.py`(aux 0xa00000~0xb00000, `rb` 전용, CHRP/`5a820200 'nvram'` 형식 파싱, 변수명 가정 없음), `tools/g7-nvram-dump-test.sh`(합성 픽스처, ALL PASS). 실제 기기 이미지 미실행.
 - 문서: `recovery-boot-selection.md`(003/004 표, 설계). 형식은 공개 apple-nvram crate 문서 기준 [I]; 서명 0x5a/0x70과 체크섬은 원장의 헤더 바이트와 일치함을 계산으로 확인했으나 섹션 크기·파티션 배치는 실제 이미지 필요. 쓰기 기능은 구현하지 않음.
+
+## 141. 병렬 에이전트 5건 통합(A·B·C·E·F; D는 140)
+
+- lagfx 3cba2b8(전체 meson 219 OK / 0 Fail / 2 SKIP, 호스트·lavapipe): A `--capture`로 Render Replay 입력 복원(#8 부분), B 원인분리 사다리 v·w군(#10·#11), C 마스크 해제 버그 3건 수정(ring reset·타임아웃·exec_free 단독)+`LAGFX_PIPE_DEFER_MS`(기본 120 s) 상한+시험 9종(#4·#27), E create_image 실패 단계/VkResult 로그(#12)와 #24 원인 후보 분석(미확정).
+- Henge: F의 poll CI 편입·skew 결함 수정·clock 실패 fail-open·`tools/check-g7exec-java.sh`(#6·#7·#29). `LAGFX_SHA`/`G7_LAGFX_SHA`를 3cba2b8로 갱신.
+- 미검증: 전부 기기 미실행. C의 120 s 한도는 임의값, 강제 동기 빌드가 드라이버 hang이면 VM 스레드가 막힘(async 이전과 동일). 에이전트 B 사다리 행은 lavapipe BUILT뿐이라 Adreno에 대해 아무것도 말하지 않음. #24: sync-guard-unit 종료 시 WaitIdle 부재가 유력 후보(미재현).
+- 정정: 이전 보고에서 #4를 '부분 구현(상한만)'으로 적었으나 점검 결과 미해제 버그 3건이 실제로 있었고 이번에 수정됨.

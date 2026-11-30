@@ -1222,3 +1222,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 실험 조건 명시 선택: Raster-order 끄기 체크박스(기본 꺼짐) → `LAGFX_VK_NO_RASTER_ORDER=1`만 재설정, 보고서 머리 `env=`에 기록. 그 밖의 `LAGFX_*`는 계속 제거(SSA 등 다른 조건은 아직 선택 불가).
 - 호스트: `G7PipeReproDrawTest`에 판정 9건·환경 2건·헤더 기록 추가. 기기·APK 미검증.
 - 관리 목록: 관리 항목(M1)과 기술 과제(T 28건)를 분리 집계, 부분 구현 항목(Compute, 422f, 키보드·마우스)은 기존 구현/남은 세부로 구분.
+
+## 139. 에이전트 D: NVRAM 읽기 전용 덤프 도구 + 003/004 비교 + 부팅 선택 설계
+
+- 구현: `tools/g7-nvram-dump.py`(aux 0xa00000~0xb00000, `rb` 전용, CHRP/`5a820200 'nvram'` 형식 파싱, 변수명 가정 없음), `tools/g7-nvram-dump-test.sh`(합성 픽스처, ALL PASS). 실제 기기 이미지 미실행.
+- 문서: `recovery-boot-selection.md`(003/004 표, 설계). 형식은 공개 apple-nvram crate 문서 기준 [I]; 서명 0x5a/0x70과 체크섬은 원장의 헤더 바이트와 일치함을 계산으로 확인했으나 섹션 크기·파티션 배치는 실제 이미지 필요. 쓰기 기능은 구현하지 않음.

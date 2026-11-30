@@ -12,7 +12,7 @@
    Output: the same status lines as the installed runner, plus memory lines from read-only procfs: g7-process once at start, g7-mem-stage at each big start-up allocation, g7-mem every 10 s, g7-mem-pss on the first sample and then about every 100 s, "FRAME" lines on the stdin word "frame" (a downsampled copy of what the machine shows
    and a pixel-statistics class: an estimate), and a final VERDICT line that separates "the machine stopped (confirmed)" from "macOS booted" (never claimed here).
    host/ui_runner_vm_installed.c is unchanged: it still boots read-only.
-   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
+   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF) --xhci-intr-zero (default OFF) --usb-tablet (default OFF)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
    Exit codes: 0 stopped and confirmed; 1 settings refused or machine not made; 2 bad arguments; 3 stop not confirmed. Output lines start with "ui_runner_vm_clone". */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -163,7 +163,8 @@ static void inj_log(void *ctx, const char *line) {
     printf("ui_runner_vm_clone INJECT: %s | kbd reports delivered-to-guest-buffer %llu pending %llu | mouse events delivered-to-guest-buffer %llu pending %llu dropped %llu short_writes %llu | guest pointer %s", line, kd, kp, md, mq, mx, ms, pk ? "" : "not reported");
     if (pk) printf("%d,%d", px, py);
     printf(" | mouse buffers re-posted by the guest (recycled) %llu config_queries %llu | guest consumption by an application: unknown\n", b && b->mouse ? (unsigned long long)hv_virtio_input_recycled(b->mouse) : 0ULL, b && b->mouse ? (unsigned long long)b->mouse->config_queries : 0ULL);
-    if (b && b->usb) { char st[1024]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
+    if (b && b->usb) { char st[1024]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }
+    if (b && b->usb && hv_xhci_tablet_present(b->usb)) { char st[1024]; hv_xhci_tablet_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
     fflush(stdout);
 }
 static int g_input_line_done;
@@ -174,11 +175,13 @@ static void input_path_line(void) {
     int usb_present = b && b->vusb ? 1 : 0, kbd = b && b->usb ? 1 : 0, mouse = b && b->mouse ? 1 : 0;
     unsigned long long kd = b && b->usb ? __atomic_load_n(&b->usb->delivered, __ATOMIC_RELAXED) : 0, md = b && b->mouse ? __atomic_load_n(&b->mouse->delivered, __ATOMIC_RELAXED) : 0;
     printf("ui_runner_vm_clone g7-input: usb_present=%d (virtio usb device port: DFU/probe only, not the keyboard) hid_keyboard_xhci=%d virtio_mouse=%d can_deliver_keys=%d can_deliver_clicks=%d | "
-           "guest USB driver has taken kbd reports into its buffers: %llu, mouse events: %llu (so far; whether the guest acted on them: unknown)\n", usb_present, kbd, mouse, kbd, mouse, kd, md);
+           "guest USB driver has taken kbd reports into its buffers: %llu, mouse events: %llu (so far; whether the guest acted on them: unknown) | pointer_device=%s (tablet reports delivered: %llu)\n", usb_present, kbd, mouse, kbd, mouse, kd, md,
+           b && b->usb && hv_xhci_tablet_present(b->usb) ? "usb-tablet" : "virtio-mouse", b && b->usb ? (unsigned long long)__atomic_load_n(&b->usb->tab_delivered, __ATOMIC_RELAXED) : 0ULL);
     fflush(stdout);
 }
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
 static int g_xhci_intr0;   /* --xhci-intr-zero: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
+static int g_usb_tablet;   /* --usb-tablet: a USB HID tablet (absolute pointer, QEMU usb-tablet shape) on the xHCI's second port; the pointer then goes to it INSTEAD of the virtio-input mouse. Default OFF, UNVERIFIED on this guest */
 static int g_nvram_capture;   /* --nvram-capture: log variable NAME + LENGTH of the CHRP 'nvram' partitions in aux requests (read-only, default OFF) */
 static int cursor_wake_fd = -1;           /* read end of the pointer-moved doorbell pipe (hv_vm_cursor_wake_open), -1 = none */
 static unsigned long cursor_wake_loops;   /* loop passes that the doorbell woke (log only) */
@@ -231,6 +234,7 @@ static void status_line(const char *tag) {
         { int hon = 0; unsigned long hf = 0, hs = 0; hv_vm_hold_stats(&hon, &hf, &hs);
           printf("ui_runner_vm_clone %s hold-last-surface: %s held_frames %lu stored %lu (held_frames = displayed frames that were the kept old picture, not a fresh render)\n", tag, hon ? "ON" : "OFF", hf, hs); }
         if (ib && ib->usb) { char st[1024]; hv_xhci_input_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
+        if (ib && ib->usb && hv_xhci_tablet_present(ib->usb)) { char st[1024]; hv_xhci_tablet_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
         for (int k = 0; k < 2; k++) { HvVirtioInput *vi = ib ? (k ? ib->keyboard : ib->mouse) : NULL; if (vi) { char st[768]; hv_virtio_input_status(vi, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); } }
     }
     fflush(stdout);
@@ -309,6 +313,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
         else if (!strcmp(argv[i], "--xhci-intr-zero")) g_xhci_intr0 = 1;
+        else if (!strcmp(argv[i], "--usb-tablet")) g_usb_tablet = 1;
         else if (!strcmp(argv[i], "--nvram-capture")) g_nvram_capture = 1;   /* default OFF: one-shot capture of NVRAM variable names+lengths seen in aux requests (host/g7_nvram.h g7nv_chrp_scan); changes nothing */
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cpus") && more) cpus = atol(argv[++i]);
@@ -316,7 +321,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr-zero)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr-zero --usb-tablet)\n", argv[i]);
             return 2;
         }
     }
@@ -450,8 +455,9 @@ int main(int argc, char **argv) {
     char err[256] = "";
     double t0 = now();
     cursor_wake_fd = hv_vm_cursor_wake_open();   /* before the machine: the doorbell listener reads the fd */
-    hv_xhci_set_force_intr0(g_xhci_intr0);
-    printf("input: xhci force-interrupter-0 %s (--xhci-intr-zero, default OFF)\n", g_xhci_intr0 ? "ON" : "OFF");
+    hv_xhci_set_force_intr0(g_xhci_intr0);   /* process defaults, copied into the controller hv_vm_create makes (this run's own; counters start at 0) */
+    hv_xhci_set_tablet(g_usb_tablet);
+    printf("input: requested xhci force-interrupter-0 %s (--xhci-intr-zero, default OFF), usb-tablet %s (--usb-tablet, default OFF)\n", g_xhci_intr0 ? "ON" : "OFF", g_usb_tablet ? "ON" : "OFF");
     hv_vm_set_pvg_surface_fallback(1);   /* D16: these Android runners have no GPU frame; the other platforms keep the boot_args-only fallback */
     if (hv_vm_create(&cfg, err, sizeof err) != 0) {
         printf("ui_runner_vm_clone RESULT: FAILED, the machine could not be made: %s\n", err);
@@ -462,6 +468,13 @@ int main(int argc, char **argv) {
     HvVmapple *bd = hv_vm_board();
     int usb_present = bd && bd->vusb ? 1 : 0;
     printf("ui_runner_vm_clone: machine created in %.0f ms; usb device port present: %d (want %d for usb mode %ld)\n", (now() - t0) * 1e3, usb_present, cfg.usb_on_normal_boot, usb_mode);
+    if (bd && bd->usb) {   /* what the controller actually got (read back from the device, not from the flags) */
+        HvXhci *ux = bd->usb;
+        printf("input: effective xhci force-interrupter-0 %s, root ports %d (MaxPorts as the guest reads it), usb-tablet %s | keyboard: xHCI HID on port 1 | pointer fed to: %s%s\n", ux->force_intr0 ? "ON" : "OFF", ux->nports,
+               hv_xhci_tablet_present(ux) ? "present on port 2" : "absent", hv_xhci_tablet_present(ux) ? "the USB tablet (absolute reports; virtio-input mouse exists but is NOT fed)" : "the virtio-input mouse (relative, as before)",
+               ux->force_intr0 != (g_xhci_intr0 != 0) || hv_xhci_tablet_present(ux) != (g_usb_tablet != 0) ? " | MISMATCH between the flags and the controller" : "");
+        fflush(stdout);
+    }
     disk_counters_line("at process start (per-process counters begin at 0; file size/mtime are what the previous process left)");
     if (!bd || usb_present != cfg.usb_on_normal_boot) {
         printf("ui_runner_vm_clone RESULT: FAILED, usb device port present=%d, expected %d for usb mode %ld; not started\n", usb_present, cfg.usb_on_normal_boot, usb_mode);

@@ -271,6 +271,12 @@ void hv_pvg_lite_set_mode(uint32_t width, uint32_t height) {
     display_h = height;
 }
 
+/* Read-only: the mode the guest is told (the pixel space of its pointer). */
+void hv_pvg_lite_mode(uint32_t *width, uint32_t *height) {
+    if (width) *width = display_w;
+    if (height) *height = display_h;
+}
+
 static void display_set_page(HvPvgLite *p, uint64_t pa) {
     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
     if (!d) return;

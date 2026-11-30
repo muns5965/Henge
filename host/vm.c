@@ -1069,9 +1069,20 @@ void hv_vm_key_hid(uint8_t usage, int down) {
     else hv_xhci_key(board.usb, usage, down);
 }
 
+/* The USB tablet (devices/xhci.c, absolute pointer on the xHCI's second port) is the pointer ONLY when the controller was built with it (runner flag --usb-tablet, default OFF; D55 in
+   docs/research/platform-compat-audit.md): then the relative moves the touch closed loop sends are integrated into an absolute position (one pixel = 0x7fff / (display width - 1)) and the
+   virtio-input mouse gets nothing, so the guest never sees two pointers move. Without the tablet every path below is exactly the virtio one it always was. */
+static int tablet_pointer(void) { return board.usb && hv_xhci_tablet_present(board.usb); }
+
 static void move_now(void *ctx) {
     int64_t packed = (int64_t)(intptr_t)ctx;
     int32_t dx = (int32_t)(packed >> 32), dy = (int32_t)packed;
+    if (tablet_pointer()) {
+        uint32_t dw = 0, dh = 0;
+        hv_pvg_lite_mode(&dw, &dh);   /* the mode the guest was told: the pixel space of its pointer (hv_vm_pointer) */
+        hv_xhci_tablet_move_rel(board.usb, dx, dy, (int)dw, (int)dh);
+        return;
+    }
     /* One atomic group (REL_X, REL_Y, SYN): the wheel path runs on the caller's thread and must not land between them. */
     HvVinputEvent g[3]; unsigned n = 0;
     if (dx) g[n++] = (HvVinputEvent){HV_EV_REL, HV_REL_X, dx};
@@ -1089,6 +1100,7 @@ static void left_update(void) {
     int down = left_user || left_click;
     if (down == left_sent) return;
     left_sent = down;
+    if (tablet_pointer()) { hv_xhci_tablet_button(board.usb, 0, down); return; }
     HvVinputEvent g[2] = {{HV_EV_KEY, HV_BTN_LEFT, down}, {HV_EV_SYN, 0, 0}};
     hv_virtio_input_send_group(board.mouse, g, 2);
 }
@@ -1111,6 +1123,7 @@ static void button_now(void *ctx) {
             rctrl_hold(&rctrl_click, 0);
         }
     } else if (button == 2) {
+        if (tablet_pointer()) { hv_xhci_tablet_button(board.usb, 2, down); return; }
         HvVinputEvent g[2] = {{HV_EV_KEY, HV_BTN_MIDDLE, down}, {HV_EV_SYN, 0, 0}};
         hv_virtio_input_send_group(board.mouse, g, 2);
     }
@@ -1123,6 +1136,10 @@ void hv_vm_mouse_button(int button, int down) {
 
 /* The guest takes a wheel event as 8 bits: -200 arrives as +56, the wrong way. So big moves go in pieces. */
 static void wheel(uint16_t axis, int amount) {
+    if (tablet_pointer()) {   /* the tablet has a vertical wheel only (QEMU usb-tablet's report); hv_xhci_tablet_wheel clamps one report to +-127 */
+        if (axis == HV_REL_WHEEL) while (amount) { int piece = amount > 100 ? 100 : amount < -100 ? -100 : amount; hv_xhci_tablet_wheel(board.usb, piece); amount -= piece; }
+        return;
+    }
     while (amount) {
         int piece = amount > 100 ? 100 : amount < -100 ? -100 : amount;
         HvVinputEvent g[2] = {{HV_EV_REL, axis, piece}, {HV_EV_SYN, 0, 0}};

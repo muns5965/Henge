@@ -20,7 +20,7 @@ void hv_machine_wake(HvMachine *m) { (void)m; wakes++; }
 static int bad;
 #define EXPECT(c, ...) do { int ok_ = !!(c); printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) bad++; } while (0)
 
-static HvXhci *mk(void) { HvXhci *x = calloc(1, sizeof *x); pthread_mutex_init(&x->mu, NULL); return x; }
+static HvXhci *mk(void) { HvXhci *x = calloc(1, sizeof *x); pthread_mutex_init(&x->mu, NULL); x->m = NULL; hv_xhci_configure(x, 0, 0); return x; }
 static const uint8_t *rep(HvXhci *x, unsigned i) { return x->reports[(x->rhead + i) % HV_XHCI_REPORTS]; }
 static unsigned pend(HvXhci *x) { return x->rtail - x->rhead; }
 
@@ -30,7 +30,7 @@ static unsigned pend(HvXhci *x) { return x->rtail - x->rhead; }
 #define BUFS 0x8000u
 static HvXhci *mk_ready(void) {
     HvXhci *x = mk(); memset(gmem, 0, sizeof gmem);
-    x->kbd_slot = 1; x->ep_running[KBD_DCI_IN] = 1; x->ep[KBD_DCI_IN].dequeue = RING; x->ep[KBD_DCI_IN].ccs = 1;
+    x->dev[0].slot = 1; x->dev[0].ep_running[KBD_DCI_IN] = 1; x->dev[0].ep[KBD_DCI_IN].dequeue = RING; x->dev[0].ep[KBD_DCI_IN].ccs = 1;
     x->intr[0].erstsz = 1; x->intr[0].erstba = 0x3000; x->intr[0].seg_base = EVR; x->intr[0].seg_size = 16; x->intr[0].pcs = 1;
     uint64_t ent[2] = {EVR, 16}; memcpy(gmem + 0x3000, ent, 16);
     return x;
@@ -41,13 +41,276 @@ static void post(unsigned from, unsigned n) {
 }
 static uint32_t ev_w(unsigned i, int w) { uint32_t v; memcpy(&v, gmem + EVR + 16 * i + 4 * w, 4); return v; }
 
+
+/* ===================== guest-side driver model: enumeration through the real register/command/transfer paths ===================== */
+#define G_DCBAA 0x10000u
+#define G_CMD 0x11000u
+#define G_EVR 0x12000u
+#define G_ERST 0x13000u
+#define G_INPUT 0x14000u
+#define G_OUT(slot) (0x15000u + 0x1000u * (slot))     /* output device contexts */
+#define G_EP0(slot) (0x20000u + 0x1000u * (slot))     /* control ring of the device in `slot` */
+#define G_INR(slot) (0x28000u + 0x1000u * (slot))     /* interrupt IN ring */
+#define G_BUF 0x40000u
+#define G_EVN 128
+static unsigned g_cmd_i, g_ev_i, g_ep0_i[3], g_in_i[3], g_buf_next;
+static uint32_t g_ev_cycle;
+static void g_w32(uint64_t pa, uint32_t v) { memcpy(gmem + pa, &v, 4); }
+static void g_trb(uint64_t pa, uint32_t d0, uint32_t d1, uint32_t d2, uint32_t d3) { uint32_t t[4] = {d0, d1, d2, d3}; memcpy(gmem + pa, t, 16); }
+/* a driver that has reset the controller and started it: DCBAA, command ring, one event ring of G_EVN entries */
+static HvXhci *g_start(int force_intr0, int tablet) {
+    HvXhci *x = calloc(1, sizeof *x); pthread_mutex_init(&x->mu, NULL); x->pci.opaque = x; memset(gmem, 0, sizeof gmem);
+    g_cmd_i = g_ev_i = g_buf_next = 0; g_ev_cycle = 1; memset(g_ep0_i, 0, sizeof g_ep0_i); memset(g_in_i, 0, sizeof g_in_i);
+    hv_xhci_configure(x, force_intr0, tablet);
+    uint64_t ent[2] = {G_EVR, G_EVN}; memcpy(gmem + G_ERST, ent, 16);
+    bar_write(&x->pci, 0, OP + 0x30, G_DCBAA, 8);
+    bar_write(&x->pci, 0, OP + 0x18, (uint64_t)G_CMD | 1, 8);
+    bar_write(&x->pci, 0, RT + 0x20 + 0x08, 1, 4);
+    bar_write(&x->pci, 0, RT + 0x20 + 0x10, G_ERST, 4);
+    bar_write(&x->pci, 0, RT + 0x20 + 0x14, 0, 4);
+    bar_write(&x->pci, 0, RT + 0x20 + 0x18, G_EVR, 4);
+    bar_write(&x->pci, 0, OP + 0, 5, 4);   /* run + INTE: the port status change events appear now */
+    return x;
+}
+/* next event on ring 0 that is not a port status change; returns its 4 words */
+static int g_next_event(uint32_t w[4]) {
+    for (;;) {
+        memcpy(w, gmem + G_EVR + 16 * (g_ev_i % G_EVN), 16);
+        if ((w[3] & 1) != g_ev_cycle) return 0;
+        g_ev_i++; if (g_ev_i % G_EVN == 0) g_ev_cycle ^= 1;
+        if (((w[3] >> 10) & 0x3f) != TRB_PORT_STATUS) return 1;
+    }
+}
+/* one command; returns the completion code and (via *slot) the slot id */
+static int g_cmd(HvXhci *x, uint32_t type, uint32_t slot_in, uint64_t ptr, uint32_t extra, int *slot) {
+    g_trb(G_CMD + 16 * g_cmd_i++, (uint32_t)ptr, (uint32_t)(ptr >> 32), 0, type << 10 | slot_in << 24 | extra | 1);
+    bar_write(&x->pci, 0, DB, 0, 4);
+    uint32_t w[4];
+    if (!g_next_event(w) || ((w[3] >> 10) & 0x3f) != TRB_CMD_COMPLETION) return -1;
+    if (slot) *slot = (int)(w[3] >> 24);
+    return (int)(w[2] >> 24);
+}
+/* Enable Slot + Address Device on root port `port`; the slot's control ring starts empty at G_EP0(slot). Returns the slot or a negative code. */
+static int g_enumerate(HvXhci *x, int port) {
+    int slot = 0, cc = g_cmd(x, TRB_ENABLE_SLOT, 0, 0, 0, &slot);
+    if (cc != CC_SUCCESS) return -cc - 100;
+    uint64_t out = G_OUT(slot); memcpy(gmem + G_DCBAA + 8 * slot, &out, 8);
+    memset(gmem + G_INPUT, 0, 0x400);
+    g_w32(G_INPUT + 4, 3);                           /* add slot + ep0 */
+    g_w32(G_INPUT + 32 + 4, (uint32_t)port << 16);   /* slot context: root hub port */
+    uint64_t deq = (uint64_t)G_EP0(slot) | 1; memcpy(gmem + G_INPUT + 64 + 8, &deq, 8);
+    cc = g_cmd(x, TRB_ADDRESS_DEVICE, (uint32_t)slot, G_INPUT, 0, NULL);
+    return cc == CC_SUCCESS ? slot : -cc;
+}
+/* a control transfer on the device in `slot`: Setup (immediate data), Data IN (if wlen), Status. Returns the number of bytes the device wrote (or -1 if the endpoint stalled: a STALL completion). */
+static int g_control(HvXhci *x, int slot, uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t wlen, uint8_t *out) {
+    uint64_t base = G_EP0(slot) + 16ull * g_ep0_i[slot];
+    uint64_t buf = G_BUF + 0x400ull * (g_buf_next++ % 64);
+    uint8_t su[8] = {type, req, (uint8_t)value, (uint8_t)(value >> 8), (uint8_t)index, (uint8_t)(index >> 8), (uint8_t)wlen, (uint8_t)(wlen >> 8)};
+    uint32_t s0, s1; memcpy(&s0, su, 4); memcpy(&s1, su + 4, 4);
+    memset(gmem + buf, 0xee, 0x400);
+    g_trb(base, s0, s1, 8, (uint32_t)TRB_SETUP << 10 | 1u << 6 | 1u);
+    unsigned n = 1;
+    int in = (type & 0x80) != 0;
+    uint64_t data_trb = base + 16 * n;
+    if (wlen) g_trb(base + 16 * n++, (uint32_t)buf, 0, wlen, (uint32_t)TRB_DATA << 10 | (in ? 1u << 16 : 0) | 1u << 2 | 1u);   /* ISP: a short answer completes with a residual */
+    g_trb(base + 16 * n++, 0, 0, 0, (uint32_t)TRB_STATUS << 10 | 1u << 5 | (wlen && in ? 0 : 1u << 16) | 1u);
+    g_ep0_i[slot] += n;
+    bar_write(&x->pci, 0, DB + 4 * slot, 1, 4);
+    uint32_t w[4]; int stalled = 0, got = in ? wlen : 0;
+    while (g_next_event(w)) if (((w[3] >> 10) & 0x3f) == TRB_TRANSFER_EVENT) {
+        if ((w[2] >> 24) == CC_STALL) stalled = 1;
+        if ((w[2] >> 24) == CC_SHORT_PACKET && w[0] == (uint32_t)data_trb) got = wlen - (int)(w[2] & 0xffffff);
+    }
+    if (stalled) {   /* what a driver does: Reset Endpoint, then Set TR Dequeue past the failed transfer */
+        g_cmd(x, TRB_RESET_EP, (uint32_t)slot, 0, 1u << 16, NULL);
+        uint64_t nd = (G_EP0(slot) + 16ull * g_ep0_i[slot]) | 1;
+        g_cmd(x, TRB_SET_TR_DEQUEUE, (uint32_t)slot, nd, 1u << 16, NULL);
+        return -1;
+    }
+    if (out) memcpy(out, gmem + buf, (size_t)got);
+    return got;
+}
+/* the exact bytes the device wrote: compare against the descriptor, byte for byte (0xee fill = untouched) */
+static int g_ctl_bytes(HvXhci *x, int slot, uint8_t type, uint8_t req, uint16_t value, uint16_t index, uint16_t wlen, const uint8_t *want, int want_len) {
+    uint64_t buf_next = G_BUF + 0x400ull * (g_buf_next % 64);
+    int r = g_control(x, slot, type, req, value, index, wlen, NULL);
+    return r == want_len && memcmp(gmem + buf_next, want, (size_t)want_len) == 0;
+}
+/* Configure Endpoint: add EP1 IN (DCI 3) with its transfer ring at G_INR(slot); then Set Configuration through ep0 */
+static int g_configure(HvXhci *x, int slot) {
+    memset(gmem + G_INPUT, 0, 0x400);
+    g_w32(G_INPUT + 4, 1u | 1u << 3);
+    uint64_t deq = (uint64_t)G_INR(slot) | 1; memcpy(gmem + G_INPUT + 32 * 4 + 8, &deq, 8);
+    int cc = g_cmd(x, TRB_CONFIGURE_EP, (uint32_t)slot, G_INPUT, 0, NULL);
+    if (cc != CC_SUCCESS) return cc;
+    return g_control(x, slot, 0x00, 9, 1, 0, 0, NULL) == 0 ? CC_SUCCESS : -1;
+}
+/* the driver posts one 8-byte buffer on the IN ring and rings its doorbell; returns the buffer's guest address */
+static uint64_t g_post_in(HvXhci *x, int slot, int ring_bell) {
+    uint64_t buf = G_BUF + 0x10000ull + 16ull * (g_buf_next++ % 4096);
+    memset(gmem + buf, 0xee, 8);
+    g_trb(G_INR(slot) + 16ull * g_in_i[slot]++, (uint32_t)buf, 0, 8, (uint32_t)TRB_NORMAL << 10 | 1u << 5 | 1u);
+    if (ring_bell) bar_write(&x->pci, 0, DB + 4 * slot, 3, 4);
+    return buf;
+}
+
+/* a tiny HID report-descriptor walker: total input bits (main item 0x81 with the current report size and count), and the logical max of the last 16-bit field */
+static int hid_input_bits(const uint8_t *d, int n, int *x_max) {
+    int size = 0, count = 0, bits = 0, lmax = 0;
+    for (int i = 0; i < n;) {
+        uint8_t b = d[i]; int sz = b & 3; if (sz == 3) sz = 4; int tag = b & 0xfc;
+        int v = 0; for (int k = 0; k < sz; k++) v |= d[i + 1 + k] << (8 * k);
+        if (tag == 0x74) size = v; else if (tag == 0x94) count = v; else if (tag == 0x24 || tag == 0x25) lmax = v;
+        else if (tag == 0x80 && !(v & 1)) { bits += size * count; if (size == 16 && x_max) *x_max = lmax; }
+        else if (tag == 0x80) bits += 0;   /* constant padding counted below */
+        if (tag == 0x80 && (v & 1)) bits += size * count;
+        i += 1 + sz;
+    }
+    return bits;
+}
+
+static void tablet_tests(void) {
+    /* ---- descriptors ---- */
+    { int xmax = 0;
+      EXPECT(sizeof tab_report_desc == 74, "tablet report descriptor is 74 bytes (QEMU usb-tablet's HID descriptor wDescriptorLength)");
+      EXPECT(hid_input_bits(tab_report_desc, sizeof tab_report_desc, &xmax) == 8 * TAB_REPORT_LEN && xmax == 0x7fff, "report descriptor: 5 buttons + 3 padding + X 16 + Y 16 + wheel 8 = 48 input bits = 6 bytes, X/Y logical max 0x7fff");
+      EXPECT(tab_report_desc[0] == 0x05 && tab_report_desc[1] == 0x01 && tab_report_desc[2] == 0x09 && tab_report_desc[3] == 0x02 && tab_report_desc[sizeof tab_report_desc - 1] == 0xc0 && tab_report_desc[sizeof tab_report_desc - 2] == 0xc0,
+             "report descriptor opens with Generic Desktop / Mouse (Application collection) and closes both collections");
+      EXPECT(tab_config_desc[2] == sizeof tab_config_desc && tab_config_desc[9 + 5] == 3 && tab_config_desc[9 + 6] == 0 && tab_config_desc[9 + 7] == 0, "config: total 34 bytes, interface class HID, subclass 0 (no boot interface), protocol 0");
+      EXPECT(tab_config_desc[18 + 6] == 0x22 && tab_config_desc[18 + 7] == sizeof tab_report_desc && tab_config_desc[18 + 8] == 0 && tab_config_desc[29] == 0x81 && tab_config_desc[30] == 3 && tab_config_desc[31] == 8, "HID descriptor names a 74-byte report descriptor; EP1 IN, interrupt, 8-byte packets");
+      EXPECT(tab_device_desc[8] == 0x27 && tab_device_desc[9] == 0x06 && tab_device_desc[10] == 1 && tab_device_desc[11] == 0, "device descriptor: vendor 0x0627, product 0x0001 (QEMU usb-tablet)"); }
+    /* ---- default controller: one port, the tablet does not exist ---- */
+    { HvXhci *x = g_start(0, 0);
+      uint32_t hcs1 = (uint32_t)bar_read(&x->pci, 0, 4, 4), hcs2 = 0; (void)hcs2;
+      EXPECT((hcs1 >> 24) == 1 && (hcs1 & 0xff) == HV_XHCI_SLOTS && ((hcs1 >> 8) & 0x7ff) == HV_XHCI_INTRS, "default (tablet OFF): MaxPorts = 1, MaxSlots/MaxIntrs unchanged");
+      EXPECT(bar_read(&x->pci, 0, PORTREGS, 4) != 0 && bar_read(&x->pci, 0, PORTREGS + 16, 4) == 0 && bar_read(&x->pci, 0, XECP + 8, 4) == (1u | 1u << 8), "default: PORTSC1 present, PORTSC2 reads 0, Supported Protocol capability says 1 port");
+      int s1 = g_enumerate(x, 1);
+      EXPECT(s1 == 1, "default: the keyboard enumerates in slot 1 on port 1");
+      int cc2 = 0; { int sl = 0; int c = g_cmd(x, TRB_ENABLE_SLOT, 0, 0, 0, &sl); if (c == CC_SUCCESS) { uint64_t out = G_OUT(sl); memcpy(gmem + G_DCBAA + 8 * sl, &out, 8); memset(gmem + G_INPUT, 0, 0x400); g_w32(G_INPUT + 4, 3); g_w32(G_INPUT + 32 + 4, 2u << 16); cc2 = g_cmd(x, TRB_ADDRESS_DEVICE, (uint32_t)sl, G_INPUT, 0, NULL); } }
+      EXPECT(cc2 == CC_TRB_ERROR, "default: Address Device for root port 2 fails (TRB error): there is no second device");
+      hv_xhci_tablet_abs(x, 100, 100); hv_xhci_tablet_button(x, 0, 1); hv_xhci_tablet_wheel(x, 1); hv_xhci_tablet_move_rel(x, 5, 5, 1920, 1080);
+      char st[600]; size_t w = hv_xhci_tablet_status(x, st, sizeof st);
+      EXPECT(!hv_xhci_tablet_present(x) && x->ttail == 0 && x->tab_events == 0 && w == 0 && st[0] == 0, "default: tablet calls are no-ops, nothing queued, no tablet status line");
+      free(x); }
+    /* ---- tablet ON: two ports, two slots, each device answers with its own descriptors ---- */
+    HvXhci *x = g_start(0, 1);
+    { uint32_t hcs1 = (uint32_t)bar_read(&x->pci, 0, 4, 4);
+      EXPECT((hcs1 >> 24) == 2 && bar_read(&x->pci, 0, PORTREGS + 16, 4) != 0 && bar_read(&x->pci, 0, PORTREGS + 32, 4) == 0 && bar_read(&x->pci, 0, XECP + 8, 4) == (1u | 2u << 8),
+             "tablet ON: MaxPorts = 2, PORTSC1 and PORTSC2 present, PORTSC3 reads 0, Supported Protocol capability says 2 ports"); }
+    int s1 = g_enumerate(x, 1), s2 = g_enumerate(x, 2);
+    EXPECT(s1 == 1 && s2 == 2 && x->dev[0].slot == 1 && x->dev[1].slot == 2 && x->dev[1].ep[1].dequeue == G_EP0(2), "tablet ON: keyboard in slot 1 (port 1), tablet in slot 2 (port 2), separate control rings");
+    EXPECT(g_ctl_bytes(x, 1, 0x80, 6, 1 << 8, 0, 18, device_desc, 18) && g_ctl_bytes(x, 2, 0x80, 6, 1 << 8, 0, 18, tab_device_desc, 18), "GET_DESCRIPTOR(device): slot 1 returns the keyboard's, slot 2 the tablet's descriptor");
+    EXPECT(g_ctl_bytes(x, 2, 0x80, 6, 2 << 8, 0, 255, tab_config_desc, 34) && g_ctl_bytes(x, 2, 0x81, 6, 0x22 << 8, 0, 255, tab_report_desc, sizeof tab_report_desc) && g_ctl_bytes(x, 2, 0x81, 6, 0x21 << 8, 0, 255, tab_config_desc + 18, 9),
+           "tablet: configuration descriptor, HID report descriptor (74 bytes) and HID descriptor read back byte-exact over endpoint 0");
+    { uint8_t s[40]; int n = 0;
+      static const char *want = "QEMU USB Tablet"; uint8_t exp[64]; exp[0] = (uint8_t)(2 + 2 * strlen(want)); exp[1] = 3; for (size_t i = 0; i < strlen(want); i++) exp[2 + 2 * i] = (uint8_t)want[i], exp[3 + 2 * i] = 0;
+      n = g_ctl_bytes(x, 2, 0x80, 6, 3 << 8 | 2, 0x0409, 255, exp, exp[0]);
+      (void)s; EXPECT(n, "tablet: product string 'QEMU USB Tablet'"); }
+    EXPECT(g_configure(x, 1) == CC_SUCCESS && g_configure(x, 2) == CC_SUCCESS && x->dev[0].configured == 1 && x->dev[1].configured == 1 && x->dev[0].ep_running[KBD_DCI_IN] && x->dev[1].ep_running[TAB_DCI_IN],
+           "both devices: Configure Endpoint + SET_CONFIGURATION(1); each has its own interrupt IN endpoint running");
+    /* HID class requests */
+    { EXPECT(g_control(x, 2, 0x21, 11, 0, 0, 0, NULL) == 0 && x->dev[1].protocol == 0, "tablet: SET_PROTOCOL(boot=0) accepted and remembered");
+      uint8_t o[4] = {0}; int n = g_control(x, 2, 0xa1, 3, 0, 0, 1, o); EXPECT(n == 1 && o[0] == 0, "tablet: GET_PROTOCOL answers 0 (boot) after SET_PROTOCOL(0)");
+      g_control(x, 2, 0x21, 11, 1, 0, 0, NULL); n = g_control(x, 2, 0xa1, 3, 0, 0, 1, o); EXPECT(n == 1 && o[0] == 1, "tablet: SET_PROTOCOL(report=1) -> GET_PROTOCOL answers 1");
+      g_control(x, 2, 0x21, 10, 0x7d00, 0, 0, NULL); n = g_control(x, 2, 0xa1, 2, 0, 0, 1, o); EXPECT(n == 1 && o[0] == 0x7d && x->dev[1].ctl.set_idle == 1, "tablet: SET_IDLE(duration 0x7d) remembered, GET_IDLE returns it");
+      n = g_control(x, 1, 0xa1, 3, 0, 0, 1, o); EXPECT(n == 1 && o[0] == 1, "keyboard: GET_PROTOCOL still answers 1 (unchanged behaviour)");
+      EXPECT(g_control(x, 2, 0x80, 6, 6 << 8, 0, 10, NULL) == -1 && x->dev[1].ctl.stalled == 1 && x->dev[0].ctl.stalled == 0, "tablet: a device-qualifier request is stalled (full speed only), counted on the tablet only; the endpoint recovers (Reset Endpoint + Set TR Dequeue)");
+      EXPECT(g_control(x, 2, 0x80, 6, 1 << 8, 0, 18, NULL) == 18, "tablet: endpoint 0 works again after the stall");
+      EXPECT(x->dev[1].ctl.get_dev_desc >= 2 && x->dev[1].ctl.get_report_desc == 1 && x->dev[1].ctl.set_config == 1 && x->dev[1].ctl.set_protocol == 2 && x->dev[1].ctl.total == x->dev[1].ctl.get_dev_desc + x->dev[1].ctl.get_cfg_desc + x->dev[1].ctl.get_str_desc + x->dev[1].ctl.get_report_desc + x->dev[1].ctl.set_config + x->dev[1].ctl.set_idle + x->dev[1].ctl.set_protocol + x->dev[1].ctl.set_report + x->dev[1].ctl.get_report + x->dev[1].ctl.other,
+             "tablet ep0 counters are its own and add up to the number of requests"); }
+    /* ---- reports ---- */
+    hv_xhci_tablet_abs(x, 0x4000, 0x2000);
+    { uint64_t b0 = g_post_in(x, 2, 0);
+      hv_xhci_poll(x);
+      EXPECT(x->tab_delivered == 1 && gmem[b0] == 0 && gmem[b0 + 1] == 0x00 && gmem[b0 + 2] == 0x40 && gmem[b0 + 3] == 0x00 && gmem[b0 + 4] == 0x20 && gmem[b0 + 5] == 0 && gmem[b0 + 6] == 0xee,
+             "absolute move to (0x4000, 0x2000): 6-byte report [buttons 0, X lo 00, X hi 40, Y lo 00, Y hi 20, wheel 0], 7th byte untouched");
+      uint32_t ev[4]; int ok = 0; while (g_next_event(ev)) if (((ev[3] >> 10) & 0x3f) == TRB_TRANSFER_EVENT && ((ev[3] >> 16) & 0x1f) == TAB_DCI_IN && (ev[3] >> 24) == 2 && (ev[2] >> 24) == CC_SHORT_PACKET) ok++;
+      EXPECT(ok == 1, "the transfer event names slot 2, endpoint IN, completion code short packet (6 of 8 bytes)");
+      EXPECT(x->dev[0].ep[KBD_DCI_IN].dequeue == G_INR(1) && x->delivered == 0, "the keyboard's ring and counters were not touched by the tablet report"); }
+    { hv_xhci_tablet_abs(x, -5, 99999);
+      uint64_t b = g_post_in(x, 2, 1);
+      EXPECT(gmem[b + 1] == 0 && gmem[b + 2] == 0 && gmem[b + 3] == 0xff && gmem[b + 4] == 0x7f, "out-of-range positions are clamped to X=0, Y=0x7fff (doorbell path delivers too)");
+      hv_xhci_tablet_button(x, 0, 1); hv_xhci_tablet_button(x, 1, 1); hv_xhci_tablet_button(x, 2, 1); hv_xhci_tablet_button(x, 1, 0); hv_xhci_tablet_button(x, 0, 0); hv_xhci_tablet_button(x, 2, 0); hv_xhci_tablet_button(x, 3, 1);
+      uint64_t bb[6]; for (int i = 0; i < 6; i++) bb[i] = g_post_in(x, 2, 0);
+      hv_xhci_poll(x);
+      static const uint8_t want_btn[6] = {1, 3, 7, 5, 4, 0};
+      int okb = 1; for (int i = 0; i < 6; i++) okb &= gmem[bb[i]] == want_btn[i] && gmem[bb[i] + 3] == 0xff && gmem[bb[i] + 4] == 0x7f;
+      EXPECT(okb && x->tab_delivered == 8, "buttons: left=1, +right=3, +middle=7, right up=5, left up=4, middle up=0, in order; position repeated in every report; button 3 ignored"); }
+    { hv_xhci_tablet_wheel(x, 3); hv_xhci_tablet_wheel(x, -2); hv_xhci_tablet_wheel(x, 500); hv_xhci_tablet_wheel(x, 0);
+      uint64_t bb[3]; for (int i = 0; i < 3; i++) bb[i] = g_post_in(x, 2, 0);
+      hv_xhci_poll(x);
+      EXPECT(gmem[bb[0] + 5] == 3 && gmem[bb[1] + 5] == 0xfe && gmem[bb[2] + 5] == 127, "wheel: +3, -2 (0xfe), +500 clamped to +127; zero produces no report");
+      hv_xhci_tablet_abs(x, 1, 1); bb[0] = g_post_in(x, 2, 0); hv_xhci_poll(x);
+      EXPECT(gmem[bb[0] + 5] == 0, "the wheel is a per-report delta: the next report carries 0"); }
+    /* relative feed (what the touch closed loop sends): pixels of a 1920x1080 display -> 0..0x7fff */
+    { hv_xhci_tablet_abs(x, 0, 0);
+      hv_xhci_tablet_move_rel(x, 959, 539, 1920, 1080);   /* about the centre */
+      uint16_t cx = x->tx, cy = x->ty;
+      EXPECT(cx == (959 * 32767 + 959) / 1919 && cy == (539 * 32767 + 539) / 1079 && cx > 16300 && cx < 16500 && cy > 16300 && cy < 16500, "move_rel 959,539 px on 1920x1080 from the corner lands at about the centre (%u,%u)", cx, cy);
+      hv_xhci_tablet_move_rel(x, -100000, 100000, 1920, 1080);
+      EXPECT(x->tx == 0 && x->ty == 0x7fff, "move_rel clamps at the display edges");
+      hv_xhci_tablet_abs(x, 0, 0); hv_xhci_tablet_move_rel(x, 1919, 1079, 1920, 1080);
+      EXPECT(x->tx == 0x7fff && x->ty == 0x7fff, "the last pixel (1919,1079) is exactly 0x7fff,0x7fff");
+      hv_xhci_tablet_move_rel(x, -1919, -1079, 1920, 1080);
+      EXPECT(x->tx == 0 && x->ty == 0, "and back to exactly 0,0 (symmetric rounding)");
+      uint16_t px = x->tx; hv_xhci_tablet_move_rel(x, 1, 0, 1920, 1080); hv_xhci_tablet_move_rel(x, 0, 0, 1, 1);
+      EXPECT(x->tx == px + 17 && x->ty == 0, "one pixel is 17 units of 0x7fff on a 1920 px wide display; a degenerate display size is ignored");
+      /* drain what was queued so far so the queue assertions below start clean */
+      for (int i = 0; i < 40 && x->thead != x->ttail; i++) { g_post_in(x, 2, 0); hv_xhci_poll(x); } }
+    /* starvation, then coalescing of a full queue keeps the final state */
+    { uint64_t d0 = x->tab_delivered;
+      for (unsigned i = 0; i < HV_XHCI_REPORTS + 10; i++) { hv_xhci_tablet_abs(x, 100 + (int)i, 200); if (i % 100 == 0) hv_xhci_tablet_wheel(x, 1); }
+      hv_xhci_poll(x);
+      EXPECT(x->tab_delivered == d0 && x->tab_starved_polls >= 1 && x->ttail - x->thead == HV_XHCI_REPORTS && x->tab_coalesced > 0, "no buffers posted: nothing delivered, a starved poll is counted, the queue is capped at %d with the overflow coalesced", HV_XHCI_REPORTS);
+      const uint8_t *last = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+      EXPECT(last[1] == (uint8_t)(100 + HV_XHCI_REPORTS + 9) && last[2] == (uint8_t)((100 + HV_XHCI_REPORTS + 9) >> 8), "the newest report holds the FINAL position (no stale end state)");
+      int wsum = 0; for (unsigned i = x->thead; i != x->ttail; i++) wsum += (int8_t)x->treports[i % HV_XHCI_REPORTS][5];
+      EXPECT(wsum == 3, "wheel deltas queued before and during coalescing add up (3 notches in total, none lost)");
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
+      hv_xhci_poll(x);
+      EXPECT(x->thead == x->ttail && x->tab_delivered == d0 + HV_XHCI_REPORTS, "after the guest posts enough buffers the whole backlog drains"); }
+    /* a doorbell for the keyboard slot never serves the tablet queue and vice versa */
+    { hv_xhci_tablet_abs(x, 7, 7); hv_xhci_key_linux(x, 28, 1);
+      uint64_t kb = g_post_in(x, 1, 1);
+      EXPECT(x->delivered >= 1 && gmem[kb + 2] == 0x28 && x->thead != x->ttail, "keyboard doorbell delivers the key report and leaves the tablet report queued");
+      uint64_t tb = g_post_in(x, 2, 1);
+      EXPECT(x->thead == x->ttail && gmem[tb + 1] == 7 && gmem[tb + 3] == 7, "tablet doorbell then delivers the tablet report");
+      hv_xhci_key_linux(x, 28, 0); hv_xhci_poll(x); }
+    free(x);
+    /* ---- the picker sequence: Tab, arrows, Return on the keyboard, then a tablet click (move, left down, left up) ---- */
+    x = g_start(0, 1);
+    { int a = g_enumerate(x, 1), b = g_enumerate(x, 2); g_configure(x, a); g_configure(x, b);
+      static const struct { uint16_t code; uint8_t usage; const char *n; } nav[] = {{15, 0x2b, "Tab"}, {106, 0x4f, "Right"}, {105, 0x50, "Left"}, {108, 0x51, "Down"}, {103, 0x52, "Up"}, {28, 0x28, "Return"}};
+      unsigned N = sizeof nav / sizeof *nav; uint64_t kb[16];
+      for (unsigned i = 0; i < N; i++) { hv_xhci_key_linux(x, nav[i].code, 1); hv_xhci_key_linux(x, nav[i].code, 0); }
+      for (unsigned i = 0; i < 2 * N; i++) kb[i] = g_post_in(x, a, 0);
+      /* the tablet click: move to the 'Macintosh HD' icon at (0.25, 0.5) of the screen, press, release */
+      hv_xhci_tablet_abs(x, 0x2000, 0x4000); hv_xhci_tablet_button(x, 0, 1); hv_xhci_tablet_button(x, 0, 0);
+      uint64_t tb[3]; for (int i = 0; i < 3; i++) tb[i] = g_post_in(x, b, 0);
+      hv_xhci_poll(x);
+      int ok = x->delivered == 2 * N;
+      for (unsigned i = 0; i < N && ok; i++) ok = gmem[kb[2 * i]] == 0 && gmem[kb[2 * i] + 2] == nav[i].usage && gmem[kb[2 * i + 1] + 2] == 0;
+      EXPECT(ok, "Tab/Right/Left/Down/Up/Return: %u keyboard reports through slot 1, each down carries its usage, each up is empty", 2 * N);
+      EXPECT(x->tab_delivered == 3 && gmem[tb[0]] == 0 && gmem[tb[0] + 2] == 0x20 && gmem[tb[0] + 4] == 0x40 && gmem[tb[1]] == 1 && gmem[tb[1] + 2] == 0x20 && gmem[tb[1] + 4] == 0x40 && gmem[tb[2]] == 0 && gmem[tb[2] + 2] == 0x20,
+             "tablet click: report 1 = move to (0x2000,0x4000) no button, report 2 = left DOWN at the same place, report 3 = left UP; through slot 2");
+      char st[1024]; hv_xhci_tablet_status(x, st, sizeof st);
+      EXPECT(strstr(st, "xhci-tablet: configured=1 slot=2 ep_in_running=1") && strstr(st, "delivered=3 pending=0") && strstr(st, "guest_consumed=no ") && strstr(st, "pos=8192,16384 buttons=0"), "tablet status line: %.140s...", st);
+      bar_write(&x->pci, 0, RT + 0x20 + 0x18, G_EVR + 16 * 40, 4);
+      hv_xhci_tablet_status(x, st, sizeof st);
+      EXPECT(strstr(st, "guest_consumed=yes"), "after the guest's ERDP write past the tablet events the line says guest_consumed=yes (event read; not proof of a moved pointer)");
+      char kst[1500]; hv_xhci_input_status(x, kst, sizeof kst);
+      EXPECT(strstr(kst, "delivered=12") && strstr(kst, "kbd_slot=1"), "keyboard status line unchanged in shape and independent of the tablet"); }
+    free(x);
+}
+
 int main(void) {
     HvXhci *x = mk_ready();
     hv_xhci_key_linux(x, 28, 1); hv_xhci_key_linux(x, 28, 0);
     hv_xhci_poll(x);
     EXPECT(x->delivered == 0 && pend(x) == 2 && ev_w(0, 3) == 0, "no transfer buffer posted: nothing delivered, both reports stay pending, no event (the 'guest never posts buffers' signature)");
     post(0, 3); hv_xhci_poll(x);
-    EXPECT(x->delivered == 2 && pend(x) == 0 && x->ep[KBD_DCI_IN].dequeue == RING + 32, "guest posts 3 buffers: 2 reports delivered, ring dequeue advanced 2, third buffer left for the next key");
+    EXPECT(x->delivered == 2 && pend(x) == 0 && x->dev[0].ep[KBD_DCI_IN].dequeue == RING + 32, "guest posts 3 buffers: 2 reports delivered, ring dequeue advanced 2, third buffer left for the next key");
     EXPECT(gmem[BUFS + 2] == 0x28 && gmem[BUFS + 16 + 2] == 0 && gmem[BUFS + 16] == 0, "buffer 0 holds the Enter-down report (usage 0x28), buffer 1 the all-zero key-up report");
     EXPECT((ev_w(0, 3) >> 10 & 0x3f) == TRB_TRANSFER_EVENT && (ev_w(0, 3) & 1) == 1 && (ev_w(0, 2) >> 24) == CC_SUCCESS && (ev_w(0, 3) >> 24) == 1 && (ev_w(0, 3) >> 16 & 0x1f) == KBD_DCI_IN && ev_w(0, 0) == RING, "completion event 0: transfer event, success, slot 1, endpoint IN, points at TRB 0, producer cycle 1");
     EXPECT(ev_w(1, 0) == RING + 16 && (ev_w(2, 3) & 1) == 0, "event 1 points at TRB 1; no third event");
@@ -102,7 +365,7 @@ int main(void) {
     EXPECT(pend(x) == 0, "unmapped / out-of-range codes produce no report");
     free(x);
     /* guest-consumption evidence counters and the status line (hv_xhci_input_status) */
-    x = mk_ready(); x->pci.opaque = x; x->dcbaap = 0x5000; x->configured = 1;
+    x = mk_ready(); x->pci.opaque = x; x->dcbaap = 0x5000; x->dev[0].configured = 1;
     { char st[1024]; hv_xhci_input_status(x, st, sizeof st);
       EXPECT(strstr(st, "guest_consumed=no_buffer") && strstr(st, "delivered=0") && strstr(st, "key_events=0"), "fresh: no_buffer, nothing delivered"); }
     bar_write(&x->pci, 0, RT + 0x20 + 0x18, 0x4000, 4);   /* an ERDP write BEFORE any keyboard event (e.g. command / port events) */
@@ -138,26 +401,59 @@ int main(void) {
     x = mk_ready();
     { uint8_t out[256]; uint8_t s1[8] = {0x80, 6, 0, 1, 0, 0, 18, 0}, s2[8] = {0x80, 6, 0, 2, 0, 0, 34, 0}, s3[8] = {0x80, 6, 2, 3, 9, 4, 255, 0}, s4[8] = {0x81, 6, 0, 0x22, 0, 0, 255, 0},
               s5[8] = {0x00, 9, 1, 0, 0, 0, 0, 0}, s6[8] = {0x21, 10, 0, 0, 0, 0, 0, 0}, s7[8] = {0x21, 11, 0, 0, 0, 0, 0, 0}, s8[8] = {0x21, 9, 0, 2, 0, 0, 1, 0}, s9[8] = {0x80, 6, 0, 6, 0, 0, 10, 0};
-      control(x, s1, out, 256); control(x, s2, out, 256); control(x, s3, out, 256); control(x, s4, out, 256); control(x, s5, out, 256);
-      control(x, s6, out, 256); control(x, s7, out, 256); control(x, s8, out, 256); int r9 = control(x, s9, out, 256);
+      control(x, &x->dev[0], s1, out, 256); control(x, &x->dev[0], s2, out, 256); control(x, &x->dev[0], s3, out, 256); control(x, &x->dev[0], s4, out, 256); control(x, &x->dev[0], s5, out, 256);
+      control(x, &x->dev[0], s6, out, 256); control(x, &x->dev[0], s7, out, 256); control(x, &x->dev[0], s8, out, 256); int r9 = control(x, &x->dev[0], s9, out, 256);
       char st[1024]; hv_xhci_input_status(x, st, sizeof st);
-      EXPECT(x->ctl_total == 9 && x->ctl_get_dev_desc == 1 && x->ctl_other == 1 && x->ctl_get_cfg_desc == 1 && x->ctl_get_str_desc == 1 && x->ctl_get_report_desc == 1 && x->ctl_set_config == 1 && x->ctl_set_idle == 1 && x->ctl_set_protocol == 1 && x->ctl_set_report == 1 && r9 == -1,
+      EXPECT(x->dev[0].ctl.total == 9 && x->dev[0].ctl.get_dev_desc == 1 && x->dev[0].ctl.other == 1 && x->dev[0].ctl.get_cfg_desc == 1 && x->dev[0].ctl.get_str_desc == 1 && x->dev[0].ctl.get_report_desc == 1 && x->dev[0].ctl.set_config == 1 && x->dev[0].ctl.set_idle == 1 && x->dev[0].ctl.set_protocol == 1 && x->dev[0].ctl.set_report == 1 && r9 == -1,
              "ep0 request counters: 9 requests classified (the device-qualifier probe is counted as other and answered with a stall)");
-      EXPECT(strstr(st, "get_report_desc=1") && strstr(st, "set_idle=1") && strstr(st, "set_protocol=1") && (x->ctl_desc_types_seen & (1u << 6)), "status line shows the HID report descriptor read, SET_IDLE/SET_PROTOCOL, and that a device-qualifier (type 6) was asked"); }
+      EXPECT(strstr(st, "get_report_desc=1") && strstr(st, "set_idle=1") && strstr(st, "set_protocol=1") && (x->dev[0].ctl.desc_types_seen & (1u << 6)), "status line shows the HID report descriptor read, SET_IDLE/SET_PROTOCOL, and that a device-qualifier (type 6) was asked"); }
     /* interrupter target: the guest's Normal TRB names interrupter 1 (dw2 bits 31:22) but only ring 0 is set up (the macOS quirk QEMU vmapple works around) */
-    { uint64_t r0, d0, r1, d1;
-      for (int force = 0; force <= 1; force++) {
-          hv_xhci_set_force_intr0(force); hv_xhci_intr_stats(&r0, &d0);
-          HvXhci *y = mk_ready();
-          { uint32_t t[4] = {BUFS, 0, 8u | 1u << 22, (uint32_t)TRB_NORMAL << 10 | 1u | 1u << 5}; memcpy(gmem + RING, t, 16); }
-          hv_xhci_key_linux(y, 28, 1); hv_xhci_poll(y);
-          hv_xhci_intr_stats(&r1, &d1);
-          if (!force) EXPECT(ev_w(0, 3) == 0 && d1 == d0 + 1 && r1 == r0, "knob OFF (default): an event for the not-set-up interrupter 1 is dropped and counted (as before)");
-          else EXPECT((ev_w(0, 3) & 1) && r1 == r0 + 1 && d1 == d0, "knob ON: the same event lands on interrupter 0 and is counted as remapped");
-          free(y);
-      }
-      hv_xhci_set_force_intr0(0); }
+    for (int force = 0; force <= 1; force++) {
+        HvXhci *y = mk_ready(); hv_xhci_configure(y, force, 0);   /* configure resets the controller state: set the rings up again */
+        y->intr[0].erstsz = 1; y->intr[0].erstba = 0x3000; y->intr[0].seg_base = EVR; y->intr[0].seg_size = 16; y->intr[0].pcs = 1;
+        y->dev[0].slot = 1; y->dev[0].ep_running[KBD_DCI_IN] = 1; y->dev[0].ep[KBD_DCI_IN].dequeue = RING; y->dev[0].ep[KBD_DCI_IN].ccs = 1;
+        { uint32_t t[4] = {BUFS, 0, 8u | 1u << 22, (uint32_t)TRB_NORMAL << 10 | 1u | 1u << 5}; memcpy(gmem + RING, t, 16); }
+        uint64_t r0, d0; hv_xhci_intr_stats(y, &r0, &d0);
+        EXPECT(r0 == 0 && d0 == 0, "force=%d: a new controller's interrupter counters start at 0 (no state carried over from an earlier run)", force);
+        hv_xhci_key_linux(y, 28, 1); hv_xhci_poll(y);
+        uint64_t r1, d1; hv_xhci_intr_stats(y, &r1, &d1);
+        if (!force) EXPECT(ev_w(0, 3) == 0 && d1 == 1 && r1 == 0, "knob OFF (default): an event for the not-set-up interrupter 1 is dropped and counted (as before)");
+        else EXPECT((ev_w(0, 3) & 1) && r1 == 1 && d1 == 0, "knob ON: the same event lands on interrupter 0 and is counted as remapped");
+        free(y);
+    }
+    /* QEMU semantics: in pin mode EVERY event goes to interrupter 0, also when the guest DID set ring 1 up (hcd-xhci.c xhci_event(): v = 0 unconditionally while MSI is off) */
+    { HvXhci *y = mk_ready(); hv_xhci_configure(y, 1, 0);
+      y->intr[0].erstsz = 1; y->intr[0].erstba = 0x3000; y->intr[0].seg_base = EVR; y->intr[0].seg_size = 16; y->intr[0].pcs = 1;
+      uint64_t e1[2] = {0x6000, 16}; memcpy(gmem + 0x3100, e1, 16);
+      y->intr[1].erstsz = 1; y->intr[1].erstba = 0x3100; y->intr[1].seg_base = 0x6000; y->intr[1].seg_size = 16; y->intr[1].pcs = 1;
+      y->dev[0].slot = 1; y->dev[0].ep_running[KBD_DCI_IN] = 1; y->dev[0].ep[KBD_DCI_IN].dequeue = RING; y->dev[0].ep[KBD_DCI_IN].ccs = 1;
+      { uint32_t t[4] = {BUFS, 0, 8u | 1u << 22, (uint32_t)TRB_NORMAL << 10 | 1u | 1u << 5}; memcpy(gmem + RING, t, 16); }
+      hv_xhci_key_linux(y, 28, 1); hv_xhci_poll(y);
+      uint32_t w3; memcpy(&w3, gmem + 0x6000 + 12, 4);
+      EXPECT((ev_w(0, 3) & 1) && w3 == 0, "knob ON, ring 1 properly set up: the event still goes to interrupter 0 and ring 1 stays empty (QEMU pin-mode semantics)");
+      free(y);
+      y = mk_ready(); hv_xhci_configure(y, 0, 0);
+      y->intr[0].erstsz = 1; y->intr[0].erstba = 0x3000; y->intr[0].seg_base = EVR; y->intr[0].seg_size = 16; y->intr[0].pcs = 1;
+      y->intr[1].erstsz = 1; y->intr[1].erstba = 0x3100; y->intr[1].seg_base = 0x6000; y->intr[1].seg_size = 16; y->intr[1].pcs = 1;
+      y->dev[0].slot = 1; y->dev[0].ep_running[KBD_DCI_IN] = 1; y->dev[0].ep[KBD_DCI_IN].dequeue = RING; y->dev[0].ep[KBD_DCI_IN].ccs = 1;
+      { uint32_t t[4] = {BUFS, 0, 8u | 1u << 22, (uint32_t)TRB_NORMAL << 10 | 1u | 1u << 5}; memcpy(gmem + RING, t, 16); }
+      memset(gmem + 0x6000, 0, 64);
+      hv_xhci_key_linux(y, 28, 1); hv_xhci_poll(y);
+      memcpy(&w3, gmem + 0x6000 + 12, 4);
+      EXPECT(ev_w(0, 3) == 0 && (w3 & 1), "knob OFF, ring 1 set up: the event is honoured on ring 1 (unchanged default)");
+      free(y); }
+    { /* two controllers, two different option sets: nothing is shared */
+      HvXhci *a = mk(), *b = mk(); hv_xhci_configure(a, 1, 1);
+      EXPECT(a->force_intr0 == 1 && b->force_intr0 == 0 && a->nports == 2 && b->nports == 1, "options are per controller (a: intr0+tablet, b: defaults)");
+      hv_xhci_set_force_intr0(1); hv_xhci_set_tablet(1);
+      HvXhci *c = calloc(1, sizeof *c); pthread_mutex_init(&c->mu, NULL); hv_xhci_configure(c, g_default_force_intr0, g_default_tablet);
+      EXPECT(c->force_intr0 == 1 && c->nports == 2, "the process defaults (runner flags) are copied into each new controller");
+      hv_xhci_set_force_intr0(0); hv_xhci_set_tablet(0);
+      HvXhci *d = calloc(1, sizeof *d); pthread_mutex_init(&d->mu, NULL); hv_xhci_configure(d, g_default_force_intr0, g_default_tablet);
+      EXPECT(d->force_intr0 == 0 && d->nports == 1 && c->force_intr0 == 1, "resetting the defaults affects only controllers created afterwards");
+      free(a); free(b); free(c); free(d); }
     free(x);
+    tablet_tests();
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);
     return bad != 0;
 }

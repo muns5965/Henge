@@ -1375,3 +1375,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 구성 정정: `LAGFX_VK_NO_DYNAMIC_RENDERING=1`만 주고 전체 스위트를 돌리면 설계대로 init이 거부돼(`LAGFX_VK_LEGACY_RENDERPASS_GPU=1` 필요, G7CloneBoot가 GPU 실행 시 세팅) 31건이 실패 — 구성 오류이지 결함이 아님. 두 변수를 함께 주면 **227 OK / 8 실패 / 3 skip**(마스크 없음: 236 OK / 0 / 2). 리뷰가 말한 17건은 이 호스트에서 재현되지 않았고 그 수치의 출처 구성은 확인하지 못함(원장 156의 17건은 구성 미기록).
 - 8건 분류(코드 읽기+출력 확인; 제품 결함 증거 없음): ① 기본 백엔드가 dynamic rendering임을 단언하는 시험 — `vulkan init`, `vulkan render`, `translate render`, `vulkan < 1.2 feature path`(마스크 하에서 거부를 단언하는 부분도 포함) 4건; ② dynamic-rendering 전용 `lagfx_pipeline_build`(render pass 인자 없음)를 직접 부르는 저수준 하네스 — `vulkan msaa colour path`, `vulkan msaa coverage vs CPU reference`, `vulkan descriptor binding layout`(검증 메시지 3건은 원인 미확인) 3건; ③ `VK_QCOM_tile_shading` 결정 시험 1건(마스크와의 관계 미확인). 실제 레거시 렌더패스 제품 경로(`exec render, dynamicRendering masked`, `msaa guest path, legacy VkRenderPass`, `render compat legacy`)는 마스크 하에서 통과.
 - 즉 G3의 "호환 코드 없음"은 맞고, 이 시험들은 S8 대체 경로 결함의 증거도, 호환성 확보의 증거도 아님. 남은 일: ②를 레거시 경로용으로 바꾸거나 명시적 skip 사유 표기, ③ 원인 확인. 실제 S8 정상 화면은 여전히 미검증.
+
+## 159 — 부팅 환경 읽기 전용 내보내기·비교기 (E4, #13 #14 #15; 호스트 합성 시험만, 기기 검증 없음)
+- 추가: 러너 `--boot-env-export`(기본 꺼짐, 복제본 전용, 머신 생성 전에 종료)와 `host/g7_bootenv.h`(GPT, APFS 컨테이너·볼륨·Preboot/Recovery/LocalPolicy 이름·sha256, aux CHRP 은행 2개의 변수 이름·길이와 system 구역 원시 바이트; ECID 미출력), 런처 체크박스, `tools/g7-bootenv-compare.py`(003 대 004 차이 태그별 출력), 합성 픽스처 생성기와 시험(`tools/g7-bootenv-test.sh`, ASAN/UBSAN, 손상 복사본 60개). 감사 행 D50. 상세·정직한 상태표: `docs/research/boot-env-export.md`.
+- 선택자는 구현하지 않음: 공개 자료(Asahi fw/boot·fw/nvram, Virtual-iBoot-Fun README)도 recovery 선택 변수를 말하지 않고, orchard-ios의 `boot-command=recover`·`0x65`는 README에서 찾지 못해 미검증, TECHNICAL.md는 접근 불가로 못 읽음. `CONFIRMED={true,false,false}` 유지. 결정에 쓸 필드는 문서 3절의 표.
+- 한계: 파서와 생성기가 같은 형식 이해를 공유하므로 실제 이미지 파싱은 미증명. 러너 링크·앱 컴파일은 이 호스트에서 못 함(CI).
+

@@ -139,6 +139,7 @@ public final class G7CloneBoot {
     static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
     static volatile boolean holdLastSurface = false; // --hold-last-surface (default OFF): keep the last non-black PVG surface instead of the bar-only boot framebuffer; a held picture is NOT a fresh render (see the 'hold-last-surface:' log line)
     static volatile boolean nvramCapture = false;   // --nvram-capture (default OFF, not remembered): the runner logs the NAME + LENGTH of every NVRAM variable it can see in the aux disk requests (read-only, 300 lines max); decides nothing, changes nothing (docs/research/boot-mode-nvram-evidence.md)
+    static volatile boolean bootEnvExport = false;   // --boot-env-export (default OFF, not remembered): the runner opens the clone's disk and AUX READ-ONLY, writes 'g7-bootenv:' lines (GPT, APFS volumes, Preboot/Recovery names, NVRAM variable names, LocalPolicy sha256; never the ECID) to the run log and exits WITHOUT creating a machine. Clone only (refused for the direct boot). docs/research/boot-env-export.md
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean skipUber = false;       // LAGFX_SKIP_UBER=1 (TEMPORARY compatibility path, default OFF: the Uber pair VfxXgh/A2Xghfc is not built and its draws are skipped; NOT a fix)
     static volatile boolean dispatchCap256 = false; // LAGFX_DISPATCH_MAX_ITERS=256 (diagnostic, default OFF: shorter dispatch-loop guard in the translated Uber)
@@ -524,6 +525,8 @@ public final class G7CloneBoot {
         if (!validJitMb(jit)) return new Start(false, "허용되지 않은 JIT 크기(" + jit + " MiB)라 시작하지 않았습니다.", null);
         if (usbMode < USB_NONE || usbMode > USB_AUTOBOOT_FIX) return new Start(false, "알 수 없는 USB 모드라 시작하지 않았습니다.", null);
         if (usbMode == USB_AUTOBOOT_FIX && (direct || cloneDir == null || !"clone-001".equals(cloneDir.getName()))) return new Start(false, "E 모드(auto-boot 켜기)는 clone-001에서만 허용됩니다. 시작하지 않았습니다.", null);
+        final boolean exportNow = bootEnvExport;   // one read: the check, the command line and the log use this value
+        if (exportNow && direct) return new Start(false, "부팅 환경 내보내기는 복제본 전용입니다(원본 직접 부팅에서는 허용되지 않음). 시작하지 않았습니다.", null);
         final int bm = bootMode;   // one read: the check, the command line and the log use this value
         { String bmWhy = G7BootMode.refuse(bm, direct, cloneDir, priv, filesDir); if (bmWhy != null) return new Start(false, bmWhy, null); }
         synchronized (G7ExecLauncher.START_LOCK) {
@@ -561,8 +564,9 @@ public final class G7CloneBoot {
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (pointerOverlay) cmd.add("--pointer-overlay");
             if (nvramCapture) cmd.add("--nvram-capture");
+            if (exportNow) cmd.add("--boot-env-export");
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well
-            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
+            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;
             spawningRun = rid;
             try { p = sp.spawn(cmd); }

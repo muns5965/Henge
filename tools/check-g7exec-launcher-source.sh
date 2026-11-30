@@ -237,5 +237,23 @@ grep -q 'static volatile boolean gpuReadback = false, wbVerify = false, gammaApp
 # gamma apply / MS local-read force: default OFF, set only to 1, only when asked, inherited values removed first
 grep -q 'if (gammaApply) env.put("LAGFX_GAMMA_APPLY", "1");' "$CB" && grep -q 'if (msLocalReadForce) env.put("LAGFX_VK_FORCE_MS_LOCAL_READ", "1");' "$CB" && [ "$(grep -c 'env.put("LAGFX_GAMMA_APPLY"' "$CB")" = 1 ] && [ "$(grep -c 'env.put("LAGFX_VK_FORCE_MS_LOCAL_READ"' "$CB")" = 1 ] && grep -q 'env.remove("LAGFX_GAMMA_APPLY"); env.remove("LAGFX_VK_FORCE_MS_LOCAL_READ");' "$CB" || bad "G7CloneBoot: gamma-apply / ms-local-read-force must default OFF, be set only to 1, only when asked, and inherited values removed"
 grep -q 'rbc.setChecked(false)' "$A" && grep -q 'wvc.setChecked(false)' "$A" && ! grep -qE '(rbc|wvc).*(KEY_|opts\.)' "$A" || bad "readback/wb-verify checkboxes must default unchecked and not be remembered"
+# E4 boot-environment export (default OFF, read-only): the launcher passes --boot-env-export only from the validated field, never for the direct boot; the checkbox starts unchecked and is not remembered; the runner exports from the descriptors that
+# hv_clone_open checked (O_RDONLY), BEFORE any machine/config exists, through host/g7_bootenv.h, which has no write/create/delete call and never prints the ECID
+grep -q 'static volatile boolean bootEnvExport = false;' "$CB" || bad "G7CloneBoot: bootEnvExport must default to OFF"
+[ "$(grep -c 'cmd.add("--boot-env-export")' "$CB")" = 1 ] && grep -q 'if (exportNow) cmd.add("--boot-env-export");' "$CB" || bad "G7CloneBoot: --boot-env-export must be added in exactly one place, only when the export switch is ON"
+grep -q 'if (exportNow && direct) return new Start(false' "$CB" || bad "G7CloneBoot: the export must be refused for the direct boot before anything starts"
+grep -q 'final CheckBox bec = shortBox(' "$A" && grep -q 'bec.setChecked(false)' "$A" && ! grep -qE 'bec\.(setChecked\((true|opts)|.*opts\.(getBoolean|edit))|opts\.[a-zA-Z]*\([^;]*bec' "$A" || bad "the boot-environment export checkbox must start unchecked and must not be remembered"
+[ "$(grep -c 'G7CloneBoot.bootEnvExport = bec.isChecked()' "$A")" = 1 ] && grep -q 'G7CloneBoot.bootEnvExport = false;' "$A" || bad "the activity must set bootEnvExport from the checkbox once and clear it before a direct start"
+BE=host/g7_bootenv.h
+[ -f "$BE" ] || bad "$BE is missing"
+x=$(grep -nE '\b(write|pwrite|pwritev|writev|ftruncate|truncate|unlink|unlinkat|rename|renameat|remove|mkdir|symlink|link|fsync|fdatasync|fopen|freopen|popen|system|socket|connect)[[:space:]]*\(|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND' $BE | grep -v '^[0-9]*:[[:space:]]*/[*]' | grep -v 'what it does NOT\|has no write call'); [ -z "$x" ] || { bad "$BE has a write/create/delete/network call:"; echo "$x"; }
+grep -q 'open(in->rom_path, O_RDONLY' $BE || bad "$BE: the ROM must be opened read-only"
+x=$(grep -nE 'g7be_emit\([^;]*(ecid|ECID)[^;]*%' $BE | grep -v 'ecid_tag\|ecid_bytes_inside\|ecid_hex'); [ -z "$x" ] || { bad "$BE prints something named ecid:"; echo "$x"; }
+[ "$(grep -c 'g7be_export(&bin)' $R)" = 1 ] || bad "$R: exactly one g7be_export call"
+l1=$(grep -n 'if (g_boot_env_export) {' $R | head -1 | cut -d: -f1); l2=$(grep -n 'hv_runner_make_config(&cfg' $R | head -1 | cut -d: -f1); l0=$(grep -n 'hv_clone_open(clone_dir' $R | head -1 | cut -d: -f1)
+{ [ -n "$l0" ] && [ -n "$l1" ] && [ -n "$l2" ] && [ "$l0" -lt "$l1" ] && [ "$l1" -lt "$l2" ]; } || bad "$R: the export branch must come after the clone check (hv_clone_open) and before hv_runner_make_config / hv_vm_create"
+grep -q 'g_boot_env_export && direct' $R || bad "$R: --boot-env-export must be refused together with --direct"
+grep -q '.disk_fd = cl.disk_fd, .aux_fd = cl.aux_fd' $R || bad "$R: the export must read the descriptors that hv_clone_open checked (cl.disk_fd, cl.aux_fd)"
+
 [ $fail = 0 ] && echo "OK  G7 execution launcher source rules (switch off, one process creation, no ECID on a command line, no delete/move, not in the general source set)"
 exit $fail

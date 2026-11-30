@@ -175,6 +175,7 @@ public class G7CloneBootTest {
         check("default usb mode is A (0) on the command line", cmd.contains("--usb-mode 0"));
         check("--pointer-overlay is OFF by default (not on the command line)", !cmd.contains("--pointer-overlay") && !G7CloneBoot.pointerOverlay);
         check("--nvram-capture is OFF by default (not on the command line)", !cmd.contains("--nvram-capture") && !G7CloneBoot.nvramCapture);
+        check("--boot-env-export is OFF by default (not on the command line)", !cmd.contains("--boot-env-export") && !G7CloneBoot.bootEnvExport);
         waitDone(s.run);
         File log = G7ExecLauncher.logFile(files, s.run.logName());
         String lt = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
@@ -231,6 +232,22 @@ public class G7CloneBootTest {
             G7CloneBoot.nvramCapture = false;
             check("nvram capture ON: --nvram-capture appears exactly once, boot mode stays normal, usb mode and installer/ecid flags unchanged", ns.started && nc.split("--nvram-capture", -1).length == 2 && nc.contains("--boot-mode normal") && nc.contains("--usb-mode 0") && !nc.contains("--installer") && !nc.contains("--ecid "));
             waitDone(ns.run);
+        }
+        {   // boot-environment export: default OFF, when set it is one plain flag and nothing else changes; never for the direct boot
+            G7CloneBoot.bootEnvExport = true;
+            Fake ef = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 0, false);
+            G7CloneBoot.Start es = G7CloneBoot.startWith(sp(ef), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+            String ec = String.join(" ", lastCmd);
+            G7CloneBoot.bootEnvExport = false;
+            check("boot-env export ON: --boot-env-export appears exactly once, boot mode stays normal, no ecid/installer option", es.started && ec.split("--boot-env-export", -1).length == 2 && ec.contains("--boot-mode normal") && !ec.contains("--installer") && !ec.contains("--ecid "));
+            waitDone(es.run);
+            String elog = new String(Files.readAllBytes(new File(files, es.run.logName()).toPath()), StandardCharsets.UTF_8);
+            check("boot-env export ON: the run config line in the log says so", elog.contains("boot_env_export=ON"));
+            File dpE = G7CloneTest.pair("done"); Files.write(new File(dpE, "vm_ecid.txt").toPath(), ("ecid=0x" + Long.toHexString(G7CloneTest.ECID) + "\n").getBytes());
+            int nE = spawned; G7CloneBoot.bootEnvExport = true;
+            G7CloneBoot.Start ds = G7CloneBoot.startDirectWith(sp(f0), ROMS, true, () -> false, lib, ext, dpE.getCanonicalFile(), files, true, none, 0, 900);
+            G7CloneBoot.bootEnvExport = false;
+            check("boot-env export is refused for the direct boot of the original pair, nothing spawned", !ds.started && ds.message.contains("복제본 전용") && spawned == nE);
         }
         for (int um = 1; um <= 3; um++) {
             Fake uf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);

@@ -78,3 +78,7 @@ Recovery를 고르는 메커니즘(변수 이름·값)은 **증명되지 않았�
 - NVRAM 편집기 연산(추가/변경/삭제, Adler-32, 세대 +1, 은행 전환, 값 이스케이프)은 E2 이전부터 `g7-nvram-edit.py`와 `G7NvramWrite`에 있었고 Python=Java 바이트 동일 시험이 있다. 이번에 추가: `--plan --diff`(정확한 바이트 범위, 구역 오프셋 + guest aux 오프셋 + old/new 16바이트 hex, 8바이트 이내 간격 병합)와 Java `G7NvramWrite.diffLines`(동일 텍스트, 교차 시험). `--out`은 O_EXCL 새 복사본에만 쓰고 `--plan`은 아무것도 만들지 않는다. clone-003/004 같은 실제 파일은 건드리지 않는다.
 - 런처: `G7BootMode.refuse`의 거부 문구에 없는 자료가 붙는다(예: "없는 자료: NVRAM variable ..."). `G7BootModePlan`은 파일 쓰기와 `G7NvramWrite` 호출이 없음을 소스 검사(`check-g7exec-launcher-source.sh`)가 강제한다.
 - 사용 예(오프라인, 복사본만): `python3 tools/g7-nvram-edit.py copy.img --plan --diff --boot-mode recovery --candidate intel-recovery-boot-mode`
+
+## 9. 읽기 전용 부팅 환경 내보내기 (에이전트 E4)
+두 복제본의 GPT·APFS·Preboot/Recovery·LocalPolicy·NVRAM을 한 번에 읽어 비교하는 수단을 추가했다(`--boot-env-export`, `tools/g7-bootenv-compare.py`). 6절의 로그 요구에 더해 이 내보내기가 필요한 이유와 결정 표는 `docs/research/boot-env-export.md` 3절. Recovery/자동은 여전히 미확정.
+

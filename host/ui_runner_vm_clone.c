@@ -12,7 +12,7 @@
    Output: the same status lines as the installed runner, plus memory lines from read-only procfs: g7-process once at start, g7-mem-stage at each big start-up allocation, g7-mem every 10 s, g7-mem-pss on the first sample and then about every 100 s, "FRAME" lines on the stdin word "frame" (a downsampled copy of what the machine shows
    and a pixel-statistics class: an estimate), and a final VERDICT line that separates "the machine stopped (confirmed)" from "macOS booted" (never claimed here).
    host/ui_runner_vm_installed.c is unchanged: it still boots read-only.
-   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
+   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF) --boot-env-export (default OFF: read-only export of the clone's boot environment as 'g7-bootenv:' lines, NO machine is created, see host/g7_bootenv.h; clone only, not with --direct)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
    Exit codes: 0 stopped and confirmed; 1 settings refused or machine not made; 2 bad arguments; 3 stop not confirmed. Output lines start with "ui_runner_vm_clone". */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -45,6 +45,7 @@
 #include "g7_mem.h"
 #include "g7_diag.h"
 #include "g7_nvram.h"
+#include "g7_bootenv.h"
 #include "pvg_lite.h"
 #include "runner_vm_core.h"
 #include "usb_host.h"
@@ -179,6 +180,7 @@ static void input_path_line(void) {
 }
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
 static int g_xhci_intr0;   /* --xhci-intr-zero: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
+static int g_boot_env_export;   /* --boot-env-export: read-only export of the clone's disk/AUX boot environment (host/g7_bootenv.h), then exit; no machine is created (default OFF) */
 static int g_nvram_capture;   /* --nvram-capture: log variable NAME + LENGTH of the CHRP 'nvram' partitions in aux requests (read-only, default OFF) */
 static int cursor_wake_fd = -1;           /* read end of the pointer-moved doorbell pipe (hv_vm_cursor_wake_open), -1 = none */
 static unsigned long cursor_wake_loops;   /* loop passes that the doorbell woke (log only) */
@@ -309,6 +311,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
         else if (!strcmp(argv[i], "--xhci-intr-zero")) g_xhci_intr0 = 1;
+        else if (!strcmp(argv[i], "--boot-env-export")) g_boot_env_export = 1;   /* default OFF: print GPT/APFS/NVRAM/LocalPolicy facts of the clone as g7-bootenv lines and exit; changes nothing */
         else if (!strcmp(argv[i], "--nvram-capture")) g_nvram_capture = 1;   /* default OFF: one-shot capture of NVRAM variable names+lengths seen in aux requests (host/g7_nvram.h g7nv_chrp_scan); changes nothing */
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cpus") && more) cpus = atol(argv[++i]);
@@ -316,7 +319,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr-zero)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero)\n", argv[i]);
             return 2;
         }
     }
@@ -324,6 +327,11 @@ int main(int argc, char **argv) {
         int known = !strcmp(boot_mode, "recovery") || !strcmp(boot_mode, "auto");
         fprintf(stderr, "ui_runner_vm_clone: --boot-mode %s is %s; only normal is supported\n", boot_mode, known ? "UNCONFIRMED (no boot-mode variable or option is confirmed for this guest)" : "unknown");
         printf("ui_runner_vm_clone RESULT: FAILED, boot mode %s is %s; not started\n", known ? boot_mode : "?", known ? "unconfirmed" : "unknown");
+        return 2;
+    }
+    if (g_boot_env_export && direct) {
+        fprintf(stderr, "ui_runner_vm_clone: --boot-env-export works on a verified clone only, not with --direct\n");
+        printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not allowed with --direct; not started\n");
         return 2;
     }
     if (direct ? clone_dir != NULL : !clone_dir) { fprintf(stderr, "ui_runner_vm_clone: give exactly one of --clone-dir (a verified copy) or --direct (the restored original pair)\n"); return 2; }
@@ -352,6 +360,18 @@ int main(int argc, char **argv) {
     }
     if (direct) printf("ui_runner_vm_clone: DIRECT BOOT of the original install pair in %s verified (state=done, ECID tag equal, plain single-link files opened and locked); the original disk and AUX are written by this run\n", cl.real);
     else printf("ui_runner_vm_clone: clone folder %s verified (same vm folder, ECID tag equal, marker complete, files opened and locked)\n", cl.real);
+    if (g_boot_env_export) {
+        /* READ-ONLY export (host/g7_bootenv.h): the descriptors of the files that passed hv_clone_open are O_RDONLY; the report goes to stdout (= the launcher's NEW run log). No machine, no shm, no guest. */
+        char etag[17]; hv_clone_ecid_tag(ecid, etag);
+        const char *bn = strrchr(cl.real, '/'); bn = bn ? bn + 1 : cl.real;
+        printf("ui_runner_vm_clone: --boot-env-export: reading the clone's disk and AUX (both opened read-only) and printing 'g7-bootenv:' lines; no machine is created and nothing is written\n"); fflush(stdout);
+        G7BeIn bin = {.out = stdout, .disk_fd = cl.disk_fd, .aux_fd = cl.aux_fd, .aux_hidden = 16384, .clone_name = bn, .rom_path = rom, .ecid = ecid, .ecid_tag = etag, .ecid_tag_ok = 1 /* hv_clone_open compared g7_state.txt and clone_state.txt with this tag */};
+        int xr = g7be_export(&bin);
+        fflush(stdout);
+        hv_clone_close(&cl);
+        printf("ui_runner_vm_clone RESULT: %s\n", xr ? "FAILED, the boot environment could not be exported" : "OK, boot environment exported (no machine was started)");
+        return xr ? 1 : 0;
+    }
     HvVmConfig cfg;
     hv_runner_make_config(&cfg, rom, cl.disk, cl.aux, (uint64_t)(ram_mb < 0 ? 0 : ram_mb), (int)cpus, (size_t)(jit_mb < 0 ? 0 : jit_mb));
     /* [this binary's whole point, reviewed and explicitly approved] hv_runner_make_config leaves these at 0/0

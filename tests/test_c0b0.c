@@ -186,6 +186,9 @@ static void test_free_after_close(void) {
         free(m.mem);             /* 2. then the machine's memory goes */
         m.mem = NULL;            /* a puller that got past close would now fetch NULL pixels or freed memory */
         usleep(2000);
+        /* Under CPU starvation (loaded 2-core host, TSAN) the pullers may not have run a single iteration after close within the fixed 2 ms. That is scheduling, not a close defect:
+           give them a bounded time (5 s) to observe the close before stopping them. The memory is already freed, so any puller that got past close would still be caught. */
+        for (int w = 0; w < 5000 && atomic_load(&m.closed_seen) == 0; w++) usleep(1000);
         atomic_store(&m.stop, 1);
         pthread_join(p[0], NULL); pthread_join(p[1], NULL); pthread_join(bl, NULL);
         if (round == 0) CHECK(atomic_load(&m.closed_seen) > 0, "pullers saw the close");

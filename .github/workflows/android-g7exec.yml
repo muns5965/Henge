@@ -21,6 +21,8 @@ on:
       - android/app/src/g7exec/**
       - android/app/src/main/java/**
       - tools/check-g7exec-java.sh
+      - tools/check-android-jni-c.sh
+      - tools/android-stubs/**
       - android/app/build.gradle
       # the runner is built from these too (virtual USB device, CPU core, host layer, third-party restore stack): a change in any of them must build and check this APK (a push never publishes)
       - devices/**
@@ -135,6 +137,9 @@ jobs:
           bash -n tools/check-g7exec-java.sh
           test -n "$ANDROID_HOME" && ls "$ANDROID_HOME"/platforms/android-34/android.jar
           ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" tools/check-g7exec-java.sh
+          # Android-only C (JNI) + __ANDROID__ branches, host-side syntax/type check with NDK-shaped stubs
+          bash -n tools/check-android-jni-c.sh
+          tools/check-android-jni-c.sh
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'

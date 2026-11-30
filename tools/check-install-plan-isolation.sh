@@ -12,7 +12,7 @@ for f in host/install_plan.h host/install_plan.c; do
   grep -nE '^[[:space:]]*#[[:space:]]*include[[:space:]]*<' "$f" | grep -vE '<(stddef|stdint|stdio|string)\.h>' && bad "$f includes a non-basic system header"
   grep -nEi 'curl|irecv|libusb|tss|apple|ipsw|disk|socket|\bconnect\(|fopen|open\(|system\(|exec[lv]|fork|pthread|install\.h|usb_host|restore_' "$f" | grep -vE '^[0-9]+:[[:space:]]*(/\*|\*)' | grep -vE 'no connection|not connected|nothing real' && bad "$f names something real"
 done
-refs=$(grep -rlE 'install_plan' --include='*' . 2>/dev/null | grep -vE '^\./(\.git/|host/install_plan\.[ch]$|tests/test_install_plan\.c$|tools/install-plan-test\.sh$|tools/check-install-plan-isolation\.sh$|\.github/workflows/android-engine\.yml$)')
+refs=$(grep -rlE 'install_plan' --include='*' . 2>/dev/null | grep -vE '^\./(\.git/|host/install_plan\.[ch]$|tests/test_install_plan\.c$|tools/install-plan-test\.sh$|tools/check-install-plan-isolation\.sh$|\.github/workflows/android-engine\.yml$|docs/research/platform-compat-audit-files\.tsv$)')
 [ -z "$refs" ] || bad "referenced from outside the test: $refs"
 [ $rc = 0 ] && echo "PASS install-plan isolation"
 exit $rc

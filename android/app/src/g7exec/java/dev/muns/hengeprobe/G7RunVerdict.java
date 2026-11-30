@@ -26,6 +26,8 @@ public final class G7RunVerdict {
     public final int quiesced;          // 1 yes, 0 no, -1 not reported / not run
     public final long uptimeS, diskWrites, diskWriteRefused;   // -1 when not reported
     public final boolean structured;
+    /** true when the runner reported guest_panic=1 (a pvpanic came first), independent of outcome (an unconfirmed stop or an engine fatal outranks it in outcome); false when 0 or not reported. */
+    public final boolean guestPanic;
     /** Host-side counts for one disk (the runner's own counters; NOT a statement about what the guest's boot device kept). */
     public static final class DiskSide {
         public final long writes, writeBytes, refused, failed, flushCalls, flushFailed;
@@ -35,9 +37,9 @@ public final class G7RunVerdict {
     /** null when the runner is older than the split counters (then only diskWrites / diskWriteRefused, the sums, are known). */
     public final DiskSide root, aux;
 
-    private G7RunVerdict(boolean sc, String kind, String flush, String outcome, String psci, int q, long up, long w, long wr, DiskSide root, DiskSide aux) {
+    private G7RunVerdict(boolean sc, String kind, String flush, String outcome, String psci, int q, long up, long w, long wr, DiskSide root, DiskSide aux, boolean gp) {
         stopConfirmed = sc; stopKind = kind; diskFlush = flush; this.outcome = outcome; this.psci = psci; quiesced = q; uptimeS = up; diskWrites = w; diskWriteRefused = wr;
-        structured = outcome != null; this.root = root; this.aux = aux;
+        structured = outcome != null; this.root = root; this.aux = aux; this.guestPanic = gp;
     }
 
     private static DiskSide side(Matcher m, int g) {
@@ -61,7 +63,7 @@ public final class G7RunVerdict {
         int q = !s ? -1 : m.group(6).equals("1") ? 1 : m.group(6).equals("0") ? 0 : -1;
         return new G7RunVerdict(m.group(1).equals("1"), m.group(2), m.group(3), s ? m.group(4) : null, s ? m.group(5) : null, q,
                 s ? Long.parseLong(m.group(7)) : -1, s ? Long.parseLong(m.group(8)) : -1, s ? Long.parseLong(m.group(9)) : -1,
-                s ? side(m, 10) : null, s ? side(m, 17) : null);
+                s ? side(m, 10) : null, s ? side(m, 17) : null, line.contains(" guest_panic=1"));
     }
 
     /** For READING a line (old logs included): the stop is confirmed, the flush succeeded and nothing says the threads/workers were left running (an older runner that did not report it passes). */

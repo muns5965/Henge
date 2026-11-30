@@ -203,6 +203,8 @@ public class G7ExecActivity extends Activity {
         root.addView(cbImage, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().density * 240)));
         cbBig = new Button(this); cbBig.setText("화면 크게 보기(현재 사본)"); cbBig.setAllCaps(false); root.addView(cbBig);
         cbBig.setOnClickListener(v -> showBigFrame());
+        Button cbLive = new Button(this); cbLive.setText("실시간 전체 화면 (가로, 확대·이동, 터치 조작)"); cbLive.setAllCaps(false); root.addView(cbLive);
+        cbLive.setOnClickListener(v -> openLiveScreen());
         cbImageNote = new TextView(this); cbImageNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); cbImageNote.setMinLines(5); root.addView(cbImageNote);
         inputPanel = new LinearLayout(this); inputPanel.setOrientation(LinearLayout.VERTICAL);
         buildInputTest(inputPanel);   // the input controls live in the fixed dock below the scrolling page, not in the page
@@ -377,6 +379,130 @@ public class G7ExecActivity extends Activity {
         return dock;
     }
 
+    // ---- live full-screen mode: the same running VM, the same frame loader and the same input path as the page; only the presentation is new ----
+    private G7LiveView liveView; private android.app.Dialog liveDlg; private int liveOldOrientation; private boolean liveDouble;
+    private long liveMoveMs; private int liveMoveX = -99, liveMoveY = -99;
+
+    private void openLiveScreen() {
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (r == null || r.finished()) { status.setText("실행 중인 복제본 부팅이 없습니다(전체 화면은 실행 중에만 열립니다)."); return; }
+        if (liveDlg != null) return;
+        liveOldOrientation = getRequestedOrientation();
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        final android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+            @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+                if (e.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) { if (e.getAction() == android.view.KeyEvent.ACTION_UP) closeLiveScreen(); return true; }
+                if (G7InputMap.keyChord(e.getKeyCode(), e.getMetaState()) != null) return G7ExecActivity.this.dispatchKeyEvent(e);   // hardware keyboard: the page's key path
+                return super.dispatchKeyEvent(e);
+            }
+        };
+        final android.widget.FrameLayout fl = new android.widget.FrameLayout(this);
+        liveView = new G7LiveView(this);
+        final TextView label = new TextView(this); label.setTextColor(android.graphics.Color.WHITE); label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); label.setBackgroundColor(0x66000000); label.setPadding(12, 4, 12, 4);
+        liveView.setSink(new G7LiveView.Sink() {
+            public void pointer(int gx, int gy, boolean force) { liveMove(gx, gy, force); }
+            public void tap(int gx, int gy) {
+                if (liveDouble) { liveDouble = false; liveSend("실시간 더블클릭", G7InputMap.dclick(gx, gy)); label.setText("더블클릭 " + gx + "," + gy); }
+                else { liveSend("실시간 탭", G7InputMap.click(gx, gy)); label.setText("클릭 " + gx + "," + gy); }
+            }
+            public void info(String t) { label.setText(t); }
+        });
+        fl.addView(liveView, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL); bar.setAlpha(0.75f);
+        Button kb = new Button(this); kb.setText("키보드"); kb.setAllCaps(false); kb.setOnClickListener(v -> liveKeyboard());
+        Button dbl = new Button(this); dbl.setText("더블클릭"); dbl.setAllCaps(false); dbl.setOnClickListener(v -> { liveDouble = true; label.setText("다음 탭은 더블클릭"); });
+        Button one = new Button(this); one.setText("확대 초기화"); one.setAllCaps(false); one.setOnClickListener(v -> liveView.resetZoom());
+        Button x = new Button(this); x.setText("닫기"); x.setAllCaps(false); x.setOnClickListener(v -> closeLiveScreen());
+        bar.addView(kb); bar.addView(dbl); bar.addView(one); bar.addView(x);
+        android.widget.FrameLayout.LayoutParams bl = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.END);
+        fl.addView(bar, bl);
+        fl.addView(label, new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM | android.view.Gravity.START));
+        d.setContentView(fl);
+        d.setOnDismissListener(di -> { if (liveDlg == d) liveCleanup(); });
+        liveDlg = d;
+        d.show();
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (android.os.Build.VERSION.SDK_INT >= 28) { android.view.WindowManager.LayoutParams lp = w.getAttributes(); lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES; w.setAttributes(lp); }
+            w.getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        if (cbBitmap != null && cbShownW > 0) liveView.setFrame(cbBitmap, cbShownW, cbShownH);
+        else label.setText("화면을 기다리는 중입니다(첫 화면이 게시되면 표시됩니다)");
+        r.injectNote("app: live full-screen opened (landscape, VM kept running)");
+        r.requestFrame();
+    }
+
+    private void closeLiveScreen() { android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
+    private void liveCleanup() {
+        liveDlg = null; liveView = null; liveKb = null; liveDouble = false;
+        try { setRequestedOrientation(liveOldOrientation); } catch (RuntimeException ignored) { }
+        G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null) r.injectNote("app: live full-screen closed");
+    }
+
+    /** The pointer follows the finger: at most one command per 40 ms, and only when the guest point moved by 2+ pixels (the runner replaces an unfinished move by the newer one, so the queue does not fill). */
+    private void liveMove(int gx, int gy, boolean force) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!force && (now - liveMoveMs < 40 || (Math.abs(gx - liveMoveX) < 2 && Math.abs(gy - liveMoveY) < 2))) return;
+        liveMoveMs = now; liveMoveX = gx; liveMoveY = gy;
+        liveSend("실시간 이동", G7InputMap.move(gx, gy));
+    }
+
+    private void liveSend(String label, String cmd) {
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (r == null || r.finished() || cbShownW <= 0) return;
+        String w = r.sendInject(G7InputMap.display(cbShownW, cbShownH)); if (w != null) { injNote("입력 보내기 실패: " + w); return; }
+        String why = r.sendInject(cmd);
+        if (why != null) injNote(label + " 실패: " + why);
+    }
+
+    /** Soft keyboard: an on-screen key grid over the live picture (no text field: the app has no typed input). Shift / Ctrl / Alt / Cmd are sticky for the next key; each key is one runner key job (US layout). */
+    private android.widget.LinearLayout liveKb; private final boolean[] liveMods = new boolean[4];   // shift, ctrl, alt, cmd
+    private void liveKeyboard() {
+        final android.widget.FrameLayout fl = liveView == null ? null : (android.widget.FrameLayout) liveView.getParent();
+        if (fl == null) return;
+        if (liveKb != null) { fl.removeView(liveKb); liveKb = null; return; }
+        final String[] modNames = { "shift", "ctrl", "alt", "cmd" };
+        LinearLayout kb = new LinearLayout(this); kb.setOrientation(LinearLayout.VERTICAL); kb.setBackgroundColor(0xCC202020); kb.setPadding(6, 6, 6, 6);
+        String[][] rows = { {"esc","1","2","3","4","5","6","7","8","9","0","minus","equal","backspace"}, {"tab","q","w","e","r","t","y","u","i","o","p","lbracket","rbracket","backslash"},
+            {"a","s","d","f","g","h","j","k","l","semicolon","quote","enter"}, {"z","x","c","v","b","n","m","comma","dot","slash","up"}, {"space","left","down","right","grave","delete"} };
+        final Button[] modBtn = new Button[4];
+        for (String[] row : rows) {
+            LinearLayout rl = new LinearLayout(this); rl.setOrientation(LinearLayout.HORIZONTAL);
+            for (final String k : row) {
+                Button b = new Button(this); b.setAllCaps(false); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); b.setPadding(0, 0, 0, 0); b.setMinWidth(0); b.setMinHeight(0); b.setText(keyLabel(k));
+                b.setOnClickListener(v -> liveKey(k, modNames, modBtn));
+                rl.addView(b, new LinearLayout.LayoutParams(0, (int) (getResources().getDisplayMetrics().density * 38), k.equals("space") ? 4f : 1f));
+            }
+            kb.addView(rl);
+        }
+        LinearLayout ml = new LinearLayout(this); ml.setOrientation(LinearLayout.HORIZONTAL);
+        String[] mt = { "Shift", "Ctrl", "Alt", "Cmd" };
+        for (int m = 0; m < 4; m++) {
+            final int mi = m; Button b = new Button(this); b.setAllCaps(false); b.setText(mt[m]); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); b.setMinWidth(0); b.setMinHeight(0); modBtn[m] = b;
+            b.setOnClickListener(v -> { liveMods[mi] = !liveMods[mi]; v.setAlpha(liveMods[mi] ? 1f : 0.5f); });
+            b.setAlpha(liveMods[m] ? 1f : 0.5f);
+            ml.addView(b, new LinearLayout.LayoutParams(0, (int) (getResources().getDisplayMetrics().density * 38), 1f));
+        }
+        kb.addView(ml);
+        liveKb = kb;
+        fl.addView(kb, new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM));
+    }
+    private static String keyLabel(String k) {
+        switch (k) { case "minus": return "-"; case "equal": return "="; case "lbracket": return "["; case "rbracket": return "]"; case "backslash": return "\\"; case "semicolon": return ";"; case "quote": return "'";
+            case "comma": return ","; case "dot": return "."; case "slash": return "/"; case "grave": return "`"; case "backspace": return "BS"; case "delete": return "Del"; case "space": return "Space";
+            case "up": return "\u2191"; case "down": return "\u2193"; case "left": return "\u2190"; case "right": return "\u2192"; default: return k; }
+    }
+    private void liveKey(String k, String[] modNames, Button[] modBtn) {
+        G7CloneBoot.Run r = G7CloneBoot.current(); if (r == null || r.finished()) { injNote("실행 중인 복제본 부팅이 없습니다."); return; }
+        StringBuilder c = new StringBuilder();
+        for (int i = 0; i < 4; i++) if (liveMods[i]) c.append(modNames[i]).append('+');
+        c.append(k);
+        String why = r.sendInject(G7InputMap.key(c.toString()));
+        if (why != null) injNote("키 보내기 실패: " + why);
+        for (int i = 0; i < 4; i++) if (liveMods[i]) { liveMods[i] = false; if (modBtn[i] != null) modBtn[i].setAlpha(0.5f); }   // sticky for one key
+    }
+
     /** A one-time snapshot of the current picture in a dialog, at the picture's own resolution (a copy: the live bitmap keeps being reused). */
     private void showBigFrame() {
         if (cbBitmap == null || cbShownW == 0) { status.setText("확대할 화면이 아직 없습니다('지금 화면 확인'으로 요청하세요)."); return; }
@@ -424,6 +550,7 @@ public class G7ExecActivity extends Activity {
                         cbDrawable = new android.graphics.drawable.BitmapDrawable(getResources(), cbBitmap); cbDrawable.setFilterBitmap(true);   // bilinear: the picture is shown smaller than it is
                         cbImage.setImageDrawable(cbDrawable);
                         cbShownW = fw; cbShownH = fh; cbShownInfo = finfo; cbImage.invalidate();
+                        if (liveView != null) liveView.setFrame(cbBitmap, fw, fh);
                     }
                 } finally { cbFrameBusy.set(false); }
             });
@@ -728,6 +855,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox bec = shortBox("부팅 환경 내보내기 (--boot-env-export, 기본 꺼짐, 기억 안 함; 가상 머신을 만들지 않고 복제본의 디스크·AUX를 읽기 전용으로 열어 GPT 파티션, APFS 볼륨(이름·UUID·역할), Preboot/Recovery 항목 이름, NVRAM 변수 이름·길이와 시스템 구역 원시 바이트, LocalPolicy 파일 이름·sha256을 'g7-bootenv:' 줄로 이 실행 로그에 기록하고 끝남. 아무것도 쓰지 않으며 ECID는 기록하지 않음. 복제본 전용, 부팅하지 않음. 두 복제본의 로그를 tools/g7-bootenv-compare.py로 비교)"); bec.setChecked(false);
         final CheckBox xic = shortBox("xHCI 이벤트를 인터럽터 0으로 (--xhci-intr-zero, 기본 꺼짐, 기억 안 함; QEMU vmapple의 conditional-intr-mapping과 같은 동작: macOS가 이벤트 링 1·2를 지정해도 모든 xHCI 이벤트를 링 0으로 보냄. 키보드 입력이 게스트에 안 닿는 원인 후보에 대한 실험이며 효과는 미검증)"); xic.setChecked(false);   // default OFF, not remembered
         final CheckBox utc = shortBox("USB 태블릿 포인터 (--usb-tablet, 기본 꺼짐, 기억 안 함; xHCI 두 번째 포트에 절대 좌표 USB 태블릿(QEMU usb-tablet 형식)을 추가하고, 켜면 포인터 입력을 virtio 마우스 대신 이 태블릿으로 보냄. 끄면 지금까지와 같음. 효과는 미검증)"); utc.setChecked(false);   // default OFF, not remembered
+        final CheckBox ffc = shortBox("빠른 화면 게시 (--frame-file-auto-ms 250, 기본 꺼짐=1000ms, 기억 안 함; 실시간 전체 화면용. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
         final CheckBox suc = shortBox("Uber 건너뛰기 (임시 호환 경로, LAGFX_SKIP_UBER=1, 기본 꺼짐, 기억 안 함; VfxXgh/A2Xghfc 파이프라인을 만들지 않고 해당 draw를 건너뜀. 정식 해결이 아님; 건너뛴 draw 수는 g7-uber-skip 줄에 기록; Qualcomm 시동 디스크 화면과 비교용)"); suc.setChecked(false);
         final CheckBox dmc = shortBox("Dispatch 루프 상한 256 진단 (LAGFX_DISPATCH_MAX_ITERS=256, 기본 꺼짐, 기억 안 함; 번역된 Uber의 dispatch 루프 종료 조건을 65536에서 256으로 낮춤; 렌더 결과가 달라질 수 있는 진단 전용)"); dmc.setChecked(false);
         final CheckBox pcc = shortBox("파이프라인 캐시 파일 실험 (LAGFX_PIPELINE_CACHE=<앱 외부 파일 폴더>/g7_pipeline_cache.bin, 기본 꺼짐, 기억 안 함; 17~54초 컴파일의 결과를 파일에 저장해 다음 실행에서 드라이버가 재사용할 수 있게 함. 첫 컴파일은 줄이지 않고 DEVICE_LOST와 무관하며, Turnip이 실제로 재사용하는지는 기기 검증 안 됨)"); pcc.setChecked(false);
@@ -749,7 +877,7 @@ public class G7ExecActivity extends Activity {
         box.addView(labelRow("복제본", cloneSp)); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
-        box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(bec); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
+        box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
         box.addView(jrc);
         final Runnable cdcShow = () -> {
             boolean want = cdc.isChecked(), active = want && gx.isChecked() && gd.isChecked();
@@ -773,7 +901,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
+                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? 250 : 1000; G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
                     G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
                     G7CloneBoot.statsExact = jex.isChecked();
                     G7CloneBoot.jitRelease = jrc.isChecked();
@@ -885,7 +1013,7 @@ public class G7ExecActivity extends Activity {
         long nowMs = System.currentTimeMillis();
         if (fi != null) cbAutoPolicy.answered(fi.seq);
         if (cbAutoPolicy.shouldRequest(nowMs, r.finished())) r.requestFrame();   // only when the person ticked the box
-        if (fi != null && fi != cbShownInfo && nowMs - cbLastReadMs >= 1000) { cbLastReadMs = nowMs; loadFullFrameAsync(fi); }   // throttled: at most one read a second, on a worker thread
+        if (fi != null && fi != cbShownInfo && nowMs - cbLastReadMs >= (liveView != null ? 150 : 1000)) { cbLastReadMs = nowMs; loadFullFrameAsync(fi); }   // throttled: at most one read a second, on a worker thread
         G7CloneBoot.Frame f = r.frame();   // the low-resolution diagnostic (96x64 hex line): statistics text only, never drawn
         if (cbShownW > 0 || f != null) {
             String n = (cbShownW > 0 ? cbFileNote : r.frameNote()) + (f != null ? ". 통계 분류(추정, 저해상도 진단 사본 " + f.w + "x" + f.h + "): " + f.cls + ", 검지 않은 화소 " + f.nonblackPct + "%, 색 " + f.colors + "종. 분류는 Apple 로고인지 부팅 화면인지 구분하지 못합니다. 이미지를 직접 보고 판단하세요." : "");

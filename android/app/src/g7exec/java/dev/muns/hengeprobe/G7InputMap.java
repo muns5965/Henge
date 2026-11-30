@@ -90,6 +90,23 @@ public final class G7InputMap {
         }
     }
 
+    /** The guest key chord that types one character of the soft-keyboard popup ("shift+a" for 'A'), or null for a character the runner has no key for (the popup says so instead of sending something else). US layout. */
+    public static String charToChord(char c) {
+        if (c >= 'a' && c <= 'z') return String.valueOf(c);
+        if (c >= 'A' && c <= 'Z') return "shift+" + (char) (c + 32);
+        if (c >= '0' && c <= '9') return String.valueOf(c);
+        switch (c) {
+            case ' ': return "space"; case '\n': return "enter"; case '\t': return "tab";
+            case ',': return "comma"; case '.': return "dot"; case '`': return "grave"; case '-': return "minus"; case '=': return "equal";
+            case '[': return "lbracket"; case ']': return "rbracket"; case '\\': return "backslash"; case ';': return "semicolon"; case '\'': return "quote"; case '/': return "slash";
+            case '!': return "shift+1"; case '@': return "shift+2"; case '#': return "shift+3"; case '$': return "shift+4"; case '%': return "shift+5"; case '^': return "shift+6";
+            case '&': return "shift+7"; case '*': return "shift+8"; case '(': return "shift+9"; case ')': return "shift+0"; case '_': return "shift+minus"; case '+': return "shift+equal";
+            case '<': return "shift+comma"; case '>': return "shift+dot"; case '?': return "shift+slash"; case ':': return "shift+semicolon"; case '"': return "shift+quote";
+            case '{': return "shift+lbracket"; case '}': return "shift+rbracket"; case '|': return "shift+backslash"; case '~': return "shift+grave";
+            default: return null;
+        }
+    }
+
     /** The guest key chord for an Android key event: the key name with the modifiers held down at that moment ("shift+ctrl+a"), or null when the key is not one the guest gets.
      *  metaState is KeyEvent.getMetaState(): SHIFT 0x1, ALT 0x2, CTRL 0x1000, META (Cmd) 0x10000. At most 4 names reach the runner (its filter): with all four modifiers held, Alt is dropped. */
     public static String keyChord(int keyCode, int metaState) {

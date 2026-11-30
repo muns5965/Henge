@@ -93,6 +93,9 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7NvramWriteTest || R10=1
 # the VERDICT line parser: old formats and the new optional root/AUX disk counters (also reads the runner's real printf format from host/ui_runner_vm_clone.c)
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RunVerdict.java tests/java/G7RunVerdictTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (runverdict)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7RunVerdictTest || R10=1
+# the live full-screen view transform (zoom, pan, view to guest) and the soft-keyboard character mapping
+javac -encoding UTF-8 -d "$O9" $X/G7LiveXform.java $X/G7InputMap.java tests/java/G7LiveXformTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (livexform)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7LiveXformTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7Progress.java tests/java/G7ProgressTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (progress)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7ProgressTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7UiPolicy.java tests/java/G7UiPolicyTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (uipolicy)"; head -30 "$O9/javac.log"; exit 1; }

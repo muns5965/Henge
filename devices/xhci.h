@@ -15,6 +15,8 @@
 #define HV_XHCI_SLOTS 8
 #define HV_XHCI_PORTS 1
 #define HV_XHCI_INTRS 4
+void hv_xhci_set_force_intr0(int on);   /* QEMU vmapple conditional-intr-mapping equivalent; default OFF, process-wide */
+void hv_xhci_intr_stats(uint64_t *remapped, uint64_t *dropped);
 #define HV_XHCI_EPS 32 /* device context index 1..31 */
 #define HV_XHCI_REPORTS 256
 

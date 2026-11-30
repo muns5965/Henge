@@ -107,7 +107,18 @@ static void load_segment(HvXhci *x, struct HvXhciIntr *it) {
     it->index = 0;
 }
 
+/* QEMU vmapple's "conditional-intr-mapping" (compat prop for TYPE_XHCI_PCI): the macOS xHCI driver targets event rings 1 and 2 even though this
+   controller only has the one INTx pin, so QEMU forces every event onto interrupter 0 in pin mode. Default OFF = the behaviour so far (the TRB's
+   interrupter target is honoured; an event for a ring the guest has not set up is dropped). Whether this changes anything on this guest is
+   UNVERIFIED; counted in intr_remapped / intr_dropped so a log shows which case happens. */
+static int g_force_intr0;
+void hv_xhci_set_force_intr0(int on) { g_force_intr0 = on != 0; }
+static uint64_t g_intr_remapped, g_intr_dropped;
+void hv_xhci_intr_stats(uint64_t *remapped, uint64_t *dropped) { *remapped = g_intr_remapped; *dropped = g_intr_dropped; }
+
 static void event_to(HvXhci *x, int target, uint64_t param, uint32_t status, uint32_t control) {
+    if (g_force_intr0 && target != 0) { target = 0; g_intr_remapped++; }
+    else if (target != 0 && (target >= HV_XHCI_INTRS || !x->intr[target].erstsz || !x->intr[target].seg_size)) g_intr_dropped++;
     struct HvXhciIntr *it = &x->intr[target < HV_XHCI_INTRS ? target : 0];
     if (!it->erstsz || !it->seg_size) return;
     uint32_t trb[4] = {(uint32_t)param, (uint32_t)(param >> 32), status, (control & ~1u) | (uint32_t)it->pcs};
@@ -766,11 +777,12 @@ size_t hv_xhci_input_status(const HvXhci *x, char *buf, size_t n) {
     const char *v = kev == 0 ? "no_buffer" : ew > e0 ? "yes" : "no";
     int w = snprintf(buf, n, "xhci-input: configured=%d kbd_slot=%d ep_in_running=%d key_events=%llu reports_queued=%llu coalesced=%llu delivered=%llu pending=%u in_doorbells=%llu "
                      "starved_polls=%llu kbd_events=%llu erdp_writes=%llu erdp_writes_after_first_kbd_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves an application acted) "
-                     "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu set_report=%llu get_report=%llu other=%llu stalled=%llu desc_types_asked=0x%x (HID descriptors are read only if get_report_desc>0)",
+                     "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu set_report=%llu get_report=%llu other=%llu stalled=%llu desc_types_asked=0x%x (HID descriptors are read only if get_report_desc>0) intr: force_intr0=%d remapped=%llu dropped_unset_ring=%llu",
                      x->configured, x->kbd_slot, x->kbd_slot ? x->ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), dl, pending, L(in_doorbells),
                      L(starved_polls), kev, ew, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v,
                      L(ctl_total), L(ctl_get_dev_desc), L(ctl_get_cfg_desc), L(ctl_get_str_desc), L(ctl_get_report_desc), L(ctl_set_config), L(ctl_set_idle), L(ctl_set_protocol), L(ctl_set_report), L(ctl_get_report), L(ctl_other), L(ctl_stalled),
-                     (unsigned)__atomic_load_n(&x->ctl_desc_types_seen, __ATOMIC_RELAXED));
+                     (unsigned)__atomic_load_n(&x->ctl_desc_types_seen, __ATOMIC_RELAXED),
+                     g_force_intr0, (unsigned long long)g_intr_remapped, (unsigned long long)g_intr_dropped);
 #undef L
     return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
 }

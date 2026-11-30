@@ -144,6 +144,19 @@ int main(void) {
       EXPECT(x->ctl_total == 9 && x->ctl_get_dev_desc == 1 && x->ctl_other == 1 && x->ctl_get_cfg_desc == 1 && x->ctl_get_str_desc == 1 && x->ctl_get_report_desc == 1 && x->ctl_set_config == 1 && x->ctl_set_idle == 1 && x->ctl_set_protocol == 1 && x->ctl_set_report == 1 && r9 == -1,
              "ep0 request counters: 9 requests classified (the device-qualifier probe is counted as other and answered with a stall)");
       EXPECT(strstr(st, "get_report_desc=1") && strstr(st, "set_idle=1") && strstr(st, "set_protocol=1") && (x->ctl_desc_types_seen & (1u << 6)), "status line shows the HID report descriptor read, SET_IDLE/SET_PROTOCOL, and that a device-qualifier (type 6) was asked"); }
+    /* interrupter target: the guest's Normal TRB names interrupter 1 (dw2 bits 31:22) but only ring 0 is set up (the macOS quirk QEMU vmapple works around) */
+    { uint64_t r0, d0, r1, d1;
+      for (int force = 0; force <= 1; force++) {
+          hv_xhci_set_force_intr0(force); hv_xhci_intr_stats(&r0, &d0);
+          HvXhci *y = mk_ready();
+          { uint32_t t[4] = {BUFS, 0, 8u | 1u << 22, (uint32_t)TRB_NORMAL << 10 | 1u | 1u << 5}; memcpy(gmem + RING, t, 16); }
+          hv_xhci_key_linux(y, 28, 1); hv_xhci_poll(y);
+          hv_xhci_intr_stats(&r1, &d1);
+          if (!force) EXPECT(ev_w(0, 3) == 0 && d1 == d0 + 1 && r1 == r0, "knob OFF (default): an event for the not-set-up interrupter 1 is dropped and counted (as before)");
+          else EXPECT((ev_w(0, 3) & 1) && r1 == r0 + 1 && d1 == d0, "knob ON: the same event lands on interrupter 0 and is counted as remapped");
+          free(y);
+      }
+      hv_xhci_set_force_intr0(0); }
     free(x);
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);
     return bad != 0;

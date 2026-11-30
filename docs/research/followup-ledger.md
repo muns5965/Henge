@@ -1259,3 +1259,16 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - Henge: `G7RunId`(한 run_id), `G7ZipVerify`+`export-members.txt`(내보내기 형식 변경), 시험 연결.
 - 주의: `G7RunExportTest` A/B/C/F/J가 병합 직후 한 번 FAIL로 찍혔으나 /tmp 정리를 병행하던 중이었고, 정리를 멈추고 재실행하면 FAIL 0. 공용 /tmp 상태에 의존하는 불안정성 가능(원인 미조사). J도 기준선에서 B 한 번 FAIL 관측.
 - 미검증: 전부 기기·CI FULL 모드 미확인.
+
+## 144. GPU 단계별 성공률 센서스 + SHM 4K + 시험 임시 디렉터리 격리 + GPU 로그 run_id
+
+**센서스(기존 로그 34런, 기기 시험 없음; docs/research/gpu-census.md)**
+- 스톡 Qualcomm A840: Uber 쌍(VfxXgh/A2Xghfc) `vkCreateGraphicsPipelines` -13이 5/5 런, 번역기 SPIR-V 4변형 모두 동일(20~331 ms 안에 실패). 전체 파이프라인은 191 built / 15 failed(92.7%)이지만 Uber가 실패하면 그 draw는 건너뛰므로 생성률은 GPU 지원 수준을 뜻하지 않음.
+- Turnip 27(a8xx) A840: Uber 빌드 10/10 성공(17.5~53.9 s, 중앙값 32.4 s) 후 **9/10 DEVICE_LOST**. 결함 없이 끝난 1건(clone-004, 20.1 s 빌드)은 원인 불명 1회성. 조건 변경(SSA, async, raster-order, compute)은 효과 없음(일부는 동시 변경이라 분리 불가).
+- 최종 GPU 실패(빌드 성공 후 DEVICE_LOST/hard timeout) 11건. Uber 정상 렌더링까지 확인된 런 0건. nonblack 최대 1.14%(결함 런 공통, 해시 동일).
+- 로그에서 알 수 없음: 쌍별 총 시도 수(카운터는 누적뿐), 180 s 이후, Adreno 730/725 호스트 모델.
+- 정정: 이전 보고의 "생성 성공 사례"를 GPU 지원 개선 근거로 쓰지 않는다 — 생성 성공 후 DEVICE_LOST면 최종 실패로 분류한다.
+
+**통합**: lagfx 5f94fa7(meson 222 OK / 0 Fail / 2 SKIP): GPU 로그 첫 줄 `g7-run-id:`(번들 상태 해시에는 넣지 않도록 되돌림). Henge: SHM 16 MiB 한도 제거(sparse 파일, 최대 8192x4320, 버전 2, 검증 함수, 호스트 95건·기존 스위트 통과), `g7-exec-launcher-test.sh` 호출별 private 작업 디렉터리·FAIL 있으면 종료 코드 실패(동시 2회 + 삭제 루프에서 FAIL 0).
+- 미검증: SHM의 JNI/runner 코드 NDK 미컴파일, 4K 기기 실행·락 시간 미측정, `G7RunExportTest` 실패 원인은 재현 못 해 확정 못 함(격리로 가능 원인 제거).
+- 지시 중 '기존 핵심 개발 항목 20개' 목록은 저장소에 없어 항목별 작동 성공률 표는 아직 작성하지 못함.

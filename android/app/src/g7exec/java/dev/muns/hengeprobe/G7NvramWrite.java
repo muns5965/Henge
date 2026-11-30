@@ -102,4 +102,23 @@ public final class G7NvramWrite {
         catch (IOException e) { try { Files.deleteIfExists(outAux.toPath()); } catch (IOException ignored) { } throw e; }   // only our own just-made copy
         return r;
     }
+
+    /** Exact byte differences of two equal-length regions as ranges (ranges closer than 8 equal bytes are merged), text identical to diff_report() of tools/g7-nvram-edit.py. Pure function. */
+    public static List<String> diffLines(byte[] a, byte[] b, long start) {
+        List<int[]> rng = new ArrayList<>(); int n = a.length, total = 0;
+        for (int i = 0; i < n; ) {
+            if (a[i] != b[i]) { int j = i, last = i; while (j < n && j - last <= 8) { if (a[j] != b[j]) last = j; j++; } rng.add(new int[] {i, last + 1}); i = last + 1; } else i++;
+        }
+        for (int i = 0; i < n; i++) if (a[i] != b[i]) total++;
+        List<String> l = new ArrayList<>();
+        l.add("byte diff (" + rng.size() + " range(s), " + total + " differing byte(s)); offsets = region +0x.. [guest aux 0x..]");
+        for (int[] r : rng) l.add("  +0x" + Integer.toHexString(r[0]) + "..+0x" + Integer.toHexString(r[1]) + " [0x" + Long.toHexString(start + r[0]) + "] " + (r[1] - r[0]) + " byte(s) old=" + hex(a, r[0], r[1]) + " new=" + hex(b, r[0], r[1]));
+        return l;
+    }
+
+    private static String hex(byte[] x, int from, int to) {
+        StringBuilder sb = new StringBuilder(); int e = Math.min(to, from + 16);
+        for (int i = from; i < e; i++) sb.append(String.format("%02x", x[i] & 0xFF));
+        return sb.append(to - from > 16 ? ".." : "").toString();
+    }
 }

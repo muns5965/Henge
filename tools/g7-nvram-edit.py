@@ -3,6 +3,8 @@
 
   g7-nvram-edit.py IMAGE --out OUT [--raw|--hidden N --start A --end B] (--set [SECTION:]NAME=VALUE | --delete [SECTION:]NAME)...
   g7-nvram-edit.py IMAGE --plan   [--raw|--hidden N --start A --end B] (--set ...|--delete ...)...      # READ-ONLY report of what would be written; creates nothing
+  g7-nvram-edit.py IMAGE --plan --diff ...                                                              # also print the exact differing byte ranges (old/new hex, first 16 bytes each)
+  g7-nvram-edit.py IMAGE --plan|--out OUT --boot-mode normal|recovery|auto [--candidate NAME [--candidate-value V]]   # BootModeProvider plan (mirror of G7BootModePlan.java)
 
 Writes a new file OUT (O_EXCL: refused if it exists; refused if it is IMAGE or a hard/sym link of it) = byte-for-byte copy of IMAGE with only the NVRAM partition bytes replaced.
 What is rewritten (same rules as the read side; that the guest uses this format and bank rule is [I], from the public apple-nvram crate, not confirmed on a real image):
@@ -136,6 +138,75 @@ def plan_report(region, ops, new, info):
     return lines
 
 
+# ---- BootModeProvider plan table (mirror of G7BootModePlan.java; tests/ compares the rendered text byte for byte) --------------------------------------------------------------
+# NOTHING here is a confirmed way to select Recovery on a vma2ap guest. recovery/auto are UNSUPPORTED (the missing datum is named); the candidates are public-source guesses for OFFLINE experiments on a copy only.
+MODES = ("normal", "recovery", "auto")
+MISSING = {
+    "recovery": "NVRAM variable (or LocalPolicy/boot-policy field) that makes iBoot of this vma2ap guest pick recoveryOS (rp0=...arm64eBaseSystem.dmg): needs a --nvram-capture log of clone-003 vs a never-Recovery clone, see docs/research/boot-mode-nvram-evidence.md section 6",
+    "auto": "rule that decides recovery vs normal for one restore (needs the recovery selector above plus the state to test, e.g. restore finished / volume present)",
+}
+# name -> (steps [(op, section, name, value|None)], needs_value_for or None, source, caveat)
+CANDIDATES = {
+    "intel-recovery-boot-mode": ([("set", "system", "recovery-boot-mode", b"unused")], None,
+        "https://talk.tidbits.com/t/how-to-reboot-to-recovery-from-the-command-line/10943", "Intel-era macOS only; no evidence it works on Apple silicon/vmapple"),
+    "autoboot-off": ([("set", "system", "auto-boot", b"false")], None,
+        "https://eclecticlight.co/2024/07/30/nvram-in-apple-silicon-macs/", "documents the variable only; does NOT select recovery, expected to stop booting (effect on this guest unconfirmed)"),
+    "boot-volume": (None, "boot-volume",
+        "https://asahilinux.org/docs/fw/boot/", "needs the Recovery volume GPT type UUID:partition UUID:volume group UUID of this clone (datum not available offline); value must be given with --candidate-value"),
+}
+
+
+def boot_mode_plan(mode, candidate=None, cvalue=None):
+    """Returns (status, steps, lines). status: CONFIRMED-NOOP (normal) | UNSUPPORTED | EXPERIMENTAL-UNCONFIRMED. steps: [(op, section, name, value)]. Lines contain lengths, never values."""
+    if mode not in MODES:
+        raise ValueError("unknown boot mode '%s'" % mode)
+    if mode == "normal":
+        if candidate:
+            raise ValueError("normal has no candidates")
+        return "CONFIRMED-NOOP", [], ["boot-mode plan: mode=normal status=CONFIRMED-NOOP", "  no NVRAM change (steps: 0)"]
+    if candidate is None:
+        return "UNSUPPORTED", [], ["boot-mode plan: mode=%s status=UNSUPPORTED" % mode, "  steps: 0", "  missing datum: " + MISSING[mode],
+                                   "  offline candidates (experiments on a copy only): " + ", ".join(sorted(CANDIDATES)) if mode == "recovery" else "  offline candidates: none"]
+    if mode != "recovery" or candidate not in CANDIDATES:
+        raise ValueError("no candidate '%s' for mode %s" % (candidate, mode))
+    steps, needs, src, caveat = CANDIDATES[candidate]
+    if steps is None:
+        if cvalue is None:
+            raise ValueError("candidate %s needs --candidate-value (%s)" % (candidate, caveat))
+        steps = [("set", "system", needs, cvalue.encode("utf-8"))]
+    lines = ["boot-mode plan: mode=%s candidate=%s status=EXPERIMENTAL-UNCONFIRMED" % (mode, candidate), "  steps: %d" % len(steps)]
+    for i, (op, sec, n, v) in enumerate(steps, 1):
+        lines.append("  step %d %s %s/%s%s" % (i, op, sec, n, "" if v is None else " len=%d" % len(v)))
+    lines.append("  source: " + src)
+    lines.append("  caveat: " + caveat)
+    lines.append("  the launcher still REFUSES this mode (G7BootMode.CONFIRMED); this plan is for offline copies")
+    return "EXPERIMENTAL-UNCONFIRMED", steps, lines
+
+
+def diff_report(region, new, start=0xA00000, gap=8, show=16):
+    """Exact byte differences between two equal-length regions as ranges (ranges closer than `gap` equal bytes are merged). Offsets: region offset and guest aux offset (start + region offset)."""
+    rng = []
+    i, n = 0, len(region)
+    while i < n:
+        if region[i] != new[i]:
+            j = i
+            last = i
+            while j < n and j - last <= gap:
+                if region[j] != new[j]:
+                    last = j
+                j += 1
+            rng.append((i, last + 1))
+            i = last + 1
+        else:
+            i += 1
+    def hx(b):
+        return b[:show].hex() + (".." if len(b) > show else "")
+    lines = ["byte diff (%d range(s), %d differing byte(s)); offsets = region +0x.. [guest aux 0x..]" % (len(rng), sum(1 for x, y in zip(region, new) if x != y))]
+    for a, b in rng:
+        lines.append("  +0x%x..+0x%x [0x%x] %d byte(s) old=%s new=%s" % (a, b, start + a, b - a, hx(region[a:b]), hx(new[a:b])))
+    return lines
+
+
 def parse_spec(s, need_value):
     sec = "system"
     if ":" in s.split("=", 1)[0]:
@@ -165,12 +236,36 @@ def main(argv):
     ap.add_argument("--raw", action="store_true")
     ap.add_argument("--set", action="append", default=[])
     ap.add_argument("--delete", action="append", default=[])
+    ap.add_argument("--diff", action="store_true", help="with --plan: also print the exact differing byte ranges")
+    ap.add_argument("--boot-mode", choices=MODES, help="expand a BootModeProvider plan into ops (recovery/auto need --candidate: they are UNSUPPORTED otherwise, exit 2)")
+    ap.add_argument("--candidate")
+    ap.add_argument("--candidate-value")
     a = ap.parse_args(argv)
-    if not a.set and not a.delete:
+    if a.diff and not a.plan:
+        print("g7-nvram-edit: --diff needs --plan", file=sys.stderr)
+        return 1
+    bm_lines = []
+    ops = []
+    if a.boot_mode:
+        try:
+            status, steps, bm_lines = boot_mode_plan(a.boot_mode, a.candidate, a.candidate_value)
+        except ValueError as e:
+            print("g7-nvram-edit: %s" % e, file=sys.stderr)
+            return 1
+        print("\n".join(bm_lines))
+        if status == "UNSUPPORTED":
+            print("g7-nvram-edit: REFUSED: boot mode %s has no confirmed variable; nothing written" % a.boot_mode, file=sys.stderr)
+            return 2
+        ops = [(op, sec, n.encode("latin-1"), v) for op, sec, n, v in steps]
+        if not ops and not a.set and not a.delete:
+            return 0       # normal: nothing to edit
+    elif a.candidate or a.candidate_value:
+        print("g7-nvram-edit: --candidate needs --boot-mode", file=sys.stderr)
+        return 1
+    if not a.set and not a.delete and not ops:
         print("g7-nvram-edit: nothing to do (--set / --delete)", file=sys.stderr)
         return 1
     try:
-        ops = []
         for s in a.set:
             sec, n, v = parse_spec(s, True)
             ops.append(("set", sec, n, v))
@@ -201,6 +296,8 @@ def main(argv):
         return 2
     if a.plan:
         print("\n".join(plan_report(region, ops, new, info)))
+        if a.diff:
+            print("\n".join(diff_report(region, new, a.start)))
         return 0
     try:
         fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)

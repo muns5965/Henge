@@ -34,7 +34,7 @@ public final class G7BootMode {
     static String refuse(int mode, boolean direct, File cloneDir, File priv, File filesDir, boolean[] confirmed) {
         if (!valid(mode)) return "알 수 없는 부팅 모드라 시작하지 않았습니다.";
         if (mode == NORMAL) return null;
-        if (!confirmed[mode]) return "부팅 모드 '" + LABELS[mode] + "'는 확인된 변수·옵션이 없어 시작하지 않았습니다. 일반 부팅으로 바꿔 시작하지 않았습니다.";
+        if (!confirmed[mode]) return "부팅 모드 '" + LABELS[mode] + "'는 확인된 변수·옵션이 없어 시작하지 않았습니다. 일반 부팅으로 바꿔 시작하지 않았습니다. (없는 자료: " + G7BootModePlan.missingDatum(mode) + ")";
         if (direct || cloneDir == null) return "일반 부팅이 아닌 모드는 원본 직접 부팅에서 허용되지 않습니다. 시작하지 않았습니다.";
         String fresh = freshCloneProblem(priv, filesDir, cloneDir.getName());
         return fresh == null ? null : "부팅 모드를 바꾸려면 새 복제본이어야 합니다: " + fresh + " 시작하지 않았습니다.";

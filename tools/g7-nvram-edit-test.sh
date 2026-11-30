@@ -65,6 +65,22 @@ $E "$T/aux2.img" --plan --out "$T/pp.img" --set a=b >/dev/null 2>&1; r1=$?; $E "
 [ $r1 -eq 1 ] && [ $r2 -eq 1 ] && [ ! -e "$T/pp.img" ] && ok "--plan with --out, or neither: usage error, nothing created" || bad "plan/out exclusivity ($r1 $r2)"
 $E "$T/empty.img" --plan --set a=b >/dev/null 2>&1; [ $? -eq 2 ] && ok "--plan on an image without a valid partition: refused (2)" || bad "plan empty"
 $E "$T/aux2.img" --plan --set "system:big=$(head -c 3000 /dev/zero | tr '\0' x)" >/dev/null 2>&1; [ $? -eq 2 ] && ok "--plan reports a value that does not fit as refused (2)" || bad "plan overflow"
+# --plan --diff: exact differing byte ranges; no side effects
+dfp=$($E "$T/aux2.img" --plan --diff --set 'system:auto-boot=true' 2>&1); rc=$?
+echo "$dfp" | grep -q '^byte diff (' && echo "$dfp" | grep -qE '^  \+0x10\.\.\+0x[0-9a-f]+ \[0xa00010\] [0-9]+ byte\(s\) old=' && [ $rc -eq 0 ] && ok "--plan --diff prints exact byte ranges with region and guest-aux offsets" || bad "plan diff ($dfp)"
+$E "$T/aux2.img" --diff --out "$T/dd.img" --set a=b >/dev/null 2>&1; [ $? -eq 1 ] && [ ! -e "$T/dd.img" ] && ok "--diff without --plan: usage error" || bad "diff without plan"
+# BootModeProvider plans: normal = no-op, recovery/auto = UNSUPPORTED with the missing datum, candidates only as explicit offline experiments
+bn=$($E "$T/aux2.img" --plan --boot-mode normal 2>&1); rc=$?; [ $rc -eq 0 ] && echo "$bn" | grep -q 'status=CONFIRMED-NOOP' && ok "boot-mode normal: no-op plan, exit 0" || bad "normal ($bn)"
+for m in recovery auto; do
+  br=$($E "$T/aux2.img" --out "$T/b_$m.img" --boot-mode $m 2>&1); rc=$?
+  [ $rc -eq 2 ] && echo "$br" | grep -q 'status=UNSUPPORTED' && echo "$br" | grep -q 'missing datum:' && [ ! -e "$T/b_$m.img" ] && ok "boot-mode $m: UNSUPPORTED, missing datum named, refused (2), no file" || bad "mode $m (rc=$rc $br)"
+done
+bc=$($E "$T/aux2.img" --plan --diff --boot-mode recovery --candidate intel-recovery-boot-mode 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$bc" | grep -q 'status=EXPERIMENTAL-UNCONFIRMED' && echo "$bc" | grep -q 'ADD     system/recovery-boot-mode  new length 6' && echo "$bc" | grep -q 'launcher still REFUSES' && ok "recovery candidate: EXPERIMENTAL plan + exact diff, still flagged refused at the launcher" || bad "candidate plan ($bc)"
+$E "$T/aux2.img" --plan --boot-mode recovery --candidate boot-volume >/dev/null 2>&1; [ $? -eq 1 ] && ok "boot-volume candidate without --candidate-value: usage error" || bad "boot-volume value"
+$E "$T/aux2.img" --plan --boot-mode auto --candidate autoboot-off >/dev/null 2>&1; [ $? -eq 1 ] && ok "auto has no candidates" || bad "auto candidate"
+bv=$($E "$T/aux2.img" --out "$T/cand.img" --boot-mode recovery --candidate autoboot-off 2>&1); rc=$?
+[ $rc -eq 0 ] && $D "$T/cand.img" | grep -q 'auto-boot = "false"' && [ "$(sha256sum "$T/aux2.img" | cut -d' ' -f1)" = "$sha0" ] && ok "candidate applied to an explicit COPY only; source unchanged" || bad "candidate copy ($bv)"
 if command -v javac >/dev/null 2>&1; then
   J=android/app/src/g7exec/java; W="$T/j"; mkdir -p "$W"
   if javac -encoding UTF-8 -sourcepath $J:android/app/src/main/java -d "$W" tests/java/G7NvramCrossCheck.java tests/java/dev/muns/hengeprobe/BuildConfig.java >"$W/javac.log" 2>&1; then
@@ -72,6 +88,13 @@ if command -v javac >/dev/null 2>&1; then
     $JV edit "$T/aux2.img" "$T/j1.img" system auto-boot true >/dev/null 2>&1; cmp -s "$T/o1.img" "$T/j1.img" && ok "Java output byte-identical to Python (replace)" || bad "java vs python (replace)"
     $JV edit "$T/aux2.img" "$T/j2.img" system fixture-sys-a -DELETE >/dev/null 2>&1; cmp -s "$T/o3.img" "$T/j2.img" && ok "Java output byte-identical to Python (delete)" || bad "java vs python (delete)"
     $JV edit "$T/aux1.img" "$T/j3.img" system x 1 >/dev/null 2>&1; cmp -s "$T/o7.img" "$T/j3.img" && ok "Java output byte-identical to Python (in place)" || bad "java vs python (in place)"
+    $JV bootplan normal > "$T/jp0.txt"; $E "$T/aux2.img" --plan --boot-mode normal > "$T/pp0.txt" 2>&1; cmp -s "$T/jp0.txt" "$T/pp0.txt" && ok "Java boot-mode plan text identical to Python (normal)" || bad "bootplan normal"
+    for m in recovery auto; do $JV bootplan $m > "$T/jp.txt"; $E "$T/aux2.img" --plan --boot-mode $m > "$T/pp.txt" 2>/dev/null; cmp -s "$T/jp.txt" "$T/pp.txt" && ok "Java boot-mode plan text identical to Python ($m, unsupported)" || bad "bootplan $m"; done
+    for c in intel-recovery-boot-mode autoboot-off; do $JV bootplan recovery $c > "$T/jp.txt"; $E "$T/aux2.img" --plan --boot-mode recovery --candidate $c | sed -n '1,/^  the launcher still/p' > "$T/pp.txt"; cmp -s "$T/jp.txt" "$T/pp.txt" && ok "Java boot-mode plan text identical to Python (candidate $c)" || bad "bootplan $c"; done
+    $JV bootplan recovery boot-volume 'AAA:BBB:CCC' > "$T/jp.txt"; $E "$T/aux2.img" --plan --boot-mode recovery --candidate boot-volume --candidate-value 'AAA:BBB:CCC' | sed -n '1,/^  the launcher still/p' > "$T/pp.txt"; cmp -s "$T/jp.txt" "$T/pp.txt" && ok "Java boot-mode plan text identical to Python (candidate boot-volume with value)" || bad "bootplan boot-volume"
+    $JV diff "$T/aux2.img" system auto-boot true > "$T/jd.txt"; $E "$T/aux2.img" --plan --diff --set 'system:auto-boot=true' | sed -n '/^byte diff/,$p' > "$T/pd.txt"; [ -s "$T/jd.txt" ] && cmp -s "$T/jd.txt" "$T/pd.txt" && ok "Java byte diff identical to Python (replace)" || bad "diff replace"
+    $JV diff "$T/aux1.img" system fixture-sys-a -DELETE > "$T/jd.txt"; $E "$T/aux1.img" --plan --diff --delete 'system:fixture-sys-a' | sed -n '/^byte diff/,$p' > "$T/pd.txt"; [ -s "$T/jd.txt" ] && cmp -s "$T/jd.txt" "$T/pd.txt" && ok "Java byte diff identical to Python (delete, in place)" || bad "diff delete"
+    $JV plandiff "$T/aux2.img" recovery intel-recovery-boot-mode > "$T/jd.txt"; $E "$T/aux2.img" --plan --diff --boot-mode recovery --candidate intel-recovery-boot-mode | sed -n '/^byte diff/,$p' > "$T/pd.txt"; [ -s "$T/jd.txt" ] && cmp -s "$T/jd.txt" "$T/pd.txt" && ok "Java dry-run diff of a boot-mode candidate identical to Python" || bad "plandiff"
     $JV dump "$T/o1.img" | head -1 | grep -q 'gen=7 off=0 adler=true' && ok "Java reads the Python-written copy" || bad "java read"
   else bad "javac of the cross-check helper ($(head -3 "$W/javac.log"))"; fi
 else echo "skip Java cross-check: javac not found"; fi

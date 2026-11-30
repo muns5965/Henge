@@ -62,3 +62,19 @@ Recovery를 고르는 메커니즘(변수 이름·값)은 **증명되지 않았�
 ## 7. 미검증
 
 기기 실행 없음. 호스트 시험은 합성 픽스처와 실제 로그에서 옮긴 헤더 바이트(체크섬)에 한정된다. 실제 이미지의 common 섹션 배치와 값 이스케이프, `--nvram-capture` 의 기기 출력, 은행 전환 규칙은 모두 미검증이다. 이 환경에서 러너 바이너리를 만들지는 않았고(문법 검사만 함), 러너 안전 검사 스크립트의 바이너리 부분은 실행하지 못했다(허용 옵션 목록은 소스 기준으로 일치 확인).
+
+## 8. BootModeProvider 구조와 공개 자료 대조 (에이전트 E3, 항목 10 / #13 #14 #15)
+
+### 8.1 공개 자료로 증명된 것 / 추정 / 모름 (2026-11-30 조회)
+- [PROVEN, 인용] Apple Platform Security, LocalPolicy: 1TR(paired One True recoveryOS)은 "물리 전원 버튼 단일 길게 누르기"로 시작하고, 일반 recoveryOS는 "NVRAM 또는 물리 전원 버튼 두 번 길게 누르기"로 시작할 수 있다고 쓰여 있다. NVRAM이 recoveryOS 진입 트리거가 될 수 있다는 서술은 있으나 변수 이름·값·Apple silicon VM(vma2ap)에서의 동작은 없다. https://support.apple.com/guide/security/secc745a0845/web (WebFetch 요약 기준; 문장 그대로의 원문 대조는 하지 않음)
+- [PROVEN, 인용] Apple 개발자 포럼: macOS 13+ `startUpFromMacOSRecovery`(VZMacOSVirtualMachineStartOptions)가 가상 머신의 Recovery 진입 정식 방법. 구현 방식(NVRAM인지 호스트 프레임워크 내부 상태인지)은 언급 없음. https://developer.apple.com/forums/thread/709453
+- [PROVEN, 인용] QEMU `vmapple` 문서는 aux 이미지(첫 0x4000 바이트 메타데이터 제거)와 AVPBooter 구동만 다루고 Recovery·NVRAM 선택은 다루지 않으며, 설치된 macOS 12 VM만 지원한다고 한다. https://www.qemu.org/docs/master/system/arm/vmapple.html
+- [PROVEN] Asahi 부팅 문서: boot mode 0 macOS / 1 1TR / 2 recoveryOS / 3 kcOS / 4 restoreOS, 부팅 대상은 NVRAM `boot-volume`. https://asahilinux.org/docs/fw/boot/ ; 변수 `auto-boot`, `boot-volume` 등은 https://eclecticlight.co/2024/07/30/nvram-in-apple-silicon-macs/ . `recovery-boot-mode`는 Intel 시기 글만 있음(tidbits/macrumors 링크는 4절).
+- [INFERRED] 선택은 (a) NVRAM(위 Apple 문장), (b) LocalPolicy/boot-policy, (c) 호스트 프레임워크 상태 중 하나이며, 003의 `rp0=` 인자와 NVRAM 첫 항목 차이(1절 3항)는 (a)를 가리키지만 단정할 수 없다. [UNKNOWN] 변수 이름·값.
+- 따라서 Recovery 변수를 만들어내지 않았다. Recovery/자동은 계속 `CONFIRMED=false`(런처 거부)이다.
+
+### 8.2 구현: 확인되지 않은 변수에 의존하지 않는 구조 (호스트 시험 완료, 기기 미검증)
+- `G7BootModePlan`(Java, 순수 데이터) / `boot_mode_plan()`(Python `tools/g7-nvram-edit.py --boot-mode`): 모드마다 NVRAM 편집 단계 목록 또는 `UNSUPPORTED`+없는 자료 이름. `normal` = 변경 없음(CONFIRMED-NOOP), `recovery` = 없는 자료 "iBoot가 recoveryOS를 고르는 변수/LocalPolicy 필드"(`--nvram-capture` 로그 필요), `auto` = 없는 자료 "recovery 선택자 + 판단 규칙". `recovery`에 한해 `--candidate`로 공개 자료 기반 오프라인 실험 후보 3개: `intel-recovery-boot-mode`(recovery-boot-mode=unused, Intel 전용 증거), `autoboot-off`(auto-boot=false, recovery 선택이 아님), `boot-volume`(값은 `--candidate-value`, 이 복제본의 Recovery 볼륨 UUID 필요). 후보는 "EXPERIMENTAL-UNCONFIRMED"로 표시되고 어떤 효과도 주장하지 않는다. Java와 Python이 출력하는 plan 텍스트는 시험이 바이트 단위로 비교한다.
+- NVRAM 편집기 연산(추가/변경/삭제, Adler-32, 세대 +1, 은행 전환, 값 이스케이프)은 E2 이전부터 `g7-nvram-edit.py`와 `G7NvramWrite`에 있었고 Python=Java 바이트 동일 시험이 있다. 이번에 추가: `--plan --diff`(정확한 바이트 범위, 구역 오프셋 + guest aux 오프셋 + old/new 16바이트 hex, 8바이트 이내 간격 병합)와 Java `G7NvramWrite.diffLines`(동일 텍스트, 교차 시험). `--out`은 O_EXCL 새 복사본에만 쓰고 `--plan`은 아무것도 만들지 않는다. clone-003/004 같은 실제 파일은 건드리지 않는다.
+- 런처: `G7BootMode.refuse`의 거부 문구에 없는 자료가 붙는다(예: "없는 자료: NVRAM variable ..."). `G7BootModePlan`은 파일 쓰기와 `G7NvramWrite` 호출이 없음을 소스 검사(`check-g7exec-launcher-source.sh`)가 강제한다.
+- 사용 예(오프라인, 복사본만): `python3 tools/g7-nvram-edit.py copy.img --plan --diff --boot-mode recovery --candidate intel-recovery-boot-mode`

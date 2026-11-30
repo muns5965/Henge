@@ -44,6 +44,7 @@ enum { CC_SUCCESS = 1, CC_TRB_ERROR = 5, CC_STALL = 6, CC_SLOTS_FULL = 9, CC_SLO
 #define SPEED_FULL 1
 
 #define KBD_DCI_IN 3 /* endpoint 1 IN */
+#define TAB_DCI_IN 3 /* the tablet's endpoint 1 IN */
 
 /* ---- the keyboard's descriptors (USB HID 1.11 boot keyboard) ---- */
 
@@ -68,6 +69,46 @@ static const uint8_t config_desc[34] = {
 };
 
 static const char *const strings[] = {NULL, "HengeVM", "HengeVM USB Keyboard", "1"};
+
+/* ---- the tablet's descriptors: QEMU usb-tablet (hw/usb/dev-hid.c qemu_tablet_hid_report_descriptor, desc_tablet): 5 buttons, X and Y absolute 0..0x7fff (16 bit), wheel relative (8 bit signed).
+   Interface class HID, subclass 0 (NOT a boot device), protocol 0; the report is 6 bytes: [buttons, X lo, X hi, Y lo, Y hi, wheel]. ---- */
+
+static const uint8_t tab_report_desc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00,                         /* Generic Desktop, Mouse, Application, Pointer, Physical */
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, /* 5 buttons */
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x01,                                                 /* 3 bits padding */
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x35, 0x00, 0x46, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, /* X, Y: 0..0x7fff, 16 bit, absolute */
+    0x05, 0x01, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x35, 0x00, 0x45, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, /* wheel: -127..127, relative */
+    0xc0, 0xc0,
+};
+#define TAB_REPORT_LEN 6
+
+static const uint8_t tab_device_desc[18] = {
+    18, 1, 0x00, 0x02, 0, 0, 0, 64,  /* USB 2.0, class per interface, EP0 64 bytes (the keyboard's values, which macOS enumerated before) */
+    0x27, 0x06, 0x01, 0x00,          /* vendor 0x0627, product 0x0001: what QEMU's usb-tablet reports */
+    0x00, 0x00, 1, 2, 3, 1,          /* bcdDevice 0, strings 1-3, one configuration */
+};
+
+static const uint8_t tab_config_desc[34] = {
+    9, 2, 34, 0, 1, 1, 0, 0xa0, 50,           /* one interface, remote wakeup, 100 mA */
+    9, 4, 0, 0, 1, 3, 0, 0, 0,                /* interface 0: HID, no boot subclass, protocol 0 */
+    9, 0x21, 0x01, 0x00, 0, 1, 0x22, sizeof tab_report_desc, 0, /* HID 1.00 (as QEMU), one report descriptor */
+    7, 5, 0x81, 3, 8, 0, 10,                  /* EP1 IN, interrupt, 8 bytes, every 10 ms */
+};
+
+static const char *const tab_strings[] = {NULL, "QEMU", "QEMU USB Tablet", "28754"};
+
+typedef struct HvXhciProfile {
+    const uint8_t *device, *config, *report;
+    int device_len, config_len, report_len;
+    const char *const *strings;
+    int nstrings;
+} HvXhciProfile;
+
+static const HvXhciProfile profiles[2] = {
+    {device_desc, config_desc, report_desc, sizeof device_desc, sizeof config_desc, sizeof report_desc, strings, sizeof strings / sizeof strings[0]},
+    {tab_device_desc, tab_config_desc, tab_report_desc, sizeof tab_device_desc, sizeof tab_config_desc, sizeof tab_report_desc, tab_strings, sizeof tab_strings / sizeof tab_strings[0]},
+};
 
 static int xlog(void) {
     static int on = -1;
@@ -108,17 +149,20 @@ static void load_segment(HvXhci *x, struct HvXhciIntr *it) {
 }
 
 /* QEMU vmapple's "conditional-intr-mapping" (compat prop for TYPE_XHCI_PCI): the macOS xHCI driver targets event rings 1 and 2 even though this
-   controller only has the one INTx pin, so QEMU forces every event onto interrupter 0 in pin mode. Default OFF = the behaviour so far (the TRB's
-   interrupter target is honoured; an event for a ring the guest has not set up is dropped). Whether this changes anything on this guest is
-   UNVERIFIED; counted in intr_remapped / intr_dropped so a log shows which case happens. */
-static int g_force_intr0;
-void hv_xhci_set_force_intr0(int on) { g_force_intr0 = on != 0; }
-static uint64_t g_intr_remapped, g_intr_dropped;
-void hv_xhci_intr_stats(uint64_t *remapped, uint64_t *dropped) { *remapped = __atomic_load_n(&g_intr_remapped, __ATOMIC_RELAXED); *dropped = __atomic_load_n(&g_intr_dropped, __ATOMIC_RELAXED); }
+   controller only has the one INTx pin, so QEMU forces EVERY event onto interrupter 0 while MSI/MSI-X is not active (hw/usb/hcd-xhci.c xhci_event(): v = 0, also when the guest
+   did set ring 1/2 up; here there is never MSI, so that is always). force_intr0 = QEMU's behaviour exactly. Default OFF = the behaviour so far (the TRB's interrupter target is honoured; an
+   event for a ring the guest has not set up is dropped). Whether this changes anything on this guest is UNVERIFIED; counted in intr_remapped / intr_dropped (per controller) so a log
+   shows which case happens. The options below are process-wide DEFAULTS copied into each controller at create (a new VM run starts from them and from zeroed counters). */
+static int g_default_force_intr0, g_default_tablet;
+void hv_xhci_set_force_intr0(int on) { g_default_force_intr0 = on != 0; }
+void hv_xhci_set_tablet(int on) { g_default_tablet = on != 0; }
+void hv_xhci_intr_stats(const HvXhci *x, uint64_t *remapped, uint64_t *dropped) {
+    *remapped = __atomic_load_n(&x->intr_remapped, __ATOMIC_RELAXED); *dropped = __atomic_load_n(&x->intr_dropped, __ATOMIC_RELAXED);
+}
 
 static void event_to(HvXhci *x, int target, uint64_t param, uint32_t status, uint32_t control) {
-    if (g_force_intr0 && target != 0) { target = 0; __atomic_add_fetch(&g_intr_remapped, 1, __ATOMIC_RELAXED); }
-    else if (target != 0 && target < HV_XHCI_INTRS && (!x->intr[target].erstsz || !x->intr[target].seg_size)) __atomic_add_fetch(&g_intr_dropped, 1, __ATOMIC_RELAXED);   /* an index >= HV_XHCI_INTRS is sent to ring 0 below (unchanged), not dropped */
+    if (x->force_intr0 && target != 0) { target = 0; __atomic_add_fetch(&x->intr_remapped, 1, __ATOMIC_RELAXED); }
+    else if (target != 0 && target < HV_XHCI_INTRS && (!x->intr[target].erstsz || !x->intr[target].seg_size)) __atomic_add_fetch(&x->intr_dropped, 1, __ATOMIC_RELAXED);
     struct HvXhciIntr *it = &x->intr[target < HV_XHCI_INTRS ? target : 0];
     if (!it->erstsz || !it->seg_size) return;
     uint32_t trb[4] = {(uint32_t)param, (uint32_t)(param >> 32), status, (control & ~1u) | (uint32_t)it->pcs};
@@ -198,7 +242,9 @@ static void set_ep_state(HvXhci *x, int slot, int dci, uint32_t state) {
 
 /* Answer a SETUP on endpoint 0. Returns the reply length (data to send for IN
    requests), or -1 to stall. */
-static int control(HvXhci *x, const uint8_t setup[8], uint8_t *out, int max) {
+static int control(HvXhci *x, HvXhciDev *dv, const uint8_t setup[8], uint8_t *out, int max) {
+    const HvXhciProfile *pf = &profiles[dv->kind];
+    HvXhciCtl *cc = &dv->ctl;
     uint8_t type = setup[0], req = setup[1];
     uint16_t value = (uint16_t)(setup[2] | setup[3] << 8);
     if (xlog()) fprintf(stderr, "xhci: request %02x %02x value %04x len %u\n", type, req, value, setup[6] | setup[7] << 8);
@@ -206,33 +252,33 @@ static int control(HvXhci *x, const uint8_t setup[8], uint8_t *out, int max) {
     int len = 0;
     uint8_t tmp[64];
     {   /* counts of what the guest asks (observability) */
-#define BUMP(f) __atomic_add_fetch(&x->f, 1, __ATOMIC_RELAXED)
-        BUMP(ctl_total);
+#define BUMP(f) __atomic_add_fetch(&cc->f, 1, __ATOMIC_RELAXED)
+        BUMP(total);
         uint8_t dt0 = (uint8_t)(value >> 8);
         if ((type == 0x80 || type == 0x81) && req == 6) {
-            if (dt0 < 32) __atomic_or_fetch(&x->ctl_desc_types_seen, 1u << dt0, __ATOMIC_RELAXED);
-            if (type == 0x80 && dt0 == 1) BUMP(ctl_get_dev_desc);
-            else if (type == 0x80 && dt0 == 2) BUMP(ctl_get_cfg_desc);
-            else if (type == 0x80 && dt0 == 3) BUMP(ctl_get_str_desc);
-            else if (type == 0x81 && dt0 == 0x22) BUMP(ctl_get_report_desc);
-            else BUMP(ctl_other);
-        } else if (type == 0x00 && req == 9) BUMP(ctl_set_config);
-        else if (type == 0x21 && req == 10) BUMP(ctl_set_idle);
-        else if (type == 0x21 && req == 11) BUMP(ctl_set_protocol);
-        else if (type == 0x21 && req == 9) BUMP(ctl_set_report);
-        else if (type == 0xa1 && req == 1) BUMP(ctl_get_report);
-        else BUMP(ctl_other);
+            if (dt0 < 32) __atomic_or_fetch(&cc->desc_types_seen, 1u << dt0, __ATOMIC_RELAXED);
+            if (type == 0x80 && dt0 == 1) BUMP(get_dev_desc);
+            else if (type == 0x80 && dt0 == 2) BUMP(get_cfg_desc);
+            else if (type == 0x80 && dt0 == 3) BUMP(get_str_desc);
+            else if (type == 0x81 && dt0 == 0x22) BUMP(get_report_desc);
+            else BUMP(other);
+        } else if (type == 0x00 && req == 9) BUMP(set_config);
+        else if (type == 0x21 && req == 10) BUMP(set_idle);
+        else if (type == 0x21 && req == 11) BUMP(set_protocol);
+        else if (type == 0x21 && req == 9) BUMP(set_report);
+        else if (type == 0xa1 && req == 1) BUMP(get_report);
+        else BUMP(other);
     }
     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
         uint8_t dt = value >> 8, idx = value & 0xff;
-        if (dt == 1) src = device_desc, len = sizeof device_desc;
-        else if (dt == 2) src = config_desc, len = sizeof config_desc;
+        if (dt == 1) src = pf->device, len = pf->device_len;
+        else if (dt == 2) src = pf->config, len = pf->config_len;
         else if (dt == 3) {
             if (idx == 0) {
                 tmp[0] = 4, tmp[1] = 3, tmp[2] = 0x09, tmp[3] = 0x04; /* English (US) */
                 src = tmp, len = 4;
-            } else if (idx < sizeof strings / sizeof strings[0]) {
-                const char *s = strings[idx];
+            } else if (idx < pf->nstrings) {
+                const char *s = pf->strings[idx];
                 int n = (int)strlen(s);
                 tmp[0] = (uint8_t)(2 + 2 * n), tmp[1] = 3;
                 for (int i = 0; i < n; i++) tmp[2 + 2 * i] = (uint8_t)s[i], tmp[3 + 2 * i] = 0;
@@ -242,8 +288,8 @@ static int control(HvXhci *x, const uint8_t setup[8], uint8_t *out, int max) {
         } else
             return -1; /* no device qualifier: full speed only */
     } else if (type == 0x81 && req == 6) { /* GET_DESCRIPTOR (interface): HID, report */
-        if ((value >> 8) == 0x22) src = report_desc, len = sizeof report_desc;
-        else if ((value >> 8) == 0x21) src = config_desc + 18, len = 9;
+        if ((value >> 8) == 0x22) src = pf->report, len = pf->report_len;
+        else if ((value >> 8) == 0x21) src = pf->config + 18, len = 9;
         else return -1;
     } else if (type == 0x80 && req == 0) { /* GET_STATUS */
         tmp[0] = 0, tmp[1] = 0;
@@ -252,19 +298,28 @@ static int control(HvXhci *x, const uint8_t setup[8], uint8_t *out, int max) {
         tmp[0] = 0, tmp[1] = 0;
         src = tmp, len = 2;
     } else if (type == 0x80 && req == 8) { /* GET_CONFIGURATION */
-        tmp[0] = (uint8_t)x->configured;
+        tmp[0] = (uint8_t)dv->configured;
         src = tmp, len = 1;
     } else if (type == 0x00 && req == 9) { /* SET_CONFIGURATION */
-        x->configured = value & 0xff;
+        dv->configured = value & 0xff;
         return 0;
     } else if (type == 0x81 && req == 10) { /* GET_INTERFACE */
         tmp[0] = 0;
         src = tmp, len = 1;
     } else if (type == 0xa1 && req == 1) { /* GET_REPORT */
-        src = x->state, len = 8;
+        if (dv->kind == HV_XHCI_DEV_TABLET) {   /* the current pointer state, wheel 0 */
+            pthread_mutex_lock(&x->mu);
+            tmp[0] = x->tbuttons, tmp[1] = (uint8_t)x->tx, tmp[2] = (uint8_t)(x->tx >> 8), tmp[3] = (uint8_t)x->ty, tmp[4] = (uint8_t)(x->ty >> 8), tmp[5] = 0;
+            pthread_mutex_unlock(&x->mu);
+            src = tmp, len = TAB_REPORT_LEN;
+        } else src = x->state, len = 8;
     } else if (type == 0xa1 && (req == 2 || req == 3)) { /* GET_IDLE, GET_PROTOCOL */
-        tmp[0] = req == 3 ? 1 : 0;
+        if (dv->kind == HV_XHCI_DEV_TABLET) tmp[0] = (uint8_t)(req == 3 ? dv->protocol : dv->idle);   /* the tablet remembers what SET_IDLE / SET_PROTOCOL said */
+        else tmp[0] = req == 3 ? 1 : 0;
         src = tmp, len = 1;
+    } else if (dv->kind == HV_XHCI_DEV_TABLET && type == 0x21 && (req == 10 || req == 11)) { /* SET_IDLE (wValue high byte = duration), SET_PROTOCOL (wValue 0 boot, 1 report) */
+        if (req == 10) dv->idle = value >> 8; else dv->protocol = value & 1;
+        return 0;
     } else if ((type & 0x60) == 0x20 || (type == 0x00 && (req == 1 || req == 3)) || (type == 0x01 && req == 11) ||
                (type == 0x02 && (req == 1 || req == 3))) {
         return 0; /* SET_IDLE, SET_PROTOCOL, SET_REPORT (LEDs), features, SET_INTERFACE: accepted */
@@ -278,8 +333,9 @@ static int control(HvXhci *x, const uint8_t setup[8], uint8_t *out, int max) {
 }
 
 /* Run the control transfers queued on the keyboard's endpoint 0. */
-static void run_ep0(HvXhci *x, int slot) {
-    HvXhciRing *r = &x->ep[1];
+static void run_ep0(HvXhci *x, HvXhciDev *dv) {
+    int slot = dv->slot;
+    HvXhciRing *r = &dv->ep[1];
     uint32_t trb[4];
     uint64_t at;
     uint8_t setup[8], reply[256];
@@ -290,14 +346,14 @@ static void run_ep0(HvXhci *x, int slot) {
         if (type == TRB_SETUP) {
             memcpy(setup, trb, 8);
             uint16_t wlen = (uint16_t)(setup[6] | setup[7] << 8);
-            reply_len = control(x, setup, reply, wlen < sizeof reply ? wlen : (int)sizeof reply);
+            reply_len = control(x, dv, setup, reply, wlen < sizeof reply ? wlen : (int)sizeof reply);
             stalled = reply_len < 0;
             ring_advance(r);
             if (stalled) {
-                __atomic_add_fetch(&x->ctl_stalled, 1, __ATOMIC_RELAXED);
+                __atomic_add_fetch(&dv->ctl.stalled, 1, __ATOMIC_RELAXED);
                 transfer_event(x, at, CC_STALL, 0, slot, 1);
                 set_ep_state(x, slot, 1, 2); /* halted */
-                x->ep_running[1] = 0;
+                dv->ep_running[1] = 0;
                 return;
             }
             if (ioc) transfer_event(x, at, CC_SUCCESS, 0, slot, 1);
@@ -327,9 +383,10 @@ static void run_ep0(HvXhci *x, int slot) {
 
 /* Give waiting key reports to the interrupt IN endpoint's posted transfers. */
 static void run_ep_in(HvXhci *x) {
-    int slot = x->kbd_slot;
-    if (!slot || !x->ep_running[KBD_DCI_IN]) return;
-    HvXhciRing *r = &x->ep[KBD_DCI_IN];
+    HvXhciDev *dv = &x->dev[HV_XHCI_DEV_KEYBOARD];
+    int slot = dv->slot;
+    if (!slot || !dv->ep_running[KBD_DCI_IN]) return;
+    HvXhciRing *r = &dv->ep[KBD_DCI_IN];
     uint32_t trb[4];
     uint64_t at;
     pthread_mutex_lock(&x->mu);
@@ -350,15 +407,47 @@ static void run_ep_in(HvXhci *x) {
     pthread_mutex_unlock(&x->mu);
 }
 
+/* The same for the tablet: waiting pointer reports (6 bytes) go into the buffers the guest posted on its interrupt IN endpoint. */
+static void run_tab_in(HvXhci *x) {
+    HvXhciDev *dv = &x->dev[HV_XHCI_DEV_TABLET];
+    int slot = dv->slot;
+    if (x->nports < 2 || !slot || !dv->ep_running[TAB_DCI_IN]) return;
+    HvXhciRing *r = &dv->ep[TAB_DCI_IN];
+    uint32_t trb[4];
+    uint64_t at;
+    pthread_mutex_lock(&x->mu);
+    while (x->thead != x->ttail && ring_peek(x, r, trb, &at)) {
+        int type = (trb[3] >> 10) & 0x3f;
+        ring_advance(r);
+        if (type != TRB_NORMAL) continue;
+        uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
+        uint32_t want = trb[2] & 0x1ffff;
+        uint32_t n = want < TAB_REPORT_LEN ? want : TAB_REPORT_LEN;
+        wr(x, buf, x->treports[x->thead % HV_XHCI_REPORTS], n);
+        x->thead++;
+        x->tab_delivered++;
+        if (__atomic_add_fetch(&x->tab_xfer_events, 1, __ATOMIC_RELAXED) == 1) x->tab_erdp_at_first = __atomic_load_n(&x->erdp_writes, __ATOMIC_RELAXED);
+        transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, TAB_DCI_IN);
+    }
+    if (x->thead != x->ttail) __atomic_add_fetch(&x->tab_starved_polls, 1, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&x->mu);
+}
+
 /* ---- commands ---- */
 
-static void init_ring_from_ctx(HvXhci *x, int slot, int dci) {
+/* The device a slot was addressed for; a slot nobody addressed (a guest bug) gets the scratch device so it can never disturb a real one. */
+static HvXhciDev *dev_of_slot(HvXhci *x, int slot) {
+    for (int i = 0; i < x->nports; i++) if (slot >= 1 && x->dev[i].slot == slot) return &x->dev[i];
+    return &x->scratch;
+}
+
+static void init_ring_from_ctx(HvXhci *x, HvXhciDev *dv, int slot, int dci) {
     uint64_t ctx = out_ctx(x, slot) + 32ull * dci;
     uint64_t deq;
     rd(x, ctx + 8, &deq, 8);
-    x->ep[dci].dequeue = deq & ~0xfull;
-    x->ep[dci].ccs = (int)(deq & 1);
-    x->ep_running[dci] = 1;
+    dv->ep[dci].dequeue = deq & ~0xfull;
+    dv->ep[dci].ccs = (int)(deq & 1);
+    dv->ep_running[dci] = 1;
 }
 
 static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
@@ -367,7 +456,8 @@ static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
     rd(x, input + 32, slot_ctx, 32);
     rd(x, input + 64, ep0, 32);
     int port = slot_ctx[6]; /* root hub port number, dword 1 bits 23:16 */
-    if (port != 1) return CC_TRB_ERROR;
+    if (port < 1 || port > x->nports) return CC_TRB_ERROR;   /* port 1 = keyboard; port 2 = tablet when it exists */
+    HvXhciDev *dv = &x->dev[port - 1];
     uint32_t dw3 = (uint32_t)(bsr ? 1 : 2) << 27 | (uint32_t)(bsr ? 0 : slot); /* default or addressed; address = slot */
     memcpy(slot_ctx + 12, &dw3, 4);
     uint32_t e0 = 0;
@@ -376,21 +466,22 @@ static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
     memcpy(ep0, &e0, 4);
     wr(x, out, slot_ctx, 32);
     wr(x, out + 32, ep0, 32);
-    x->kbd_slot = slot;
-    init_ring_from_ctx(x, slot, 1);
+    dv->slot = slot;
+    init_ring_from_ctx(x, dv, slot, 1);
     return CC_SUCCESS;
 }
 
 static int configure_endpoints(HvXhci *x, int slot, uint64_t input, int deconfigure) {
     uint64_t out = out_ctx(x, slot);
+    HvXhciDev *dv = dev_of_slot(x, slot);
     if (deconfigure) {
-        for (int dci = 2; dci < HV_XHCI_EPS; dci++) x->ep_running[dci] = 0;
+        for (int dci = 2; dci < HV_XHCI_EPS; dci++) dv->ep_running[dci] = 0;
         return CC_SUCCESS;
     }
     uint32_t drop = rd32(x, input), add = rd32(x, input + 4);
     for (int dci = 2; dci < HV_XHCI_EPS; dci++) {
         if (drop & (1u << dci)) {
-            x->ep_running[dci] = 0;
+            dv->ep_running[dci] = 0;
             uint8_t zero[32] = {0};
             wr(x, out + 32ull * dci, zero, 32);
         }
@@ -402,7 +493,7 @@ static int configure_endpoints(HvXhci *x, int slot, uint64_t input, int deconfig
             e0 = (e0 & ~7u) | 1;
             memcpy(ep, &e0, 4);
             wr(x, out + 32ull * dci, ep, 32);
-            init_ring_from_ctx(x, slot, dci);
+            init_ring_from_ctx(x, dv, slot, dci);
         }
     }
     if (add & 1) { /* slot context: context entries and friends */
@@ -447,9 +538,9 @@ static void run_commands(HvXhci *x) {
         }
         case TRB_DISABLE_SLOT:
             if (slot >= 1 && slot <= HV_XHCI_SLOTS) x->slot_used[slot] = 0;
-            if (slot == x->kbd_slot) {
-                x->kbd_slot = 0;
-                memset(x->ep_running, 0, sizeof x->ep_running);
+            for (int i = 0; i < x->nports; i++) if (slot == x->dev[i].slot) {
+                x->dev[i].slot = 0;
+                memset(x->dev[i].ep_running, 0, sizeof x->dev[i].ep_running);
             }
             break;
         case TRB_ADDRESS_DEVICE:
@@ -474,26 +565,29 @@ static void run_commands(HvXhci *x) {
         }
         case TRB_STOP_EP: {
             int dci = (trb[3] >> 16) & 0x1f;
-            x->ep_running[dci] = 0;
+            HvXhciDev *dv = dev_of_slot(x, slot);
+            dv->ep_running[dci] = 0;
             set_ep_state(x, slot, dci, 3);
             /* The dequeue pointer goes back into the context for the driver to read. */
-            uint64_t deq = x->ep[dci].dequeue | (uint64_t)x->ep[dci].ccs;
+            uint64_t deq = dv->ep[dci].dequeue | (uint64_t)dv->ep[dci].ccs;
             wr(x, out_ctx(x, slot) + 32ull * dci + 8, &deq, 8);
             break;
         }
         case TRB_SET_TR_DEQUEUE: {
             int dci = (trb[3] >> 16) & 0x1f;
             uint64_t p = (uint64_t)trb[1] << 32 | trb[0];
-            x->ep[dci].dequeue = p & ~0xfull;
-            x->ep[dci].ccs = (int)(p & 1);
+            HvXhciDev *dv = dev_of_slot(x, slot);
+            dv->ep[dci].dequeue = p & ~0xfull;
+            dv->ep[dci].ccs = (int)(p & 1);
             wr(x, out_ctx(x, slot) + 32ull * dci + 8, &p, 8);
             break;
         }
         case TRB_RESET_DEVICE: {
-            for (int dci = 2; dci < HV_XHCI_EPS; dci++) x->ep_running[dci] = 0;
+            HvXhciDev *dv = dev_of_slot(x, slot);
+            for (int dci = 2; dci < HV_XHCI_EPS; dci++) dv->ep_running[dci] = 0;
             uint32_t dw3 = (uint32_t)1 << 27; /* default state, address 0 */
             wr(x, out_ctx(x, slot) + 12, &dw3, 4);
-            x->configured = 0;
+            dv->configured = 0;
             break;
         }
         case TRB_NOOP_CMD:
@@ -510,8 +604,10 @@ static void run_commands(HvXhci *x) {
 /* ---- ports ---- */
 
 static void port_connect(HvXhci *x) {
-    x->portsc[0] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)SPEED_FULL << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
-    port_event(x, 0);
+    for (int p = 0; p < x->nports; p++) {
+        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)SPEED_FULL << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+        port_event(x, p);
+    }
 }
 
 static void port_write(HvXhci *x, int p, uint32_t v) {
@@ -550,10 +646,14 @@ static void reset(HvXhci *x) {
     memset(x->intr, 0, sizeof x->intr);
     for (int i = 0; i < HV_XHCI_INTRS; i++) x->intr[i].pcs = 1;
     memset(x->slot_used, 0, sizeof x->slot_used);
-    memset(x->ep_running, 0, sizeof x->ep_running);
-    x->kbd_slot = 0;
-    x->configured = 0;
-    x->portsc[0] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)SPEED_FULL << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+    for (int i = 0; i < HV_XHCI_PORTS; i++) {
+        memset(x->dev[i].ep_running, 0, sizeof x->dev[i].ep_running);
+        x->dev[i].slot = 0;
+        x->dev[i].configured = 0;
+        x->dev[i].protocol = 1;   /* report protocol is the HID default */
+        x->dev[i].idle = 0;
+    }
+    for (int p = 0; p < x->nports; p++) x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)SPEED_FULL << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
     update_irq(x);
 }
 
@@ -566,9 +666,9 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
         if (n++ < 60) fprintf(stderr, "xhci: read +%llx (%u)\n", (unsigned long long)off, size);
     }
     if (off < CAPLENGTH) {
-        static const uint32_t cap[8] = {
+        const uint32_t cap[8] = {
             CAPLENGTH | 0x0100u << 16,                           /* CAPLENGTH, HCIVERSION 1.0 */
-            HV_XHCI_SLOTS | (uint32_t)HV_XHCI_INTRS << 8 | (uint32_t)HV_XHCI_PORTS << 24, /* slots, interrupters, ports */
+            HV_XHCI_SLOTS | (uint32_t)HV_XHCI_INTRS << 8 | (uint32_t)x->nports << 24, /* slots, interrupters, ports */
             1u << 4,                                             /* ERST max 2 segments */
             0,
             1u | (uint32_t)(XECP / 4) << 16,                     /* 64-bit addressing, extended caps */
@@ -581,7 +681,7 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
         if (size == 8 && i + 1 < 8) v |= (uint64_t)cap[i + 1] << 32;
         v >>= 8 * (off & 3);
     } else if (off >= XECP && off < XECP + 16) { /* Supported Protocol: USB 2.0 on port 1 */
-        static const uint32_t ext[4] = {2u | 0x0200u << 16, 0x20425355, 1u | (uint32_t)HV_XHCI_PORTS << 8, 0};
+        const uint32_t ext[4] = {2u | 0x0200u << 16, 0x20425355, 1u | (uint32_t)x->nports << 8, 0};
         uint32_t i = (uint32_t)(off - XECP) / 4;
         v = ext[i];
         if (size == 8 && i + 1 < 4) v |= (uint64_t)ext[i + 1] << 32;
@@ -597,7 +697,7 @@ static uint64_t bar_read(HvPciDev *d, int bar, uint64_t off, unsigned size) {
         case 0x34: v = x->dcbaap >> 32; break;
         case 0x38: v = x->config; break;
         }
-    } else if (off >= PORTREGS && off < PORTREGS + 16u * HV_XHCI_PORTS) {
+    } else if (off >= PORTREGS && off < PORTREGS + 16u * (unsigned)x->nports) {
         int p = (int)(off - PORTREGS) / 16;
         v = (off - PORTREGS) % 16 == 0 ? x->portsc[p] : 0;
     } else if (off >= RT && off < RT + 0x20 + 32u * HV_XHCI_INTRS) {
@@ -639,7 +739,7 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
             if ((v & 1) && !(x->usbcmd & 1)) { /* run */
                 x->usbcmd = (uint32_t)v;
                 x->usbsts &= ~1u;
-                if (x->portsc[0] & PORT_CSC) port_event(x, 0);
+                for (int p = 0; p < x->nports; p++) if (x->portsc[p] & PORT_CSC) port_event(x, p);
             } else if (!(v & 1)) {
                 x->usbcmd = (uint32_t)v;
                 x->usbsts |= 1;
@@ -670,7 +770,7 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
         case 0x34: set64(&x->dcbaap, r - 0x30, v, size); x->dcbaap &= ~0x3full; break;
         case 0x38: x->config = (uint32_t)v; break;
         }
-    } else if (off >= PORTREGS && off < PORTREGS + 16u * HV_XHCI_PORTS) {
+    } else if (off >= PORTREGS && off < PORTREGS + 16u * (unsigned)x->nports) {
         if ((off - PORTREGS) % 16 == 0) port_write(x, (int)(off - PORTREGS) / 16, (uint32_t)v);
     } else if (off >= RT + 0x20 && off < RT + 0x20 + 32u * HV_XHCI_INTRS) {
         struct HvXhciIntr *it = &x->intr[(off - RT - 0x20) / 32];
@@ -705,15 +805,17 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
         if (slot == 0) {
             x->cmd_running = 1;
             run_commands(x);
-        } else if (slot == x->kbd_slot) {
+        } else if (slot == x->dev[HV_XHCI_DEV_KEYBOARD].slot || (x->nports > 1 && slot == x->dev[HV_XHCI_DEV_TABLET].slot)) {
+            HvXhciDev *dv = dev_of_slot(x, slot);
             int dci = (int)(v & 0xff);
             if (dci < 1 || dci >= HV_XHCI_EPS) return;
             /* A doorbell starts a stopped endpoint again (a halted one waits for Reset Endpoint). */
             uint32_t state = rd32(x, out_ctx(x, slot) + 32ull * dci) & 7;
             if (state == 2) return;
             if (state != 1) set_ep_state(x, slot, dci, 1);
-            x->ep_running[dci] = 1;
-            if (dci == 1) run_ep0(x, slot);
+            dv->ep_running[dci] = 1;
+            if (dci == 1) run_ep0(x, dv);
+            else if (dci == KBD_DCI_IN && dv->kind == HV_XHCI_DEV_TABLET) { __atomic_add_fetch(&x->tab_in_doorbells, 1, __ATOMIC_RELAXED); run_tab_in(x); }
             else if (dci == KBD_DCI_IN) { __atomic_add_fetch(&x->in_doorbells, 1, __ATOMIC_RELAXED); run_ep_in(x); }
         }
     }
@@ -778,23 +880,127 @@ size_t hv_xhci_input_status(const HvXhci *x, char *buf, size_t n) {
     int w = snprintf(buf, n, "xhci-input: configured=%d kbd_slot=%d ep_in_running=%d key_events=%llu reports_queued=%llu coalesced=%llu delivered=%llu pending=%u in_doorbells=%llu "
                      "starved_polls=%llu kbd_events=%llu erdp_writes=%llu erdp_writes_after_first_kbd_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves an application acted) "
                      "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu set_report=%llu get_report=%llu other=%llu stalled=%llu desc_types_asked=0x%x (HID descriptors are read only if get_report_desc>0) intr: force_intr0=%d remapped=%llu dropped_unset_ring=%llu",
-                     x->configured, x->kbd_slot, x->kbd_slot ? x->ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), dl, pending, L(in_doorbells),
+                     x->dev[0].configured, x->dev[0].slot, x->dev[0].slot ? x->dev[0].ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), dl, pending, L(in_doorbells),
                      L(starved_polls), kev, ew, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v,
-                     L(ctl_total), L(ctl_get_dev_desc), L(ctl_get_cfg_desc), L(ctl_get_str_desc), L(ctl_get_report_desc), L(ctl_set_config), L(ctl_set_idle), L(ctl_set_protocol), L(ctl_set_report), L(ctl_get_report), L(ctl_other), L(ctl_stalled),
-                     (unsigned)__atomic_load_n(&x->ctl_desc_types_seen, __ATOMIC_RELAXED),
-                     g_force_intr0, (unsigned long long)__atomic_load_n(&g_intr_remapped, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&g_intr_dropped, __ATOMIC_RELAXED));
+                     L(dev[0].ctl.total), L(dev[0].ctl.get_dev_desc), L(dev[0].ctl.get_cfg_desc), L(dev[0].ctl.get_str_desc), L(dev[0].ctl.get_report_desc), L(dev[0].ctl.set_config), L(dev[0].ctl.set_idle), L(dev[0].ctl.set_protocol), L(dev[0].ctl.set_report), L(dev[0].ctl.get_report), L(dev[0].ctl.other), L(dev[0].ctl.stalled),
+                     (unsigned)__atomic_load_n(&x->dev[0].ctl.desc_types_seen, __ATOMIC_RELAXED),
+                     x->force_intr0, L(intr_remapped), L(intr_dropped));
 #undef L
     return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
 }
 
 void hv_xhci_poll(HvXhci *x) {
-    if (!x || x->rhead == x->rtail) return;
-    run_ep_in(x);
+    if (!x) return;
+    if (x->rhead != x->rtail) run_ep_in(x);
+    if (x->nports > 1 && x->thead != x->ttail) run_tab_in(x);
+}
+
+/* ---- the tablet's host side ---- */
+
+int hv_xhci_tablet_present(const HvXhci *x) { return x && x->nports > 1; }
+
+/* Queue one report from the current state; `dz` is the wheel delta of THIS report only. Caller holds x->mu. When the queue is full the newest report is replaced (position and buttons are
+   states; wheel deltas add up, clamped) so the final state is never lost. */
+static void tab_queue(HvXhci *x, int dz) {
+    uint8_t rp[8] = {x->tbuttons, (uint8_t)x->tx, (uint8_t)(x->tx >> 8), (uint8_t)x->ty, (uint8_t)(x->ty >> 8), 0, 0, 0};
+    if (dz > 127) dz = 127; else if (dz < -127) dz = -127;
+    rp[5] = (uint8_t)(int8_t)dz;
+    if (x->ttail - x->thead < HV_XHCI_REPORTS) { memcpy(x->treports[x->ttail++ % HV_XHCI_REPORTS], rp, 8); __atomic_add_fetch(&x->tab_reports_queued, 1, __ATOMIC_RELAXED); }
+    else {
+        uint8_t *last = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+        int sum = (int8_t)last[5] + dz; if (sum > 127) sum = 127; else if (sum < -127) sum = -127;
+        memcpy(last, rp, 8); last[5] = (uint8_t)(int8_t)sum;
+        x->tab_coalesced++;
+    }
+}
+
+static void tab_flush(HvXhci *x) { hv_machine_wake(x->m); }
+
+void hv_xhci_tablet_abs(HvXhci *x, int ax, int ay) {
+    if (!hv_xhci_tablet_present(x)) return;
+    pthread_mutex_lock(&x->mu);
+    x->tx = (uint16_t)(ax < 0 ? 0 : ax > HV_XHCI_TABLET_MAX ? HV_XHCI_TABLET_MAX : ax);
+    x->ty = (uint16_t)(ay < 0 ? 0 : ay > HV_XHCI_TABLET_MAX ? HV_XHCI_TABLET_MAX : ay);
+    __atomic_add_fetch(&x->tab_events, 1, __ATOMIC_RELAXED);
+    tab_queue(x, 0);
+    pthread_mutex_unlock(&x->mu);
+    tab_flush(x);
+}
+
+/* d pixels of a display `span` pixels wide (span = size - 1) in tablet units, rounded half away from zero (so +n and -n are symmetric) */
+static long scale_round(long d, long span) {
+    long n = d * HV_XHCI_TABLET_MAX;
+    return (n >= 0 ? n + span / 2 : n - span / 2) / span;
+}
+
+void hv_xhci_tablet_move_rel(HvXhci *x, int dx, int dy, int dw, int dh) {
+    if (!hv_xhci_tablet_present(x) || dw < 2 || dh < 2) return;
+    pthread_mutex_lock(&x->mu);
+    /* one pixel = 0x7fff / (size - 1) units, so pixel 0 is 0 and the last pixel is 0x7fff; the position is rounded, never accumulated as pixels (a size change keeps the fraction) */
+    long nx = (long)x->tx + scale_round(dx, dw - 1), ny = (long)x->ty + scale_round(dy, dh - 1);
+    x->tx = (uint16_t)(nx < 0 ? 0 : nx > HV_XHCI_TABLET_MAX ? HV_XHCI_TABLET_MAX : nx);
+    x->ty = (uint16_t)(ny < 0 ? 0 : ny > HV_XHCI_TABLET_MAX ? HV_XHCI_TABLET_MAX : ny);
+    __atomic_add_fetch(&x->tab_events, 1, __ATOMIC_RELAXED);
+    tab_queue(x, 0);
+    pthread_mutex_unlock(&x->mu);
+    tab_flush(x);
+}
+
+void hv_xhci_tablet_button(HvXhci *x, int button, int down) {
+    if (!hv_xhci_tablet_present(x) || button < 0 || button > 2) return;
+    uint8_t bit = (uint8_t)(1u << button);
+    pthread_mutex_lock(&x->mu);
+    x->tbuttons = down ? (uint8_t)(x->tbuttons | bit) : (uint8_t)(x->tbuttons & ~bit);
+    __atomic_add_fetch(&x->tab_events, 1, __ATOMIC_RELAXED);
+    tab_queue(x, 0);
+    pthread_mutex_unlock(&x->mu);
+    tab_flush(x);
+}
+
+void hv_xhci_tablet_wheel(HvXhci *x, int dz) {
+    if (!hv_xhci_tablet_present(x) || !dz) return;
+    pthread_mutex_lock(&x->mu);
+    __atomic_add_fetch(&x->tab_events, 1, __ATOMIC_RELAXED);
+    /* HID Wheel: positive = away from the user, the same sign as Linux REL_WHEEL / hv_vm_mouse_wheel (QEMU's usb-tablet flips its own internal sign before it writes the report; the report itself is not flipped here) */
+    tab_queue(x, dz);
+    pthread_mutex_unlock(&x->mu);
+    tab_flush(x);
+}
+
+size_t hv_xhci_tablet_status(const HvXhci *x, char *buf, size_t n) {
+    if (!buf || !n) return 0;
+    buf[0] = 0;
+    if (!hv_xhci_tablet_present(x)) return 0;
+#define L(f) ((unsigned long long)__atomic_load_n((const uint64_t *)&x->f, __ATOMIC_RELAXED))
+    unsigned long long kev = L(tab_xfer_events), ew = L(erdp_writes), e0 = L(tab_erdp_at_first);
+    unsigned pending = (unsigned)(__atomic_load_n(&x->ttail, __ATOMIC_RELAXED) - __atomic_load_n(&x->thead, __ATOMIC_RELAXED));
+    const char *v = kev == 0 ? "no_buffer" : ew > e0 ? "yes" : "no";
+    const HvXhciDev *d = &x->dev[HV_XHCI_DEV_TABLET];
+    int w = snprintf(buf, n, "xhci-tablet: configured=%d slot=%d ep_in_running=%d protocol=%d idle=%d pos=%u,%u buttons=%u events=%llu reports_queued=%llu coalesced=%llu delivered=%llu pending=%u in_doorbells=%llu "
+                     "starved_polls=%llu xfer_events=%llu erdp_writes_after_first_tablet_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves a pointer moved on screen) "
+                     "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu get_report=%llu other=%llu stalled=%llu",
+                     d->configured, d->slot, d->slot ? d->ep_running[TAB_DCI_IN] : 0, d->protocol, d->idle, (unsigned)x->tx, (unsigned)x->ty, (unsigned)x->tbuttons, L(tab_events), L(tab_reports_queued), L(tab_coalesced), L(tab_delivered), pending, L(tab_in_doorbells),
+                     L(tab_starved_polls), kev, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v,
+                     (unsigned long long)d->ctl.total, (unsigned long long)d->ctl.get_dev_desc, (unsigned long long)d->ctl.get_cfg_desc, (unsigned long long)d->ctl.get_str_desc, (unsigned long long)d->ctl.get_report_desc,
+                     (unsigned long long)d->ctl.set_config, (unsigned long long)d->ctl.set_idle, (unsigned long long)d->ctl.set_protocol, (unsigned long long)d->ctl.get_report, (unsigned long long)d->ctl.other, (unsigned long long)d->ctl.stalled);
+#undef L
+    return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
+}
+
+void hv_xhci_configure(HvXhci *x, int force_intr0, int tablet) {
+    x->force_intr0 = force_intr0 != 0;
+    x->nports = tablet ? 2 : 1;
+    x->dev[HV_XHCI_DEV_KEYBOARD].kind = HV_XHCI_DEV_KEYBOARD;
+    x->dev[HV_XHCI_DEV_TABLET].kind = HV_XHCI_DEV_TABLET;
+    reset(x);   /* ports and device state follow the new port count */
 }
 
 HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
     HvXhci *x = calloc(1, sizeof *x);
     x->m = m;
+    x->nports = 1;
+    x->dev[HV_XHCI_DEV_KEYBOARD].kind = HV_XHCI_DEV_KEYBOARD;
+    x->dev[HV_XHCI_DEV_TABLET].kind = HV_XHCI_DEV_TABLET;
     pthread_mutex_init(&x->mu, NULL);
     /* QEMU's xHCI IDs. Class 0x0c0330 with revision 0: macOS's IOPCIClassMatch compares all 32 bits. */
     hv_pci_init(&x->pci, 0x1b36, 0x000d, 0x0c033000, 0x1af4, 0x1100);
@@ -808,6 +1014,6 @@ HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
         free(x);
         return NULL;
     }
-    reset(x);
+    hv_xhci_configure(x, g_default_force_intr0, g_default_tablet);   /* this VM run's options; counters start at 0 (calloc) */
     return x;
 }

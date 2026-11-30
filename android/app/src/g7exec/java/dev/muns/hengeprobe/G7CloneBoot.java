@@ -145,6 +145,8 @@ public final class G7CloneBoot {
     static volatile boolean bootEnvExport = false;   // --boot-env-export (default OFF, not remembered): the runner opens the clone's disk and AUX READ-ONLY, writes 'g7-bootenv:' lines (GPT, APFS volumes, Preboot/Recovery names, NVRAM variable names, LocalPolicy sha256; never the ECID) to the run log and exits WITHOUT creating a machine. Clone only (refused for the direct boot). docs/research/boot-env-export.md
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
+    static volatile boolean xhciIntrZero = false;    // --xhci-intr-zero (default OFF, not remembered): every xHCI event goes to interrupter 0 (QEMU vmapple conditional-intr-mapping in pin mode). Experiment for the keyboard not reaching the guest; effect UNVERIFIED
+    static volatile boolean usbTablet = false;      // --usb-tablet (default OFF, not remembered): a USB HID tablet (absolute pointer) on the xHCI's second port; the pointer input then goes to it instead of the virtio mouse. Effect UNVERIFIED
     static volatile boolean skipUber = false;       // LAGFX_SKIP_UBER=1 (TEMPORARY compatibility path, default OFF: the Uber pair VfxXgh/A2Xghfc is not built and its draws are skipped; NOT a fix)
     static volatile boolean dispatchCap256 = false; // LAGFX_DISPATCH_MAX_ITERS=256 (diagnostic, default OFF: shorter dispatch-loop guard in the translated Uber)
     static volatile File pipeCacheFile = null;   // LAGFX_PIPELINE_CACHE=<file> (experiment: a persistent VkPipelineCache so a repeat of the 17-54 s Turnip compile can be answered by the driver's cache; null = OFF, never remembered; the file lives in the app's external files folder, one per device/driver (the driver ignores a foreign blob))
@@ -575,8 +577,10 @@ public final class G7CloneBoot {
             if (pointerOverlay) cmd.add("--pointer-overlay");
             if (nvramCapture) cmd.add("--nvram-capture");
             if (exportNow) cmd.add("--boot-env-export");
+            if (xhciIntrZero) cmd.add("--xhci-intr-zero");
+            if (usbTablet) cmd.add("--usb-tablet");
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well
-            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
+            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; xhci_intr_zero=" + (xhciIntrZero ? "on" : "off") + "; usb_tablet=" + (usbTablet ? "on" : "off") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;
             spawningRun = rid;
             try { p = sp.spawn(cmd); }

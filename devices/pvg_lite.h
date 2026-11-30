@@ -109,6 +109,7 @@ uint32_t hv_pvg_lite_bad_complete_logged(void);
 
 /* The size macOS is told its screen is. Set before the machine starts; default 1920 x 1080. */
 void hv_pvg_lite_set_mode(uint32_t width, uint32_t height);
+void hv_pvg_lite_mode(uint32_t *width, uint32_t *height);   /* read-only: the mode set above (default included) */
 void hv_pvg_lite_set_size_mm(uint32_t width_mm, uint32_t height_mm);
 
 /* HV_PVG_TALLY diagnostic (read-only; set at creation time, before hv_pvg_lite_create -- see p->tally in

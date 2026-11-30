@@ -183,6 +183,7 @@ public class G7CloneBootTest {
         check("--nvram-capture is OFF by default (not on the command line)", !cmd.contains("--nvram-capture") && !G7CloneBoot.nvramCapture);
         check("D45: the runner is told to publish the picture itself when it changes (--frame-file-auto-ms 1000, exactly once)", cmd.contains("--frame-file-auto-ms 1000") && cmd.split("--frame-file-auto-ms", -1).length == 2 && G7CloneBoot.frameFileAutoMs == 1000);
         check("--boot-env-export is OFF by default (not on the command line)", !cmd.contains("--boot-env-export") && !G7CloneBoot.bootEnvExport);
+        check("--xhci-intr-zero and --usb-tablet are OFF by default (not on the command line, run config says off)", !cmd.contains("--xhci-intr-zero") && !cmd.contains("--usb-tablet") && !G7CloneBoot.xhciIntrZero && !G7CloneBoot.usbTablet && G7CloneBoot.lastRunConfig.contains("xhci_intr_zero=off; usb_tablet=off"));
         waitDone(s.run);
         File log = G7ExecLauncher.logFile(files, s.run.logName());
         String lt = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
@@ -264,6 +265,18 @@ public class G7CloneBootTest {
             G7CloneBoot.Start ds = G7CloneBoot.startDirectWith(sp(f0), ROMS, true, () -> false, lib, ext, dpE.getCanonicalFile(), files, true, none, 0, 900);
             G7CloneBoot.bootEnvExport = false;
             check("boot-env export is refused for the direct boot of the original pair, nothing spawned", !ds.started && ds.message.contains("복제본 전용") && spawned == nE);
+        {   // xHCI interrupter-0 mapping and USB tablet: default OFF, each is one plain flag, independent of the other, nothing else changes, and the effective value is in the run config text
+            for (int mask = 1; mask <= 3; mask++) {
+                G7CloneBoot.xhciIntrZero = (mask & 1) != 0; G7CloneBoot.usbTablet = (mask & 2) != 0;
+                Fake xf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
+                G7CloneBoot.Start xs = G7CloneBoot.startWith(sp(xf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+                String xc = String.join(" ", lastCmd), rc = G7CloneBoot.lastRunConfig;
+                G7CloneBoot.xhciIntrZero = false; G7CloneBoot.usbTablet = false;
+                check("xhci-intr-zero/usb-tablet mask " + mask + ": flags appear exactly as chosen (once each), boot mode stays normal, usb mode and installer/ecid flags unchanged, run config says so",
+                      xs.started && xc.split("--xhci-intr-zero", -1).length == ((mask & 1) != 0 ? 2 : 1) && xc.split("--usb-tablet", -1).length == ((mask & 2) != 0 ? 2 : 1) && xc.contains("--boot-mode normal") && xc.contains("--usb-mode 0") && !xc.contains("--installer") && !xc.contains("--ecid ")
+                      && rc.contains("xhci_intr_zero=" + ((mask & 1) != 0 ? "on" : "off") + "; usb_tablet=" + ((mask & 2) != 0 ? "on" : "off")));
+                waitDone(xs.run);
+            }
         }
         for (int um = 1; um <= 3; um++) {
             Fake uf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);

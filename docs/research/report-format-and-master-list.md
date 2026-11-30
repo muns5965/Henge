@@ -21,10 +21,10 @@
 | # | 과제 | 상태 | 기존 구현 / 남은 세부 | 기기 시험 | 우선 |
 |---|---|---|---|---|---|
 | 1 | Turnip 장시간 컴파일·DEVICE_LOST 원인 | 분석 중 | 증상 기록·가설 약화(ledger 123–134) / 원인 미확정 | 필요 | P0 |
-| 2 | Qualcomm -13(같은 FS) 원인 | 분석 중 | 매트릭스·fbfetch 차이 분석 / 원인 미확정 | 필요 | P0 |
+| 2 | Qualcomm -13 원인 | 분석 중 | 매트릭스·fbfetch 차이 분석; 1796011443753(A840 stock) 실패 3건 = Uber 2(fs A2Xghfc 255,588 B, raster_order ON) + attachment_clear_frag_lph 1(fs 444 B, raster_order OFF, color_write_masks 0 15 15 15, 포맷 97·97) — 별개 사례로 구분; 444 B 번들은 호스트 lavapipe에서 3회 모두 빌드 성공(재현 안 됨, 드라이버 특이) / 원인 미확정 | 필요 | P0 |
 | 3 | barrier pipe-hold 120 s 상한 | 구현 완료·검증 대기 | 구현+단위시험 4d(호스트) / DEVICE_LOST와의 관계 미확인 | 필요 | P0 |
 | 4 | a64_pipe_wait_mask 해제 경로 시험 | 구현 완료·검증 대기(강제 동기 전환 안전성 보강 포함) | C2: 강제 동기 빌드가 워커 결과 재사용·orphan 처리(이중 빌드 방지)+static 테이블 데이터 레이스 2건 수정 / 드라이버 내부 정체는 코드로 증명 불가 | 불필요 | P0 |
-| 5 | Poll 호출 1 ms 제한 | 구현 완료·검증 대기 | 구현+호스트(일반·TSAN) / 기기 미검증 | 필요 | P1 |
+| 5 | Poll 호출 1 ms 제한 | 구현 완료·검증 대기 | 구현+호스트(일반·TSAN); 기기: Qualcomm 300 s 1회 실행에서 적용 상태로 timeout·DEVICE_LOST 0(단 단독 효과는 분리 안 됨) / 효과 분리·Turnip 기기 미검증 | 필요 | P1 |
 | 6 | Poll 시험 CI 편입 | 완료(호스트+CI 성공) | CI 스텝 추가, engine job에서 Poll 스텝 success 확인(e36e473·9e513e9 계열) | 불필요 | P1 |
 | 7 | Poll 추가 시험(다른 타임스탬프·clock 실패) | 완료(호스트+CI 성공) | skew 결함 수정·clock 실패 fail-open·다른 타임스탬프 시험; CI에서 Poll 스텝이 같은 시험을 실행해 success | 불필요 | P2 |
 | 8 | Render Replay 실입력 → pipeline-repro | 부분 구현(Android 캡처 선택 UI 추가) | 복원: draw 인자·viewport·scissor·정점/인덱스·버퍼·텍스처(mip 포함)·sampler·attachment 초기 내용·depth/stencil·bias / 미복원: push constant(캡처에 기록 없음)·blend constant·stencil 연산·storage image·layer/3D/압축·앞선 draw 결과 / UI는 CI 컴파일·기기 미확인 | 불필요 | P0 |
@@ -41,11 +41,11 @@
 | 19 | PVG 표면 publish | 분석 중(문서 완료: 게시 경로는 끝까지 구현됨) | 남은 것은 게시가 아니라 GPU 이미지 내용(거의 검정); swap 모드 기기 실행으로 확인 필요 / docs/g7-surface-publish-status.md | 필요 | P2 |
 | 20 | 422f mapped texture | 부분 구현 | planar422 구현(호스트) / plane offset 미확정·기기 미검증 | 필요 | P2 |
 | 21 | S8·Y700 GPU 호환 | 분석 중(요구 항목표·기기 체크리스트 완료) | lagfx 하드 요구는 dynamicRendering 하나; 730/725 stock 드라이버 1.1대로 불가 추정, Turnip 필요 / Y700이 725인지 730인지 미확인 / docs/g7-adreno7xx-compat.md | 필요 | P2 |
-| 22 | 게스트 키보드·마우스 | 부분 구현 | xHCI 보고 전달(호스트·로그) / 게스트 소비 미확인 | 필요 | P2 |
+| 22 | 게스트 키보드·마우스 | 부분 구현(P0로 상향) | xHCI 키보드·virtio 마우스 존재, 버퍼 전달(마우스 11k·키보드 95) 로그; 게스트 소비 증거 카운터(xHCI guest_consumed, virtio 마우스 recycled·config_queries, 주기·종료 로그 줄) 추가 / 게스트 포인터 0,0·GPU 커서 op 0·화면 반응 미확인(ABC 메뉴는 자동 표시라 근거 아님) | 필요 | P0 |
 | 23 | 4K 지원 | 부분 구현(Henge SHM 동적 크기 구현·호스트 시험) | SHM을 해상도별 sparse 파일(최대 8192x4320)로 변경, 4K 31.6 MiB 통과, 검증 함수·시험 95건 / JNI(ui_jni.c)·runner 변경은 NDK 없이 미컴파일, 4K 기기 실행·락 시간(4K ~10 ms 추정) 미측정, display_buf 4096 한도는 유지 | 필요 | P3 |
 | 24 | GPU sync guards 간헐 SIGSEGV | 구현 완료·검증 대기(방어 수정, 원인 미확정) | shutdown에 제한 시간 wait-idle 추가+setvbuf; 수정 전 0/150·수정 후 0/40 크래시 = 비재현이라 가설 미증명 | 필요 | P1 |
-| 25 | 공통 run_id | 구현 완료·검증 대기(호스트, GPU 로그 첫 줄 반영) | G7RunId + lagfx 로그 첫 줄 `g7-run-id:`(번들 식별 해시에는 넣지 않음) / 기기 로그로 확인 필요 | 불필요 | P2 |
-| 26 | ZIP 내부 검증 | 구현 완료·검증 대기(호스트) | G7ZipVerify(CLI)+export-members.txt(내보내기 형식 변경) / 실제 기기 ZIP 미검증 | 불필요 | P3 |
+| 25 | 공통 run_id | 완료(호스트 + 실제 기기 산출물 확인, ledger 148) | G7RunId + lagfx 로그 첫 줄 `g7-run-id:`; 1796011443753 실행에서 VM 로그·GPU 로그 첫 줄·ZIP export-info 모두 20261130-130403-753 일치(run_id_consistent=yes) / 남은 것 없음 | 불필요 | P2 |
+| 26 | ZIP 내부 검증 | 완료(호스트 + 실제 기기 ZIP, ledger 148) | G7ZipVerify(CLI)+export-members.txt; 실제 기기 ZIP g7_export_20261130-130403-753에 프로젝트 검증기 실행: `ZIP OK: 153 members`, run_id 일치; 목록 152개의 크기·CRC 독립 대조 불일치 0 / 시간대 다른 PC 검증 결함 수정(Agent J) | 불필요 | P3 |
 | 27 | async 컴파일 호스트 시험 모음 | 구현 완료·호스트 시험 통과(CI 대기) | 에이전트 C: 롤백·혼합·다채널·종료·RSS 시험(arm64-pipe-async-bound-unit, lavapipe) / 실제 mapped surface·Compute 활성 경로 미시험 | 불필요 | P1 |
 | 28 | 통합 APK CI 확인 | 완료(CI 성공) | 132da77 APK CI 성공(henge-g7-lagfx-test-apk 약 16.7 MB), IPA 성공 / 설치·기기 실행은 이 과제의 범위 밖(완료 기준: CI 성공) | 불필요 | P1 |
 | 29 | Android 전용 코드 사전 컴파일 검사(APK 전체 빌드 이전) | 구현 완료·CI 미확인 | tools/check-g7exec-java.sh(STUB/FULL), 중복 정의 재현 시 실패 확인 / FULL 모드는 CI에서 첫 실행 | 불필요 | P1 |
@@ -61,7 +61,7 @@
 | 39 | RAM·Swap | 분석 중 | 기기 로그의 메모리/swap 수치 분석 대기(Agent I); 과제 미등록이던 항목 | 필요 | P3 |
 | 40 | GPU 실행 완료율(올바른 출력·이전 APK 대비) | 분석 중(Agent J) | #31 센서스는 로그 분석 산출물로 완료; 판정 세분화(지연 성공/완료 미확인/hard timeout/DEVICE_LOST/출력 오류/정상) + sha별 비교표 + 올바른 출력 비율 | 불필요(로그 기반) | P0 |
 
-기술 과제 집계(목록과 대조, ledger 146): 40건 / 최종 완료 4(#6 #7 #28 #31) / 구현 완료·검증 대기 17(#3 #4 #5 #9 #10 #11 #12 #13 #16 #24 #25 #26 #27 #29 #30 #32 #38) / 부분 구현 8(#8 #17 #18 #20 #22 #23 #33 #35) / 분석 중 11(#1 #2 #14 #15 #19 #21 #34 #36 #37 #39 #40) / 검증 중 0 / 미착수 0 / 남은 36. 기기 검증까지 끝난 과제는 0.
+기술 과제 집계(목록과 대조, ledger 148): 40건 / 최종 완료 6(#6 #7 #25 #26 #28 #31) / 구현 완료·검증 대기 15(#3 #4 #5 #9 #10 #11 #12 #13 #16 #24 #27 #29 #30 #32 #38) / 부분 구현 8(#8 #17 #18 #20 #22 #23 #33 #35) / 분석 중 11(#1 #2 #14 #15 #19 #21 #34 #36 #37 #39 #40) / 검증 중 0 / 미착수 0 / 남은 34. 기기 시험 산출물로 확인된 과제는 #25·#26(완료 처리), #5는 부분 근거만.
 
 완료 기준: 기기 시험 불필요 과제는 호스트 시험+CI 성공 및 정해진 산출물이 있으면 완료 처리. 기기 필요 과제는 기기 검증 전에는 "구현 완료·검증 대기"까지만.
 

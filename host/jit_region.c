@@ -198,3 +198,22 @@ uint32_t *hv_jit_reserve(HvJitRegion *region, size_t words) {
 void hv_jit_reset(HvJitRegion *region) {
     region->used = 0;
 }
+
+long hv_jit_release(HvJitRegion *region, size_t from_words, size_t to_words) {
+#if defined(__APPLE__)
+    (void)region; (void)from_words; (void)to_words;
+    return 0;
+#else
+    if (!region || !region->owned || !region->base || !region->rw_diff) return 0;   /* only the memfd split this file mapped itself */
+    if (to_words > region->capacity) to_words = region->capacity;
+    if (from_words >= to_words) return 0;
+    long page = sysconf(_SC_PAGESIZE);
+    size_t unit = page > 0 ? (size_t)page : 4096;
+    size_t a = (from_words * sizeof(uint32_t) + unit - 1) & ~(unit - 1);
+    size_t b = (to_words * sizeof(uint32_t)) & ~(unit - 1);
+    if (a >= b) return 0;
+    uint8_t *rw = (uint8_t *)region->base + region->rw_diff;
+    if (madvise(rw + a, b - a, MADV_REMOVE) != 0) return -1;
+    return (long)(b - a);
+#endif
+}

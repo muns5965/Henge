@@ -48,6 +48,15 @@ void hv_flush_blocks(HvMachine *m) {
     m->nblocks = 0;
     m->nslots = 0;
     m->nxchained = 0;
+    /* D65: HV_JIT_RELEASE=1 (default OFF). Every other CPU is parked and every translation, branch cache and return table was just dropped, so the whole old region is dead (HV_JIT_POISON below
+       zeroes it for the same reason). Give its pages back instead of keeping 256 MB of dead code resident (or swapped out by a phone that is short of memory); new blocks fault fresh pages in as they are placed.
+       Linux / Android memfd region only (hv_jit_release is a no-op elsewhere); a refusal changes nothing. */
+    if (hv_knob[HV_K_JITREL]) {
+        size_t dead = m->jit.used < m->jit.capacity ? m->jit.used : m->jit.capacity;
+        long r = hv_jit_release(&m->jit, 0, dead);
+        if (r > 0) { m->stats.jit_release_calls++; m->stats.jit_release_bytes += (uint64_t)r; }
+        else if (r < 0) m->stats.jit_release_fail++;
+    }
     hv_jit_reset(&m->jit);
     m->jit.limit = hv_knob[HV_K_JITCAP] > 0 ? ((size_t)hv_knob[HV_K_JITCAP] << 20) / sizeof(uint32_t) : 0; /* MB of it to use (testing) */
     /* HV_JIT_POISON: nothing old is left to run, so a stale pointer faults where it is used. */

@@ -151,6 +151,9 @@ public final class G7CloneBoot {
     static volatile File gpuDumpDir = null;
     static volatile File airCaptureBase = null;   // LAGFX_AIR_CAPTURE_DIR parent: rejected-AIR + pipeline-failure bundles only (not the full dump), on whenever GPU execution is on
 
+    /** The identity of the run being started (G7RunId): set by startCore around the spawn, so the GPU log and the dump / capture folders of THIS run carry the same stamp as its VM log. null (tests, other callers): each reads the clock itself, as before. */
+    static volatile G7RunId spawningRun = null;
+
     static void lagfxEnv(java.util.Map<String, String> env, List<String> cmd) {
         lastLagfxLogName = "";   // reset FIRST: a run whose runner gets no LAGFX_LOG_FILE (the early returns below) must not inherit the previous run's name
         int i = cmd.indexOf("--shm");
@@ -158,7 +161,9 @@ public final class G7CloneBoot {
         File dir = new File(cmd.get(i + 1)).getParentFile();
         if (dir == null) return;
         env.put("LAGFX_LOG_LEVEL", "trace");
-        final File lagfxLog = new File(dir, LAGFX_LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");
+        final G7RunId rid = spawningRun;
+        final File lagfxLog = new File(dir, rid != null ? rid.lagfxName() : LAGFX_LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");
+        if (rid != null) env.put("LAGFX_RUN_ID", rid.id);   // the library may print it in its own first line; the file name already carries the stamp
         env.put("LAGFX_LOG_FILE", lagfxLog.getPath());
         lastLagfxLogName = lagfxLog.getName();   // written to the run log header (g7-lagfx-log:) so the lagfx log of THIS run is found by name, never by 'newest'
         StringBuilder note = new StringBuilder();
@@ -199,16 +204,16 @@ public final class G7CloneBoot {
         if (displayEvents) { env.put("G7_PVG_DISPLAY_EVENTS", "1"); note.append("display events experiment ON (G7_PVG_DISPLAY_EVENTS=1, read by the runner after its HV_* scrub); "); } if (gpuExec) { env.put("LAGFX_ARM64_EXEC", "1"); env.put("LAGFX_VK_LEGACY_RENDERPASS_GPU", "1"); note.append("GPU execution ON (LAGFX_ARM64_EXEC=1; LAGFX_VK_LEGACY_RENDERPASS_GPU=1: a GPU without dynamic rendering, e.g. the Tab S8, tries the legacy render-pass path instead of the built-in graphics; no effect on a GPU that has it); "); if (gpuWritebackMode == 1) { env.put("LAGFX_ARM64_MAPPED_WRITEBACK", "1"); note.append("write-back experiment ON, immediate (LAGFX_ARM64_MAPPED_WRITEBACK=1: a rendered display surface is written to the guest after each exec); "); } else if (gpuWritebackMode == 2) { env.put("LAGFX_ARM64_MAPPED_WRITEBACK", "swap"); note.append("write-back experiment ON, deferred (LAGFX_ARM64_MAPPED_WRITEBACK=swap: owed surfaces are written before each display command); "); } else note.append("write-back experiment off; "); if (gpuWritebackMode != 0) { env.put("LAGFX_WB_VERIFY", "1"); note.append("write-back verify ON (LAGFX_WB_VERIFY=1, read-only, max 8 compares, 10 s apart); "); } } else note.append("GPU execution off; ");
         File cap = airCaptureBase;
         if (gpuExec && cap != null && gpuDumpDir == null) {   // selective capture without the full dump: the dump folder (if any) already receives the same files
-            File capRun = new File(cap, "run-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US).format(new java.util.Date()));
+            File capRun = new File(cap, rid != null ? rid.dumpFolderName() : "run-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US).format(new java.util.Date()));
             try { java.nio.file.Files.createDirectories(capRun.toPath()); env.put("LAGFX_AIR_CAPTURE_DIR", capRun.getPath());
-                  try { java.nio.file.Files.write(new File(capRun, G7ExecDumpExport.INFO).toPath(), ("run_id=" + capRun.getName().substring(4) + "\nlagfx_log=" + lagfxLog.getName() + "\nvm_log=" + vmLogName + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW); }   // the exact link of this capture folder to its two logs: the export needs no time guess for new runs
+                  try { java.nio.file.Files.write(new File(capRun, G7ExecDumpExport.INFO).toPath(), ("run_id=" + capRun.getName().substring(4) + "\nlagfx_log=" + lagfxLog.getName() + "\nvm_log=" + vmLogName + "\n" + (rid != null ? rid.infoLines().substring(rid.infoLines().indexOf('\n') + 1) : "")).getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW); }   // the exact link of this capture folder to its two logs: the export needs no time guess for new runs
                   catch (java.io.IOException | RuntimeException e) { note.append("(capture run-info.txt not written: ").append(e.getClass().getSimpleName()).append(") "); } note.append("air_capture=ON (LAGFX_AIR_CAPTURE_DIR=").append(capRun.getPath()).append("); "); }
             catch (java.io.IOException | RuntimeException e) { note.append("air_capture=off (").append(e.getClass().getSimpleName()).append("); "); }
         }
         File dd = gpuDumpDir;
         if (dd == null) note.append("GPU data dump off");
         else {
-            File runDir = new File(dd, "run-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US).format(new java.util.Date()));   // one folder per run: no mixing, no name clashes
+            File runDir = new File(dd, rid != null ? rid.dumpFolderName() : "run-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US).format(new java.util.Date()));   // one folder per run: no mixing, no name clashes
             try {
                 java.nio.file.Files.createDirectories(runDir.getParentFile().toPath());
                 java.nio.file.Files.createDirectory(runDir.toPath());   // must be NEW: an existing folder is an error, never reused
@@ -216,7 +221,7 @@ public final class G7CloneBoot {
                 env.put("LAGFX_ARM64_DUMP_DIR", runDir.getPath());
                 if (captureData && gpuExec) { env.put("LAGFX_ARM64_DUMP_DATA", "1"); note.append("render_replay=ON (LAGFX_ARM64_DUMP_DATA=1, library caps: 256 draws / 128 MiB); "); }
                 try {   // ties this dump to its lagfx log and to the build (the export reads it; older dumps have none and are matched by time)
-                    String info = "run_id=" + runDir.getName().substring(4) + "\nlagfx_log=" + lagfxLog.getName() + "\nvm_log=" + vmLogName + "\ngpu_exec=" + gpuExec + "\njit_mb=" + jitArg + "\njit_exact=" + (exact ? "ON" : "OFF") + "\njit_exact_peak_mib=" + (exact ? statsExactPeakName(statsExactPeakMib) : "n/a") + "\nhenge_commit=" + G7ExecLauncher.HENGE_SHA + "\nlagfx_commit=" + G7ExecLauncher.LAGFX_SHA + "\n";
+                    String info = "run_id=" + runDir.getName().substring(4) + "\nlagfx_log=" + lagfxLog.getName() + "\nvm_log=" + vmLogName + "\ngpu_exec=" + gpuExec + "\njit_mb=" + jitArg + "\njit_exact=" + (exact ? "ON" : "OFF") + "\njit_exact_peak_mib=" + (exact ? statsExactPeakName(statsExactPeakMib) : "n/a") + "\nhenge_commit=" + G7ExecLauncher.HENGE_SHA + "\nlagfx_commit=" + G7ExecLauncher.LAGFX_SHA + "\n" + (rid != null ? rid.infoLines().substring(rid.infoLines().indexOf('\n') + 1) : "");
                     java.nio.file.Files.write(new File(runDir, G7ExecDumpExport.INFO).toPath(), info.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW);
                 } catch (java.io.IOException | RuntimeException e) { note.append("(run-info.txt not written: ").append(e.getClass().getSimpleName()).append(") "); }
                 note.append("GPU data dump ON, folder ").append(runDir.getPath()).append(" (limits: the library's own defaults, set by LAGFX_ARM64_DUMP_MAX_FILE / _MAX_TOTAL)");
@@ -520,7 +525,8 @@ public final class G7CloneBoot {
             try { cdir = direct ? null : cloneDir.getCanonicalFile(); pdir = priv.getCanonicalFile(); } catch (IOException e) { return new Start(false, "경로를 확인하지 못해 시작하지 않았습니다.", null); }
             String bad = direct ? G7Clone.validateOriginal(pdir, ecid) : G7Clone.validate(cdir, pdir, ecid);
             if (bad != null) return new Start(false, (direct ? "원본 설치 쌍으로 부팅하지 않았습니다: " : "이 복제본으로 부팅하지 않았습니다: ") + bad, null);
-            File log = new File(filesDir, LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + LOG_SUFFIX);
+            final G7RunId rid = G7RunId.begin(filesDir, System.currentTimeMillis(), direct ? "original" : cdir.getName(), direct ? "n/a" : originAtStart(pdir, cdir.getName()));   // the ONE clock read of this run: VM log, GPU log, dump folder and export all carry it
+            File log = new File(filesDir, rid.cbootName());
             vmLogName = log.getName();
             OutputStream logOut;
             try { logOut = Files.newOutputStream(log.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE); }
@@ -534,17 +540,27 @@ public final class G7CloneBoot {
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
             cmd.add("--ram-mb"); cmd.add("2048"); cmd.add("--cpus"); cmd.add("2"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
-            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; usb_mode=" + usbMode + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length();   // log text only: lets the export read the run's own options
+            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length();   // log text only: lets the export read the run's own options
             Process p;
+            spawningRun = rid;
             try { p = sp.spawn(cmd); }
             catch (IOException e) { try { logOut.close(); } catch (IOException ignored) { } return new Start(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
+            finally { spawningRun = null; }
             final Run run = new Run(p, log.getName());
             synchronized (run.logLock) { run.log = logOut; }
+            run.put(rid.headerLine(), true);   // FIRST line of the VM log: the run id, the clone and where the clone came from at the start
             G7ExecLauncher.OTHER_LIVE = G7CloneBoot::hasLive;
             CURRENT = run;
             watch(run, p, ecid, jit, exactNow, peakNow);
             return new Start(true, direct ? "원본 설치 쌍을 직접 부팅하기 시작했습니다. 이 실행은 원본 디스크와 AUX에 기록합니다." : "복제본(" + cloneDir.getName() + ") 부팅을 시작했습니다. 원본 설치 쌍은 사용하지 않습니다.", run);
         }
+    }
+
+    /** Where the clone came from, as recorded when the run starts: "install-pair/done", "clone-001/in_progress", or "no record". Read only. */
+    static String originAtStart(File priv, String cloneName) {
+        String[] oi = G7Clone.originInfoOf(priv, cloneName);
+        if (oi == null || oi[0] == null) return "no record";
+        return oi[0] + (oi[1] == null ? "" : "/" + oi[1]);
     }
 
     private static void watch(final Run run, final Process p, final long ecid, final int jit, final boolean exact, final int peakNow) {

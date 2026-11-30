@@ -1,0 +1,88 @@
+/* Bounded open loop and move rate limit of host/touch_input.c: a guest pointer that never gets where we aim must not make the module send moves forever.
+   The guest is a model (cursor position, acceleration, ignore / freeze / jitter modes); time is simulated (10 ms ticks). Nothing here says anything about a real guest. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../host/touch_input.h"
+
+static int bad;
+#define EXPECT(c, ...) do { int ok_ = !!(c); printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) bad++; } while (0)
+static int gx, gy, nmoves, nclicks, mode;   /* mode: 0 follows 1:1, 1 ignores moves, 2 follows but the feedback is a jitter between two points, 3 follows with x1.7 acceleration */
+static int64_t sumabs;
+static void mv(int dx, int dy) {
+    nmoves++; sumabs += abs(dx) + abs(dy);
+    if (mode == 1) return;
+    double a = mode == 3 ? 1.7 : 1.0;
+    gx += (int)lround(dx * a); gy += (int)lround(dy * a);
+    gx = gx < 0 ? 0 : gx > 1919 ? 1919 : gx; gy = gy < 0 ? 0 : gy > 1079 ? 1079 : gy;
+}
+static void bt(int b, int d) { (void)b; if (d) nclicks++; }
+static HvInputSink SK = {NULL, mv, bt, NULL, NULL};
+/* run ms of simulated time: feed the guest's pointer, tick */
+static void run(HvTouch *t, int64_t *now, int ms, int known) {
+    for (int e = *now + ms; *now < e; *now += 10) {
+        int fx = gx, fy = gy;
+        if (mode == 2) { fx = (*now / 10) % 2 ? 100 : 130; fy = 100; }
+        hv_touch_pointer(t, known, fx, fy);
+        hv_touch_tick(t, *now);
+    }
+}
+static void fresh(HvTouch *t) { hv_touch_init(t, &SK); hv_touch_set_display(t, 1920, 1080); hv_touch_set_view(t, 0, 0, 1920, 1080); gx = gy = 0; nmoves = nclicks = 0; sumabs = 0; }
+
+int main(void) {
+    HvTouch t; int64_t now = 1000; HvTouchDiag d;
+
+    /* 1. a healthy guest (accelerated x1.7, so the closed loop needs several steps) arrives and never leaves the closed loop */
+    mode = 3; fresh(&t);
+    hv_touch_event(&t, HV_TOUCH_DOWN, 0, 1500, 800, now); run(&t, &now, 3000, 1); hv_touch_diag(&t, &d);
+    EXPECT(abs(gx - 1500) <= 2 && abs(gy - 800) <= 2 && !d.open_loop && d.open_count == 0 && d.loop_steps == 0, "healthy guest: arrives (%d,%d), no open-loop episode, budget cleared", gx, gy);
+    int m0 = nmoves; run(&t, &now, 5000, 1);
+    EXPECT(nmoves == m0, "healthy guest at rest: no further moves (%d)", nmoves - m0);
+    hv_touch_event(&t, HV_TOUCH_UP, 0, 1500, 800, now);
+
+    /* 2. the guest ignores the mouse and its pointer feedback is alive but frozen at 0,0: bounded, whatever the finger does */
+    mode = 1; fresh(&t); now = 1000;
+    hv_touch_event(&t, HV_TOUCH_DOWN, 0, 1500, 800, now); run(&t, &now, 60000, 1);
+    EXPECT(nmoves <= 40, "ignored mouse, frozen feedback, finger held 60 s: %d moves (bound 40)", nmoves);
+
+    /* 3. the guest ignores the mouse and gives NO feedback (known = 0): home once, dead-reckon once */
+    mode = 1; fresh(&t); now = 1000;
+    hv_touch_event(&t, HV_TOUCH_DOWN, 0, 1500, 800, now); run(&t, &now, 60000, 0);
+    EXPECT(nmoves <= 20 && sumabs <= 2 * (1920 + 1080), "no feedback at all, 60 s: %d moves, %lld units (one home, then 200-unit steps once)", nmoves, (long long)sumabs);
+
+    /* 4. feedback that jitters between two points (alive, never arrives): the closed loop budget runs out, open-loop episodes back off 4 s, 8 s, 16 s, 32 s */
+    mode = 2; fresh(&t); now = 1000;
+    hv_touch_event(&t, HV_TOUCH_DOWN, 0, 1500, 800, now); run(&t, &now, 3000, 1); hv_touch_diag(&t, &d);
+    int first3 = nmoves;
+    EXPECT(first3 <= HV_TOUCH_LOOP_BUDGET + 12 && d.open_count >= 1, "jittering feedback: after 3 s %d moves (budget %d), open-loop episodes %u", first3, HV_TOUCH_LOOP_BUDGET, d.open_count);
+    run(&t, &now, 117000, 1); hv_touch_diag(&t, &d);
+    EXPECT(nmoves <= 180, "jittering feedback, 2 min: %d moves in total (back-off keeps it small; flood would be ~2400)", nmoves);
+    EXPECT(d.open_count >= 3 && d.open_count <= 8, "episodes so far %u (back-off doubles the length)", d.open_count);
+
+    /* 5. recovery: the same stuck guest starts to behave; a confirmed arrival clears the back-off */
+    mode = 0; gx = 100; gy = 100; run(&t, &now, 40000, 1); hv_touch_diag(&t, &d);
+    EXPECT(abs(gx - 1500) <= 2 && abs(gy - 800) <= 2 && !d.open_loop && d.loop_steps == 0, "guest recovers: pointer arrives at the aim (%d,%d), budget and back-off cleared", gx, gy);
+
+    /* 6. the click still goes out while open loop (it waits at most HV_TOUCH_CLICK_WAIT_MS) */
+    mode = 1; fresh(&t); now = 1000;
+    hv_touch_event(&t, HV_TOUCH_DOWN, 0, 900, 500, now); run(&t, &now, 100, 1); hv_touch_event(&t, HV_TOUCH_UP, 0, 900, 500, now); run(&t, &now, 1000, 1);
+    EXPECT(nclicks == 1, "a tap on an ignoring guest still yields exactly one click (%d), bounded moves %d", nclicks, nmoves);
+
+    /* 7. rate limit: 1000 far-apart aims in one instant, dead reckoning: no more than burst + refill come out */
+    mode = 0; fresh(&t); now = 1000;
+    hv_touch_event(&t, HV_TOUCH_DOWN, 0, 10, 10, now); hv_touch_pointer(&t, 0, 0, 0); hv_touch_tick(&t, now);
+    int base = nmoves;
+    for (int i = 0; i < 1000; i++) { hv_touch_event(&t, HV_TOUCH_MOVE, 0, i & 1 ? 1900.f : 20.f, i & 1 ? 1000.f : 30.f, now); hv_touch_tick(&t, now); }
+    EXPECT(nmoves - base <= HV_TOUCH_RATE_BURST, "1000 aims at the same millisecond: %d moves sent (burst limit %d)", nmoves - base, HV_TOUCH_RATE_BURST);
+    hv_touch_diag(&t, &d);
+    EXPECT(d.rate_limited > 0, "the refusals are counted (%u)", d.rate_limited);
+    int b2 = nmoves; for (int i = 0; i < 100; i++) { now += 10; hv_touch_tick(&t, now); }
+    EXPECT(nmoves - b2 <= 1000 / 10 * HV_TOUCH_RATE_HZ / 1000 + 2 + 40, "one more second of ticks: at most refill-rate many moves (%d)", nmoves - b2);
+    /* the refused error is not lost: the pointer ends where the last aim was */
+    run(&t, &now, 3000, 0);
+    EXPECT(abs(gx - 1899) <= 2 && abs(gy - 999) <= 2, "after the burst the dead-reckoned pointer still reaches the last aim (%d,%d)", gx, gy);
+
+    printf("%s test_touch_openloop\n", bad ? "FAIL" : "PASS");
+    return bad != 0;
+}

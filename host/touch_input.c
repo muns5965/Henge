@@ -10,6 +10,7 @@ void hv_touch_init(HvTouch *t, const HvInputSink *sink) {
     if (sink) t->sink = *sink;
     t->vw = t->vh = 1; t->dw = 1920; t->dh = 1080;
     t->ev_last_action = -1;
+    t->best_dist = 1e9; t->open_len_ms = HV_TOUCH_OPEN_MS;
 }
 
 void hv_touch_set_view(HvTouch *t, float x, float y, float w, float h) { t->vx = x; t->vy = y; t->vw = w > 1 ? w : 1; t->vh = h > 1 ? h : 1; }
@@ -39,8 +40,10 @@ static void map_to_target(HvTouch *t, float x, float y) {
     double fx = (x - t->vx) / t->vw, fy = (y - t->vy) / t->vh;
     fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
     fy = fy < 0 ? 0 : fy > 1 ? 1 : fy;
-    t->tx = fx * (t->dw - 1);
-    t->ty = fy * (t->dh - 1);
+    double ntx = fx * (t->dw - 1), nty = fy * (t->dh - 1);
+    if (!t->has_target || hypot(ntx - t->tx, nty - t->ty) > 8.0) t->best_dist = 1e9;   /* a new aim: progress is measured from scratch (finger jitter inside 8 px is the same aim) */
+    t->tx = ntx;
+    t->ty = nty;
     t->has_target = 1;
     t->tgt_seq++; t->tgt_src_x = x; t->tgt_src_y = y;
 }
@@ -49,7 +52,7 @@ static int step_clamp(int v) { return v > HV_TOUCH_STEP_MAX ? HV_TOUCH_STEP_MAX 
 
 /* The guest's feedback is only used while it is alive: a pointer word that never changes although we keep moving the pointer (the display page was never written by the guest, so it
    reads 0,0 = "known, in the corner") would otherwise make the closed loop send a step every NO_FB_WAIT_MS for as long as the finger is down. */
-static int fb_ok(const HvTouch *t) { return t->known && !t->stale; }
+static int fb_ok(const HvTouch *t) { return t->known && !t->stale && !t->open_loop; }
 static double est_x(const HvTouch *t) { return fb_ok(t) ? t->px : t->ex; }
 static double est_y(const HvTouch *t) { return fb_ok(t) ? t->py : t->ey; }
 
@@ -57,10 +60,22 @@ static int arrived(const HvTouch *t) {
     return t->has_target && fabs(t->tx - est_x(t)) <= 1.5 && fabs(t->ty - est_y(t)) <= 1.5 && (fb_ok(t) || t->homed);
 }
 
-static void send_move(HvTouch *t, int dx, int dy) {
-    if (!dx && !dy) return;
+/* One token per move event; HV_TOUCH_RATE_HZ refill, HV_TOUCH_RATE_BURST capacity. */
+static int take_token(HvTouch *t, int64_t now) {
+    if (!t->tok_init) { t->tok_init = 1; t->tokens = HV_TOUCH_RATE_BURST; t->tok_ms = now; }
+    if (now > t->tok_ms) { t->tokens += (double)(now - t->tok_ms) * HV_TOUCH_RATE_HZ / 1000.0; t->tok_ms = now; if (t->tokens > HV_TOUCH_RATE_BURST) t->tokens = HV_TOUCH_RATE_BURST; }
+    if (t->tokens < 1.0) { t->rate_limited++; return 0; }
+    t->tokens -= 1.0;
+    return 1;
+}
+
+/* Returns 1 when the move was sent, 0 when it was empty or the rate limit refused it (the caller then leaves its error / estimate alone and tries again on a later tick). */
+static int send_move(HvTouch *t, int dx, int dy, int64_t now) {
+    if (!dx && !dy) return 0;
+    if (!take_token(t, now)) return 0;
     if (t->sink.mouse_move) t->sink.mouse_move(dx, dy);
     if (!fb_ok(t)) { t->ex += dx; t->ey += dy; }
+    return 1;
 }
 
 static void click(HvTouch *t, int button) {
@@ -164,19 +179,31 @@ void hv_touch_tick(HvTouch *t, int64_t now) {
         t->long_fired = 1;
         begin_click(t, 1, now);
     }
+    if (t->open_loop && now - t->open_since_ms >= t->open_len_ms) {   /* the episode is over: the closed loop gets a few more steps, the next episode will be twice as long */
+        t->open_loop = 0; t->loop_steps = HV_TOUCH_LOOP_BUDGET - HV_TOUCH_RETRY_STEPS;   /* best_dist is kept: only real progress earns a fresh budget */
+        t->stale = 0; t->nofb_sends = 0; t->sent_since_fb = 0;
+        t->open_len_ms = t->open_len_ms * 2 > HV_TOUCH_OPEN_MAX_MS ? HV_TOUCH_OPEN_MAX_MS : t->open_len_ms * 2;
+    }
     if (t->has_target) {
-        if (!fb_ok(t) && !t->homed) {                 /* no feedback: home the pointer to the top-left corner once */
-            send_move(t, -t->dw, -t->dh);
-            t->ex = 0; t->ey = 0; t->homed = 1;
+        if (!fb_ok(t) && !t->homed) {                 /* no feedback: home the pointer to the top-left corner once (in an open-loop episode: at most HV_TOUCH_OPEN_MAX_HOMES times) */
+            if (t->open_loop && t->open_homes >= HV_TOUCH_OPEN_MAX_HOMES) t->homed = 1;   /* no more homing: keep the estimate we have */
+            else if (send_move(t, -t->dw, -t->dh, now)) { t->ex = 0; t->ey = 0; t->homed = 1; if (t->open_loop) t->open_homes++; }
         }
         if (fb_ok(t)) {
             /* one damped step; wait until the guest has shown the effect of the last one (or a short time) */
             double ex = t->tx - t->px, ey = t->ty - t->py;
             int moving = fabs(ex) > 1.5 || fabs(ey) > 1.5;
+            if (!moving) { t->loop_steps = 0; t->open_len_ms = HV_TOUCH_OPEN_MS; t->best_dist = 1e9; }   /* a confirmed arrival clears the budget and the back-off */
+            else { double dist = hypot(ex, ey); if (dist < t->best_dist - 2.0) { t->best_dist = dist; t->loop_steps = 0; } }   /* real progress toward this aim */
             int ready = !t->sent_since_fb || t->fb_changed || now - t->last_send_ms >= NO_FB_WAIT_MS;
             if (moving && ready && t->sent_since_fb && !t->fb_changed && ++t->nofb_sends >= HV_TOUCH_STALE_STEPS) {
                 /* HV_TOUCH_STALE_STEPS steps in a row changed nothing in the feedback: it is frozen. Ignore it and dead-reckon (home, then count our own moves). */
                 t->stale = 1; t->stale_count++; t->homed = 0; t->sent_since_fb = 0; t->nofb_sends = 0;
+                moving = 0;
+            }
+            if (moving && ready && t->loop_steps >= HV_TOUCH_LOOP_BUDGET) {
+                /* the pointer is not getting there (jitter, clamp, or an ignored mouse): stop chasing the feedback, go open loop for a bounded time */
+                t->open_loop = 1; t->open_since_ms = now; t->open_homes = 0; t->open_count++; t->homed = 0; t->sent_since_fb = 0; t->nofb_sends = 0;
                 moving = 0;
             }
             if (moving && ready) {
@@ -184,8 +211,7 @@ void hv_touch_tick(HvTouch *t, int64_t now) {
                 if (!dx && fabs(ex) > 1.5) dx = ex > 0 ? 1 : -1;
                 if (!dy && fabs(ey) > 1.5) dy = ey > 0 ? 1 : -1;
                 dx = step_clamp(dx); dy = step_clamp(dy);
-                send_move(t, dx, dy);
-                t->fb_changed = 0; t->sent_since_fb = 1; t->last_send_ms = now;
+                if (send_move(t, dx, dy, now)) { t->fb_changed = 0; t->sent_since_fb = 1; t->last_send_ms = now; t->loop_steps++; }
             }
         } else if (t->homed) {                         /* dead reckoning: all of it at once, in steps */
             for (int n = 0; n < 40; n++) {
@@ -193,7 +219,7 @@ void hv_touch_tick(HvTouch *t, int64_t now) {
                 if (fabs(ex) < 1.0 && fabs(ey) < 1.0) break;   /* moves are whole pixels: a half pixel left over is not worth another move (and would flip-flop) */
                 int dx = (int)lround(ex), dy = (int)lround(ey);
                 dx = step_clamp(dx); dy = step_clamp(dy);
-                send_move(t, dx, dy);
+                if (!send_move(t, dx, dy, now)) break;          /* rate limit: the rest stays as error and goes out on a later tick */
             }
         }
     }
@@ -213,5 +239,6 @@ void hv_touch_diag(const HvTouch *t, HvTouchDiag *d) {
     d->pointer_confirmed = fb_ok(t); d->feedback_stale = t->stale; d->stale_count = t->stale_count;
     d->pointer_x = est_x(t); d->pointer_y = est_y(t);
     d->drag = t->drag; d->button_held = t->button_held;
+    d->open_loop = t->open_loop; d->open_count = t->open_count; d->rate_limited = t->rate_limited; d->loop_steps = t->loop_steps;
     d->tgt_seq = t->tgt_seq; d->tgt_src_x = t->tgt_src_x; d->tgt_src_y = t->tgt_src_y;
 }

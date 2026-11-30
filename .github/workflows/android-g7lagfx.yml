@@ -157,7 +157,7 @@ jobs:
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           D=android/app/src/g7exec/jniLibs/arm64-v8a
           mkdir -p "$D"
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -pie -DLAGFX_NO_PROCESS -I"$LAGFX_DIR/include" "$LAGFX_DIR/examples/pipeline-repro.c" "$LAGFX_A" -L"$VULKAN_LIBDIR" -lvulkan -llog -lm -o "$D/libg7pipelinerepro.so"
+          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -pie -DLAGFX_NO_PROCESS -I"$LAGFX_DIR/include" -I"$LAGFX_DIR/src" "$LAGFX_DIR/examples/pipeline-repro.c" "$LAGFX_A" -L"$VULKAN_LIBDIR" -lvulkan -llog -lm -o "$D/libg7pipelinerepro.so"
           "$T/llvm-readelf" -d "$D/libg7pipelinerepro.so" | grep NEEDED
           echo "- pipeline repro tool (libg7pipelinerepro.so): libapplegfx-vulkan $LAGFX_SHA, link only, NOT run" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the GPU compat probe (tools/gpu-compat of the library; draw, framebuffer fetch, fragment subgroup; no lagfx code; system driver and both Turnips; link only, NOT run)

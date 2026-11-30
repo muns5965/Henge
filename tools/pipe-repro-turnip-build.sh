@@ -9,7 +9,7 @@ OUT=${1:?out dir}; mkdir -p "$OUT"
 : "${CC:?}" "${ADRENO_INC:?}" "${ADRENO_LIBDIR:?}" "${VULKAN_INC:?}" "${LAGFX_DIR:?}" "${LAGFX_A:?}"
 NM=${NM:-nm}; READELF=${READELF:-readelf}
 [ -f "$ADRENO_LIBDIR/libadrenotools.so" ] || { echo "FAILED  no libadrenotools.so in $ADRENO_LIBDIR"; exit 1; }
-$CC -std=gnu11 -O2 -DLAGFX_NO_PROCESS -Dmain=lagfx_repro_main -I"$LAGFX_DIR/include" -c "$LAGFX_DIR/examples/pipeline-repro.c" -o "$OUT/repro_main.o"
+$CC -std=gnu11 -O2 -DLAGFX_NO_PROCESS -Dmain=lagfx_repro_main -I"$LAGFX_DIR/include" -I"$LAGFX_DIR/src" -c "$LAGFX_DIR/examples/pipeline-repro.c" -o "$OUT/repro_main.o"
 $NM "$OUT/repro_main.o" "$LAGFX_A" 2>/dev/null | grep -E ' U vk' | awk '{print $2}' | sort -u > "$OUT/vk_used.txt"
 python3 tools/gen-vk-stubs.py "$OUT/vk_used.txt" "$OUT/vk_stubs.S" "$OUT/vk_names.c"
 $CC -c "$OUT/vk_stubs.S" -o "$OUT/vk_stubs.o"

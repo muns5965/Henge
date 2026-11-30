@@ -2,6 +2,7 @@
 """NVRAM variable editor for a COPY of a Henge/vmapple AUX image (CHRP 'nvram' format, see tools/g7-nvram-dump.py). It NEVER modifies IMAGE.
 
   g7-nvram-edit.py IMAGE --out OUT [--raw|--hidden N --start A --end B] (--set [SECTION:]NAME=VALUE | --delete [SECTION:]NAME)...
+  g7-nvram-edit.py IMAGE --plan   [--raw|--hidden N --start A --end B] (--set ...|--delete ...)...      # READ-ONLY report of what would be written; creates nothing
 
 Writes a new file OUT (O_EXCL: refused if it exists; refused if it is IMAGE or a hard/sym link of it) = byte-for-byte copy of IMAGE with only the NVRAM partition bytes replaced.
 What is rewritten (same rules as the read side; that the guest uses this format and bank rule is [I], from the public apple-nvram crate, not confirmed on a real image):
@@ -99,6 +100,42 @@ def edit_region(region, ops):
     return bytes(out), {"from_offset": act["offset"], "to_offset": t, "generation": gen, "in_place": target is act}
 
 
+def plan_report(region, ops, new, info):
+    """Text lines: what editing `ops` would change, from the in-memory result `new` (nothing is written anywhere). Variable VALUES are not printed, only names, lengths and a changed/unchanged mark."""
+    def table(reg, offset):
+        out = {}
+        for p in dump.find_partitions(reg):
+            if p["ok"] and p["offset"] == offset:
+                for sec in p["sections"]:
+                    for n, v, raw in sec["entries"]:
+                        out[(sec["header"]["name"], n)] = (len(v), bytes(raw))
+                    out[(sec["header"]["name"], None)] = (sec["header"]["bytes"] - 16, sum(len(n) + 1 + len(r) + 1 for n, _v, r in sec["entries"]))
+        return out
+    before, after = table(region, info["from_offset"]), table(new, info["to_offset"])
+    lines = ["g7-nvram-edit PLAN (nothing is written): active partition at region +0x%x -> would be written to +0x%x (%s), generation %d -> %d" % (
+        info["from_offset"], info["to_offset"], "in place" if info["in_place"] else "bank flip, the old active partition stays as it is", info["generation"] - 1, info["generation"])]
+    names = sorted({k for k in list(before) + list(after) if k[1] is not None}, key=lambda k: (k[0], k[1]))
+    n_chg = 0
+    for sec, n in names:
+        b, a = before.get((sec, n)), after.get((sec, n))
+        nm = n.decode("latin-1")
+        if b is None:
+            lines.append("  ADD     %s/%s  new length %d" % (sec, nm, a[0])); n_chg += 1
+        elif a is None:
+            lines.append("  DELETE  %s/%s  old length %d" % (sec, nm, b[0])); n_chg += 1
+        elif a[1] != b[1]:
+            lines.append("  CHANGE  %s/%s  length %d -> %d" % (sec, nm, b[0], a[0])); n_chg += 1
+        else:
+            lines.append("  same    %s/%s  length %d (raw bytes unchanged)" % (sec, nm, b[0]))
+    for sec in ("common", "system"):
+        if (sec, None) in after:
+            lines.append("  section %s: %d of %d bytes used after the change (was %d)" % (sec, after[(sec, None)][1], after[(sec, None)][0], before.get((sec, None), (0, 0))[1]))
+    differing = sum(1 for x, y in zip(region, new) if x != y)
+    lines.append("  %d variable(s) changed; %d byte(s) of the %d-byte region differ (header, generation, Adler-32 and the section bytes of the target partition)" % (n_chg, differing, len(region)))
+    lines.append("  [I] the bank-flip / generation / Adler rules are from the public apple-nvram crate; that a Recovery selection depends on any variable here is NOT established (docs/research/boot-mode-nvram-evidence.md)")
+    return lines
+
+
 def parse_spec(s, need_value):
     sec = "system"
     if ":" in s.split("=", 1)[0]:
@@ -120,7 +157,8 @@ def parse_spec(s, need_value):
 def main(argv):
     ap = argparse.ArgumentParser(description="edit NVRAM variables in a COPY of an AUX image")
     ap.add_argument("image")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--plan", action="store_true", help="print what WOULD change; reads IMAGE only, creates no file")
     ap.add_argument("--hidden", type=lambda x: int(x, 0), default=16384)
     ap.add_argument("--start", type=lambda x: int(x, 0), default=0xA00000)
     ap.add_argument("--end", type=lambda x: int(x, 0), default=0xB00000)
@@ -142,8 +180,11 @@ def main(argv):
     except ValueError as e:
         print("g7-nvram-edit: %s" % e, file=sys.stderr)
         return 1
+    if a.plan == bool(a.out):
+        print("g7-nvram-edit: give exactly one of --out OUT (write a copy) or --plan (report only)", file=sys.stderr)
+        return 1
     try:
-        if os.path.lexists(a.out):
+        if a.out and os.path.lexists(a.out):
             print("g7-nvram-edit: --out already exists, refusing to overwrite", file=sys.stderr)
             return 1
         fo = 0 if a.raw else a.hidden + a.start
@@ -158,6 +199,9 @@ def main(argv):
     except ValueError as e:
         print("g7-nvram-edit: REFUSED: %s" % e, file=sys.stderr)
         return 2
+    if a.plan:
+        print("\n".join(plan_report(region, ops, new, info)))
+        return 0
     try:
         fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
         with os.fdopen(fd, "wb") as o, open(a.image, "rb") as src:

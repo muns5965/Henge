@@ -292,6 +292,8 @@ public final class G7BootEnvCompare {
         if (c.isEmpty()) r.append("차이 나는 변수가 없습니다. 두 복제본의 부팅 경로 차이가 NVRAM 변수가 아닌 다른 곳(커널 인자, 디스크/볼륨, LocalPolicy)에 있을 수 있습니다(미확인).\n");
         else { r.append("후보 ").append(c.size()).append("개(이름: 값이 다르거나 한쪽에만 있음). 어느 것도 Recovery 선택 변수라고 확인된 것은 아닙니다:\n"); for (String l : c) r.append("  ").append(l).append('\n'); }
         r.append("사용 순서(제안): 변수 하나만 바꾼 새 복제본 사본으로 시험 -> 덤프 비교 -> 기기 부팅. 실제 값 쓰기는 이 앱에서 연결하지 않았습니다.\n");
+        r.append("결정에 필요한 다음 로그(부팅 시작 대화상자의 'NVRAM 변수 이름·길이 캡처'를 켜고, 두 복제본을 각각 일반 부팅 1회): 'g7-nvram: n=.. chrp W|R var section=.. name=.. len=..' 줄 전부, ")
+         .append("'chrp W partition ... generation=..' 줄, 'g7-nvram: chrp-summary' 줄, 그리고 'g7-boot-fb: boot_args tail'의 cmdline. 한쪽에만 나오는 변수 이름, 또는 003 쪽에서만 값(해시)이 바뀌는 변수가 있으면 그것이 선택 후보입니다(확정은 아님).\n");
     }
 
     static void appendDiskDiff(StringBuilder r, Env a, Env b) {

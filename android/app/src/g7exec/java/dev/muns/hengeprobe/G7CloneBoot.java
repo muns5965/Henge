@@ -138,6 +138,7 @@ public final class G7CloneBoot {
     static volatile boolean computeExp = false;   // computeExp: LAGFX_ARM64_COMPUTE=1 (experiment: run the guest's compute segments; several wire layouts are ASSUMED in the library, default OFF, never remembered; only with GPU exec)
     static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
     static volatile boolean holdLastSurface = false; // --hold-last-surface (default OFF): keep the last non-black PVG surface instead of the bar-only boot framebuffer; a held picture is NOT a fresh render (see the 'hold-last-surface:' log line)
+    static volatile boolean nvramCapture = false;   // --nvram-capture (default OFF, not remembered): the runner logs the NAME + LENGTH of every NVRAM variable it can see in the aux disk requests (read-only, 300 lines max); decides nothing, changes nothing (docs/research/boot-mode-nvram-evidence.md)
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean skipUber = false;       // LAGFX_SKIP_UBER=1 (TEMPORARY compatibility path, default OFF: the Uber pair VfxXgh/A2Xghfc is not built and its draws are skipped; NOT a fix)
     static volatile boolean dispatchCap256 = false; // LAGFX_DISPATCH_MAX_ITERS=256 (diagnostic, default OFF: shorter dispatch-loop guard in the translated Uber)
@@ -559,6 +560,7 @@ public final class G7CloneBoot {
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (pointerOverlay) cmd.add("--pointer-overlay");
+            if (nvramCapture) cmd.add("--nvram-capture");
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well
             lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;

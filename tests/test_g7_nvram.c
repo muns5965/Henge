@@ -239,6 +239,74 @@ int main(void) {
           CHECK(g7nv_parse_spec("auto-boot=tr\x01ue", it, G7NV_SEED_MAX, er, sizeof er) < 0, "bad content in the spec text is rejected by the parser (no write)"); (void)sp;
         }
     }
+
+    /* ---- CHRP capture (default OFF) ---- */
+    {
+        /* the header bytes of a REAL log write at aux_off=0xa00000 (cboot log, head32): 5a820200 6e7672616d000000 00000000 | adler fdd0358e | generation 0x11 */
+        const uint8_t real[32] = {0x5a,0x82,0x02,0x00,0x6e,0x76,0x72,0x61,0x6d,0,0,0,0,0,0,0,0xfd,0xd0,0x35,0x8e,0x11,0,0,0,0,0,0,0,0,0,0,0};
+        int sg; unsigned un; char nm[13];
+        CHECK(g7nv_chrp_hdr(real, &sg, &un, nm) && sg == 0x5a && un == 2 && !strcmp(nm, "nvram"), "the real log header passes the CHRP checksum (0x82), size 2 units, name nvram");
+        uint8_t part[512]; memset(part, 0, sizeof part);
+        #define MKHDR(p, sig, units, name) do { memset((p), 0, 16); (p)[0] = (sig); (p)[2] = (uint8_t)(units); (p)[3] = (uint8_t)((units) >> 8); strncpy((char *)(p) + 4, (name), 12); \
+            unsigned c_ = 0; for (int q_ = 4; q_ < 16; q_++) { c_ += (p)[q_]; if (c_ > 0xFF) c_ = (c_ & 0xFF) + 1; } c_ += (p)[0]; if (c_ > 0xFF) c_ = (c_ & 0xFF) + 1; c_ += (p)[2]; if (c_ > 0xFF) c_ = (c_ & 0xFF) + 1; \
+            c_ += (p)[3]; if (c_ > 0xFF) c_ = (c_ & 0xFF) + 1; (p)[1] = (uint8_t)c_; } while (0)
+        MKHDR(part, 0x5a, 2, "nvram");
+        part[20] = 0x11;
+        MKHDR(part + 32, 0x70, 8, "common");       /* 128 bytes incl. header */
+        MKHDR(part + 160, 0x70, 16, "system");     /* 256 bytes incl. header */
+        size_t o = 32 + 16;
+        const char *cm = "zz-test-var=hello"; memcpy(part + o, cm, strlen(cm)); o += strlen(cm) + 1;
+        o = 160 + 16;
+        const char *sy[] = {"auto-boot=true", "boot-args=-v", "weird-name=", NULL};
+        for (int q = 0; sy[q]; q++) { memcpy(part + o, sy[q], strlen(sy[q])); o += strlen(sy[q]) + 1; }
+        memcpy(part + o, "esc=ab", 6); part[o + 6] = 0xFF; part[o + 7] = 0x05; part[o + 8] = 'x'; part[o + 9] = 0; o += 10;   /* 'a' 'b' 5 zero bytes 'x' = 8 decoded bytes */
+        uint32_t adl = g7nv_adler32(part + 20, (size_t)(160 + 256 - 20));
+        part[16] = (uint8_t)adl; part[17] = (uint8_t)(adl >> 8); part[18] = (uint8_t)(adl >> 16); part[19] = (uint8_t)(adl >> 24);
+        G7Nv nv; FILE *lg = tmpfile(); g7nv_init(&nv, lg, 0);
+        g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa00000, part, sizeof part, 0);
+        char *txt = slurp(lg); CHECK(!*txt && !nv.capture, "capture OFF (default): the CHRP scan prints nothing"); free(txt); fclose(lg);
+        lg = tmpfile(); g7nv_init(&nv, lg, 1); nv.capture = 1;
+        g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa00000, part, sizeof part, 0);
+        g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa00000, part, sizeof part, 0);   /* identical request again */
+        g7nv_trace(&nv, HV_DISK_TRACE_READ, 0xa00000, part, sizeof part, 0);
+        g7nv_summary(&nv);
+        txt = slurp(lg);
+        CHECK(strstr(txt, "chrp W partition aux_off=0xa00000 header=5a820200 size_units=2 generation=17 adler=ok(stored=") != NULL, "partition line: header bytes, generation 17, Adler-32 verified");
+        CHECK(strstr(txt, "W var section=system name=auto-boot len=4 raw=4") && strstr(txt, "val_text=\"true\""), "auto-boot: name, length 4, value text (key name only)");
+        CHECK(strstr(txt, "name=boot-args len=2") != NULL && strstr(txt, "name=zz-test-var len=5") && !strstr(txt, "hello"), "other variables: name+length, the value text is NOT printed");
+        CHECK(strstr(txt, "name=weird-name len=0") != NULL, "empty value = length 0");
+        CHECK(strstr(txt, "name=esc len=8 raw=5") != NULL, "escaped zero run decoded: 8 bytes from 5 raw");
+        CHECK(count_str(txt, "W var section=system name=auto-boot") == 1 && count_str(txt, "chrp W partition") == 1, "identical second write: not repeated (dedup)");
+        CHECK(strstr(txt, "R var section=system name=auto-boot") != NULL, "the same bytes read back are logged as R");
+        CHECK(strstr(txt, "chrp-summary partitions_seen=3 ") != NULL, "chrp-summary present (3 partition sightings: 2 writes + 1 read)");
+        CHECK(strstr(txt, "zz-test-var,auto-boot,boot-args,weird-name,esc") != NULL && count_str(txt, "g7-nvram: chrp-summary") == 1, "summary lists distinct names only, once");
+        free(txt); fclose(lg);
+        /* a corrupt Adler is reported, a corrupt CHRP header is not a partition at all */
+        uint8_t bad[512]; memcpy(bad, part, sizeof bad); bad[200] ^= 1;
+        lg = tmpfile(); g7nv_init(&nv, lg, 1); nv.capture = 1; g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0, bad, sizeof bad, 0); txt = slurp(lg);
+        CHECK(strstr(txt, "adler=MISMATCH") != NULL, "a changed body byte: Adler MISMATCH"); free(txt); fclose(lg);
+        memcpy(bad, part, sizeof bad); bad[1] ^= 0xFF;
+        lg = tmpfile(); g7nv_init(&nv, lg, 1); nv.capture = 1; g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0, bad, sizeof bad, 0); txt = slurp(lg);
+        CHECK(!strstr(txt, "partition aux_off"), "bad partition CHRP checksum: no partition line (the intact section headers are still found as section-only)"); free(txt); fclose(lg);
+        /* a request that ends inside the system section: cut off is stated and only complete entries are reported */
+        lg = tmpfile(); g7nv_init(&nv, lg, 1); nv.capture = 1; g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa00000, part, 160 + 16 + 20, 0); txt = slurp(lg);
+        CHECK(strstr(txt, "(cut_off_by_request_end)") && strstr(txt, "adler=not_checked") && strstr(txt, "name=auto-boot len=4") && !strstr(txt, "name=boot-args"), "slice of the partition: cut off stated, Adler not checked, only whole entries"); free(txt); fclose(lg);
+        /* a request that holds ONLY the system section (as the real logs show: 32 KiB write at bank+0x60000 starting 70 38 00 20 'system' 'auto-boot=true\0b') */
+        {   uint8_t sec[256]; memset(sec, 0, sizeof sec); const uint8_t rh[16] = {0x70,0x38,0x00,0x20,0x73,0x79,0x73,0x74,0x65,0x6d,0,0,0,0,0,0};
+            int sg2; unsigned un2; char nm2[13];
+            CHECK(g7nv_chrp_hdr(rh, &sg2, &un2, nm2) && un2 == 0x2000 && !strcmp(nm2, "system"), "the real 'system' header 70380020 passes the CHRP checksum: little-endian size 0x2000 units = 128 KiB");
+            memcpy(sec, rh, 16); memcpy(sec + 16, "auto-boot=true\0boot-args=-v\0", 28);
+            lg = tmpfile(); g7nv_init(&nv, lg, 1); nv.capture = 1; g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa60000, sec, sizeof sec, 0); txt = slurp(lg);
+            CHECK(strstr(txt, "section-only aux_off=0xa60000") && strstr(txt, "W var section=system name=auto-boot len=4") && strstr(txt, "name=boot-args len=2") && strstr(txt, "cut_off_by_request_end"), "system section alone: entries found, cut off stated, section-only line"); free(txt); fclose(lg);
+        }
+        /* capture without the normal log (G7_NVRAM_LOG=0 style) */
+        lg = tmpfile(); g7nv_init(&nv, lg, 0); nv.capture = 1; g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa00000, part, sizeof part, 0); g7nv_summary(&nv); txt = slurp(lg);
+        CHECK(strstr(txt, "name=auto-boot len=4") && !strstr(txt, "head32=") && strstr(txt, "chrp-summary"), "capture alone: only chrp lines, no plain aux lines"); free(txt); fclose(lg);
+        /* the line cap */
+        lg = tmpfile(); g7nv_init(&nv, lg, 1); nv.capture = 1;
+        for (int q = 0; q < 400; q++) { uint8_t p2[512]; memcpy(p2, part, sizeof p2); p2[20] = (uint8_t)q; p2[21] = (uint8_t)(q >> 8); g7nv_trace(&nv, HV_DISK_TRACE_WRITE, 0xa00000, p2, sizeof p2, 0); }
+        txt = slurp(lg); CHECK(count_str(txt, " chrp ") <= G7NV_CAP_LINES && nv.cap_suppressed > 0, "capture lines are capped at %d (suppressed %u)", G7NV_CAP_LINES, nv.cap_suppressed); free(txt); fclose(lg);
+    }
     char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
     printf(g_fail ? "FAILED %d\n" : "ALL PASS\n", g_fail);
     return g_fail ? 1 : 0;

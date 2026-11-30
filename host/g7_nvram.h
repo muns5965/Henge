@@ -46,6 +46,10 @@ static inline uint64_t g7nv_free_bytes_default(const char *path) { char dir[1024
 #define G7NV_SCAN_MAX (1u << 20)   /* bytes of one request that are searched for entries */
 #define G7NV_SEEN_MAX 128
 #define G7NV_NKEYS 5
+#define G7NV_CAP_LINES 300         /* CHRP capture lines (own cap, independent of G7NV_LINE_CAP) */
+#define G7NV_CAP_SEEN 512
+#define G7NV_CAP_NAMES 64
+#define G7NV_CAP_NAMELEN 48
 #define G7NV_PART 0x10000u         /* v3 store partition size in the public crate */
 
 static const uint8_t g7nv_guid_common[16] = {0x7C, 0x43, 0x61, 0x10, 0xAB, 0x2A, 0x4B, 0xBB, 0xA8, 0x80, 0xFE, 0x41, 0x99, 0x5C, 0x9F, 0x82};   /* 7C436110-AB2A-4BBB-A880-FE41995C9F82 */
@@ -112,6 +116,12 @@ typedef struct {
     unsigned op_lines, hit_lines, suppressed, repeats, plain_reads_logged;
     uint64_t seq, reads, writes, flushes, rbytes, wbytes, rfail, wfail, hdrs, sets, dels, gets;
     uint32_t seen[G7NV_SEEN_MAX]; unsigned nseen;
+    /* CHRP capture (default OFF, --nvram-capture): variable NAME + LENGTH of the 'nvram' partitions inside aux requests; see g7nv_chrp_scan */
+    int capture, cap_summarized;
+    unsigned cap_lines, cap_repeats, cap_suppressed, ncseen, ncnames;
+    uint64_t cap_parts, cap_secs, cap_vars;
+    uint32_t cseen[G7NV_CAP_SEEN];
+    char cnames[G7NV_CAP_NAMES][G7NV_CAP_NAMELEN];
     struct { int seen; unsigned n_set, n_del, n_get; char op[8]; uint8_t state; uint32_t dsz; char guid[40]; char hex[40]; char txt[24]; } key[G7NV_NKEYS];
 } G7Nv;
 
@@ -188,13 +198,142 @@ static inline void g7nv_scan(G7Nv *n, int op, uint64_t off, const uint8_t *b, si
     }
 }
 
+
+/* ---- CHRP 'nvram' capture (default OFF). What the real logs PROVE about this guest's aux NVRAM: writes at aux_off=0xa00000 start with `5a820200 6e76726 16d00..` (CHRP header: signature 0x5a, checksum,
+   u16 LE size in 16-byte units = 2, name "nvram") and bytes +20..23 are a little-endian generation counter that grows between writes (0x11, 0x13, ...). The section layout after that (+32: two CHRP-headed sections
+   'common'/'system' of `name=value\0` entries, Adler-32 at +16) is [I] from the public apple-nvram crate. This scanner only READS the bytes of a request the guest already sent; it never changes one. It logs variable
+   NAME + decoded LENGTH + an FNV-1a hash of the value (so a change is visible without printing the value); the value text (max 32 bytes) is printed ONLY for the five names in g7nv_key_names. A request
+   that holds only a slice of the partition yields only the variables inside that slice ("cut off" is stated); R lines mean "the variable was inside bytes the guest read", not "the guest asked for it". */
+static inline int g7nv_chrp_hdr(const uint8_t *h, int *sig, unsigned *units, char name[13]) {
+    unsigned c = 0;
+    for (int i = 4; i < 16; i++) { c += h[i]; if (c > 0xFF) c = (c & 0xFF) + 1; }
+    c += h[0]; if (c > 0xFF) c = (c & 0xFF) + 1;
+    c += h[2]; if (c > 0xFF) c = (c & 0xFF) + 1;
+    c += h[3]; if (c > 0xFF) c = (c & 0xFF) + 1;
+    if (c != h[1]) return 0;
+    *sig = h[0]; *units = (unsigned)h[2] | (unsigned)h[3] << 8;
+    memcpy(name, h + 4, 12); name[12] = 0;
+    return 1;
+}
+
+static inline uint32_t g7nv_adler32(const uint8_t *p, size_t n) { uint32_t a = 1, b = 0; for (size_t i = 0; i < n; i++) { a = (a + p[i]) % 65521u; b = (b + a) % 65521u; } return b << 16 | a; }
+
+/* decoded length of an escaped value (0xFF n: n&0x80 clear = (n&0x7f) zeros, set = (n&0x7f) 0xFF bytes) and, for the value text, a decoded copy of at most cap bytes */
+static inline size_t g7nv_unescape(const uint8_t *v, size_t n, uint8_t *out, size_t cap) {
+    size_t len = 0;
+    for (size_t i = 0; i < n;) {
+        if (v[i] == 0xFF && i + 1 < n) { size_t r = v[i + 1] & 0x7Fu; for (size_t k = 0; k < r; k++) { if (out && len < cap) out[len] = (v[i + 1] & 0x80) ? 0xFF : 0; len++; } i += 2; }
+        else { if (out && len < cap) out[len] = v[i]; len++; i++; }
+    }
+    return len;
+}
+
+static inline void g7nv_cline(G7Nv *n, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static inline void g7nv_cline(G7Nv *n, const char *fmt, ...) {
+    if (n->cap_lines >= G7NV_CAP_LINES) { n->cap_suppressed++; return; }
+    n->cap_lines++;
+    char buf[640];
+    va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
+    fprintf(n->out, "g7-nvram: n=%llu t=%llums chrp %s\n", (unsigned long long)n->seq, (unsigned long long)(g7nv_now_ms() - n->t0_ms), buf);
+    fflush(n->out);
+}
+
+/* returns 1 when h (already hashed by the caller) was not seen before (and records it) */
+static inline int g7nv_cnew(G7Nv *n, uint32_t h) {
+    for (unsigned i = 0; i < n->ncseen; i++) if (n->cseen[i] == h) { n->cap_repeats++; return 0; }
+    if (n->ncseen < G7NV_CAP_SEEN) n->cseen[n->ncseen++] = h;
+    return 1;
+}
+
+static inline void g7nv_cname_note(G7Nv *n, const char *name) {
+    for (unsigned i = 0; i < n->ncnames; i++) if (!strcmp(n->cnames[i], name)) return;
+    if (n->ncnames < G7NV_CAP_NAMES) snprintf(n->cnames[n->ncnames++], G7NV_CAP_NAMELEN, "%s", name);
+}
+
+/* One CHRP section (header at b+pos, already checked by the caller): logs its variables, returns the section size in bytes (0 = not a section). info gets "name:N_vars/used_of_cap_B[(cut_off_by_request_end)]". */
+static inline size_t g7nv_chrp_section(G7Nv *n, int op, uint64_t off, const uint8_t *b, size_t lim, size_t pos, const char *sn, unsigned su, char *info, size_t icap) {
+    const char *o = op == HV_DISK_TRACE_WRITE ? "W" : "R";
+    size_t sbytes = (size_t)su * 16, avail = lim - pos, body = sbytes < avail ? sbytes : avail;
+    int cut = sbytes > avail;
+    n->cap_secs++;
+    unsigned nent = 0; size_t used = 0;
+    for (size_t j = pos + 16; j < pos + body;) {
+        const uint8_t *z = memchr(b + j, 0, pos + body - j);
+        if (!z) break;                                   /* entry not terminated inside the request */
+        size_t el = (size_t)(z - (b + j));
+        const uint8_t *eq = memchr(b + j, '=', el);
+        if (!eq || eq == b + j) break;                   /* the crate stops at the first candidate without '=' */
+        size_t nl = (size_t)(eq - (b + j));
+        char name[G7NV_CAP_NAMELEN]; size_t k = 0;
+        for (size_t q = 0; q < nl && k + 5 < sizeof name; q++) { uint8_t c = b[j + q]; if (c >= 0x20 && c < 0x7F && c != '"') name[k++] = (char)c; else k += (size_t)snprintf(name + k, sizeof name - k, "\\x%02x", c); }
+        name[k] = 0;
+        const uint8_t *val = eq + 1; size_t rawl = el - nl - 1;
+        uint8_t dec[32]; size_t dl = g7nv_unescape(val, rawl, dec, sizeof dec);
+        uint32_t vh = g7nv_fnv(2166136261u, val, rawl);
+        n->cap_vars++; nent++; used = j + el + 1 - (pos + 16);
+        g7nv_cname_note(n, name);
+        uint32_t h = g7nv_fnv(2166136261u, o, 1); h = g7nv_fnv(h, sn, strlen(sn)); h = g7nv_fnv(h, name, strlen(name)); h = g7nv_fnv(h, &vh, 4);
+        if (g7nv_cnew(n, h)) {
+            char vt[80] = "";
+            for (int q = 0; q < G7NV_NKEYS; q++) if (!strcmp(name, g7nv_key_names[q])) { char hx[80], tx[40]; g7nv_hex32(dec, dl < sizeof dec ? dl : sizeof dec, hx, sizeof hx, tx, sizeof tx); snprintf(vt, sizeof vt, " val_text=\"%.32s\"", tx); }
+            g7nv_cline(n, "%s var section=%s name=%s len=%zu raw=%zu fnv=%08x%s aux_off=0x%llx [I: CHRP name=value layout]", o, sn, name, dl, rawl, vh, vt, (unsigned long long)(off + j));
+        }
+        j += el + 1;
+    }
+    snprintf(info, icap, " %s:%u_vars/%zu_of_%zu_B%s", sn, nent, used, sbytes - 16, cut ? "(cut_off_by_request_end)" : "");
+    return sbytes;
+}
+
+static inline void g7nv_chrp_scan(G7Nv *n, int op, uint64_t off, const uint8_t *b, size_t len) {
+    const char *o = op == HV_DISK_TRACE_WRITE ? "W" : "R";
+    size_t lim = len > G7NV_SCAN_MAX ? G7NV_SCAN_MAX : len;
+    for (size_t i = 0; i + 16 <= lim; i += 16) {
+        int sig; unsigned units; char nm[13];
+        if (b[i] == 0x5A && i + 32 <= lim && g7nv_chrp_hdr(b + i, &sig, &units, nm) && !strcmp(nm, "nvram")) {
+            n->cap_parts++;
+            uint32_t adler_st = g7nv_le32(b + i + 16), gen = g7nv_le32(b + i + 20);
+            size_t pos = i + 32; int nsec = 0; char secinfo[200] = ""; size_t sk = 0;
+            for (; nsec < 2 && pos + 16 <= lim; nsec++) {
+                int ssig; unsigned su; char sn[13], info[96];
+                if (!g7nv_chrp_hdr(b + pos, &ssig, &su, sn) || (strcmp(sn, "common") && strcmp(sn, "system")) || su < 1) break;
+                size_t sb = g7nv_chrp_section(n, op, off, b, lim, pos, sn, su, info, sizeof info);
+                sk += (size_t)snprintf(secinfo + sk, sizeof secinfo - sk, "%s", info);
+                pos += sb;
+            }
+            /* Adler-32 over +20..end of the 2nd section, only when both sections are wholly inside this request */
+            const char *ad = "not_checked(partition not wholly inside this request)";
+            char adbuf[64];
+            if (nsec == 2 && pos <= lim) { uint32_t c = g7nv_adler32(b + i + 20, pos - (i + 20)); snprintf(adbuf, sizeof adbuf, "%s(stored=%08x)", c == adler_st ? "ok" : "MISMATCH", adler_st); ad = adbuf; }
+            uint32_t h = g7nv_fnv(2166136261u, o, 1); h = g7nv_fnv(h, &gen, 4); h = g7nv_fnv(h, &adler_st, 4); h = g7nv_fnv(h, &off, 8); h = g7nv_fnv(h, &i, sizeof i);
+            if (g7nv_cnew(n, h))
+                g7nv_cline(n, "%s partition aux_off=0x%llx header=%02x%02x%02x%02x size_units=%u generation=%u adler=%s sections_parsed=%d%s [I: layout from the public apple-nvram crate; header/generation seen in real logs]",
+                           o, (unsigned long long)(off + i), b[i], b[i + 1], b[i + 2], b[i + 3], units, gen, ad, nsec, secinfo);
+            if (pos > i + 16) i = (pos - 1) & ~(size_t)15;
+            continue;
+        }
+        /* a request that starts INSIDE a bank: the real logs show the 'system' section written on its own (header 70 38 00 20 'system', first entry "auto-boot=true") */
+        if (b[i] == 0x70 && g7nv_chrp_hdr(b + i, &sig, &units, nm) && (!strcmp(nm, "system") || !strcmp(nm, "common")) && units >= 1) {
+            char info[96];
+            size_t sb = g7nv_chrp_section(n, op, off, b, lim, i, nm, units, info, sizeof info);
+            uint32_t h = g7nv_fnv(2166136261u, o, 1); h = g7nv_fnv(h, nm, 6); h = g7nv_fnv(h, &off, 8); h = g7nv_fnv(h, &i, sizeof i);
+            if (g7nv_cnew(n, h)) g7nv_cline(n, "%s section-only aux_off=0x%llx header=%02x%02x%02x%02x size_units=%u%s [I: section header found without its partition header in this request]", o, (unsigned long long)(off + i), b[i], b[i + 1], b[i + 2], b[i + 3], units, info);
+            if (sb > 16) i = (i + sb - 1) & ~(size_t)15;
+        }
+    }
+}
+
 /* The hv_disk_set_trace callback for the AUX disk. ctx is a G7Nv. */
 static inline void g7nv_trace(void *ctx, int op, uint64_t off, const void *buf, uint64_t len, int rc) {
     G7Nv *n = ctx;
-    if (!n || !n->on) return;
+    if (!n || (!n->on && !n->capture)) return;
     pthread_mutex_lock(&n->mu);
     n->seq++;
     char hex[80], txt[40];
+    if (!n->on) {   /* capture only (G7_NVRAM_LOG=0 + --nvram-capture): no plain aux lines, no entry scan */
+        if (op != HV_DISK_TRACE_FLUSH && buf && (op == HV_DISK_TRACE_WRITE || rc == 0)) { if (op == HV_DISK_TRACE_WRITE) n->writes++; else n->reads++; g7nv_chrp_scan(n, op, off, buf, (size_t)len); }
+        pthread_mutex_unlock(&n->mu);
+        return;
+    }
     if (op == HV_DISK_TRACE_FLUSH) {
         n->flushes++;
         g7nv_vline(n, 0, "F aux flush rc=%d", rc);
@@ -208,15 +347,28 @@ static inline void g7nv_trace(void *ctx, int op, uint64_t off, const void *buf, 
             if (op == HV_DISK_TRACE_WRITE) g7nv_vline(n, 0, "W aux_off=0x%llx len=%llu rc=%d head32=%s", (unsigned long long)off, (unsigned long long)len, rc, hex);
             else if (n->plain_reads_logged < 8) { n->plain_reads_logged++; g7nv_vline(n, 0, "R aux_off=0x%llx len=%llu head32=%s (first reads only; later plain reads are counted)", (unsigned long long)off, (unsigned long long)len, hex); }
             g7nv_scan(n, op, off, buf, (size_t)len, &any);
+            if (n->capture) g7nv_chrp_scan(n, op, off, buf, (size_t)len);
         }
     }
     pthread_mutex_unlock(&n->mu);
 }
 
 /* One summary line, once. Counts what the guest asked of the aux disk; recognition of entries is heuristic, so "0 entries" does not prove that nothing was written. */
+static inline void g7nv_cap_summary(G7Nv *n) {   /* caller holds n->mu */
+    if (!n->capture || n->cap_summarized) return;
+    n->cap_summarized = 1;
+    char names[1400]; size_t k = 0; names[0] = 0;
+    for (unsigned i = 0; i < n->ncnames && k + 60 < sizeof names; i++) k += (size_t)snprintf(names + k, sizeof names - k, "%s%s", i ? "," : "", n->cnames[i]);
+    fprintf(n->out, "g7-nvram: chrp-summary partitions_seen=%llu sections_parsed=%llu variables_seen=%llu distinct_names=%u lines=%u/%u suppressed=%u dedup_repeats=%u | names(first %u distinct, name only): %s | "
+            "[I] heuristic scan of aux requests; a name missing here may sit in a part of the partition no request covered\n",
+            (unsigned long long)n->cap_parts, (unsigned long long)n->cap_secs, (unsigned long long)n->cap_vars, n->ncnames, n->cap_lines, G7NV_CAP_LINES, n->cap_suppressed, n->cap_repeats, n->ncnames, names);
+    fflush(n->out);
+}
+
 static inline void g7nv_summary(G7Nv *n) {
     if (!n) return;
     pthread_mutex_lock(&n->mu);
+    g7nv_cap_summary(n);
     if (n->summarized) { pthread_mutex_unlock(&n->mu); return; }
     n->summarized = 1;
     if (!n->on) { fprintf(n->out, "g7-nvram: summary log off (G7_NVRAM_LOG=0)\n"); fflush(n->out); pthread_mutex_unlock(&n->mu); return; }

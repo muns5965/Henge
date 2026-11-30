@@ -174,6 +174,7 @@ public class G7CloneBootTest {
         check("command: clone dir, ecid-dir, bounded; no ecid value, no original files", cmd.contains("--clone-dir " + clone.getAbsolutePath()) && cmd.contains("--ecid-dir " + priv.getPath()) && cmd.contains("--seconds " + G7CloneBoot.RUN_SECONDS) && !cmd.contains(hex) && !cmd.contains("--ecid ") && !cmd.contains("macos_disk.img"));
         check("default usb mode is A (0) on the command line", cmd.contains("--usb-mode 0"));
         check("--pointer-overlay is OFF by default (not on the command line)", !cmd.contains("--pointer-overlay") && !G7CloneBoot.pointerOverlay);
+        check("--nvram-capture is OFF by default (not on the command line)", !cmd.contains("--nvram-capture") && !G7CloneBoot.nvramCapture);
         waitDone(s.run);
         File log = G7ExecLauncher.logFile(files, s.run.logName());
         String lt = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
@@ -221,6 +222,15 @@ public class G7CloneBootTest {
             G7CloneBoot.pointerOverlay = false;
             check("pointer overlay ON: --pointer-overlay appears exactly once, usb mode and installer/ecid flags unchanged", ps.started && pc.split("--pointer-overlay", -1).length == 2 && pc.contains("--usb-mode 0") && !pc.contains("--installer") && !pc.contains("--ecid "));
             waitDone(ps.run);
+        }
+        {   // NVRAM capture: default OFF, when set it is one plain flag and nothing else changes
+            G7CloneBoot.nvramCapture = true;
+            Fake nf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
+            G7CloneBoot.Start ns = G7CloneBoot.startWith(sp(nf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+            String nc = String.join(" ", lastCmd);
+            G7CloneBoot.nvramCapture = false;
+            check("nvram capture ON: --nvram-capture appears exactly once, boot mode stays normal, usb mode and installer/ecid flags unchanged", ns.started && nc.split("--nvram-capture", -1).length == 2 && nc.contains("--boot-mode normal") && nc.contains("--usb-mode 0") && !nc.contains("--installer") && !nc.contains("--ecid "));
+            waitDone(ns.run);
         }
         for (int um = 1; um <= 3; um++) {
             Fake uf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);

@@ -85,6 +85,7 @@ public class G7NvramWriteTest {
             check("identical NVRAM: no candidates", G7BootEnvCompare.bootDiffCandidates(G7BootEnvCompare.describe(c1.toFile()), G7BootEnvCompare.describe(c2.toFile())).isEmpty());
             String rep = G7BootEnvCompare.report(dir.toFile(), "clone-001", "clone-002", null, null, false);
             check("report has the candidate section", rep.contains("[Recovery 선택 후보") && rep.contains("차이 나는 변수가 없습니다"));
+            check("report names the exact log lines the next device run must capture (nvram capture option)", rep.contains("NVRAM 변수 이름·길이 캡처") && rep.contains("chrp W|R var section=") && rep.contains("chrp-summary") && rep.contains("boot_args tail"));
 
             // boot mode
             check("boot mode: only NORMAL is confirmed", G7BootMode.confirmed(G7BootMode.NORMAL) && !G7BootMode.confirmed(G7BootMode.RECOVERY) && !G7BootMode.confirmed(G7BootMode.AUTO) && !G7BootMode.confirmed(7) && G7BootMode.LABELS.length == 3);

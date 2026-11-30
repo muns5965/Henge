@@ -285,7 +285,7 @@ int main(int argc, char **argv) {
         }
     }
     if (strcmp(boot_mode, "normal") != 0) {
-        const char *known = !strcmp(boot_mode, "recovery") || !strcmp(boot_mode, "auto");
+        int known = !strcmp(boot_mode, "recovery") || !strcmp(boot_mode, "auto");
         fprintf(stderr, "ui_runner_vm_clone: --boot-mode %s is %s; only normal is supported\n", boot_mode, known ? "UNCONFIRMED (no boot-mode variable or option is confirmed for this guest)" : "unknown");
         printf("ui_runner_vm_clone RESULT: FAILED, boot mode %s is %s; not started\n", known ? boot_mode : "?", known ? "unconfirmed" : "unknown");
         return 2;

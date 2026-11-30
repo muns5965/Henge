@@ -265,6 +265,7 @@ public class G7CloneBootTest {
             G7CloneBoot.Start ds = G7CloneBoot.startDirectWith(sp(f0), ROMS, true, () -> false, lib, ext, dpE.getCanonicalFile(), files, true, none, 0, 900);
             G7CloneBoot.bootEnvExport = false;
             check("boot-env export is refused for the direct boot of the original pair, nothing spawned", !ds.started && ds.message.contains("복제본 전용") && spawned == nE);
+        }
         {   // xHCI interrupter-0 mapping and USB tablet: default OFF, each is one plain flag, independent of the other, nothing else changes, and the effective value is in the run config text
             for (int mask = 1; mask <= 3; mask++) {
                 G7CloneBoot.xhciIntrZero = (mask & 1) != 0; G7CloneBoot.usbTablet = (mask & 2) != 0;

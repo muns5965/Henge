@@ -82,6 +82,9 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7GpuCompatTest || R10=1
 # the read-only boot environment comparison of two clones (ROM, GPT, AUX NVRAM parsed like tools/g7-nvram-dump.py); synthetic fixtures only
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7BootEnvCompare.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7BootEnvCompareTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (bootenv)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7BootEnvCompareTest || R10=1
+# the NVRAM variable editor (copy only), the boot-mode guard and the Recovery-candidate list; synthetic fixtures only
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7NvramWrite.java $X/G7BootMode.java $X/G7BootEnvCompare.java $X/G7CloneHistory.java $X/G7Clone.java $X/G7CloneProgress.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7BootEnvCompareTest.java tests/java/G7NvramWriteTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (nvramwrite)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7NvramWriteTest || R10=1
 # the VERDICT line parser: old formats and the new optional root/AUX disk counters (also reads the runner's real printf format from host/ui_runner_vm_clone.c)
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RunVerdict.java tests/java/G7RunVerdictTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (runverdict)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7RunVerdictTest || R10=1

@@ -51,3 +51,29 @@
 - Recovery/정상을 가르는 NVRAM 변수의 이름과 값(003의 `boop-storage-non…`의 정체 포함). 003의 BaseSystem 루트가 복원 중단의 결과인지 설정의 결과인지.
 - 실제 이미지에서의 파티션 배치(+0x10000 여부)·섹션 크기 바이트 순서·값 이스케이프.
 - 004의 ROM 해시·GPT·LocalPolicy.
+
+## 4. 공개 자료로 확인한 사실 (웹 조사, 2026-11-30; 추측은 [N]/[I]로 표시)
+
+| 항목 | 확인된 내용 | 출처 | 이 프로젝트에서의 의미 |
+|---|---|---|---|
+| Virtualization.framework의 Recovery 부팅 | macOS 13+의 `VZMacOSVirtualMachineStartOptions.startUpFromMacOSRecovery`가 정식 방법이라고 Apple 엔지니어가 답함. NVRAM 변수·iBoot 동작은 언급 없음 | https://developer.apple.com/forums/thread/709453 | 호스트(VZ) API 플래그이며 어떤 NVRAM 변수로 구현되는지는 [N]. Henge는 VZ가 아니라 자체 호스트라 같은 플래그가 없다 |
+| Apple silicon 부팅 모드 | boot mode ID: 0 macOS, 1 1TR(one true recoveryOS), 2 일반 recoveryOS, 3 kcOS, 4 restoreOS. Stage 1이 NVRAM `boot-volume`(형식 `<GPT 파티션 타입 UUID>:<GPT 파티션 UUID>:<볼륨 그룹 UUID>`)으로 부팅 대상을 고름. `update-volume`/`upgrade-boot-volume`도 있는 것으로 보임 | https://asahilinux.org/docs/fw/boot/ | 이 문서는 `auto-boot`, `boot-command`, `recovery-boot-mode`를 다루지 않는다. 모드가 어떻게 고르는지 설명 없음 |
+| Apple silicon NVRAM 변수 | `auto-boot`("자동 부팅 여부, 바꾸면 일부 모델에서 부팅 실패 가능"), `boot-volume`, `boot-breadcrumbs`, `boot-picker-bringup-reason`, `upgrade-boot-volume`, `bootdelay`, `boot-note`. `recovery-boot-mode`는 목록에 없음. `boot-args`는 M1에서 효과 없다는 저자 언급 | https://eclecticlight.co/2024/07/30/nvram-in-apple-silicon-macs/ | `auto-boot`는 이 저장소 코드(`usb_host.c` autoboot_fix)가 이미 쓰는 변수와 일치 |
+| `recovery-boot-mode=unused` | Mojave에서 재부팅 시 Recovery로 가게 한다는 글, Monterey+OpenCore에서 `(iokit/common) not permitted` 오류, Big Sur 이후 안 된다는 글 | https://talk.tidbits.com/t/how-to-reboot-to-recovery-from-the-command-line/10943 , https://forums.macrumors.com/threads/error-setting-variable-recovery-boot-mode-iokit-common-not-permitted.2331175 | Intel 시기 macOS 글뿐. Apple silicon/vmapple 게스트에서 동작한다는 증거 없음 -> 연결하지 않음 |
+| 사용자 방식의 Recovery 진입 | 전원 길게 누르기(Startup Options), 연속 두 번 누르기(Fallback Recovery) 등 하드웨어 동작. NVRAM 변수 언급 없음 | https://eclecticlight.co/2022/06/29/startup-and-recovery-modes-on-m1-and-m2-macs/ | 가상 머신에는 전원 버튼 제스처가 없다 |
+| 보관 로그의 003 | 커널 인자 `rp0=file:///.../arm64eBaseSystem.dmg`(196 B)로 부팅, 004/001은 빈 인자 | 원장 113/135 I, `G7CloneHistoryTest` | 003은 게스트(iBoot)가 만든 인자이고 호스트 입력은 같았다. 호스트가 이 인자를 직접 줄 수 있다는 증거 없음 [N] |
+
+미확인으로 남은 것(조사로도 못 찾음): vmapple/Henge 게스트에서 iBoot가 BaseSystem(Recovery) 경로를 고르는 조건, `boot-command`와 `recovery-boot-mode`의 Apple silicon 동작, QEMU `apple-silicon` 포크 등에서 Recovery 선택을 NVRAM으로 구현했는지(이번 조사에서 근거 문서를 찾지 못함). 따라서 Recovery/자동 선택은 코드에서 `미확정`으로 비활성이다.
+
+## 5. 구현된 것 (호스트 시험 완료, 기기 검증 전)
+
+- 부팅 모드 선택 구조: `G7BootMode`(일반 / Recovery / 자동). 시작 대화상자에 "부팅 모드" 목록과 상태 문구 추가. 확인된 것은 `일반`뿐이고 나머지는 "미확정 - 사용 불가"로 표시, 선택하고 시작하면 어떤 프로세스도 시작하기 전에 이유와 함께 거부한다. 러너에는 `--boot-mode normal`이 전달되고(`ui_runner_vm_clone`), 러너도 `recovery`/`auto`를 "미확정"으로 거부한다(종료 코드 2). 확인된 변수가 생기면 `G7BootMode.CONFIRMED`와 쓰기 한 곳만 추가하면 된다. 그때를 위해 `refuse()`는 이미 새 복제본(출처 기록 있음, 부팅 로그 없음)·원본 직접 부팅 금지를 요구한다(시험은 가상의 확인 표로 검증). 쓰기 동의 체크는 기존 "복제본 디스크·AUX 쓰기 동의"를 그대로 쓴다.
+- NVRAM 쓰기(복사본 전용): `tools/g7-nvram-edit.py`(Python)와 `G7NvramWrite`(Java). 규칙: 활성 파티션만 해석, 섹션 크기·헤더 유지, 바뀌지 않은 항목은 원래 바이트 그대로, 세대 +1, Adler-32 재계산, 다른 유효 파티션이 있으면 그쪽에 쓰고(뱅크 전환) 없으면 제자리, 값 이스케이프(0x00/0xFF 반복), 섹션에 안 들어가면 거부. 원본 이미지는 열기만 하고(O_EXCL/CREATE_NEW 새 파일에만 쓴다) 이미 있는 파일에는 쓰는 진입점이 없다. 뱅크 전환·세대 규칙은 공개 crate 기준 [I]이며 실제 이미지로 확인된 바 없다. 앱 코드는 `G7NvramWrite`를 호출하지 않는다(소스 검사로 강제).
+- 비교 보고서 보강: `G7BootEnvCompare` 보고서에 "[Recovery 선택 후보]" 단락 추가 — 두 복제본의 활성 NVRAM에서 값이 다르거나 한쪽에만 있는 변수 목록, 공개 자료에 이름이 있는 변수에는 "의미 미확인" 태그(`G7NvramNameHints`). NVRAM 차이가 없으면 "다른 곳(커널 인자, 디스크, LocalPolicy)일 수 있음(미확인)"이라고 적는다. 기존 보고서에는 차이 목록은 있었으나 후보 요약은 없었다.
+
+## 6. 기기 시험 절차 (사용자 기기, 아직 하지 않음)
+
+1. (읽기 전용, VM 부팅 없음) 앱의 "복제본 부팅 환경 비교"로 clone-003 대 clone-004 보고서를 저장하고 "[Recovery 선택 후보]" 단락을 확인한다. 형식이 "미확인"이면 `adb exec-out run-as <패키지> dd ... skip=641 count=64`로 영역을 뽑아 `tools/g7-nvram-dump.py --raw`로 본다(3.1 참조). 확인할 것: 파티션 헤더 `5a820200`, 파티션 두 개 여부(+0x10000), 섹션 크기 바이트 순서, 003의 `boop-storage-non…` 전체 이름과 값.
+2. 후보 변수가 나오면 새 복제본을 하나 만든다(부팅하지 않음). 그 복제본의 aux 영역 덤프를 기준으로 저장한다.
+3. 호스트에서 003과 같은 값으로 바꾼 사본을 `g7-nvram-edit.py`로 만들고(원본 복제본 파일은 건드리지 않음), 그 사본을 새 복제본 폴더에 넣어 부팅하는 단계는 변수 확정 후 별도 판단이다. 이 빌드에서는 앱이 쓰기를 하지 않는다.
+4. 대화상자에서 "Recovery 부팅"을 골라 시작하면 "확인된 변수·옵션이 없어 시작하지 않았습니다"가 나오고 아무것도 시작되지 않는 것을 확인한다(거부 동작 확인).

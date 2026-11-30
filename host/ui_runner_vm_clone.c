@@ -12,7 +12,7 @@
    Output: the same status lines as the installed runner, plus memory lines from read-only procfs: g7-process once at start, g7-mem-stage at each big start-up allocation, g7-mem every 10 s, g7-mem-pss on the first sample and then about every 100 s, "FRAME" lines on the stdin word "frame" (a downsampled copy of what the machine shows
    and a pixel-statistics class: an estimate), and a final VERDICT line that separates "the machine stopped (confirmed)" from "macOS booted" (never claimed here).
    host/ui_runner_vm_installed.c is unchanged: it still boots read-only.
-   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
+   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
    Exit codes: 0 stopped and confirmed; 1 settings refused or machine not made; 2 bad arguments; 3 stop not confirmed. Output lines start with "ui_runner_vm_clone". */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -260,6 +260,7 @@ static void frame_line(void) {
 
 int main(int argc, char **argv) {
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL; HvClone cl;
+    const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
     long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
     
@@ -272,15 +273,22 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--direct")) direct = 1;
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
+        else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cpus") && more) cpus = atol(argv[++i]);
         else if (!strcmp(argv[i], "--jit-mb") && more) jit_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode)\n", argv[i]);
             return 2;
         }
+    }
+    if (strcmp(boot_mode, "normal") != 0) {
+        const char *known = !strcmp(boot_mode, "recovery") || !strcmp(boot_mode, "auto");
+        fprintf(stderr, "ui_runner_vm_clone: --boot-mode %s is %s; only normal is supported\n", boot_mode, known ? "UNCONFIRMED (no boot-mode variable or option is confirmed for this guest)" : "unknown");
+        printf("ui_runner_vm_clone RESULT: FAILED, boot mode %s is %s; not started\n", known ? boot_mode : "?", known ? "unconfirmed" : "unknown");
+        return 2;
     }
     if (direct ? clone_dir != NULL : !clone_dir) { fprintf(stderr, "ui_runner_vm_clone: give exactly one of --clone-dir (a verified copy) or --direct (the restored original pair)\n"); return 2; }
     if (!shm_path || !rom || !ecid_dir || seconds < 0 || stop_wait_ms < 0 || stop_wait_ms > 600000) {

@@ -53,6 +53,10 @@ final class G7PipeRepro {
         int drawTimeoutMs = DRAW_TIMEOUT_MS;   // --draw-timeout
         boolean noRasterOrder;            // explicit experiment choice: LAGFX_VK_NO_RASTER_ORDER=1 (the only LAGFX_* variable a run may carry besides its own; recorded in the report header)
         String libId = "";                // the library revision the APK was built with (G7ExecLauncher.LAGFX_SHA); part of the identity
+        File capture;                     // --capture <dir>: a Render Replay capture whose recorded inputs the draw uses (single run with draw only; never in the ladder). null = the library's own default (the bundle's parent folder when it holds a capture)
+        int captureDraw = -1;             // --capture-draw <n>; -1 = not given (the library then takes its default)
+        Options capture(File dir) { capture = dir; return this; }
+        Options captureDraw(int n) { captureDraw = n; return this; }
         Options resume(boolean r) { resume = r; return this; }
         Options draw(boolean d) { draw = d; return this; }
         Options drawTimeoutMs(int ms) { drawTimeoutMs = ms; return this; }
@@ -403,8 +407,51 @@ final class G7PipeRepro {
         cmd.add(bundle.getPath());
         if (reduce) cmd.add("--reduce");
         if (matrix) { cmd.add("--matrix"); cmd.add("--m13"); }
-        if (opt.draw && !reduce) { cmd.add("--draw"); cmd.add("--draw-timeout"); cmd.add(String.valueOf(Math.max(1000, Math.min(opt.drawTimeoutMs, 120_000)))); }
+        if (opt.draw && !reduce) {
+            cmd.add("--draw");
+            if (opt.capture != null) { cmd.add("--capture"); cmd.add(opt.capture.getPath()); if (opt.captureDraw >= 0) { cmd.add("--capture-draw"); cmd.add(String.valueOf(opt.captureDraw)); } }   // before --draw-timeout (the header reads the timeout as the last argument)
+            cmd.add("--draw-timeout"); cmd.add(String.valueOf(Math.max(1000, Math.min(opt.drawTimeoutMs, 120_000))));
+        }
         return cmd;
+    }
+    /** A Render Replay capture folder as the library accepts it (lagfx_replay_dir_has_capture): index.txt with a line starting "cap_header". */
+    static boolean hasCapture(File dir) {
+        File ix = dir == null ? null : new File(dir, "index.txt"); if (ix == null || !ix.isFile()) return false;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(ix), StandardCharsets.UTF_8))) {
+            String l; int n = 0; while ((l = r.readLine()) != null && n++ < 100000) if (l.startsWith("cap_header")) return true;
+        } catch (IOException | RuntimeException ignored) {}
+        return false;
+    }
+    /** null = the capture choice of opt is usable (or none was made); else the reason the run is refused. A capture is used by the draw only, so it needs a plain single run with draw on. */
+    static String captureError(Options opt, boolean reduce) {
+        if (opt.capture == null) return opt.captureDraw >= 0 ? "--capture-draw needs a capture folder" : null;
+        if (reduce) return "Render Replay 캡처는 축소 사다리(Reduce)에서 쓸 수 없습니다(단일 실행의 Draw 전용)";
+        if (!opt.draw) return "Render Replay 캡처는 Draw(--draw)를 켠 단일 실행에서만 쓰입니다";
+        if (!opt.capture.isDirectory()) return "캡처 폴더가 없습니다: " + opt.capture;
+        if (!hasCapture(opt.capture)) return "캡처 폴더에 캡처 색인(index.txt, cap_header)이 없습니다: " + opt.capture;
+        if (opt.captureDraw < -1) return "Draw 번호는 0 이상이어야 합니다";
+        return null;
+    }
+    /** Capture folders worth offering for a bundle: the bundle's parent (what the library takes by default), its sibling folders, and the folders directly in / one level below each root (run-*). Only folders that really hold a capture index; no duplicates; bounded. */
+    static List<File> listCaptures(File bundle, File... roots) {
+        List<File> out = new ArrayList<>(); java.util.Set<String> seen = new java.util.HashSet<>();
+        List<File> cand = new ArrayList<>();
+        File par = bundle == null ? null : bundle.getParentFile();
+        if (par != null) { cand.add(par); addKids(cand, par); }
+        for (File root : roots) {
+            if (root == null) continue;
+            cand.add(root);
+            File[] k = root.listFiles(); if (k == null) continue;
+            Arrays.sort(k, Comparator.comparing(File::getName).reversed());
+            for (File d : k) if (d.isDirectory()) { cand.add(d); addKids(cand, d); }
+        }
+        for (File c : cand) { if (out.size() >= 200) break; if (seen.add(c.getAbsolutePath()) && hasCapture(c)) out.add(c); }
+        return out;
+    }
+    private static void addKids(List<File> cand, File dir) {
+        File[] k = dir.listFiles(); if (k == null) return;
+        Arrays.sort(k, Comparator.comparing(File::getName).reversed());
+        for (File d : k) if (d.isDirectory() && !d.getName().startsWith("pipefail_")) cand.add(d);
     }
     /** One verdict word per stage the draw reached, from the DRAW: lines: NONE (no DRAW line), BUILD_FAILED, SKIPPED, SUBMIT_FAILED, FENCE_TIMEOUT, DEVICE_LOST (only when the library reports device_lost=1 or VK_ERROR_DEVICE_LOST), FENCE_WAIT_FAILED_OTHER, COMPLETED_OUTPUT_CHANGED, COMPLETED_NOT_PROVEN, COMPLETED_UNKNOWN.
      *  A completed draw is never called a rendering success unless a colour output differs from the clear colour; SYNTHETIC inputs are appended as a flag (not a reproduction of the recorded failure). */
@@ -428,7 +475,26 @@ final class G7PipeRepro {
     static String drawSummary(String out) {
         StringBuilder sb = new StringBuilder();
         for (String ln : out.split("\n")) { int k = ln.indexOf("DRAW:"); if (k >= 0 && (ln.contains("COMPLETED") || ln.contains("NOT RUN") || ln.contains("SKIPPED") || ln.contains("FAILED") || ln.contains("NOT SIGNALLED") || ln.contains("FRAGMENT OUTPUT") || ln.contains("submit/fence"))) sb.append("  ").append(ln.substring(k)).append('\n'); }
+        String inp = drawInputs(out); if (!inp.isEmpty()) sb.append(inp);
         return sb.length() == 0 ? "  (no DRAW: line in the output: the draw did not run, or the process ended before it)\n" : sb.toString();
+    }
+    private static final java.util.regex.Pattern INPUT_LINE = java.util.regex.Pattern.compile("DRAW INPUT\\s+(?!DEMOTED)(\\S.*?)\\s+(REAL|SYNTHETIC|NONE)\\s*:");
+    /** The library's "DRAW INPUT <item> REAL|SYNTHETIC|NONE: ..." lines (and "DRAW INPUT DEMOTED", "DRAW INPUTS:") copied as they are, plus "inputs: N REAL / M SYNTHETIC": a binding demoted while the resources were created counts as SYNTHETIC, not REAL.
+     *  Empty string when the output has no such line. M = 0 and nothing demoted = every recorded input was restored from the capture/bundle. */
+    static String drawInputs(String out) {
+        StringBuilder sb = new StringBuilder(); int real = 0, syn = 0, none = 0, dem = 0, lines = 0;
+        for (String ln : out.split("\n")) {
+            int k = ln.indexOf("DRAW INPUT"); if (k < 0) continue;
+            String t = ln.substring(k); sb.append("  ").append(t).append('\n'); lines++;
+            if (t.startsWith("DRAW INPUT DEMOTED")) { dem++; continue; }
+            java.util.regex.Matcher m = INPUT_LINE.matcher(t);
+            if (m.find()) { String kd = m.group(2); if (kd.equals("REAL")) real++; else if (kd.equals("SYNTHETIC")) syn++; else none++; }
+        }
+        if (lines == 0) return "";
+        int r = Math.max(0, real - dem), s = syn + Math.min(dem, real);
+        sb.append("  inputs: ").append(r).append(" REAL / ").append(s).append(" SYNTHETIC").append(none > 0 ? " / " + none + " NONE" : "").append(dem > 0 ? " (" + dem + " demoted to SYNTHETIC while the resources were created)" : "")
+          .append(s == 0 && none == 0 && dem == 0 && r > 0 ? " -> every listed input is REAL" : s > 0 ? " -> NOT a reproduction of the recorded failure" : "").append('\n');
+        return sb.toString();
     }
 
     private static String runOne(List<String> c, File redDir, int timeoutS, int[] exitOut, int maxBytes) throws IOException, InterruptedException { return runOne(c, redDir, timeoutS, exitOut, maxBytes, null, null); }
@@ -500,12 +566,13 @@ final class G7PipeRepro {
         if (bundle == null || !bundle.isDirectory()) return new Result(false, -1, "번들 폴더가 없습니다.", null);
         RUN_NO_RASTER.set(opt.noRasterOrder);
         final boolean draw = opt.draw && !reduce;
+        String capErr = captureError(opt, reduce); if (capErr != null) return new Result(false, -1, capErr + "\n(아무것도 실행하지 않았습니다.)", null);
         List<String> cmd = buildCommand(nativeLibDir, bundle, matrix, reduce, opt);
         File redDir = null; String redNote = "";
         if (reduce) { redDir = new File(logDir, "red-assets"); redNote = stageRedAssets(assets, redDir); }   // --reduce: the A2Xghfc reduction ladder (library f486810), crash-isolated per row
         StringBuilder head = new StringBuilder();
         head.append("g7-pipelinerepro: bundle=").append(bundle.getName()).append(" run=").append(bundle.getParentFile() == null ? "?" : bundle.getParentFile().getName())
-            .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" env=").append(opt.noRasterOrder ? "LAGFX_VK_NO_RASTER_ORDER=1" : "(none: all LAGFX_* removed)").append(" limits=process ").append(procLimitS(draw, opt.drawTimeoutMs)).append("s(build+matrix+draw), fence ").append(draw ? opt.drawTimeoutMs + "ms(draw only)" : "n/a").append(" draw=").append(draw ? "on(timeout " + cmd.get(cmd.size() - 1) + " ms)" : opt.draw ? "OFF(not available in ladder mode)" : "off").append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
+            .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" env=").append(opt.noRasterOrder ? "LAGFX_VK_NO_RASTER_ORDER=1" : "(none: all LAGFX_* removed)").append(" limits=process ").append(procLimitS(draw, opt.drawTimeoutMs)).append("s(build+matrix+draw), fence ").append(draw ? opt.drawTimeoutMs + "ms(draw only)" : "n/a").append(" draw=").append(draw ? "on(timeout " + cmd.get(cmd.size() - 1) + " ms)" : opt.draw ? "OFF(not available in ladder mode)" : "off").append(opt.capture != null ? " capture=" + opt.capture.getPath() + " capture-draw=" + (opt.captureDraw >= 0 ? String.valueOf(opt.captureDraw) : "(library default)") : "").append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
         head.append("g7-pipelinerepro-vk-driver: ").append(G7CloneBoot.vkDriverName(vkDriver)).append(" (exe ").append(exeName()).append(")\n");
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         int code = -1; String note = "";

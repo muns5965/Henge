@@ -119,6 +119,50 @@ public class G7PipeReproDrawTest {
             G7PipeRepro.Result rv = G7PipeRepro.run(d1.toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true).noRasterOrder(true));
             check("report header records env and draw verdict", rv.text.contains("env=LAGFX_VK_NO_RASTER_ORDER=1") && rv.text.contains("g7-pipelinerepro-draw-verdict:") && rv.text.contains("limits=process"));
 
+            // ---- Render Replay capture (--capture / --capture-draw)
+            File capA = new File(dump, "run-9/capture"); capA.mkdirs(); Files.write(new File(capA, "index.txt").toPath(), "cap_version 1\ncap_header foo\n".getBytes(StandardCharsets.UTF_8));
+            File capBad = new File(dump, "run-9/badcap"); capBad.mkdirs(); Files.write(new File(capBad, "index.txt").toPath(), "nothing\n".getBytes(StandardCharsets.UTF_8));
+            File capNo = new File(dump, "run-9/nocap"); capNo.mkdirs();
+            check("hasCapture: needs index.txt with cap_header", G7PipeRepro.hasCapture(capA) && !G7PipeRepro.hasCapture(capBad) && !G7PipeRepro.hasCapture(capNo) && !G7PipeRepro.hasCapture(null));
+            List<String> cc = G7PipeRepro.buildCommand(lib, bnd, false, false, new G7PipeRepro.Options().draw(true).capture(capA).captureDraw(7));
+            check("capture args: --draw --capture <dir> --capture-draw 7 --draw-timeout last", cc.equals(Arrays.asList("/x/nativelib/libg7pipelinerepro.so", "/b/pipefail_1", "--draw", "--capture", capA.getPath(), "--capture-draw", "7", "--draw-timeout", "10000")));
+            check("capture without draw number: no --capture-draw", !G7PipeRepro.buildCommand(lib, bnd, false, false, new G7PipeRepro.Options().draw(true).capture(capA)).contains("--capture-draw"));
+            check("capture never in the ladder", !G7PipeRepro.buildCommand(lib, bnd, false, true, new G7PipeRepro.Options().draw(true).capture(capA)).contains("--capture"));
+            check("default options: no --capture (library default stays)", !G7PipeRepro.buildCommand(lib, bnd, false, false, new G7PipeRepro.Options().draw(true)).contains("--capture"));
+            check("captureError: ok / reduce / no draw / missing dir / no index / negative", G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(capA), false) == null
+                && G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(capA), true) != null && G7PipeRepro.captureError(new G7PipeRepro.Options().capture(capA), false) != null
+                && G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(new File(root.toFile(), "nodir")), false) != null && G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(capBad), false) != null
+                && G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(capA).captureDraw(-5), false) != null && G7PipeRepro.captureError(new G7PipeRepro.Options(), false) == null);
+            File b9 = new File(dump, "run-9/pipefail_cap"); b9.mkdirs(); Files.write(new File(b9, "state").toPath(), new byte[]{1});
+            List<String> lc = new ArrayList<>(); for (File f : G7PipeRepro.listCaptures(b9, dump, air, imp)) lc.add(f.getParentFile().getName() + "/" + f.getName());
+            check("listCaptures: capture folders beside the bundle, no bad/empty ones, no duplicates", lc.equals(Arrays.asList("run-9/capture")));
+            // fake runner that echoes its args and prints the library's DRAW INPUT lines
+            Path d4 = Files.createDirectory(root.resolve("n4"));
+            exe(d4, G7PipeRepro.LIB_NAME, "echo \"args: $*\"\n"
+                + "echo 'DRAW INPUT vertex buffer 0                  REAL     : restored from capture draw 7'\n"
+                + "echo 'DRAW INPUT texture binding 2                SYNTHETIC: no captured bytes'\n"
+                + "echo 'DRAW INPUT sampler binding 3                REAL     : captured'\n"
+                + "echo 'DRAW INPUT DEMOTED to SYNTHETIC: binding 1: buffer could not be created'\n"
+                + "echo 'DRAW INPUTS: 2 SYNTHETIC of 3: this is NOT a reproduction of the recorded failure'\n"
+                + "echo 'DRAW: COMPLETED: submit OK, fence signalled'\nexit 1\n");
+            G7PipeRepro.Result rcap = G7PipeRepro.run(d4.toFile(), b9, false, false, null, logDir, new G7PipeRepro.Options().draw(true).capture(capA).captureDraw(7));
+            check("run(capture): runner got --capture <dir> --capture-draw 7", rcap.started && rcap.text.contains("args: " + b9.getPath() + " --draw --capture " + capA.getPath() + " --capture-draw 7 --draw-timeout 10000"));
+            check("run(capture): header records capture and capture-draw", rcap.text.contains("capture=" + capA.getPath() + " capture-draw=7") && rcap.text.indexOf("capture=") < rcap.text.indexOf("g7-pipelinerepro: exit="));
+            String sumPart = rcap.text.substring(rcap.text.indexOf("g7-pipelinerepro-draw (exit code"), rcap.text.indexOf("args: "));
+            check("run(capture): DRAW INPUT lines copied into the draw summary", sumPart.contains("DRAW INPUT vertex buffer 0") && sumPart.contains("DRAW INPUT DEMOTED") && sumPart.contains("DRAW INPUTS: 2 SYNTHETIC"));
+            check("run(capture): 'inputs: 1 REAL / 2 SYNTHETIC' (a demoted REAL counts as SYNTHETIC) and NOT-a-reproduction flag", sumPart.contains("inputs: 1 REAL / 2 SYNTHETIC") && sumPart.contains("NOT a reproduction") && rcap.text.contains("SYNTHETIC inputs: not a reproduction"));
+            check("drawInputs: all REAL", G7PipeRepro.drawInputs("DRAW INPUT a   REAL     : x\nDRAW INPUT b   REAL     : y\nDRAW INPUTS: all REAL: the draw uses only inputs restored from the bundle\n").contains("inputs: 2 REAL / 0 SYNTHETIC -> every listed input is REAL"));
+            check("drawInputs: NONE counted separately, no line -> empty", G7PipeRepro.drawInputs("DRAW INPUT a   NONE     : x\n").contains("inputs: 0 REAL / 0 SYNTHETIC / 1 NONE") && G7PipeRepro.drawInputs("DRAW: COMPLETED\n").isEmpty());
+            G7PipeRepro.Result rno = G7PipeRepro.run(d4.toFile(), b9, false, false, null, logDir, new G7PipeRepro.Options().draw(true));
+            check("run(no capture): no --capture, header has no capture=", !rno.text.contains("--capture") && !rno.text.contains(" capture="));
+            // refusals: nothing is started
+            Path d5 = Files.createDirectory(root.resolve("n5")); File mark = new File(root.toFile(), "started"); exe(d5, G7PipeRepro.LIB_NAME, "touch " + mark.getPath() + "\nexit 0\n");
+            G7PipeRepro.Result rb1 = G7PipeRepro.run(d5.toFile(), b9, false, false, null, logDir, new G7PipeRepro.Options().draw(true).capture(capBad));
+            G7PipeRepro.Result rb2 = G7PipeRepro.run(d5.toFile(), b9, false, false, null, logDir, new G7PipeRepro.Options().draw(true).capture(new File(root.toFile(), "nodir")));
+            G7PipeRepro.Result rb3 = G7PipeRepro.run(d5.toFile(), b9, false, false, null, logDir, new G7PipeRepro.Options().capture(capA));
+            G7PipeRepro.Result rb4 = G7PipeRepro.run(d5.toFile(), b9, false, true, null, logDir, new G7PipeRepro.Options().draw(true).capture(capA));
+            check("capture refusals (no index, missing dir, draw off, reduce): not started, nothing executed", !rb1.started && !rb2.started && !rb3.started && !rb4.started && !mark.exists());
+
             // ---- missing runner / bundle
             G7PipeRepro.Result rm = G7PipeRepro.run(root.resolve("none").toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true));
             check("no runner in the APK: not started", !rm.started && rm.file == null);

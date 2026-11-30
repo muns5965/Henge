@@ -1073,9 +1073,31 @@ public class G7ExecActivity extends Activity {
         final android.widget.Spinner dsp = new android.widget.Spinner(this);   // the same three drivers as the VM start dialog; same bundle, different driver = comparable VkResult / time
         dsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.VK_DRIVER_LABELS));
         opts.addView(dsp);
-        new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> pick[0] = w).setView(opts)
+        // Render Replay capture (--capture / --capture-draw): folders beside the chosen bundle and under the app's dump roots; the list follows the chosen bundle. Default OFF; checking it turns Draw on (the capture feeds the draw only).
+        final android.widget.CheckBox capCb = new android.widget.CheckBox(this); capCb.setText("Render Replay 캡처 사용(--capture): 기록된 입력(REAL)으로 Draw. 기본 꺼짐. 켜면 Draw도 함께 실행(Reduce와는 함께 쓸 수 없음)");
+        final android.widget.Spinner capSp = new android.widget.Spinner(this); final android.widget.EditText capN = new android.widget.EditText(this);
+        capN.setHint("캡처 draw 번호(--capture-draw, 비우면 라이브러리 기본값)"); capN.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); capN.setSingleLine(true);
+        final List<File> capList = new ArrayList<>();
+        final Runnable refreshCaps = () -> {
+            capList.clear(); capList.addAll(G7PipeRepro.listCaptures(bundles.get(pick[0]), dumpRoot(), airCaptureRoot(), importRoot()));
+            String[] cn = new String[capList.size()]; for (int i = 0; i < cn.length; i++) cn[i] = capList.get(i).getParentFile() == null ? capList.get(i).getName() : capList.get(i).getParentFile().getName() + "/" + capList.get(i).getName();
+            capSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, cn.length > 0 ? cn : new String[] { "(캡처 폴더 없음: index.txt가 있는 폴더를 번들 옆이나 덤프 폴더에 두세요)" }));
+            capCb.setEnabled(cn.length > 0); if (cn.length == 0) capCb.setChecked(false); capSp.setEnabled(cn.length > 0); capN.setEnabled(cn.length > 0);
+        };
+        refreshCaps.run();
+        opts.addView(capCb); opts.addView(capSp); opts.addView(capN);
+        new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> { pick[0] = w; refreshCaps.run(); }).setView(opts)
             .setNegativeButton("취소", null).setPositiveButton("재현 시작", (d, w) -> {
-                final File b = bundles.get(pick[0]); final boolean matrix = mx.isChecked(); final boolean reduce = rd.isChecked(); final boolean draw = dr.isChecked() && !reduce;   // draw is a single-run option: the ladder runs one process per row
+                final File b = bundles.get(pick[0]); final boolean matrix = mx.isChecked(); final boolean reduce = rd.isChecked(); final boolean useCap = capCb.isChecked() && capCb.isEnabled() && !capList.isEmpty(); final boolean draw = (dr.isChecked() || useCap) && !reduce;   // draw is a single-run option: the ladder runs one process per row
+                pipeCapture = null; pipeCaptureDraw = -1;
+                if (useCap && reduce) { status.setText("Render Replay 캡처는 축소 사다리(Reduce)와 함께 쓸 수 없습니다. 둘 중 하나만 고르세요."); return; }
+                if (useCap) {
+                    pipeCapture = capList.get(Math.max(0, Math.min(capList.size() - 1, capSp.getSelectedItemPosition())));
+                    String nt = capN.getText().toString().trim();
+                    try { if (!nt.isEmpty()) pipeCaptureDraw = Integer.parseInt(nt); } catch (NumberFormatException e) { status.setText("캡처 draw 번호는 0 이상의 정수여야 합니다: " + nt); pipeCapture = null; return; }
+                    String ce = G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(pipeCapture).captureDraw(pipeCaptureDraw), false);
+                    if (ce != null) { status.setText(ce); pipeCapture = null; return; }
+                }
                 pipeDrawTimeoutMs = dtMs[Math.max(0, Math.min(dtMs.length - 1, dts.getSelectedItemPosition()))]; pipeNoRaster = nr.isChecked();
                 G7PipeRepro.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, dsp.getSelectedItemPosition()));
                 if (!G7PipeRepro.isPackaged(nativeDirRef)) { status.setText("선택한 드라이버의 재현 실행 파일 또는 드라이버 파일이 이 APK에 없습니다(" + G7CloneBoot.vkDriverName(G7PipeRepro.vkDriver) + ")."); G7PipeRepro.vkDriver = 0; return; }
@@ -1096,7 +1118,7 @@ public class G7ExecActivity extends Activity {
             }).show();
     }
 
-    private int pipeDrawTimeoutMs = 10000; private boolean pipeNoRaster;   // chosen in the repro dialog
+    private int pipeDrawTimeoutMs = 10000; private boolean pipeNoRaster; private File pipeCapture; private int pipeCaptureDraw = -1;   // chosen in the repro dialog
     private G7PipeRepro.Options pipeOptions() {
         String vk = "";
         try { for (android.content.pm.FeatureInfo fi : getPackageManager().getSystemAvailableFeatures()) if (android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(fi.name)) vk = " vkhw=0x" + Integer.toHexString(fi.version); } catch (RuntimeException ignored) {}
@@ -1136,7 +1158,7 @@ public class G7ExecActivity extends Activity {
         pd.show();
         pd.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> { cancel.cancel("user"); prog.setText("취소하는 중: 자식 프로세스 트리를 종료하고 확인합니다…"); v.setEnabled(false); });
         status.setText("재현 중: " + b.getName() + (matrix ? " (Matrix 포함)" : "") + (draw ? " (Draw)" : "") + (reduce ? " (Reduce)" : ""));
-        final G7PipeRepro.Options opt = pipeOptions().draw(draw).drawTimeoutMs(pipeDrawTimeoutMs).noRasterOrder(pipeNoRaster).cancel(cancel).groups(groups).resume(resume).listener(p -> { final String t = "진행: 완료 " + p.done + "/" + p.selected + " (이어받음 " + p.resumed + ", BUILT " + p.built + ", 실패 " + p.failed + ", n/a " + p.na + "), 남음 " + p.remaining + (p.current.isEmpty() ? "" : "\n지금: " + p.current); runOnUiThread(() -> { if (!cancel.isCancelled()) prog.setText(t); }); });
+        final G7PipeRepro.Options opt = pipeOptions().draw(draw).drawTimeoutMs(pipeDrawTimeoutMs).noRasterOrder(pipeNoRaster).capture(pipeCapture).captureDraw(pipeCaptureDraw).cancel(cancel).groups(groups).resume(resume).listener(p -> { final String t = "진행: 완료 " + p.done + "/" + p.selected + " (이어받음 " + p.resumed + ", BUILT " + p.built + ", 실패 " + p.failed + ", n/a " + p.na + "), 남음 " + p.remaining + (p.current.isEmpty() ? "" : "\n지금: " + p.current); runOnUiThread(() -> { if (!cancel.isCancelled()) prog.setText(t); }); });
         new Thread(() -> {
             G7PipeRepro.Result rr;
             try { rr = G7PipeRepro.run(nativeDirRef, b, matrix, reduce, getAssets(), getFilesDir(), opt); }

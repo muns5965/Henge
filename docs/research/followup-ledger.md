@@ -1305,3 +1305,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **#25·#26 완료 처리**: 실제 기기 ZIP에 프로젝트 검증기 실행 `ZIP OK: 153 members`, run_id 일치; 목록 152개 크기·CRC 독립 대조 불일치 0.
 - **Y700 관련 검토 의견 대조**: 검토 의견은 'Y700 2세대 = A730'을 전제하나 우리 로그는 칩 0x7030002('Turnip 725', swap 0·available 4 GiB대 대용량 RAM 기기)와 S8급 0x7030001을 구분해 둔다. 어느 기기의 로그인지 기록이 없어 Y700 세대·GPU는 여전히 미확인. 새 기기 시험 없이 Y700의 기존 export-info 한 개가 있으면 확정 가능.
 - 통합: lagfx 병합 후 meson 전체(223+ OK, 실패 0, skip 2), push edd40b2. Henge 런처 시험 648 PASS·FAIL 0, pin을 edd40b2로 상승, push 992660a. 이전 CI 실패 원인(`check-no-test-flags`: G7GpuIdentity의 로그 토큰 문자열)은 수정.
+
+## 149 — Agent F 병합(GPU 동기화·종료·자원 수명) + 통합 APK 준비
+- 실제 수정(호스트 시험): (1) `render_forget_view`·arm64 res destroy의 무제한 `vkDeviceWaitIdle`을 제한 대기로 교체(막힌 큐 시험: 구 코드 무한 대기 rc=124, 신 코드 약 150 ms 후 DEFERRED; 최종 코드는 통과 시험만); (2) 시간 초과한 원샷 submit fence를 `m->hung`으로 추적해 작업 중 객체가 해제되지 않게 함(시험 훅 11); (3) pipeline_async orphan 경로의 `abandoned` 데이터 레이스(mutex 밖 읽기) 수정.
+- #24 SIGSEGV 원인은 여전히 미증명(종료 wait-idle 제거 재현 0/40). 방어 수정 후 ASAN·TSAN 시나리오별 200회 총 2,400회 lagfx 프레임 보고 0(TSAN의 lavapipe 내부 보고는 제3자로 분류).
+- #27: android-engine.yml에 `lagfx-host-tests` job 추가(CI 실행은 이 푸시 이후 확인).
+- 통합: lagfx meson 229건 중 OK 227·실패 0·skip 2, push 33015e6, Henge pin 갱신. 기기 검증 없음.

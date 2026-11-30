@@ -150,6 +150,8 @@ static void finish(HvInject *j) { j->active = 0; j->jobs_done++; }
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     hv_touch_pointer(&j->touch, known, px, py);
     hv_touch_tick(&j->touch, now);
+    { HvTouchDiag sd; hv_touch_diag(&j->touch, &sd);
+      if (sd.stale_count != j->stale_seen) { j->stale_seen = sd.stale_count; say(j, "guest pointer feedback FROZEN at %d,%d (unchanged over %d steps although moves were sent): ignored, dead reckoning from here (arrival is an ESTIMATE, not proven)", px, py, HV_TOUCH_STALE_STEPS); } }
     if (!j->active) {
         if (j->qhead == j->qtail) return;
         j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now;

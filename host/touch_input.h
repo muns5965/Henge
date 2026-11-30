@@ -38,6 +38,7 @@ enum { HV_TOUCH_DOWN = 0, HV_TOUCH_UP = 1, HV_TOUCH_MOVE = 2, HV_TOUCH_CANCEL = 
 #define HV_TOUCH_SCROLL_PX 30.0f      /* one wheel notch per this much two-finger travel */
 #define HV_TOUCH_CLICK_WAIT_MS 300    /* a click waits at most this long for the pointer to arrive */
 #define HV_TOUCH_STEP_MAX 200
+#define HV_TOUCH_STALE_STEPS 5        /* this many consecutive steps with no change in the guest's pointer feedback = the feedback is frozen (see fb_ok in touch_input.c) */
 
 typedef struct HvTouch {
     HvInputSink sink;
@@ -69,6 +70,7 @@ typedef struct HvTouch {
     int ev_count, ev_last_action;
     float ev_last_x, ev_last_y;
     int64_t ev_last_ms;
+    int stale, nofb_sends; unsigned stale_count;   /* feedback judged frozen (ignored, dead reckoning used); steps sent in a row without it changing; how often that was decided */
     int tgt_seq; float tgt_src_x, tgt_src_y;   /* how many times the target was set, and the view point that set it last (diagnostics only) */
 } HvTouch;
 
@@ -98,6 +100,7 @@ typedef struct {
     int pointer_confirmed;       /* 1 only when the position came from the guest's own pointer feedback (not dead reckoning after a home move) */
     double pointer_x, pointer_y;
     int drag, button_held;
+    int feedback_stale; unsigned stale_count;   /* the guest's pointer feedback was judged frozen (unchanged over HV_TOUCH_STALE_STEPS steps) and is ignored: dead reckoning, pointer_confirmed 0 */
     int tgt_seq;                 /* number of times the target was set (every call that converts a view point, same point or not; UP, two-finger and ignored events do not). A cancel keeps it. */
     float tgt_src_x, tgt_src_y;  /* the view point the current target was converted from; meaningful only while has_target */
 } HvTouchDiag;

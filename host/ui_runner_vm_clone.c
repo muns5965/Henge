@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <poll.h>
 #include <signal.h>
@@ -38,6 +39,7 @@
 #include "frame_shm.h"
 #include "g7_frame_file.h"
 #include "input_inject.h"
+#include "pointer_overlay.h"
 #include "xhci.h"
 #include "virtio_input.h"
 #include "g7_mem.h"
@@ -149,6 +151,8 @@ static HvRunner *g_run;
    virtio-input "delivered" = events written into an event buffer the guest's driver posted. Those say the guest-side driver took the report; they do NOT say a guest application acted on it. */
 static HvInject g_inj;
 static int g_inj_on;
+static int g_overlay;   /* --pointer-overlay: paint the HOST's tracked pointer into the frame FILE copy (host/pointer_overlay.h). Host-drawn: it moves even if the guest ignores the mouse. */
+static unsigned long g_overlay_drawn, g_overlay_skipped;
 static void inj_log(void *ctx, const char *line) {
     (void)ctx;
     HvVmapple *b = hv_vm_board();
@@ -261,6 +265,17 @@ static void frame_line(void) {
     fflush(stdout); free(hex);
     /* integ7b T9: the same picture at its own size, as a file for the app (the hex line above stays a low-resolution diagnostic; the app's preview does not use it). Short line, no pixels. */
     if (g_frame_dir[0]) {
+        if (g_overlay) {   /* HOST OVERLAY: drawn on this process's own copy, never into the guest picture or the shared file; green = the guest's pointer feedback, orange = host estimate (dead reckoning / frozen feedback) */
+            HvTouchDiag od; int drawn = 0;
+            if (g_inj_on) { hv_touch_diag(&g_inj.touch, &od);
+                if (od.pointer_known) {
+                    HvOverlayPointer op = { (int)lround(od.pointer_x), (int)lround(od.pointer_y), g_inj.dw, g_inj.dh, od.pointer_confirmed, od.has_target, (int)lround(od.target_x), (int)lround(od.target_y) };
+                    drawn = hv_overlay_draw(buf, (int)w, (int)h, (int)w * 4, &op);
+                } }
+            if (drawn) g_overlay_drawn++; else g_overlay_skipped++;
+            printf("ui_runner_vm_clone OVERLAY: HOST-DRAWN pointer marker %s in the frame file copy (drawn %lu, not drawn %lu); it shows where the host aimed injected input, NOT where the guest's own cursor is\n",
+                   drawn ? "drawn" : "not drawn (host pointer position not known yet)", g_overlay_drawn, g_overlay_skipped);
+        }
         if (g7ff_publish(g_frame_dir, buf, w, h, seen) == 0)
             printf("ui_runner_vm_clone FRAMEFILE name=%s w=%u h=%u seq=%llu bytes=%llu format=bgra8888 stride=%u\n", G7FF_NAME, w, h, (unsigned long long)seen, (unsigned long long)(G7FF_HDR + (uint64_t)w * 4 * h + G7FF_TRL), w * 4u);
         else printf("ui_runner_vm_clone FRAMEFILE failed errno=%d (%s)\n", errno, strerror(errno));
@@ -283,6 +298,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ecid-dir") && more) ecid_dir = argv[++i];
         else if (!strcmp(argv[i], "--direct")) direct = 1;
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
+        else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);

@@ -464,6 +464,31 @@ jobs:
       - name: "Test g7_probe, the G7 request as a program of its own on real files (valid request stops at the switch; refusals, bad arguments, static symbol check, strace: nothing written, no network; native arm64 on this runner; no machine, no restore, no Apple request)"
         run: tools/g7-probe-test.sh build-g7probe
 
+  # libapplegfx-vulkan at the SHA pinned for the APK (android-g7lagfx.yml, read from there so the two cannot drift): the GPU synchronisation / shutdown / async-pipeline-build host tests on
+  # lavapipe. The library's own CI runs its whole suite; this job makes the pin the APK is built from pass the tests that guard hangs and teardown (bounded waits, device lost, free with a
+  # blocked queue, async build shutdown / abandon). Host only: says nothing about Adreno / Turnip.
+  lagfx-host-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (the lavapipe ICD runs the Vulkan tests)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends meson ninja-build pkg-config libvulkan-dev mesa-vulkan-drivers glslang-tools > /dev/null
+          ls /usr/share/vulkan/icd.d/
+      - name: Check out libapplegfx-vulkan at the pinned SHA
+        run: |
+          REPO=$(sed -n 's/^  LAGFX_REPO: //p' .github/workflows/android-g7lagfx.yml)
+          SHA=$(sed -n 's/^  LAGFX_SHA: //p' .github/workflows/android-g7lagfx.yml)
+          test -n "$REPO" && test -n "$SHA"
+          git clone -q "$REPO" lagfx
+          git -C lagfx checkout -q "$SHA"
+          test "$(git -C lagfx rev-parse HEAD)" = "$SHA"
+          echo "lagfx pin: $SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: "sync guards + async pipeline build tests: plain once; ASan and TSan scenario loops when the pinned library has them (a SKIP is a failure)"
+        run: LAGFX_DIR="$GITHUB_WORKSPACE/lagfx" LAGFX_LOOPS=5 tools/lagfx-host-tests.sh "$RUNNER_TEMP/lagfx-b"
+
   android-ndk:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

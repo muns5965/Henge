@@ -1354,3 +1354,12 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **기록 정정**: 검토 표의 "Y700 VM 부팅·GPU 초기화 확인, S8 부분 확인"과 "Y700에서 일반 Turnip·A8xx Turnip 시험"은 우리 로그로는 귀속을 확인할 수 없음. 기종이 기록된 런은 SM-S948N(Adreno 840) 10개뿐이고, 칩 0x7030001(14런)·0x7030002(3런: Turnip 26 1런, Turnip 27 a8xx 2런)가 S8/Y700 중 무엇인지는 미기록(ledger 152, `gpu-identity-table.tsv`). 새 APK의 `device=`·`gpu_identity=` 줄로 이후 귀속 가능.
 - **다음 통합 APK의 완료 기준(장치별, 호스트·CI 근거 + 기기 확인 항목 분리)**: (1) GPU DEVICE_LOST·fence 정체 없음, (2) 장시간 컴파일로 인한 부팅 정체 감소(C3), (3) 깨진 사각형·검은 화면 해소(F3), (4) Choose Startup Disk, Macintosh HD, macOS 버전 정상 표시, (5) S26 기존 정상 출력 유지(A2 회귀). 단순 GPU 초기화 성공·Swap 횟수 증가는 완료 기준이 아님. 반영 대상: G3(A730류 대체 경로), C3, F3, K2, A2, I4, E3, R2 결과 중 병합·CI 통과분.
 - 기기 시험은 위 구현이 병합된 통합 APK에서 한 번에 요청(S26·S8·Y700 각 1회, 정상 부팅 후 로그 내보내기).
+
+## 156 — 에이전트 8건 병합(A2·K2·C3·G3·E3·I4·F3·R2) + lagfx pin 갱신 (기기 검증 없음)
+- **A2(ABI)**: 154의 reserved[0]-ext 방식을 대체. `lagfx_shell_callbacks_t` 64 B·`lagfx_device_descriptor_t` 112 B 원본과 동일, 새 설정은 명시 함수 `lagfx_device_new_v2(desc, ext, err)`의 `lagfx_device_ext_t`(struct_size·MAGIC)로만 전달. `lagfx_device_new`는 `reserved`를 읽지 않음(초기화 안 된 포인터 위험 제거). Henge `pvg_lagfx.c`는 `#pragma weak`로 v2·abi 심볼 없는 구 라이브러리를 거부. 시험: 레이아웃 diff·구 호출자·ext 경로(가드 페이지 포함)·2856dc2 기준선과 양방향 동등성.
+- **K2**: `LAGFX_ARM64_COMPUTE_TEX=1`(기본 OFF) texture/sampler/storage-image compute를 손으로 쓴 fixture 커널 1종에서 CPU 기준값과 일치 확인; `LAGFX_422F_LAYOUT=consistent`+BT.601/709 변환(가정 기반, 관측 표면은 512x512뿐).
+- **C3·G3**: C3 = 파이프라인 채널 hold(`LAGFX_PIPE_CHAN_HOLD=1`, 기본 OFF). G3 = 새 호환 코드 없음(`LAGFX_VK_NO_DYNAMIC_RENDERING=1` 시험 seam과 검증만); S8/Y700 칩 귀속은 여전히 불명.
+- **E3·I4**: 부팅 모드 plan/diff·NVRAM 캡처 관측과 입력 경로 관측/시험 — 구조·관측이며 사용자 가시 기능은 아님. **F3**: 프레임 자동 갱신, 감마 scanout 필터(`LAGFX_GAMMA_APPLY=1`만), virtio SYN 원자성(D21 공통 수정, D22 coalesce 기본 OFF, D23 scanout 필터 기본 NULL). **R2**: D9/D16/D18 기본 OFF 격리, D2/D3 유지.
+- 병합 충돌 `host/vm.h`·`platform-compat-audit.md`는 양쪽 유지·D21→D23 재번호로 해결.
+- **검증(호스트)**: lagfx 병합본(23b0d4f) meson 236 OK·0 실패·2 skip. Henge: check-no-test-flags·launcher-source·install-plan-isolation·platform-compat-gate(REQUIRE_BASE) 통과, g7-input·frameview(asan 47)·scanout-hook·launcher·xhci-keys 시험 통과. 미해결: 17개 masked-dynamic-rendering 하네스 실패, c0b0 TSAN 단발 실패 미확인, 실제 mos-qemu 바이너리 결합·Apple 실행 미검증. CI(APK/IPA/엔진) 결과는 push 후 확인.
+- 핵심 20 완료 0/20, 기술 과제 집계 변동 없음(41 / 6 / 14 / 10 / 11). 기기 시험 요청 없음.

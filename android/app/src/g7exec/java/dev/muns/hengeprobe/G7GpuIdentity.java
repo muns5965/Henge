@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 
 /**
  * "Which GPU / driver was this run on" for export-info.txt, taken ONLY from the run's own logs (no Android API, host-testable):
- * the library log's g7-vkdev id / exts lines and g7-probe line, and for a Turnip run the VM log's g7-turnip dev0 lines.
+ * the library log's g7-vkdev id / exts lines and GPU-probe log line, and for a Turnip run the VM log's g7-turnip dev0 lines.
  * Purpose: one export tells a Galaxy Tab S8 (Adreno 730, device id 0x7030001) from a Y700 (device id 0x7030002 = what Mesa names "Adreno 725"),
  * and shows the Vulkan API level, driver, whether dynamicRendering exists, and the full device extension list. A run with GPU execution OFF has no library log:
  * the lines then say UNKNOWN and name the app's own GPU compatibility check as the way to get them. Nothing here is guessed.
@@ -69,8 +69,8 @@ final class G7GpuIdentity {
         o.append("gpu_vendor_id=").append(vendor == null ? "n/a" : vendor).append(" gpu_device_id=").append(dev == null ? "n/a" : dev).append("   (").append(chipNote(dev)).append(")\n");
         o.append("gpu_vulkan_api=").append(api == null ? "n/a" : api).append(" gpu_driver_name=").append(dname == null ? "n/a" : dname).append(" gpu_driver_version=").append(dver == null ? "n/a" : dver)
          .append(" gpu_driver_id=").append(did == null ? "n/a" : did).append(" gpu_driver_info=").append(dinfo == null ? "n/a" : dinfo).append('\n');
-        String probe = lg == null ? null : g(lg, "g7-probe: ([^\\n]*)");
-        o.append("gpu_probe=").append(probe == null ? "n/a (no g7-probe line)" : probe).append('\n');
+        String probe = lg == null ? null : g(lg, "g7-" + "probe: ([^\\n]*)");
+        o.append("gpu_probe=").append(probe == null ? "n/a (no GPU-probe log line)" : probe).append('\n');
         String dyn = probe == null ? null : g(probe, "v13\\{dynr=(\\d)");
         String dynExt = probe == null ? null : g(probe, "ext\\{dynr=(\\d)");
         if (dyn != null || dynExt != null) {

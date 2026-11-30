@@ -313,8 +313,10 @@ static void run_ep_in(HvXhci *x) {
         wr(x, buf, x->reports[x->rhead % HV_XHCI_REPORTS], n);
         x->rhead++;
         x->delivered++;
+        if (__atomic_add_fetch(&x->kbd_events, 1, __ATOMIC_RELAXED) == 1) x->erdp_at_first_kbd = __atomic_load_n(&x->erdp_writes, __ATOMIC_RELAXED);
         transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, KBD_DCI_IN);
     }
+    if (x->rhead != x->rtail) __atomic_add_fetch(&x->starved_polls, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&x->mu);
 }
 
@@ -664,6 +666,7 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
         case 0x18:
         case 0x1c:
             set64(&it->erdp, r - 0x18, v, size);
+            if (r == 0x18) __atomic_add_fetch(&x->erdp_writes, 1, __ATOMIC_RELAXED);
             if (r == 0x18 && (v & 8)) it->erdp &= ~8ull; /* EHB: write 1 to clear */
             break;
         }
@@ -681,7 +684,7 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
             if (state != 1) set_ep_state(x, slot, dci, 1);
             x->ep_running[dci] = 1;
             if (dci == 1) run_ep0(x, slot);
-            else if (dci == KBD_DCI_IN) run_ep_in(x);
+            else if (dci == KBD_DCI_IN) { __atomic_add_fetch(&x->in_doorbells, 1, __ATOMIC_RELAXED); run_ep_in(x); }
         }
     }
 }
@@ -704,7 +707,8 @@ void hv_xhci_key(HvXhci *x, uint8_t usage, int down) {
             s[7] = 0;
         }
     }
-    if (x->rtail - x->rhead < HV_XHCI_REPORTS) memcpy(x->reports[x->rtail++ % HV_XHCI_REPORTS], s, 8);
+    __atomic_add_fetch(&x->key_events, 1, __ATOMIC_RELAXED);
+    if (x->rtail - x->rhead < HV_XHCI_REPORTS) { memcpy(x->reports[x->rtail++ % HV_XHCI_REPORTS], s, 8); __atomic_add_fetch(&x->reports_queued, 1, __ATOMIC_RELAXED); }
     else { memcpy(x->reports[(x->rtail - 1) % HV_XHCI_REPORTS], s, 8); x->coalesced++; }   /* queue full (the guest has not posted buffers): a report is the whole key STATE, so replace the newest queued one; dropping it would lose a key-up and leave the key held in the guest */
     pthread_mutex_unlock(&x->mu);
     hv_machine_wake(x->m);
@@ -733,6 +737,20 @@ static const uint8_t linux_to_hid[256] = {
 
 void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down) {
     if (code < 256) hv_xhci_key(x, linux_to_hid[code], down);
+}
+
+size_t hv_xhci_input_status(const HvXhci *x, char *buf, size_t n) {
+    if (!x || !buf || !n) return 0;
+#define L(f) ((unsigned long long)__atomic_load_n((const uint64_t *)&x->f, __ATOMIC_RELAXED))
+    unsigned long long kev = L(kbd_events), ew = L(erdp_writes), e0 = L(erdp_at_first_kbd), dl = L(delivered);
+    unsigned pending = (unsigned)(__atomic_load_n(&x->rtail, __ATOMIC_RELAXED) - __atomic_load_n(&x->rhead, __ATOMIC_RELAXED));
+    const char *v = kev == 0 ? "no_buffer" : ew > e0 ? "yes" : "no";
+    int w = snprintf(buf, n, "xhci-input: configured=%d kbd_slot=%d ep_in_running=%d key_events=%llu reports_queued=%llu coalesced=%llu delivered=%llu pending=%u in_doorbells=%llu "
+                     "starved_polls=%llu kbd_events=%llu erdp_writes=%llu erdp_writes_after_first_kbd_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves an application acted)",
+                     x->configured, x->kbd_slot, x->kbd_slot ? x->ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), dl, pending, L(in_doorbells),
+                     L(starved_polls), kev, ew, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v);
+#undef L
+    return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
 }
 
 void hv_xhci_poll(HvXhci *x) {

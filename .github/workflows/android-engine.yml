@@ -25,6 +25,9 @@ on:
       - tools/check-g7exec-launcher-source.sh
       - tools/g7-exec-launcher-test.sh
       - tools/check-g7exec-java.sh
+      - tools/check-android-jni-c.sh
+      - tools/android-stubs/**
+      - android/app/src/main/cpp/**
       - tools/poll-limit-test.sh
       - tools/g7exec-apk-check-test.sh
       - tools/apk-version-test.sh
@@ -243,6 +246,9 @@ jobs:
           # compile ALL g7exec + main sources (Activities included) without android.jar: duplicate methods, own-class errors. The full check against android.jar runs in android-g7exec.yml before Gradle.
           bash -n tools/check-g7exec-java.sh
           tools/check-g7exec-java.sh
+          # Android-only C (JNI, android/app/src/main/cpp) + __ANDROID__ branches: host gcc -fsyntax-only with NDK-shaped stub headers, before the NDK build
+          bash -n tools/check-android-jni-c.sh
+          tools/check-android-jni-c.sh
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk

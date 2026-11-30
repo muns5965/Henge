@@ -203,6 +203,8 @@ public class G7ExecActivity extends Activity {
         add(root, "[AUX 비교] 복원 전(macos_aux.initial)과 복원 후(macos_aux.img)의 AUX를 읽기 전용으로 비교하고, 복제본들의 AUX가 원본과 같은지도 봅니다. 아무것도 쓰거나 바꾸지 않습니다.", 13);
         auxBtn = new Button(this); auxBtn.setText("AUX 비교 실행(읽기 전용)"); root.addView(auxBtn);
         auxOut = new TextView(this); auxOut.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); auxOut.setTextIsSelectable(true); root.addView(auxOut);
+        Button bootEnvBtn = new Button(this); bootEnvBtn.setText("G7 복제본 부팅 환경 비교(읽기 전용)"); root.addView(bootEnvBtn);
+        bootEnvBtn.setOnClickListener(v -> chooseBootEnvCompare());
         add(root, "[Vulkan 장치 탐지] 이 폰의 Vulkan 장치와 기능을 읽기만 합니다(VkInstance 하나를 만들고 묻고 닫음). VM과 무관하며 아무것도 그리거나 쓰지 않습니다. GPU 이식(docs/gpu-research S5)의 근거 수집용입니다.", 13);
         final Button vkBtn = new Button(this); vkBtn.setText("Vulkan 장치 탐지(읽기 전용)"); root.addView(vkBtn);
         final TextView vkOut = new TextView(this); vkOut.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); vkOut.setTextIsSelectable(true); root.addView(vkOut);
@@ -585,6 +587,38 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.Start st = G7CloneBoot.startDirect(nativeDirRef, extDirRef, privDir, getFilesDir(), ok.isChecked(), runnerSt(), G7CloneBoot.USB_NONE, seconds);
                     status.setText(st.message);
                     if (st.started) { restartPolicy.reset(); restartGen++; restartClone = null; restartPending = false; cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
+                }).show();
+    }
+
+    /** Read-only boot environment comparison of two existing clones (G7BootEnvCompare): ROM, GPT, AUX NVRAM. Nothing is written except the new text report in the app's files folder; no VM. */
+    private void chooseBootEnvCompare() {
+        final List<File> cl = G7BootEnvCompare.listClones(privDir);
+        if (cl.size() < 2) { status.setText("비교할 복제본이 2개 이상 필요합니다(지금 " + cl.size() + "개)."); return; }
+        final String[] names = new String[cl.size()]; final boolean[] on = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) names[i] = cl.get(i).getName();
+        new AlertDialog.Builder(this).setTitle("비교할 복제본 정확히 2개 선택").setMultiChoiceItems(names, on, (d, w, c) -> on[w] = c).setNegativeButton("취소", null)
+                .setPositiveButton("비교", (d, w) -> {
+                    final List<String> pk = new java.util.ArrayList<>();
+                    for (int i = 0; i < on.length; i++) if (on[i]) pk.add(names[i]);
+                    if (pk.size() != 2) { status.setText("복제본을 정확히 2개 골라야 합니다."); return; }
+                    final boolean live = G7CloneBoot.hasLive();
+                    status.setText("부팅 환경 비교 중(읽기 전용)…");
+                    new Thread(() -> {
+                        String t; File saved = null;
+                        try {
+                            t = G7BootEnvCompare.report(privDir, pk.get(0), pk.get(1), new File(extDirRef, "rom.bin"), new File(privDir, "AVPBooter.vmapple2.bin"), live);
+                            saved = G7BootEnvCompare.save(getFilesDir(), pk.get(0), pk.get(1), t);
+                        } catch (Throwable e) { t = "비교 중 오류: " + e; }
+                        final String text = t + (saved != null ? "\n저장한 보고서: " + saved.getPath() + "\n" : "\n보고서 파일을 저장하지 못했습니다.\n"); final File sf = saved;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            status.setText("부팅 환경 비교 끝" + (sf != null ? " / 저장: " + sf.getName() : ""));
+                            TextView tv = new TextView(this); tv.setText(text); tv.setTextIsSelectable(true); tv.setTextSize(11); tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+                            ScrollView sv = new ScrollView(this); sv.addView(tv);
+                            new AlertDialog.Builder(this).setTitle("G7 복제본 부팅 환경 비교").setView(sv).setPositiveButton("닫기", null)
+                                    .setNeutralButton("복사", (dd, ww) -> { android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE); if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("bootenv", text)); }).show();
+                        });
+                    }, "g7-bootenv").start();
                 }).show();
     }
 

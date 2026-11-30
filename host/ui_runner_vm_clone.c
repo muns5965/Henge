@@ -221,11 +221,11 @@ static void status_line(const char *tag) {
    as hex RGB on ONE line so the app can draw it; plus a coarse class. The class is an ESTIMATE from pixel statistics (black / small bright content / content): it cannot say whether content is the Apple logo,
    a progress bar or a desktop; the picture itself is what to look at. */
 static void frame_line(void) {
-    size_t cap = HV_SHM_PIXEL_BYTES;
+    size_t cap = (size_t)1920 * 1080 * 4;
     uint8_t *buf = malloc(cap);
     if (!buf) { printf("ui_runner_vm_clone FRAME none (no memory for a copy)\n"); fflush(stdout); return; }
     uint64_t seen = 0; uint32_t w = 0, h = 0;
-    int r = hv_shm_read_frame(g_shm, &seen, buf, cap, &w, &h);
+    int r = hv_shm_read_frame_grow(g_shm, &seen, &buf, &cap, &w, &h);
     if (r != 1 || w == 0 || h == 0 || (size_t)w * h * 4 > cap) { printf("ui_runner_vm_clone FRAME none class=no-frame (read=%d)\n", r); fflush(stdout); free(buf); return; }
     uint32_t ow = w < 96 ? w : 96, oh = (uint32_t)((uint64_t)h * ow / w); if (oh < 1) oh = 1; if (oh > 64) oh = 64;
     char *hex = malloc((size_t)ow * oh * 6 + 1);

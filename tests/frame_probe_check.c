@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
         (uint8_t)((pattern >> 16) & 0xff), (uint8_t)((pattern >> 24) & 0xff)
     }; /* a 32-bit little-endian store leaves these four bytes in memory, in this order, per pixel */
 
-    static uint8_t buf[HV_SHM_PIXEL_BYTES];
+    static uint8_t buf[(16u << 20)];
     HvShm *s = NULL;
     double waited = 0; const double step = 0.1;
     int opened = 0;

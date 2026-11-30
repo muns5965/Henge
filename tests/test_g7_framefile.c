@@ -49,10 +49,10 @@ int main(int argc, char **argv) {
     int fails = 0;
     if (hv_shm_publish(s, img, W, H, stride) != 1) { printf("FAIL publish\n"); return 1; }
     if (hv_shm_publish(s, img, W, H, stride) != 1) { printf("FAIL publish 2\n"); return 1; }   /* seq 2 */
-    uint8_t *buf = malloc(HV_SHM_PIXEL_BYTES);
+    uint8_t *buf = malloc((16u << 20));
     uint64_t seen = 0; uint32_t w = 0, h = 0;
-    if (!buf || hv_shm_read_frame(app, &seen, buf, HV_SHM_PIXEL_BYTES, &w, &h) != 1 || w != W || h != H || seen != 2) { printf("FAIL read_frame (w=%u h=%u seq=%llu)\n", w, h, (unsigned long long)seen); return 1; }
-    if (hv_shm_read_frame(app, &seen, buf, HV_SHM_PIXEL_BYTES, &w, &h) != 0) { printf("FAIL: an unchanged picture must read as 'nothing newer'\n"); fails++; }
+    if (!buf || hv_shm_read_frame(app, &seen, buf, (16u << 20), &w, &h) != 1 || w != W || h != H || seen != 2) { printf("FAIL read_frame (w=%u h=%u seq=%llu)\n", w, h, (unsigned long long)seen); return 1; }
+    if (hv_shm_read_frame(app, &seen, buf, (16u << 20), &w, &h) != 0) { printf("FAIL: an unchanged picture must read as 'nothing newer'\n"); fails++; }
     uint64_t seq = seen;
     for (uint32_t y = 0; y < H; y += 97) if (memcmp(buf + (size_t)y * W * 4, img + (size_t)y * stride, W * 4) != 0) { printf("FAIL row %u differs after the shared-file round trip\n", y); fails++; }
     if (g7ff_publish(argv[1], buf, w, h, seq) != 0) { perror("g7ff_publish"); return 1; }

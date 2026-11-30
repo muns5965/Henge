@@ -45,7 +45,7 @@ static void test_basic(void) {
     CHECK(hv_shm_open(p, &b) == 0 && b, "open");
     struct stat st; CHECK(stat(p, &st) == 0 && (st.st_mode & 0777) == 0600, "mode 0600 (%o)", (unsigned)(st.st_mode & 0777));
     HvShmStats s; CHECK(hv_shm_stats(b, &s) == 0 && s.state == HV_SHM_STARTING && s.runner_pid == (uint32_t)getpid() && s.frames == 0, "initial state");
-    uint64_t seen = 0; uint32_t w = 0, h = 0; static uint8_t buf[HV_SHM_PIXEL_BYTES];
+    uint64_t seen = 0; uint32_t w = 0, h = 0; static uint8_t buf[(16u << 20)];
     CHECK(hv_shm_read_frame(b, &seen, buf, sizeof buf, &w, &h) == -1, "no picture yet");
     /* a picture with padding in its rows */
     uint32_t pw = 130, ph = 70, stride = pw * 4 + 24;
@@ -63,7 +63,7 @@ static void test_basic(void) {
     CHECK(hv_shm_publish(a, src, pw, 0, stride) == 0, "zero height");
     CHECK(hv_shm_publish(a, src, pw, ph, pw * 4 - 1) == 0, "row shorter than the pixels");
     CHECK(hv_shm_publish(a, NULL, pw, ph, stride) == 0, "no pixels");
-    CHECK(hv_shm_publish(a, src, 4096, 4096, 4096 * 4) == 0, "over the size limit");
+    CHECK(hv_shm_publish(a, src, 8192, 8192, 8192 * 4) == 0, "over the size limit");
     CHECK(hv_shm_publish(a, src, 0xffffffffu, 0xffffffffu, 0xffffffffu) == 0, "overflowing size");
     CHECK(hv_shm_read_frame(b, &seen, buf, sizeof buf, &w, &h) == 0, "the rejects changed nothing");
     hv_shm_stats(b, &s); CHECK(s.frames == 2 && s.rejected == 6 && s.width == pw && s.height == ph, "counts: frames %llu rejected %llu", (unsigned long long)s.frames, (unsigned long long)s.rejected);
@@ -111,7 +111,7 @@ static void test_basic(void) {
     /* bad files */
     char *q = shm_path("short.shm"); int fd = open(q, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && ftruncate(fd, 100) == 0, "make a short file"); close(fd);
     CHECK(hv_shm_open(q, &b) != 0, "a file of the wrong size is refused");
-    q = shm_path("zero.shm"); fd = open(q, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && ftruncate(fd, 16384 + HV_SHM_PIXEL_BYTES) == 0, "make a right-sized, uninitialised file"); close(fd);
+    q = shm_path("zero.shm"); fd = open(q, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && ftruncate(fd, 16384 + HV_SHM_MAX_PIXEL_BYTES) == 0, "make a right-sized, uninitialised file"); close(fd);
     CHECK(hv_shm_open(q, &b) != 0, "an uninitialised file (no magic) is refused");
     q = shm_path("link.shm"); CHECK(symlink(shm_path("basic.shm"), q) == 0, "make a symlink");
     CHECK(hv_shm_open(q, &b) != 0, "a symlink is not followed on open");
@@ -149,7 +149,7 @@ static void test_dead_owner(void) {
     group("shm: a process killed while it publishes (the lock is recovered, the picture is never half written)");
     HvShm *a = NULL; char *p = shm_path("dead.shm");
     CHECK(hv_shm_create(p, &a) == 0, "create");
-    static uint8_t buf[HV_SHM_PIXEL_BYTES];
+    static uint8_t buf[(16u << 20)];
     int stuck = 0, torn_seen = 0, frames_seen = 0, killed = 0;
     for (int i = 0; i < 80; i++) {
         pid_t pid = fork();

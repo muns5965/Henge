@@ -58,7 +58,7 @@ static int r_display(HvBootDisplay *d) {
     case D_ZEROH: d->pixels = g_dpix; d->width = g_dw; d->height = 0; d->stride = g_dstride; return 0;
     case D_SHORTSTRIDE: d->pixels = g_dpix; d->width = g_dw; d->height = g_dh; d->stride = g_dw * 4 - 4; return 0;
     case D_TOOWIDE: d->pixels = g_dpix; d->width = HV_DISP_MAX_DIM + 1; d->height = 8; d->stride = (HV_DISP_MAX_DIM + 1) * 4; return 0;
-    case D_TOOBIG: d->pixels = g_dpix; d->width = 4096; d->height = 4096; d->stride = 4096 * 4; return 0;   /* 64 MB: over the shared file's room */
+    case D_TOOBIG: d->pixels = g_dpix; d->width = 4096; d->height = 8192; d->stride = 4096 * 4; return 0;   /* too high (the runner refuses before it reads a pixel; 4096x4096 is a legal picture now) */
     }
     return -1;
 }
@@ -184,6 +184,29 @@ static void test_picture(void) {
     HvRunnerStats b = stats(r);
     CHECK(b.queries_made == a.queries_made, "after close: no query counted");
     free(g_dpix); hv_runner_destroy(r); hv_shm_close(rs); hv_shm_close(app);
+}
+
+/* ---- the picture follows the guest's resolution: 1080p -> 4K -> 720p, tightly packed in the file each time, the bounce buffer grows once ---- */
+static void test_resize(void) {
+    HvShm *app, *rs = mk_shm("resize.shm", &app);
+    HvRunner *r = hv_runner_create(&API, rs);
+    uint8_t *out = NULL; size_t cap = 0;
+    static const uint32_t dims[][2] = {{1920, 1080}, {3840, 2160}, {1280, 720}, {2560, 1440}};
+    uint64_t seen = 0;
+    g_dmode = D_PRESENT;
+    for (unsigned i = 0; i < 4; i++) {
+        g_dw = dims[i][0]; g_dh = dims[i][1]; g_dstride = g_dw * 4 + 64;
+        g_dpix = malloc((size_t)g_dstride * g_dh);
+        hv_testpattern(g_dpix, g_dw, g_dh, g_dstride, (int)i + 1, 7, 9);
+        uint32_t w = 0, h = 0;
+        CHECK(hv_runner_pump_frame(r) == HV_DISP_NEW, "%ux%u: published", g_dw, g_dh);
+        CHECK(hv_shm_read_frame_grow(app, &seen, &out, &cap, &w, &h) == 1 && w == g_dw && h == g_dh && frame_equals_guest(out), "%ux%u: the app reads it back exactly", g_dw, g_dh);
+        free(g_dpix);
+    }
+    HvRunnerStats s = stats(r);
+    CHECK(s.frames_published == 4 && s.shm_errors == 0 && s.call_errors == 0, "four sizes, no errors (published %llu shm_err %llu call_err %llu)", (unsigned long long)s.frames_published, (unsigned long long)s.shm_errors, (unsigned long long)s.call_errors);
+    free(out); hv_runner_destroy(r); hv_shm_close(rs); hv_shm_close(app);
+    g_dw = 320; g_dh = 200; g_dstride = 320 * 4 + 64;
 }
 
 /* ---- frame source breakdown: HvBootDisplay.source, read back by hv_vm_boot_display_source(), must land in exactly
@@ -432,6 +455,7 @@ int main(void) {
     test_env();
     test_commands();
     test_picture();
+    test_resize();
     test_frame_source();
     test_pointer();
     test_threads();

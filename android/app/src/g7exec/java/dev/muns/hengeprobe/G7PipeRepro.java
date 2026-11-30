@@ -414,6 +414,95 @@ final class G7PipeRepro {
         }
         return cmd;
     }
+    // ---- capture draw list (library: pipeline-repro --list-capture-draws; lines CAPLIST / CAPDRAW / CAPAUTO, see lagfx src/vulkan/repro_replay.h) ----
+    /** One executed capture draw whose vertex + fragment SPIR-V equal the bundle's. refMatch: 1 = same pipe_ref as the bundle, 0 = another pipe_ref, -1 = the bundle names none. */
+    static final class CapDraw { int n = -1, pass, pipeRef, w, h, refMatch = -1; long count, instances; boolean fetch; String vs = "-", fs = "-"; }
+    /** The parsed list. error != null: the library could not list (nothing usable). autoDraw = the draw a run WITHOUT a draw number uses (-1 = none). */
+    static final class CapList {
+        String error, autoReason = ""; String vsFn = "-", fsFn = "-";
+        int draws, executed, skipped, pipeRef, firstDraw, spirvMatch, sameRef, sameRefOtherSpirv, fetchBundle = -1, fetchSpirv, autoDraw = -1, more;
+        final List<CapDraw> list = new ArrayList<>();
+        boolean hasMatch() { return error == null && !list.isEmpty(); }
+    }
+    private static String kv(String line, String key) {
+        String k = " " + key + "="; int i = (" " + line).indexOf(k); if (i < 0) return null;
+        int st = i + k.length() - 1; int e = line.indexOf(' ', st); return e < 0 ? line.substring(st) : line.substring(st, e);
+    }
+    private static int ki(String line, String key, int def) { String v = kv(line, key); if (v == null) return def; try { return Integer.parseInt(v); } catch (NumberFormatException e) { return def; } }
+    private static long kl(String line, String key) { String v = kv(line, key); if (v == null) return 0; try { return Long.parseLong(v); } catch (NumberFormatException e) { return 0; } }
+    /** Parses the library's list output; unknown keys / lines are ignored. Never throws. */
+    static CapList parseCapList(String out) {
+        CapList L = new CapList(); boolean sawList = false;
+        if (out == null) { L.error = "출력 없음"; return L; }
+        for (String ln : out.split("\n")) {
+            if (ln.startsWith("CAPLIST:")) {
+                sawList = true; String er = kv(ln, "error");
+                if (er != null) { String why = ln.contains(" why=") ? ln.substring(ln.indexOf(" why=") + 5) : ""; L.error = er + (why.isEmpty() ? "" : ": " + why); continue; }
+                L.draws = ki(ln, "draws", 0); L.executed = ki(ln, "executed", 0); L.skipped = ki(ln, "skipped", 0); L.pipeRef = ki(ln, "pipe_ref", 0); L.firstDraw = ki(ln, "first_draw", 0);
+                L.spirvMatch = ki(ln, "spirv_match", 0); L.sameRef = ki(ln, "same_ref", 0); L.sameRefOtherSpirv = ki(ln, "same_ref_other_spirv", 0); L.fetchBundle = ki(ln, "fetch_bundle", -1); L.fetchSpirv = ki(ln, "fetch_spirv", 0);
+                String v = kv(ln, "vs_fn"), f = kv(ln, "fs_fn"); if (v != null) L.vsFn = v; if (f != null) L.fsFn = f;
+                String au = kv(ln, "auto"); if (au != null && !au.equals("none")) { try { L.autoDraw = Integer.parseInt(au); } catch (NumberFormatException ignored) {} }
+            } else if (ln.startsWith("CAPDRAW (+")) {
+                try { L.more = Integer.parseInt(ln.substring(10, ln.indexOf(' ', 10))); } catch (RuntimeException ignored) {}
+            } else if (ln.startsWith("CAPDRAW n=")) {
+                CapDraw d = new CapDraw(); d.n = ki(ln, "n", -1); if (d.n < 0) continue;
+                d.pass = ki(ln, "pass", 0); d.pipeRef = ki(ln, "pipe_ref", 0); d.count = kl(ln, "count"); d.instances = kl(ln, "instances"); d.fetch = ki(ln, "fetch", 0) == 1; d.refMatch = ki(ln, "ref", -1);
+                String t = kv(ln, "target"); if (t != null && t.indexOf('x') > 0) { try { d.w = Integer.parseInt(t.substring(0, t.indexOf('x'))); d.h = Integer.parseInt(t.substring(t.indexOf('x') + 1)); } catch (NumberFormatException ignored) {} }
+                String v = kv(ln, "vs_fn"), f = kv(ln, "fs_fn"); if (v != null) d.vs = v; if (f != null) d.fs = f;
+                L.list.add(d);
+            } else if (ln.startsWith("CAPAUTO:")) {
+                String r = kv(ln, "reason"); if (r != null) L.autoReason = r;
+                String dn = kv(ln, "draw"); if (dn != null) { try { L.autoDraw = Integer.parseInt(dn); } catch (NumberFormatException ignored) {} }
+            }
+        }
+        if (!sawList && L.error == null) L.error = "라이브러리가 draw 목록을 내지 않았습니다(이 APK의 라이브러리가 --list-capture-draws를 모를 수 있습니다)";
+        return L;
+    }
+    /** Spinner text: 셰이더명 VfxXgh/A2Xghfc · pipe_ref=86 · draw N · pass P · 타깃 1920x1080 (+ framebuffer fetch / 자동 선택 / 다른 pipe_ref). */
+    static String capDrawLabel(CapList L, CapDraw d) {
+        StringBuilder b = new StringBuilder("셰이더명 ").append(d.vs).append('/').append(d.fs).append(" · pipe_ref=").append(d.pipeRef).append(" · draw ").append(d.n).append(" · pass ").append(d.pass)
+            .append(" · 타깃 ").append(d.w).append('x').append(d.h);
+        if (d.fetch) b.append(" · FB fetch");
+        if (d.refMatch == 0) b.append(" · (번들과 다른 pipe_ref)");
+        if (d.n == L.autoDraw) b.append(" · 자동 선택(번들 일치)");
+        return b.toString();
+    }
+    /** What to show when nothing usable is in the list. */
+    static String capListEmptyText(CapList L) {
+        if (L.error != null) return "(draw 목록을 읽지 못했습니다: " + L.error + ")";
+        return "(번들과 SPIR-V가 같은 실행 draw가 캡처에 없습니다" + (L.autoReason.isEmpty() ? "" : ": " + L.autoReason) + (L.sameRefOtherSpirv > 0 ? "; 같은 pipe_ref인데 SPIR-V가 다른 draw " + L.sameRefOtherSpirv + "개" : "") + ")";
+    }
+    /** One-line summary above the spinner. */
+    static String capListSummary(CapList L) {
+        if (L.error != null) return capListEmptyText(L);
+        return "번들 셰이더 " + L.vsFn + "/" + L.fsFn + " · pipe_ref=" + (L.pipeRef == 0 ? "-" : String.valueOf(L.pipeRef)) + " · 캡처 draw " + L.draws + "개(실행 " + L.executed + ", 건너뜀 " + L.skipped + ") · SPIR-V 일치 " + L.spirvMatch
+            + " · 같은 pipe_ref인데 SPIR-V 다름 " + L.sameRefOtherSpirv + " · 번들 FB fetch " + (L.fetchBundle < 0 ? "알 수 없음" : L.fetchBundle == 1 ? "예" : "아니오") + " · 자동 선택 " + (L.autoDraw >= 0 ? "draw " + L.autoDraw : "없음")
+            + (L.more > 0 ? " · (목록은 앞 " + L.list.size() + "개, +" + L.more + "개 더 있음)" : "");
+    }
+    /** Index of the entry to preselect: the automatic (bundle-matching) draw, else 0. */
+    static int capDefaultIndex(CapList L) { for (int i = 0; i < L.list.size(); i++) if (L.list.get(i).n == L.autoDraw) return i; return 0; }
+    static List<String> buildListCommand(File nativeLibDir, File bundle, File capture) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(new File(nativeLibDir, exeName()).getPath()); cmd.add(bundle.getPath()); cmd.add("--list-capture-draws");
+        if (capture != null) { cmd.add("--capture"); cmd.add(capture.getPath()); }
+        return cmd;
+    }
+    /** Runs the library's list mode (no Vulkan device is created by it). Blocking: worker thread. Never throws; a failure is CapList.error. */
+    static CapList listCaptureDraws(File nativeLibDir, File bundle, File capture, Cancel cancel) {
+        CapList e = new CapList();
+        if (!isPackaged(nativeLibDir)) { e.error = "재현 실행 파일이 이 APK에 없습니다"; return e; }
+        if (bundle == null || !bundle.isDirectory()) { e.error = "번들 폴더가 없습니다"; return e; }
+        if (!hasCapture(capture)) { e.error = "캡처 폴더에 색인(index.txt, cap_header)이 없습니다"; return e; }
+        try {
+            int[] ec = new int[1]; String out = runOne(buildListCommand(nativeLibDir, bundle, capture), null, 60, ec, 1_000_000, cancel, new String[1]);
+            if (ec[0] == -6) { e.error = "취소됨"; return e; }
+            if (ec[0] == -2) { e.error = "시간 초과(60초)"; return e; }
+            CapList L = parseCapList(out);
+            if (L.error != null && ec[0] != 0) L.error += " (종료 코드 " + ec[0] + ")";
+            return L;
+        } catch (IOException | InterruptedException | RuntimeException x) { if (x instanceof InterruptedException) Thread.currentThread().interrupt(); e.error = String.valueOf(x); return e; }
+    }
+
     /** A Render Replay capture folder as the library accepts it (lagfx_replay_dir_has_capture): index.txt with a line starting "cap_header". */
     static boolean hasCapture(File dir) {
         File ix = dir == null ? null : new File(dir, "index.txt"); if (ix == null || !ix.isFile()) return false;

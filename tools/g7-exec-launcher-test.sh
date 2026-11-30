@@ -76,6 +76,10 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7PipeReproTest || R10=1
 O9d="$W/piperepro-draw"; rm -rf "$O9d"; mkdir -p "$O9d"
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9d" $X/G7PipeRepro.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/android-stub/android/content/res/AssetManager.java tests/java/G7PipeReproDrawTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2> "$O9d/javac.log" || { echo "FAILED javac (piperepro-draw)"; head -30 "$O9d/javac.log"; exit 1; }
 jrun -cp "$O9d" dev.muns.hengeprobe.G7PipeReproDrawTest || R10=1
+# the capture draw list of the repro dialog (CAPLIST / CAPDRAW / CAPAUTO parsing, labels, default = automatic draw, fake runner)
+O9e="$W/piperepro-caplist"; rm -rf "$O9e"; mkdir -p "$O9e"
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9e" $X/G7PipeRepro.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/android-stub/android/content/res/AssetManager.java tests/java/G7PipeReproCapListTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2> "$O9e/javac.log" || { echo "FAILED javac (piperepro-caplist)"; head -30 "$O9e/javac.log"; exit 1; }
+jrun -cp "$O9e" dev.muns.hengeprobe.G7PipeReproCapListTest || R10=1
 # the GPU compat probe runner (G7GpuCompat) against fake runner scripts: verdict, no-RESULT honesty, timeout kill, saved report
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7GpuCompat.java $X/G7PipeRepro.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/android-stub/android/content/res/AssetManager.java tests/java/dev/muns/hengeprobe/BuildConfig.java tests/java/G7GpuCompatTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (gpucompat)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7GpuCompatTest || R10=1

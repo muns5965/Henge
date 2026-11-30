@@ -1109,8 +1109,9 @@ public class G7ExecActivity extends Activity {
         opts.addView(dsp);
         // Render Replay capture (--capture / --capture-draw): folders beside the chosen bundle and under the app's dump roots; the list follows the chosen bundle. Default OFF; checking it turns Draw on (the capture feeds the draw only).
         final android.widget.CheckBox capCb = new android.widget.CheckBox(this); capCb.setText("Render Replay 캡처 사용(--capture): 기록된 입력(REAL)으로 Draw. 기본 꺼짐. 켜면 Draw도 함께 실행(Reduce와는 함께 쓸 수 없음)");
-        final android.widget.Spinner capSp = new android.widget.Spinner(this); final android.widget.EditText capN = new android.widget.EditText(this);
-        capN.setHint("캡처 draw 번호(--capture-draw, 비우면 라이브러리 기본값)"); capN.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); capN.setSingleLine(true);
+        final android.widget.Spinner capSp = new android.widget.Spinner(this); final android.widget.Spinner capN = new android.widget.Spinner(this);   // a list, not a typed number (this screen has no typed input)
+        final String[] capNs = new String[33]; capNs[0] = "캡처 draw 번호: 라이브러리 기본값(--capture-draw 없음)"; for (int i = 1; i < capNs.length; i++) capNs[i] = "캡처 draw 번호 " + (i - 1) + " (--capture-draw " + (i - 1) + ")";
+        capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, capNs));
         final List<File> capList = new ArrayList<>();
         final Runnable refreshCaps = () -> {
             capList.clear(); capList.addAll(G7PipeRepro.listCaptures(bundles.get(pick[0]), dumpRoot(), airCaptureRoot(), importRoot()));
@@ -1127,8 +1128,7 @@ public class G7ExecActivity extends Activity {
                 if (useCap && reduce) { status.setText("Render Replay 캡처는 축소 사다리(Reduce)와 함께 쓸 수 없습니다. 둘 중 하나만 고르세요."); return; }
                 if (useCap) {
                     pipeCapture = capList.get(Math.max(0, Math.min(capList.size() - 1, capSp.getSelectedItemPosition())));
-                    String nt = capN.getText().toString().trim();
-                    try { if (!nt.isEmpty()) pipeCaptureDraw = Integer.parseInt(nt); } catch (NumberFormatException e) { status.setText("캡처 draw 번호는 0 이상의 정수여야 합니다: " + nt); pipeCapture = null; return; }
+                    pipeCaptureDraw = capN.getSelectedItemPosition() - 1;   // 0 = library default (-1), 1.. = draw 0..31
                     String ce = G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(pipeCapture).captureDraw(pipeCaptureDraw), false);
                     if (ce != null) { status.setText(ce); pipeCapture = null; return; }
                 }

@@ -1243,3 +1243,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - Henge: F의 poll CI 편입·skew 결함 수정·clock 실패 fail-open·`tools/check-g7exec-java.sh`(#6·#7·#29). `LAGFX_SHA`/`G7_LAGFX_SHA`를 3cba2b8로 갱신.
 - 미검증: 전부 기기 미실행. C의 120 s 한도는 임의값, 강제 동기 빌드가 드라이버 hang이면 VM 스레드가 막힘(async 이전과 동일). 에이전트 B 사다리 행은 lavapipe BUILT뿐이라 Adreno에 대해 아무것도 말하지 않음. #24: sync-guard-unit 종료 시 WaitIdle 부재가 유력 후보(미재현).
 - 정정: 이전 보고에서 #4를 '부분 구현(상한만)'으로 적었으나 점검 결과 미해제 버그 3건이 실제로 있었고 이번에 수정됨.
+
+## 142. 병렬 에이전트 2차(A2·C2·H·I·K 통합, J 진행 중)
+
+- **CI(e36e473)**: APK·IPA 성공, 새 Poll/Java 검사 스텝 통과. Android engine 빌드는 `tests/test_ipsw_dl.py:309`의 동시성 시험이 ACT=[0,9](>8)로 실패 — 이번 변경과 무관한 기존 시험의 플레이키 가능성, 재실행 요청·원인 조사는 에이전트 J(신규 과제 #30).
+- lagfx ed5c271(meson 220 OK / 0 Fail / 2 SKIP): A2(attachment 초기 내용·depth/stencil·mip 복원; 판정 기준을 clear 색 → 복원된 초기 내용으로 변경), C2(강제 동기 전환: 워커 결과 재사용/orphan, static 테이블 레이스 2건 수정; shutdown wait-idle 상한; #24는 비재현이라 미증명), K(#19·#21·#23 문서 3건 + 4K shared-state 크기 단일화).
+- Henge: H(Render Replay `--capture` 선택 UI, `inputs: N REAL / M SYNTHETIC` 요약) — 소스 규칙(화면에 직접 입력 없음) 위반하던 숫자 입력칸을 선택 목록으로 교체; I(`G7BootEnvCompare` 읽기 전용 부팅 환경 비교 메뉴: ROM SHA-256, GPT, AUX NVRAM 파싱, 두 복제본 비교, 보고서 저장).
+- 미검증: 새 UI 전부 Android 컴파일(CI FULL 모드)·기기 미확인. 실제 캡처·실제 003/004 AUX로 실행한 적 없음. 강제 동기 빌드가 드라이버 내부에서 막히는 경우는 해결 불가(호출 취소 불가).
+- 정정: Y700 GPU를 Adreno 725로 적어 왔으나 확인 근거 없음(웹은 730으로 표기, 기기 로그 없음) → 미확인.

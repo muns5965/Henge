@@ -136,6 +136,7 @@ public final class G7CloneBoot {
     static volatile boolean gpuReadback = false, wbVerify = false, gammaApply = false, msLocalReadForce = false;   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
     static volatile boolean noRasterOrder = false;   // noRasterOrder: LAGFX_VK_NO_RASTER_ORDER=1 (experiment: do not enable VK_EXT/ARM rasterization-order attachment access, so the framebuffer-fetch pipelines are built without the raster-order flag; default OFF, never remembered)
     static volatile boolean computeExp = false;   // computeExp: LAGFX_ARM64_COMPUTE=1 (experiment: run the guest's compute segments; several wire layouts are ASSUMED in the library, default OFF, never remembered; only with GPU exec)
+    static volatile boolean pipeChanHold = false;   // pipeChanHold: LAGFX_PIPE_CHAN_HOLD=1 (only with pipeAsync: a channel that waits for its own pipeline compile holds only itself; other channels' execs keep running. Default OFF, never remembered; host-tested with a fake slow compile only, NOT verified on a device)
     static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
     static volatile boolean holdLastSurface = false; // --hold-last-surface (default OFF): keep the last non-black PVG surface instead of the bar-only boot framebuffer; a held picture is NOT a fresh render (see the 'hold-last-surface:' log line)
     static volatile boolean nvramCapture = false;   // --nvram-capture (default OFF, not remembered): the runner logs the NAME + LENGTH of every NVRAM variable it can see in the aux disk requests (read-only, 300 lines max); decides nothing, changes nothing (docs/research/boot-mode-nvram-evidence.md)
@@ -202,6 +203,8 @@ public final class G7CloneBoot {
         note.append("raster_order=" + (noRasterOrder ? "OFF (LAGFX_VK_NO_RASTER_ORDER=1; experiment: framebuffer fetch without rasterization-order access, overlapping fragments may read stale values)" : "default (device decides)") + "; ");
         env.remove("LAGFX_PIPE_ASYNC");   // an inherited value must not switch the experiment on
         if (pipeAsync) env.put("LAGFX_PIPE_ASYNC", "1");
+        env.remove("LAGFX_PIPE_CHAN_HOLD");   // an inherited value must not switch the experiment on
+        if (pipeAsync && pipeChanHold) env.put("LAGFX_PIPE_CHAN_HOLD", "1");   // meaningless without async: not set then
         env.remove("LAGFX_SKIP_UBER"); env.remove("LAGFX_DISPATCH_MAX_ITERS");   // inherited values must not switch the experiments on
         if (skipUber) env.put("LAGFX_SKIP_UBER", "1");
         if (dispatchCap256) env.put("LAGFX_DISPATCH_MAX_ITERS", "256");
@@ -211,6 +214,7 @@ public final class G7CloneBoot {
         env.remove("LAGFX_PIPELINE_CACHE");   // an inherited value must not switch the experiment on
         { File pc = pipeCacheFile; if (pc != null) env.put("LAGFX_PIPELINE_CACHE", pc.getPath()); note.append("pipeline_cache=" + (pc != null ? "ON (LAGFX_PIPELINE_CACHE=" + pc.getPath() + "; experiment: whether the driver answers a repeat compile from it is not verified on a device; does not shorten the first compile and does not address DEVICE_LOST)" : "OFF (unset)") + "; "); }
         note.append("pipe_async=" + (pipeAsync ? "ON (LAGFX_PIPE_ASYNC=1; experiment, device behaviour not verified" + (captureData && gpuExec ? "; render_replay capture is ON, so the library compiles synchronously: the option has no effect" : "") + ")" : "OFF (unset)") + "; ");
+        note.append("pipe_chan_hold=" + (pipeAsync && pipeChanHold ? "ON (LAGFX_PIPE_CHAN_HOLD=1; experiment, not verified on a device)" : pipeChanHold ? "OFF (requested, but pipe_async is OFF: it has no meaning without it)" : "OFF (unset)") + "; ");
         if (spvSsa) { env.put("LAGFX_SPV_SSA", "3"); env.put("LAGFX_SPV_SSA_MAXPHI", "8"); }
         note.append("spv_ssa=" + (spvSsa ? "ON (LAGFX_SPV_SSA=3 LAGFX_SPV_SSA_MAXPHI=8; experiment, equivalence not proven for the large shader)" : "OFF (unset)") + "; ");
         note.append("gamma_apply=" + (gammaApply ? "ON (LAGFX_GAMMA_APPLY=1; plane order R,G,B and colour space ASSUMED)" : "OFF (unset)") + "; ms_local_read_force=" + (msLocalReadForce ? "ON (LAGFX_VK_FORCE_MS_LOCAL_READ=1; outside the Vulkan spec when the device reports 0)" : "OFF (unset)") + "; ");

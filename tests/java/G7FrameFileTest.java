@@ -54,6 +54,24 @@ public class G7FrameFileTest {
         for (int i = 0; i < 5; i++) rd.read(new File(dir, G7FrameFile.NAME), null);
         check(rd.allocations == alloc && alloc == 2, "five more reads allocate nothing new (the reader's two buffers: " + alloc + ")");
 
+        // 2b. H2: 3840x2160 (the 4K picture of the C chain test) is read whole, and a SAME-sequence file with other pixels (what --pointer-overlay publishes: the shared file's seq does not
+        //     change when only the host marker moves) is re-read and shows the new pixels: the reader keeps no sequence-number memory and does not skip a file because its seq was seen.
+        {
+            File f4 = File.createTempFile("g7ff4k", ".bin", dir);
+            try {
+                Files.write(f4.toPath(), file(3840, 2160, 77, 77, 0x112233));
+                final int[] first = new int[1];
+                G7FrameFile.Reader r4 = new G7FrameFile.Reader();
+                int s4 = r4.read(f4, (argb, y0, rows, bw) -> { if (y0 == 0) first[0] = argb[0]; });
+                check(s4 == G7FrameFile.OK && r4.width == 3840 && r4.height == 2160 && r4.seq == 77 && first[0] == 0xff112233, "3840x2160 is read at its own size (seq 77)");
+                Files.write(f4.toPath(), file(3840, 2160, 77, 77, 0x445566));   // same seq, other pixels
+                final int[] second = new int[1];
+                int s5 = r4.read(f4, (argb, y0, rows, bw) -> { if (y0 == 0) second[0] = argb[0]; });
+                check(s5 == G7FrameFile.OK && r4.seq == 77 && second[0] == 0xff445566, "the same sequence number with other pixels is read again and the NEW pixels are delivered (marker movement is not hidden by the reader)");
+                check(r4.allocations == 2, "the 4K reads use the same two reused buffers (" + r4.allocations + ")");
+            } finally { f4.delete(); }
+        }
+
         // 3. coordinate mapping, both ways, letterboxed in portrait and landscape views (rotation = the view's size at touch time) and with another picture size
         int[][] views = {{1080, 2340}, {2340, 1080}, {1080, 1080}, {500, 281}, {1920, 1080}, {720, 240 * 3}};
         int mapBad = 0, nm = 0;

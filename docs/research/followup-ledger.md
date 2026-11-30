@@ -1348,3 +1348,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **호환 게이트 강화**: 엔진 CI의 `platform-compat-gate`를 정보용에서 차단으로 변경, 기준 브랜치(origin/main)를 반드시 fetch하고 없으면 실패(`PLATFORM_COMPAT_REQUIRE_BASE=1`). 한계: 이 게이트는 위험 파일의 문서 기재만 확인하며 Apple 실행·ABI·VM 이미지·Metal 출력은 검사하지 않음(ABI는 위 meson 시험이 맡음).
 - 임시 정리: `/tmp/tmp.yQT2JKL8FX`(javac 로그만, 사용 프로세스·worktree·VM 이미지 없음) 및 내가 만든 `/tmp/mb-int`, `/tmp/mb-int2` 삭제, 여유 3.9 GB. 다른 에이전트의 `/tmp/tmp.*` 빌드 디렉터리는 손대지 않음.
 - 핵심 20 완료 0/20. 기술 과제 집계 변동 없음(#41 부분 구현 유지: ABI 복원은 진전, Apple 실행 확인과 D2/D3/D9/D16/D18 판단은 남음).
+
+## 155 — 다음 통합 APK의 기기별 목표 명시 (S8·Y700) (코드 변경 없음)
+- 검토 의견(S8/Y700 시동 디스크 화면 도달을 다음 APK의 명시 목표로)을 수용. 현재 APK는 S8·Y700 호환 구현이 끝난 버전이 아님.
+- **기록 정정**: 검토 표의 "Y700 VM 부팅·GPU 초기화 확인, S8 부분 확인"과 "Y700에서 일반 Turnip·A8xx Turnip 시험"은 우리 로그로는 귀속을 확인할 수 없음. 기종이 기록된 런은 SM-S948N(Adreno 840) 10개뿐이고, 칩 0x7030001(14런)·0x7030002(3런: Turnip 26 1런, Turnip 27 a8xx 2런)가 S8/Y700 중 무엇인지는 미기록(ledger 152, `gpu-identity-table.tsv`). 새 APK의 `device=`·`gpu_identity=` 줄로 이후 귀속 가능.
+- **다음 통합 APK의 완료 기준(장치별, 호스트·CI 근거 + 기기 확인 항목 분리)**: (1) GPU DEVICE_LOST·fence 정체 없음, (2) 장시간 컴파일로 인한 부팅 정체 감소(C3), (3) 깨진 사각형·검은 화면 해소(F3), (4) Choose Startup Disk, Macintosh HD, macOS 버전 정상 표시, (5) S26 기존 정상 출력 유지(A2 회귀). 단순 GPU 초기화 성공·Swap 횟수 증가는 완료 기준이 아님. 반영 대상: G3(A730류 대체 경로), C3, F3, K2, A2, I4, E3, R2 결과 중 병합·CI 통과분.
+- 기기 시험은 위 구현이 병합된 통합 APK에서 한 번에 요청(S26·S8·Y700 각 1회, 정상 부팅 후 로그 내보내기).

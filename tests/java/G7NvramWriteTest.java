@@ -93,6 +93,22 @@ public class G7NvramWriteTest {
             // the guards a future confirmed mode would use (test-only confirmed table)
             boolean[] yes = {true, true, true};
             File files = Files.createDirectory(dir.resolve("files")).toFile();
+            // BootModeProvider plans
+            G7BootModePlan.Plan pn = G7BootModePlan.plan("normal", null, null), pr = G7BootModePlan.plan("recovery", null, null), pa = G7BootModePlan.plan("auto", null, null);
+            check("plan normal = no-op, recovery/auto = UNSUPPORTED with the missing datum named, no steps", !pn.unsupported() && pn.steps.isEmpty() && pr.unsupported() && pr.steps.isEmpty() && pa.unsupported() && pa.steps.isEmpty() && pr.render().contains("missing datum: NVRAM variable") && pa.render().contains("missing datum: rule that decides"));
+            G7BootModePlan.Plan pc = G7BootModePlan.plan("recovery", "intel-recovery-boot-mode", null);
+            check("plan candidate = EXPERIMENTAL-UNCONFIRMED with one set step, never printing the value", pc.status.equals("EXPERIMENTAL-UNCONFIRMED") && pc.steps.size() == 1 && pc.steps.get(0).name.equals("recovery-boot-mode") && !pc.render().contains("unused") && pc.render().contains("launcher still REFUSES"));
+            boolean e1 = false, e2 = false, e3 = false, e4 = false;
+            try { G7BootModePlan.plan("recovery", "boot-volume", null); } catch (IllegalArgumentException e) { e1 = true; }
+            try { G7BootModePlan.plan("auto", "autoboot-off", null); } catch (IllegalArgumentException e) { e2 = true; }
+            try { G7BootModePlan.plan("normal", "x", null); } catch (IllegalArgumentException e) { e3 = true; }
+            try { G7BootModePlan.plan("bogus", null, null); } catch (IllegalArgumentException e) { e4 = true; }
+            check("plan: boot-volume needs a value, auto/normal take no candidate, unknown mode rejected", e1 && e2 && e3 && e4);
+            check("refused RECOVERY/AUTO message names the missing datum; the launcher flags stay unconfirmed", G7BootMode.refuse(1, false, c1.toFile(), dir.toFile(), dir.toFile()).contains("없는 자료: NVRAM variable") && G7BootMode.refuse(2, false, c1.toFile(), dir.toFile(), dir.toFile()).contains("없는 자료: rule that decides") && !G7BootMode.confirmed(1) && !G7BootMode.confirmed(2));
+            byte[] dr = regionOf(two); G7NvramWrite.Result dres = G7NvramWrite.edit(dr, "system", "auto-boot", b("true"));
+            java.util.List<String> dl = G7NvramWrite.diffLines(dr, dres.region, 0xA00000L);
+            check("byte diff: header + generation/Adler range and section bytes listed, only differing bytes counted", dl.get(0).startsWith("byte diff (3 range(s), ") && dl.get(1).contains("[0xa00010]") && dl.size() == 4);
+            check("byte diff of identical regions is empty", G7NvramWrite.diffLines(dr, dr.clone(), 0xA00000L).size() == 1);
             check("confirmed mode, original direct boot refused", G7BootMode.refuse(1, true, null, dir.toFile(), files, yes).contains("원본"));
             check("confirmed mode, clone without origin record refused", G7BootMode.refuse(1, false, c1.toFile(), dir.toFile(), files, yes).contains("출처 기록"));
             Files.write(dir.resolve("clone_origins.txt"), "clone-001 from=install-pair source_state=done t=1\n".getBytes());

@@ -23,6 +23,13 @@ for mode in plain asan; do
   echo "$(grep -c '^PASS' "$OUT/pvg_$mode.out") checks passed, $(grep -c '^FAIL' "$OUT/pvg_$mode.out") failed ($mode)"
   [ $r = 0 ] || { echo "test_pvg ($mode) FAILED (exit $r)"; tail -15 "$OUT/pvg_$mode.err"; rc=1; }
 done
+# 4K: one 3840x2160 RGhA frame through hv_pvg_lite_live_surface_bgra (needs 96 MiB of test RAM: its own build, plain only; not part of "all")
+echo "=== B1-a 4K live surface (plain, RSZ 96 MiB)"
+if $CC $W -O1 -DRSZ='(96u<<20)' $INC devices/pvg_lite.c tests/test_pvg.c -lpthread -o "$OUT/test_pvg_4k" 2> "$OUT/pvg_4k.log"; then
+  timeout 120 "$OUT/test_pvg_4k" live4k > "$OUT/pvg_4k.out" 2> "$OUT/pvg_4k.err"; r4=$?
+  grep -E "^(FAIL|PASS test_pvg|INFO live RGhA 3840)" "$OUT/pvg_4k.out"
+  [ $r4 = 0 ] || { echo "4K live surface FAILED (exit $r4)"; rc=1; }
+else echo "FAILED  build (4k)"; head -40 "$OUT/pvg_4k.log"; rc=1; fi
 # g7-vbl-diag: the GIC's watch counters, through the real devices/gicv3.c (bare machine, any Linux)
 for mode in plain asan; do
   case $mode in plain) F="-O1";; asan) F="-O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined";; esac

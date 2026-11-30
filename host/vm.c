@@ -98,6 +98,11 @@ int hv_vm_ncpus(void) { return ncpus; }
    current capacity actually shows up, never malloc/free per call. 1920x1080 BGRA (~8.3 MB) is the one real
    size seen on this device so far (builds 187/188), so that is the starting capacity; devices/pvg_lite.c's
    decode_surface() refuses anything over 8192x8192 either way. */
+#include "surface_hold.h"
+static HvSurfaceHold pvg_hold;   /* last non-black PVG surface (host/surface_hold.h) */
+static int pvg_hold_on = -1;     /* -1: from HV_HOLD_LAST_SURFACE (tests), else set by hv_vm_set_hold_last_surface */
+void hv_vm_set_hold_last_surface(int on) { pvg_hold_on = on != 0; }
+static int hold_enabled(void) { if (pvg_hold_on < 0) { const char *e = getenv("HV_HOLD_LAST_SURFACE"); pvg_hold_on = e && e[0] == '1' && !e[1]; } return pvg_hold_on; }
 static uint8_t *pvg_live_buf;
 static size_t pvg_live_cap;
 static void frame_boot_args_first(const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride);
@@ -514,6 +519,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
             frame_pvg_series("pvg_surface", pvg_live_buf, sw, sh);
             if (!bgra_all_black(pvg_live_buf, sw, sh)) {
                 g7_fbp_src(2, "pvg_surface_nonblack", sw, sh);
+                if (hold_enabled()) (void)hv_surface_hold_store(&pvg_hold, pvg_live_buf, sw, sh);
                 d->pixels = pvg_live_buf;
                 d->width = sw, d->height = sh, d->stride = sw * 4, d->source = HV_SCREEN_PVG_SURFACE;
                 return 0;
@@ -523,6 +529,15 @@ int hv_vm_boot_display(HvBootDisplay *d) {
         }
     }
     /* The surface exists but is all black: the guest's GPU work was never executed (Android has no backend), so it would hide the boot framebuffer (the Apple logo) for good. Prefer the boot framebuffer, keep the surface as the last resort. */
+    if (surf_black && hold_enabled()) {   /* the logo lives only in the PVG surface: keep the last non-black one instead of the bar-only boot framebuffer */
+        uint32_t hw, hh; const uint8_t *hp = hv_surface_hold_get(&pvg_hold, &hw, &hh);
+        if (hp) {
+            static int said_hold;
+            if (!said_hold) { said_hold = 1; fprintf(stderr, "hengevm: display: PVG surface is all black; HOLDING the last non-black PVG surface %ux%u (HV_HOLD_LAST_SURFACE / hv_vm_set_hold_last_surface; the guest's black is not shown)\n", hw, hh); }
+            d->pixels = (uint8_t *)hp; d->width = hw, d->height = hh, d->stride = hw * 4, d->source = HV_SCREEN_PVG_SURFACE;
+            return 0;
+        }
+    }
     if (surf_black) {
         static int said;
         if (!said) { said = 1; fprintf(stderr, "hengevm: display: PVG surface is all black; showing the boot framebuffer while it stays black\n"); }

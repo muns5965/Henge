@@ -26,7 +26,9 @@
 
 /* ---- the machine: flat RAM ---- */
 #define RB 0x70000000ull
-#define RSZ (16u << 20)
+#ifndef RSZ
+#define RSZ (16u << 20)   /* the "live4k" scenario needs a 4K RGhA surface (63.28 MiB): build with -DRSZ=\(96u\<\<20\) (tools/pvg-test.sh does) */
+#endif
 static uint8_t *ram;
 static HvMachine M;
 static int wakes, pends, last_intid;
@@ -1337,6 +1339,64 @@ static void s_vblexp(void) {
     EXPECT(strstr(log, "g7-vbl: init exp=0 (UNRECOGNIZED value 'send_0x8', treated as 0)") != NULL, "vblexp: an unrecognized env value is reported and means exp=0");
 }
 
+
+/* ---- 3840x2160 RGhA: the whole display path of one 4K frame (task: 4K). Needs RSZ >= 80 MiB, so it runs only when asked ("live4k"), never in "all" ----
+   63.28 MiB of RGhA (row 30720 = 3840 * 8, 4050 pages of 16 KiB, which just fits decode_surface's 4096-page / 64 MiB caps) is staged under the device lock, converted
+   outside it, and compared byte for byte with the reference conversion. Host-only: says nothing about the phone's memory or the time the lock is held there. */
+#define W4 3840
+#define H4 2160
+static void s_live4k(void) {
+#if RSZ < (80u << 20)
+    printf("SKIP live4k: built with RSZ %u MiB (< 80)\n", (unsigned)(RSZ >> 20));
+#else
+    hv_pvg_lite_set_mode(W4, H4);
+    dev_new(1);
+    chan_setup(4, 1);
+    uint32_t dpn = alloc_page();
+    uint32_t a1[2] = {0, dpn};
+    chan_cmd(4, 1, 41, a1, 8); ring_bell(4);
+    uint32_t tabp = alloc_page(), descp = alloc_page(), listp = alloc_page();
+    const uint64_t bytes = (uint64_t)W4 * 8 * H4;
+    uint32_t npg = (uint32_t)((bytes + 0x3fff) >> 14);
+    EXPECT(npg == 4050, "4K RGhA needs %u pages (the cap is 4096)", npg);
+    uint32_t datap0 = next_page;
+    for (uint32_t i = 0; i < npg; i++) ((uint32_t *)pgp(listp))[i] = (alloc_page() << 2) | 1;
+    ((uint32_t *)pgp(tabp))[0] = (uint32_t)((((uint64_t)descp << 14) >> 12) | 1);
+    ios_w(ios_o, 0x1010, (uint64_t)tabp << 14, 8);
+    uint8_t *desc = pgp(descp) + 0x400 * 3;
+    uint32_t swap[10] = {0, 0, 3, 0x5, 0, 0, 0, 0, 3, 0xabcd};
+    chan_cmd(4, 8, 43, swap, 40); ring_bell(4);
+    put_desc(desc, listp, 0x52476841u, bytes, W4, H4, W4 * 8, 0);
+    uint32_t x = 777;
+    for (uint64_t off = 0; off < bytes; off += 2) { x = x * 1664525u + 1013904223u; uint16_t hh = (uint16_t)(x >> 16); if ((x & 7) == 0) hh = (uint16_t)(0x3800 + (hh & 0x7ff)); memcpy(pgp(datap0 + (uint32_t)(off >> 14)) + (off & 0x3fff), &hh, 2); }
+    uint8_t *out = malloc((size_t)W4 * H4 * 4), *ref = malloc((size_t)W4 * H4 * 4);
+    EXPECT(out && ref, "4K buffers");
+    if (!out || !ref) { free(out); free(ref); return; }
+    const uint8_t *lut = hv_half_to_byte_table();
+    for (int y = 0; y < H4; y++) {   /* a row is 30720 bytes: it can straddle a page boundary, so build each source row through the page map */
+        uint16_t row[W4 * 4];
+        for (uint64_t i = 0; i < (uint64_t)W4 * 8; i += 2) { uint64_t off = (uint64_t)y * W4 * 8 + i; memcpy((uint8_t *)row + i, pgp(datap0 + (uint32_t)(off >> 14)) + (off & 0x3fff), 2); }
+        hv_half_row_to_bgra(row, ref + (uint64_t)y * W4 * 4, W4, lut);
+    }
+    uint32_t w = 0, h = 0; size_t need = 0;
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    lk_hold_ms = 0;
+    int rc = hv_pvg_lite_live_surface_bgra(dev, out, (size_t)W4 * H4 * 4, &w, &h, &need);
+    double total = ms_since(&t0);
+    EXPECT(rc == 0 && w == W4 && h == H4, "live RGhA 3840x2160: accepted (rc %d, %ux%u)", rc, w, h);
+    EXPECT(rc == 0 && !memcmp(out, ref, (size_t)W4 * H4 * 4), "live RGhA 3840x2160: the frame equals the reference conversion byte for byte");
+    printf("INFO live RGhA 3840x2160 (first call, includes the %.1f MiB scratch allocation): %.1f ms, device lock held %.1f ms\n", bytes / 1048576.0, total, lk_hold_ms);
+    lk_hold_ms = 0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (int i = 0; i < 5; i++) hv_pvg_lite_live_surface_bgra(dev, out, (size_t)W4 * H4 * 4, &w, &h, &need);
+    total = ms_since(&t0);
+    printf("INFO live RGhA 3840x2160, 5 steady calls: %.1f ms a call, device lock held %.1f ms a call\n", total / 5, lk_hold_ms / 5);
+    /* a buffer sized for 1080p is refused and the call reports what 4K needs */
+    uint8_t *small = malloc((size_t)1920 * 1080 * 4);
+    EXPECT(small && hv_pvg_lite_live_surface_bgra(dev, small, (size_t)1920 * 1080 * 4, &w, &h, &need) == -1 && need == (size_t)W4 * H4 * 4, "live RGhA 3840x2160: a 1080p buffer is refused, need = %zu", need);
+    free(small); free(out); free(ref);
+#endif
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     ram = aligned_alloc(0x4000, RSZ);
@@ -1361,6 +1421,7 @@ int main(int argc, char **argv) {
     if (all || !strcmp(sc, "rgha")) s_rgha();
     if (all || !strcmp(sc, "scanout")) s_scanout_select();
     if (all || !strcmp(sc, "live")) s_live();
+    if (!strcmp(sc, "live4k")) s_live4k();
     if (all || !strcmp(sc, "vbldiag")) s_vbldiag();
     printf("%s test_pvg %s\n", bad ? "FAIL" : "PASS", sc);
     return bad ? 1 : 0;

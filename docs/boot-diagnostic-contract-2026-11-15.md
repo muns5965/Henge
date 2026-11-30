@@ -129,7 +129,7 @@ otherwise.
 
 **A nonzero `call_errors`** at this stage (same stats struct) is a THIRD outcome, distinct from both present
 and absent: `fetch_cb()`'s own bounds check rejected what `hv_vm_boot_display()` returned (bad dimensions,
-stride, or a size that would not fit `HV_SHM_PIXEL_BYTES`). That is a guest-or-engine-side data problem, not
+stride, or a size that `hv_shm_frame_bytes()` refuses: a side over `HV_SHM_MAX_DIM` (8192) or width x height x 4 over `HV_SHM_MAX_PIXEL_BYTES` (8192 x 4320 x 4 = 141,557,760 bytes; the older fixed 16 MiB constant `HV_SHM_PIXEL_BYTES` no longer exists since the shared file is sized per resolution), or a side over `HV_DISP_MAX_DIM` (4096) of host/display_buf.h). That is a guest-or-engine-side data problem, not
 "nothing to show yet" — it should not be folded into "absent" when reading the status line.
 
 ### 4. Shared-memory publication

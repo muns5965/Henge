@@ -34,6 +34,7 @@ static void (*g_on_exit)(int);
 static pthread_t g_th;
 static atomic_ullong g_inputs;
 
+void hv_vm_set_pvg_surface_fallback(int on) { (void)on; }   /* D16: the real one lives in host/vm.c; the fake machine ignores it */
 int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (!c->rom || !c->disk || !c->aux) { snprintf(err, errlen, "The ROM, disk and auxiliary storage are all needed."); return -1; }
     const char *paths[3] = {c->rom, c->disk, c->aux};

@@ -1363,3 +1363,4 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 병합 충돌 `host/vm.h`·`platform-compat-audit.md`는 양쪽 유지·D21→D23 재번호로 해결.
 - **검증(호스트)**: lagfx 병합본(23b0d4f) meson 236 OK·0 실패·2 skip. Henge: check-no-test-flags·launcher-source·install-plan-isolation·platform-compat-gate(REQUIRE_BASE) 통과, g7-input·frameview(asan 47)·scanout-hook·launcher·xhci-keys 시험 통과. 미해결: 17개 masked-dynamic-rendering 하네스 실패, c0b0 TSAN 단발 실패 미확인, 실제 mos-qemu 바이너리 결합·Apple 실행 미검증. CI(APK/IPA/엔진) 결과는 push 후 확인.
 - 핵심 20 완료 0/20, 기술 과제 집계 변동 없음(41 / 6 / 14 / 10 / 11). 기기 시험 요청 없음.
+- **156 추가(CI 발견 결함)**: R2 병합 후 엔진 CI의 C1-2 시험이 `tests/vm_fake.c`에 `hv_vm_set_pvg_surface_fallback` 스텁이 없어 링크 실패(호스트에서 이 시험을 병합 전에 돌리지 않아 놓침). 스텁 추가, 호스트 x86에서 Part A(plain/asan/tsan·strace) 통과 확인; Part B(arm64)는 CI 확인 대기.

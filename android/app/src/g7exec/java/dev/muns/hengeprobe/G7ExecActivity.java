@@ -1109,26 +1109,52 @@ public class G7ExecActivity extends Activity {
         opts.addView(dsp);
         // Render Replay capture (--capture / --capture-draw): folders beside the chosen bundle and under the app's dump roots; the list follows the chosen bundle. Default OFF; checking it turns Draw on (the capture feeds the draw only).
         final android.widget.CheckBox capCb = new android.widget.CheckBox(this); capCb.setText("Render Replay 캡처 사용(--capture): 기록된 입력(REAL)으로 Draw. 기본 꺼짐. 켜면 Draw도 함께 실행(Reduce와는 함께 쓸 수 없음)");
-        final android.widget.Spinner capSp = new android.widget.Spinner(this); final android.widget.Spinner capN = new android.widget.Spinner(this);   // a list, not a typed number (this screen has no typed input)
-        final String[] capNs = new String[33]; capNs[0] = "캡처 draw 번호: 라이브러리 기본값(--capture-draw 없음)"; for (int i = 1; i < capNs.length; i++) capNs[i] = "캡처 draw 번호 " + (i - 1) + " (--capture-draw " + (i - 1) + ")";
-        capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, capNs));
+        final android.widget.Spinner capSp = new android.widget.Spinner(this); final android.widget.Spinner capN = new android.widget.Spinner(this);   // lists, not typed numbers (this screen has no typed input)
+        final android.widget.TextView capInfo = new android.widget.TextView(this);   // summary of the library's draw list (shader names, pipe_ref, counts, automatic choice)
+        final List<G7PipeRepro.CapDraw> capDraws = new ArrayList<>();   // what capN shows, in order; empty = nothing to choose
+        final int[] capGen = { 0 }; final String[] capKey = { "" }; final G7PipeRepro.Cancel[] capCancel = { null };
+        capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "(캡처 폴더를 고르면 draw 목록을 읽습니다)" })); capN.setEnabled(false);
         final List<File> capList = new ArrayList<>();
         final Runnable refreshCaps = () -> {
             capList.clear(); capList.addAll(G7PipeRepro.listCaptures(bundles.get(pick[0]), dumpRoot(), airCaptureRoot(), importRoot()));
             String[] cn = new String[capList.size()]; for (int i = 0; i < cn.length; i++) cn[i] = capList.get(i).getParentFile() == null ? capList.get(i).getName() : capList.get(i).getParentFile().getName() + "/" + capList.get(i).getName();
             capSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, cn.length > 0 ? cn : new String[] { "(캡처 폴더 없음: index.txt가 있는 폴더를 번들 옆이나 덤프 폴더에 두세요)" }));
-            capCb.setEnabled(cn.length > 0); if (cn.length == 0) capCb.setChecked(false); capSp.setEnabled(cn.length > 0); capN.setEnabled(cn.length > 0);
+            capCb.setEnabled(cn.length > 0); if (cn.length == 0) capCb.setChecked(false); capSp.setEnabled(cn.length > 0);
         };
+        // The capture draw list comes from the library itself (pipeline-repro --list-capture-draws, no Vulkan device): every executed draw with the bundle's exact SPIR-V, shader names, pipe_ref, pass, target size, framebuffer fetch.
+        // The default is the automatic choice (the draw the library takes without a number). Read on a worker thread; a stale answer (another folder / bundle picked meanwhile) is dropped.
+        final Runnable loadDraws = () -> {
+            if (capList.isEmpty()) { capDraws.clear(); capInfo.setText(""); capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "(캡처 폴더 없음)" })); capN.setEnabled(false); return; }
+            final File cap = capList.get(Math.max(0, Math.min(capList.size() - 1, capSp.getSelectedItemPosition()))), bun = bundles.get(pick[0]);
+            final String key = bun.getPath() + "|" + cap.getPath(); if (key.equals(capKey[0])) return; capKey[0] = key;
+            final int gen = ++capGen[0]; if (capCancel[0] != null) capCancel[0].cancel("another folder chosen"); final G7PipeRepro.Cancel cc = new G7PipeRepro.Cancel(); capCancel[0] = cc;
+            capDraws.clear(); capInfo.setText("draw 목록을 읽는 중…"); capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "(draw 목록을 읽는 중…)" })); capN.setEnabled(false);
+            new Thread(() -> {
+                final G7PipeRepro.CapList L = G7PipeRepro.listCaptureDraws(nativeDirRef, bun, cap, cc);
+                runOnUiThread(() -> {
+                    if (gen != capGen[0] || cc.isCancelled()) return;
+                    capDraws.clear(); capInfo.setText(G7PipeRepro.capListSummary(L));
+                    if (!L.hasMatch()) { capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { G7PipeRepro.capListEmptyText(L) })); capN.setEnabled(false); return; }
+                    capDraws.addAll(L.list); String[] lb = new String[L.list.size()]; for (int i = 0; i < lb.length; i++) lb[i] = G7PipeRepro.capDrawLabel(L, L.list.get(i));
+                    capN.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lb)); capN.setSelection(G7PipeRepro.capDefaultIndex(L)); capN.setEnabled(true);
+                });
+            }, "g7-cap-list").start();
+        };
+        capSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> av, android.view.View v, int pos, long id) { loadDraws.run(); }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> av) { }
+        });
         refreshCaps.run();
-        opts.addView(capCb); opts.addView(capSp); opts.addView(capN);
-        new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> { pick[0] = w; refreshCaps.run(); }).setView(opts)
-            .setNegativeButton("취소", null).setPositiveButton("재현 시작", (d, w) -> {
+        opts.addView(capCb); opts.addView(capSp); opts.addView(capInfo); opts.addView(capN);
+        new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> { pick[0] = w; capKey[0] = ""; refreshCaps.run(); loadDraws.run(); }).setView(opts)
+            .setOnDismissListener(dd -> { if (capCancel[0] != null) capCancel[0].cancel("dialog closed"); }).setNegativeButton("취소", null).setPositiveButton("재현 시작", (d, w) -> {
                 final File b = bundles.get(pick[0]); final boolean matrix = mx.isChecked(); final boolean reduce = rd.isChecked(); final boolean useCap = capCb.isChecked() && capCb.isEnabled() && !capList.isEmpty(); final boolean draw = (dr.isChecked() || useCap) && !reduce;   // draw is a single-run option: the ladder runs one process per row
                 pipeCapture = null; pipeCaptureDraw = -1;
                 if (useCap && reduce) { status.setText("Render Replay 캡처는 축소 사다리(Reduce)와 함께 쓸 수 없습니다. 둘 중 하나만 고르세요."); return; }
                 if (useCap) {
                     pipeCapture = capList.get(Math.max(0, Math.min(capList.size() - 1, capSp.getSelectedItemPosition())));
-                    pipeCaptureDraw = capN.getSelectedItemPosition() - 1;   // 0 = library default (-1), 1.. = draw 0..31
+                    if (capDraws.isEmpty()) { status.setText("Render Replay 캡처를 쓸 수 없습니다: draw 목록을 아직 읽는 중이거나, 번들과 SPIR-V가 같은 draw가 캡처에 없습니다(" + capInfo.getText() + ")."); pipeCapture = null; return; }
+                    pipeCaptureDraw = capDraws.get(Math.max(0, Math.min(capDraws.size() - 1, capN.getSelectedItemPosition()))).n;   // the chosen listed draw (the automatic one by default), passed explicitly so the report records it
                     String ce = G7PipeRepro.captureError(new G7PipeRepro.Options().draw(true).capture(pipeCapture).captureDraw(pipeCaptureDraw), false);
                     if (ce != null) { status.setText(ce); pipeCapture = null; return; }
                 }

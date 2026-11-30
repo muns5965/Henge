@@ -163,7 +163,7 @@ static void inj_log(void *ctx, const char *line) {
     printf("ui_runner_vm_clone INJECT: %s | kbd reports delivered-to-guest-buffer %llu pending %llu | mouse events delivered-to-guest-buffer %llu pending %llu dropped %llu short_writes %llu | guest pointer %s", line, kd, kp, md, mq, mx, ms, pk ? "" : "not reported");
     if (pk) printf("%d,%d", px, py);
     printf(" | mouse buffers re-posted by the guest (recycled) %llu config_queries %llu | guest consumption by an application: unknown\n", b && b->mouse ? (unsigned long long)hv_virtio_input_recycled(b->mouse) : 0ULL, b && b->mouse ? (unsigned long long)b->mouse->config_queries : 0ULL);
-    if (b && b->usb) { char st[640]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
+    if (b && b->usb) { char st[1024]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
     fflush(stdout);
 }
 static int g_input_line_done;
@@ -229,7 +229,8 @@ static void status_line(const char *tag) {
                ib && ib->mouse ? (unsigned long long)ib->mouse->config_queries : 0ULL, kd);
         { int hon = 0; unsigned long hf = 0, hs = 0; hv_vm_hold_stats(&hon, &hf, &hs);
           printf("ui_runner_vm_clone %s hold-last-surface: %s held_frames %lu stored %lu (held_frames = displayed frames that were the kept old picture, not a fresh render)\n", tag, hon ? "ON" : "OFF", hf, hs); }
-        if (ib && ib->usb) { char st[640]; hv_xhci_input_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
+        if (ib && ib->usb) { char st[1024]; hv_xhci_input_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
+        for (int k = 0; k < 2; k++) { HvVirtioInput *vi = ib ? (k ? ib->keyboard : ib->mouse) : NULL; if (vi) { char st[768]; hv_virtio_input_status(vi, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); } }
     }
     fflush(stdout);
 }

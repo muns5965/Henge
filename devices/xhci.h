@@ -61,6 +61,9 @@ typedef struct HvXhci {
     uint64_t kbd_events;       /* transfer events written for the IN endpoint (one per delivered report) */
     uint64_t erdp_writes;      /* guest writes to an event-ring dequeue pointer (low half): its xHCI driver processed events */
     uint64_t erdp_at_first_kbd;/* erdp_writes at the moment of the first keyboard transfer event; guest_consumed = erdp_writes > this, once kbd_events > 0 */
+    /* What the guest's USB stack asked of the device on endpoint 0 (observability only; counts, answers unchanged). */
+    uint64_t ctl_total, ctl_get_dev_desc, ctl_get_cfg_desc, ctl_get_str_desc, ctl_get_report_desc, ctl_set_config, ctl_set_idle, ctl_set_protocol, ctl_set_report, ctl_get_report, ctl_other, ctl_stalled;
+    uint32_t ctl_desc_types_seen; /* bit t = GET_DESCRIPTOR of type t was asked (1 dev, 2 cfg, 3 str, 6 dev-qualifier; types >= 32 such as HID 0x22 are counted only in ctl_get_report_desc) */
 } HvXhci;
 
 HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus);

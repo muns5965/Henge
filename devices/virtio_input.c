@@ -14,6 +14,7 @@
 #define CFG_ID_DEVIDS 0x03
 #define CFG_PROP_BITS 0x10
 #define CFG_EV_BITS 0x11
+#define CFG_ABS_INFO 0x12
 
 static void set_bit(uint8_t *bits, unsigned n) {
     bits[n / 8] |= (uint8_t)(1u << (n % 8));
@@ -82,6 +83,15 @@ static void config_write(HvVirtio *v, uint32_t off, uint64_t val, unsigned size)
     HvVirtioInput *d = v->dev;
     for (unsigned i = 0; i < size && off + i < 2; i++) v->config[off + i] = (uint8_t)(val >> (8 * i));
     d->config_queries++;
+    {   /* what is being asked (counts only): the select, and the pair when this write set the subsel too */
+        uint8_t sel = v->config[0], sub = v->config[1];
+        int sets_sub = off >= 1 || size >= 2;
+        if (sel < 32) __atomic_or_fetch(&d->select_seen, 1u << sel, __ATOMIC_RELAXED);
+        if (sets_sub && sub < 32) {
+            if (sel == CFG_EV_BITS) __atomic_or_fetch(&d->ev_subsel_seen, 1u << sub, __ATOMIC_RELAXED);
+            else if (sel == CFG_ABS_INFO) __atomic_or_fetch(&d->abs_info_seen, 1u << sub, __ATOMIC_RELAXED);
+        }
+    }
     answer(d);
 }
 
@@ -93,9 +103,22 @@ static void notify(HvVirtio *v, int q) {
     int any = 0;
     while (hv_virtq_pop(v, q, &e) > 0) {
         hv_virtq_push(v, q, &e, 0);
+        ((HvVirtioInput *)v->dev)->status_buf_returned++;
         any = 1;
     }
     if (any) hv_virtio_interrupt(v);
+}
+
+size_t hv_virtio_input_status(const HvVirtioInput *d, char *buf, size_t n) {
+    if (!d || !buf || !n) return 0;
+#define A(f) ((unsigned)__atomic_load_n((const uint32_t *)&d->f, __ATOMIC_RELAXED))
+    int w = snprintf(buf, n, "virtio-input-%s: driver_ok=%d eventq_enabled=%d statusq_enabled=%d config_writes=%llu select_seen=0x%x (bit n = select n: 1 name, 2 serial, 3 devids, 0x10 prop, 0x11 ev_bits, 0x12 abs_info) "
+                     "ev_bits_types_asked=0x%x (bit 1 KEY, 2 REL, 3 ABS) abs_info_axes_asked=0x%x status_buf_returned=%llu (asked only; never proves an application used the device)",
+                     d->kind == HV_VINPUT_KEYBOARD ? "keyboard" : "mouse", (d->vio.status & 4) ? 1 : 0, d->vio.q[EVENTQ].enabled ? 1 : 0, d->vio.q[STATUSQ].enabled ? 1 : 0,
+                     (unsigned long long)__atomic_load_n(&d->config_queries, __ATOMIC_RELAXED), A(select_seen), A(ev_subsel_seen), A(abs_info_seen),
+                     (unsigned long long)__atomic_load_n(&d->status_buf_returned, __ATOMIC_RELAXED));
+#undef A
+    return w < 0 ? 0 : (size_t)w < n ? (size_t)w : n - 1;
 }
 
 void hv_virtio_input_send(HvVirtioInput *d, uint16_t type, uint16_t code, int32_t value) {

@@ -167,6 +167,9 @@ public class G7CloneBootTest {
         File log = G7ExecLauncher.logFile(files, s.run.logName());
         String lt = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
         check("log exists with the g7_cboot_ name, has exit line and stage summary, ECID masked", s.run.logName().matches("g7_cboot_[0-9]{13}\\.txt") && lt.contains("g7-cboot-exit: 0") && !lt.contains(hex) && lt.contains("g7-stage:"));
+        { String first = lt.substring(0, lt.indexOf('\n')), ln = s.run.logName();
+          check("run id: the FIRST line of the VM log is g7-run-id; its id and ms are the stamp of the log's own name; it names the clone and where it came from at the start", first.startsWith("g7-run-id: ") && G7RunId.nameMatchesId(ln, G7RunId.idOfLine(first)) && G7RunId.msOfLine(first) == Long.parseLong(ln.substring(9, 22)) && first.contains(" clone=" + clone.getName() + " ") && first.contains("clone_origin_at_start=install-pair/"));
+          check("run id: g7-run-config carries it too, the stamp of the GPU log of this run is the same", lt.contains("run_id=" + G7RunId.idOfLine(first)) && lt.contains("g7-run-config: clone=" + clone.getName() + "; run_id=")); }
         check("finished run frees the gate", s.run.finished() && !G7ExecLauncher.hasLiveRun());
         G7CloneBoot.Frame fr = s.run.frame();
         check("the picture is kept in memory (4x2 RGB, class as the runner said), not written to the log", fr != null && fr.w == 4 && fr.h == 2 && fr.rgb.length == 24 && (fr.rgb[0] & 0xff) == 255 && fr.rgb[3] == 0 && fr.cls.equals("mostly-black-small-content") && !lt.contains("ffffff000000") && lt.contains("g7-frame: src=1920x1080 out=4x2 class=mostly-black-small-content"));

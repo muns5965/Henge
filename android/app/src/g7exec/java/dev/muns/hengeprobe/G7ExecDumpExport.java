@@ -275,6 +275,10 @@ final class G7ExecDumpExport {
         m.append("Henge GPU dump export\n");
         m.append("run_id=").append(run.id).append('\n');
         m.append("run_started_local_ms=").append(run.ms).append('\n');
+        String loggedId = logOpt(cboot, G7RunId.LINE, "^g7-run-id: (\\d{8}-\\d{6}-\\d{3})");
+        m.append("run_id_logged=").append(loggedId == null ? "UNKNOWN (the VM log has no g7-run-id line: a run of an older APK)" : loggedId).append('\n');
+        m.append("run_id_consistent=").append(loggedId == null ? "UNKNOWN" : loggedId.equals(run.id) ? "yes" : "NO (the VM log says " + loggedId + ", this export says " + run.id + ")").append('\n');
+        { String co = logOpt(cboot, G7RunId.LINE, "clone_origin_at_start=(\\S+)"); m.append("run_clone_origin_at_start=").append(co == null ? "UNKNOWN (not recorded at the start of this run)" : co).append('\n'); }
         String runHenge = run.noDump() ? null : info(run.dir, "henge_commit"), runLagfx = run.noDump() ? null : info(run.dir, "lagfx_commit");
         String logHenge = logOpt(cboot, "g7-gpu-options:", "build henge=([0-9a-f]{7,40})"), logLagfx = logOpt(cboot, "g7-gpu-options:", "lagfx=([0-9a-f]{7,40})");   // the run's own VM log header: present also for a logs-only run (no run-info.txt)
         m.append("run_henge_commit=").append(runHenge != null ? runHenge + "   (the build that PRODUCED this run, from run-info.txt)" : logHenge != null ? logHenge + "   (from g7-gpu-options in the run's own VM log; no run-info.txt)" : "UNKNOWN").append('\n');
@@ -322,20 +326,22 @@ final class G7ExecDumpExport {
         m.append("aircapture_folder=").append(run.air == null ? "NONE (no g7_aircapture folder belongs to this run; an older run's folder is never substituted)" : run.air.getName()).append('\n');
         m.append("pipefail_bundles=").append(airCnt[0] + dumpCnt[0]).append(" (aircapture ").append(airCnt[0]).append(", dump ").append(dumpCnt[0]).append(") segdump_files=").append(airCnt[1] + dumpCnt[1]).append(" (aircapture ").append(airCnt[1]).append(", dump ").append(dumpCnt[1]).append(") aircapture_total_files=").append(airFiles.size()).append('\n');
         m.append("note=originals are not deleted or changed; the app keeps its own copies\n");
+        Tally tally = new Tally();
         try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip.toPath(), StandardOpenOption.CREATE_NEW))) {
-            put(z, "export-info.txt", m.toString().getBytes(StandardCharsets.UTF_8));
-            if (lagfx != null) putFile(z, "logs/" + lagfx.getName(), lagfx);
-            if (cboot != null) putFile(z, "logs/" + cboot.getName(), cboot);
+            put(z, "export-info.txt", m.toString().getBytes(StandardCharsets.UTF_8), tally);
+            if (lagfx != null) putFile(z, "logs/" + lagfx.getName(), lagfx, tally);
+            if (cboot != null) putFile(z, "logs/" + cboot.getName(), cboot, tally);
             if (run.air != null) {
                 String ab = run.air.getCanonicalPath() + File.separator;
-                for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f); }
+                for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f, tally); }
             }
             String base = run.noDump() ? null : run.dir.getCanonicalPath() + File.separator;
             for (File f : files) {
                 String p = f.getCanonicalPath();
                 if (!p.startsWith(base)) continue;   // never leaves the run folder
-                putFile(z, "dump/" + p.substring(base.length()).replace(File.separatorChar, '/'), f);
+                putFile(z, "dump/" + p.substring(base.length()).replace(File.separatorChar, '/'), f, tally);
             }
+            put(z, MEMBERS, tally.text().getBytes(StandardCharsets.UTF_8));   // LAST: what every other member should be (size, CRC-32), for G7ZipVerify
         } catch (IOException | RuntimeException e) {
             throw new IOException("ZIP write failed: " + e.getMessage(), e);
         }
@@ -344,15 +350,31 @@ final class G7ExecDumpExport {
         return r;
     }
 
-    static void put(ZipOutputStream z, String name, byte[] b) throws IOException { z.putNextEntry(new ZipEntry(name)); z.write(b); z.closeEntry(); }
+    static final String MEMBERS = G7ZipVerify.MEMBERS;
 
-    static void putFile(ZipOutputStream z, String name, File f) throws IOException {
+    /** Size and CRC-32 of every member written through put/putFile with a Tally, as the text of export-members.txt (the last member). */
+    static final class Tally {
+        private final StringBuilder lines = new StringBuilder(); private int n;
+        void add(String name, long size, long crc) { n++; lines.append("crc32=").append(String.format("%08x", crc)).append(" size=").append(size).append(" name=").append(name).append('\n'); }
+        String text() { return "export-members v1 count=" + n + "\n" + lines; }
+    }
+
+    static void put(ZipOutputStream z, String name, byte[] b) throws IOException { put(z, name, b, null); }
+    static void put(ZipOutputStream z, String name, byte[] b, Tally t) throws IOException {
+        z.putNextEntry(new ZipEntry(name)); z.write(b); z.closeEntry();
+        if (t != null) { java.util.zip.CRC32 c = new java.util.zip.CRC32(); c.update(b, 0, b.length); t.add(name, b.length, c.getValue()); }
+    }
+
+    static void putFile(ZipOutputStream z, String name, File f) throws IOException { putFile(z, name, f, null); }
+    static void putFile(ZipOutputStream z, String name, File f, Tally t) throws IOException {
         z.putNextEntry(new ZipEntry(name));
+        java.util.zip.CRC32 c = new java.util.zip.CRC32(); long size = 0;
         try (InputStream in = Files.newInputStream(f.toPath())) {
             byte[] b = new byte[64 * 1024]; int n;
-            while ((n = in.read(b)) > 0) z.write(b, 0, n);
+            while ((n = in.read(b)) > 0) { z.write(b, 0, n); c.update(b, 0, n); size += n; }
         }
         z.closeEntry();
+        if (t != null) t.add(name, size, c.getValue());
     }
 
     /** Copies an export ZIP to a stream the user chose (save dialog). Reads only the ZIP. */

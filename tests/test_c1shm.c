@@ -151,7 +151,10 @@ static void test_dead_owner(void) {
     CHECK(hv_shm_create(p, &a) == 0, "create");
     static uint8_t buf[(16u << 20)];
     int stuck = 0, torn_seen = 0, frames_seen = 0, killed = 0;
-    for (int i = 0; i < 80; i++) {
+    /* 80 kills at staggered moments; if none of them has landed inside the lock yet (a loaded host runs the child's copy loop for only a few
+       of them), keep killing - bounded by 400 - until one was recovered, so the check below measures the recovery, not the scheduler. */
+    for (int i = 0; i < 400; i++) {
+        if (i >= 80) { HvShmStats ss; if (hv_shm_stats(a, &ss) == 0 && ss.recovered >= 1) break; }
         pid_t pid = fork();
         if (pid == 0) {
             HvShm *c = NULL; if (hv_shm_open(p, &c) != 0) _exit(2);

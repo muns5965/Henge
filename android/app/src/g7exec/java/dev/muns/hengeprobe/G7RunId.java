@@ -64,9 +64,21 @@ final class G7RunId {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(" " + java.util.regex.Pattern.quote(key) + "=(\\S+)").matcher(line);
         return m.find() ? m.group(1) : null;
     }
-    /** Do the id text and the stamp of a VM-log name agree (g7_cboot_<ms>.txt belongs to id)? */
+    /** Do the id text and the stamp of a VM-log name agree (g7_cboot_<ms>.txt belongs to id)?
+     *  The id text is the LOCAL time of the device that made the run, the stamp is epoch ms. On the device (same zone) the text must be exactly idOf(ms).
+     *  A ZIP is also verified on other machines (another time zone, or the phone's zone changed): then the id read as UTC must differ from the stamp by a real UTC offset
+     *  (a multiple of 15 min within -12h..+14h) and have the same millisecond part. A wrong stamp (seconds or minutes off) is still found; a wrong stamp that is exactly a whole
+     *  number of hours off cannot be told from another time zone. */
     static boolean nameMatchesId(String fileName, String id) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("g7_(?:cboot|lagfx)_(\\d{13})\\.txt").matcher(fileName == null ? "" : fileName);
-        return m.matches() && id != null && id.equals(idOf(Long.parseLong(m.group(1))));
+        if (!m.matches() || id == null || !id.matches("\\d{8}-\\d{6}-\\d{3}")) return false;
+        long ms = Long.parseLong(m.group(1));
+        if (id.equals(idOf(ms))) return true;
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC")); f.setLenient(false);
+            long off = f.parse(id).getTime() - ms;
+            return off % 900000L == 0 && off >= -12L * 3600000L && off <= 14L * 3600000L;
+        } catch (java.text.ParseException e) { return false; }
     }
 }

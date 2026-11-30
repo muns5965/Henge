@@ -531,7 +531,8 @@ def summarize(run_id, cb, lg, lg_name, cb_name, lg_variants, cb_variants, exp):
         o["dsum_" + k] = dsum.get(k, "")
     first, count = lg.get("first", {}), lg.get("count", {})
     for k in ("device_lost_seen", "vk_wait_failed_line", "vk_wait_slow_timeout_line", "fence_wait_failed",
-              "submit_refused_lost", "queue_submit_failed_line", "cq_hard_timeout_line", "exec_failed_pending"):
+              "submit_refused_lost", "queue_submit_failed_line", "cq_hard_timeout_line", "exec_failed_pending",
+              "exec_unfinished_pending"):
         o["first_" + k] = first.get(k, "")
         o["n_" + k] = count.get(k, 0)
 
@@ -791,15 +792,238 @@ def summary_md(rows):
     return "\n".join(out)
 
 
+# ----------------------------------------------------------------------------
+# Execution verdicts come from tools/gpu_exec_verdict.py (rules are defined THERE; not re-implemented here). It is loaded by file path next to this
+# script (python -I has no script dir on sys.path); when it is absent (older checkout) the verdict columns stay empty and the census says so.
+VERDICT_FIELDS = ("run_verdict", "exec_completion_pct", "completed_before_first_fault", "episode_counts", "uber_verdict")
+
+
+def load_verdict_module(path=None):
+    import importlib.util
+    path = path or os.environ.get("GPU_EXEC_VERDICT_PY") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "gpu_exec_verdict.py")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location("gpu_exec_verdict", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod if hasattr(mod, "classify") else None
+
+
+def add_verdict(row, lagfx_path, mod):
+    for k in VERDICT_FIELDS:
+        row["v_" + k] = ""
+    if not mod or not lagfx_path or row.get("gpu_exec") != "ON":
+        return
+    ref = next((int(x) for x in str(row.get("uber_pipe_ref", "")).split(",") if x.isdigit()), None)
+    with open(lagfx_path, "r", errors="replace") as f:
+        v = mod.classify(f.read().splitlines(), ref)
+    for k in VERDICT_FIELDS:
+        x = v.get(k)
+        row["v_" + k] = "" if x is None else (",".join(f"{a}:{b}" for a, b in sorted(x.items())) if isinstance(x, dict) else x)
+
+
+# ----------------------------------------------------------------------------
+# Staged success rates (--staged / --staged-md): census rows -> the core-20 table
+# (docs/research/report-format-and-master-list.md section C).  Stages per GPU-exec-ON run:
+#   Build   Uber pair vkCreateGraphicsPipelines OK (and, separately, all-pipeline build_failed == 0)
+#   Draw    >= 1 successful draw (g7-draw-summary ok)
+#   Submit  >= 1 submit and submit_failed == 0
+#   Fence   no unsignalled-fence / fence-wait-failed / DEVICE_LOST / hard-timeout line
+#   Output  gpu_image readback nonblack >= 1 % (a SIGNAL, not correctness); no readback line -> unmeasured
+#   Correct output is NEVER derivable from these logs -> always reported as "unmeasured".
+STAGE_CORE = (
+    ("Build", "1 UberShader, 9 other shader translation"),
+    ("Draw", "1 UberShader, 3 framebuffer fetch, 6 texture/sampler"),
+    ("Submit", "16 lock/fence/writeback, 19 stability"),
+    ("Fence", "16 lock/fence/writeback, 19 stability"),
+    ("Output signal", "13 PVG black screen, 18 display/4K"),
+    ("Correct output", "13 PVG black screen (needs device screenshot / reference compare)"),
+)
+NONBLACK_SIGNAL_PCT = 1.0
+
+
+def _f(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def stage_flags(r):
+    """dict of stage -> True / False / None (None = not measurable from this run's logs)."""
+    if not (r.get("gpu_exec") == "ON" and r.get("dev_name") and r.get("lagfx_file")):
+        return None
+    uber_ok = _i(r.get("uber_ok_events")) > 0
+    faults = sum(_i(r.get(k)) for k in ("n_device_lost_seen", "n_fence_wait_failed", "n_cq_hard_timeout_line",
+                                        "n_exec_failed_pending", "n_exec_unfinished_pending"))
+    ok_draws = r.get("dsum_ok", "")
+    draws = _i(ok_draws) if ok_draws != "" else (_i(r.get("run_draws")) if r.get("run_draws") != "" else None)
+    submits = r.get("run_submits", "")
+    nb = _f(r.get("gpu_image_max_nonblack_pct"))
+    return {
+        "Build": uber_ok,
+        "BuildAll": _i(r.get("gpupipe_built")) > 0 and _i(r.get("gpupipe_build_failed")) == 0,
+        "Draw": None if draws is None else draws > 0,
+        "Submit": None if submits == "" else (_i(submits) > 0 and _i(r.get("run_submit_failed")) == 0),
+        "Fence": faults == 0,
+        "Output signal": None if nb is None else nb >= NONBLACK_SIGNAL_PCT,
+        "Correct output": None,
+        "hang_first": bool(r.get("first_exec_unfinished_pending")) and (
+            not r.get("first_device_lost_seen") or _i(r["first_exec_unfinished_pending"]) < _i(r["first_device_lost_seen"])),
+        "unfinished": _i(r.get("n_exec_unfinished_pending")) > 0,
+        "lost": _i(r.get("n_device_lost_seen")) > 0,
+    }
+
+
+def _rate(vals):
+    """'k/n (p%)' over True/False; None entries are counted as unmeasured."""
+    n = [v for v in vals if v is not None]
+    k = sum(1 for v in n if v)
+    um = len(vals) - len(n)
+    base = f"{k}/{len(n)} ({_pct(k, len(n))})" if n else "unmeasured"
+    return base + (f" [unmeasured {um}]" if um and n else "")
+
+
+def _stage_row(label, rs):
+    fl = [stage_flags(r) for r in rs]
+    fl = [x for x in fl if x]
+    cells = [label, str(len(fl))]
+    for st in ("Build", "Draw", "Submit", "Fence", "Output signal"):
+        cells.append(_rate([x[st] for x in fl]))
+    cells.append("unmeasured")
+    return cells, fl
+
+
+def _lagfx_order(rows):
+    import time
+    eras = {}
+    for r in rows:
+        eras.setdefault(r["lagfx_sha"], []).append(r)
+
+    def keyf(sha):
+        ts = []
+        for r in eras[sha]:
+            try:
+                ts.append(time.mktime(time.strptime(r["lagfx_build_time"], "%b %d %Y %H:%M:%S")))
+            except ValueError:
+                pass
+        return min(ts) if ts else 0
+    return eras, sorted(eras, key=keyf)
+
+
+def _verdict_md(on):
+    out = ["### ST5. execution verdicts (rules: tools/gpu_exec_verdict.py; 'exec not finished' alone is not a final failure) per driver build and per lagfx sha/family\n"]
+    if not any(r.get("v_run_verdict") for r in on):
+        return out + ["(verdict module tools/gpu_exec_verdict.py not available: no verdict columns; stage rates above are the only result)", ""]
+    order = ["NORMAL_OK", "DELAYED_OK", "UNCONFIRMED", "FAILED_OTHER", "HARD_TIMEOUT", "DEVICE_LOST", "OUTPUT_ERROR", "NO_GPU_EXEC"]
+    heads = ["group", "runs"] + order + ["mean exec_completion_pct (runs with a g7-gpu-run line)"]
+    out += ["| " + " | ".join(heads) + " |", "|" + "|".join("---" for _ in heads) + "|"]
+
+    def row(label, rs):
+        c = {k: 0 for k in order}
+        pct = []
+        for r in rs:
+            c[r["v_run_verdict"]] = c.get(r["v_run_verdict"], 0) + 1
+            if r["v_exec_completion_pct"] != "":
+                pct.append(float(r["v_exec_completion_pct"]))
+        m = f"{sum(pct) / len(pct):.1f}" if pct else "unmeasured"
+        return "| " + " | ".join([label, str(len(rs))] + [str(c[k]) for k in order] + [m]) + " |"
+    out.append(row("ALL GPU-ON runs", on))
+    groups = {}
+    for r in on:
+        groups.setdefault(group_key(r), []).append(r)
+    for k, rs in sorted(groups.items()):
+        out.append(row(k, rs))
+    eras, order_sha = _lagfx_order(on)
+    for sha in order_sha:
+        for fam, pick in (("QC", lambda r: r["driver_class"] == "Qualcomm stock"), ("TU", lambda r: r["driver_class"].startswith("Turnip"))):
+            rs = [r for r in eras[sha] if pick(r)]
+            if rs:
+                out.append(row(f"{sha} / {fam}", rs))
+    out += ["", "Correct output stays unmeasured: OUTPUT_ERROR only means 'execs completed but every read-back < 1 % non-black'; NORMAL_OK is NOT a correct image.", ""]
+    return out
+
+
+def staged_md(rows):
+    heads = ["group", "ON runs", "Build (Uber vkCreate OK)", "Draw (>=1 ok draw)", "Submit (no submit_failed)",
+             "Fence (no unsignalled/lost/timeout)", "Output signal (nonblack>=1%)", "Correct output"]
+    sep = "|" + "|".join("---" for _ in heads) + "|"
+    hd = "| " + " | ".join(heads) + " |"
+    on = [r for r in rows if stage_flags(r)]
+    out = ["### ST0. core-20 linkage (stage -> core item numbers)\n", "| stage | core items (section C) |", "|---|---|"]
+    for st, items in STAGE_CORE:
+        out.append(f"| {st} | {items} |")
+    out += ["", "Correct output is not derivable from the logs (no reference image, nonblack != correct): always unmeasured. "
+            "Output signal uses the g7-gpu-image nonblack readback only; runs without a readback line are counted as unmeasured, not as failures.", ""]
+    cells, fl = _stage_row("ALL GPU-ON runs", on)
+    out += ["### ST1. overall (GPU-exec ON runs with a Vulkan device line)\n", hd, sep, "| " + " | ".join(cells) + " |", ""]
+    # Uber funnel
+    ub = [x for x in fl if x["Build"]]
+    hang = sum(1 for x in ub if x["unfinished"])
+    hf = sum(1 for x in ub if x["hang_first"])
+    lost = sum(1 for x in ub if x["lost"])
+    out += ["### ST2. Uber pair funnel (only runs where Uber vkCreate succeeded)\n",
+            "| runs Uber built | no fence/lost fault | 'Uber exec fence unsigned' (exec not finished) | of those: unsigned BEFORE first DEVICE_LOST (or no DEVICE_LOST) | DEVICE_LOST seen |",
+            "|---|---|---|---|---|",
+            f"| {len(ub)} | {sum(1 for x in ub if x['Fence'])} | {hang} | {hf} | {lost} |", ""]
+    # per driver
+    out += ["### ST3. per driver build / GPU\n", hd, sep]
+    groups = {}
+    for r in on:
+        groups.setdefault(group_key(r), []).append(r)
+    for k, rs in sorted(groups.items()):
+        out.append("| " + " | ".join(_stage_row(k, rs)[0]) + " |")
+    out.append("")
+    # per lagfx sha x driver family (QC stock vs Turnip), chronological; delta vs the previous sha of the SAME family
+    eras, order = _lagfx_order(on)
+    out += ["### ST4. per lagfx sha and driver family (older -> newer; previous-APK comparison)\n",
+            "| lagfx sha / family | ON runs | Build | Draw | Submit | Fence | Output signal | Correct output | change vs previous sha of the same family (Build / Fence, percentage points) |",
+            "|---|---|---|---|---|---|---|---|---|"]
+    prev = {}
+    for sha in order:
+        for fam, pick in (("QC", lambda r: r["driver_class"] == "Qualcomm stock"),
+                          ("TU", lambda r: r["driver_class"].startswith("Turnip"))):
+            rs = [r for r in eras[sha] if pick(r)]
+            if not rs:
+                continue
+            cells, fl2 = _stage_row(f"{sha} / {fam}", rs)
+
+            def pr(st, fl2=fl2):
+                n = [x[st] for x in fl2 if x[st] is not None]
+                return None if not n else 100.0 * sum(1 for v in n if v) / len(n)
+            cur = (pr("Build"), pr("Fence"))
+            if fam not in prev:
+                delta = "(first)"
+            else:
+                d = []
+                for nm, a, b in (("Build", prev[fam][0], cur[0]), ("Fence", prev[fam][1], cur[1])):
+                    d.append(f"{nm} n/a" if a is None or b is None else f"{nm} {b - a:+.0f}")
+                delta = " / ".join(d)
+            prev[fam] = cur
+            out.append("| " + " | ".join(cells + [delta]) + " |")
+    out.append("")
+    out += _verdict_md(on)
+    out += ["Stage rates are per run (one cboot run = one sample), not per draw/pipeline; success means 'no failure line in <= the run length' "
+            "(mostly a 180 s host stop). A small sha group (n=1..3) is an anecdote, not a rate.", ""]
+    return "\n".join(out)
+
+
+VMOD = None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dirs", nargs="+", help="directories containing g7_lagfx_*/g7_cboot_* logs (read-only)")
-    ap.add_argument("--out-tsv", required=True)
+    ap.add_argument("--out-tsv", help="per-run TSV (optional with --staged)")
     ap.add_argument("--out-uber", help="optional per-event Uber pair TSV")
     ap.add_argument("--summary-md", help="write aggregate markdown tables (per driver build / lagfx build) to this file")
+    ap.add_argument("--staged", action="store_true", help="print the staged success-rate summary (Build/Draw/Submit/Fence/Output) linked to the core-20 table")
+    ap.add_argument("--staged-md", help="write the staged summary to this markdown file")
     ap.add_argument("--md", action="store_true", help="print a compact markdown table to stdout")
     a = ap.parse_args()
 
+    global VMOD
+    VMOD = load_verdict_module()
     chosen, info = collect(a.dirs)
     pairs, lone = pair_runs(chosen)
     rows = []
@@ -810,14 +1034,23 @@ def main():
         exp = info.get(os.path.dirname(cbp)) or info.get(os.path.dirname(os.path.dirname(cbp)))
         rid = cbn.split("_")[2].split(".")[0]
         row = summarize(rid, cbd, lgd, lgn, cbn, chosen[lgn][1] if lgn else 0, chosen[cbn][1], exp)
+        add_verdict(row, chosen[lgn][0] if lgn else None, VMOD)
         row["lagfx_src"] = os.path.basename(chosen[lgn][0]) if lgn else ""
         row["cboot_src"] = os.path.basename(cbp)
         rows.append(row)
     for lgn in lone:
         rid = lgn.split("_")[2].split(".")[0]
-        rows.append(summarize(rid, None, parse_lagfx(chosen[lgn][0]), lgn, "", chosen[lgn][1], 0, None))
+        lrow = summarize(rid, None, parse_lagfx(chosen[lgn][0]), lgn, "", chosen[lgn][1], 0, None)
+        add_verdict(lrow, chosen[lgn][0], VMOD)
+        rows.append(lrow)
     rows.sort(key=lambda r: int(r["run_id"]))
-    write_tsv(rows, a.out_tsv)
+    if a.out_tsv:
+        write_tsv(rows, a.out_tsv)
+    if a.staged_md:
+        with open(a.staged_md, "w") as f:
+            f.write(staged_md(rows))
+    if a.staged:
+        print(staged_md(rows))
     if a.out_uber:
         write_uber(rows, a.out_uber)
     if a.summary_md:

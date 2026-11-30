@@ -29,6 +29,9 @@ on:
       - tools/g7exec-apk-check-test.sh
       - tools/apk-version-test.sh
       - tools/g7-ipsw-check-test.sh
+      - tools/gpu-census.py
+      - tools/gpu-census-test.py
+      - tools/gpu-census-test.sh
       - tools/ci-version-code.sh
       - tools/check-apk-update.sh
       - tools/check-g7exec-apk.sh
@@ -237,6 +240,9 @@ jobs:
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
+          # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs
+          bash -n tools/gpu-census-test.sh
+          tools/gpu-census-test.sh
 
       - name: "Test the G4 UI launcher (plain java: every call, even a fully valid one, is refused with REFUSAL and reaches the spawner zero times while START_ENABLED=false; buildCommand's exact option list; RUN_SECONDS >= 460) and its source rules"
         run: |

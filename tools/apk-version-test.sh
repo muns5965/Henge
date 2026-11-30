@@ -25,7 +25,8 @@ cat > "$W/aapt2" <<'EOS'
 echo "package: name='dev.muns.hengeprobe' versionCode='${FAKE_CODE}' versionName='0.2+x' compileSdkVersion='34'"
 EOS
 chmod +x "$W/aapt2"; : > "$W/x.apk"
-run(){ AAPT2="$PWD/$W/aapt2" FAKE_CODE=$1 tools/check-apk-update.sh $2 "$W/x.apk" >"$W/out" 2>&1; echo $?; }
+case $W in /*) WA=$W;; *) WA=$PWD/$W;; esac   # the work dir may be absolute (private mktemp dir) or relative
+run(){ AAPT2="$WA/aapt2" FAKE_CODE=$1 tools/check-apk-update.sh $2 "$W/x.apk" >"$W/out" 2>&1; echo $?; }
 [ "$(run 500 400)" = 0 ] && ok "higher -> may install" || bad "higher"
 [ "$(run 400 400)" = 0 ] && ok "equal -> may install" || bad "equal install"
 [ "$(run 300 400)" = 2 ] && grep -q "DO NOT INSTALL" "$W/out" && ok "lower -> refused with a clear message" || bad "lower"

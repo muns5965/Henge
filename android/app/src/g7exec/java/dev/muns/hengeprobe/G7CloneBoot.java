@@ -140,6 +140,8 @@ public final class G7CloneBoot {
     static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
     static volatile boolean holdLastSurface = false; // --hold-last-surface (default OFF): keep the last non-black PVG surface instead of the bar-only boot framebuffer; a held picture is NOT a fresh render (see the 'hold-last-surface:' log line)
     static volatile boolean nvramCapture = false;   // --nvram-capture (default OFF, not remembered): the runner logs the NAME + LENGTH of every NVRAM variable it can see in the aux disk requests (read-only, 300 lines max); decides nothing, changes nothing (docs/research/boot-mode-nvram-evidence.md)
+    /** D45 continuous presentation: the runner writes g7_frame.bin by itself every this many ms WHEN THE PICTURE CHANGED (--frame-file-auto-ms; host/frame_auto.h), and prints a FRAMEFILE line the app loads (at most once a second). 0 = off (the picture then appears only on a "frame" request). Default 1000: the app showed nothing between requests before. */
+    static volatile int frameFileAutoMs = 1000;
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
     static volatile boolean skipUber = false;       // LAGFX_SKIP_UBER=1 (TEMPORARY compatibility path, default OFF: the Uber pair VfxXgh/A2Xghfc is not built and its draws are skipped; NOT a fix)
@@ -566,6 +568,7 @@ public final class G7CloneBoot {
             cmd.add("--ram-mb"); cmd.add("2048"); cmd.add("--cpus"); cmd.add("2"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             if (holdLastSurface) cmd.add("--hold-last-surface");
+            if (frameFileAutoMs > 0) { cmd.add("--frame-file-auto-ms"); cmd.add(Integer.toString(frameFileAutoMs)); }
             if (pointerOverlay) cmd.add("--pointer-overlay");
             if (nvramCapture) cmd.add("--nvram-capture");
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well

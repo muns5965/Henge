@@ -1414,3 +1414,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 기기 검증 없음. 완료 건수 변동 없음(6/41, 핵심 0/20).
 - CI(Henge 32701f5, lagfx pin 1f9da8d): IPA·Android G7 lagfx APK·Android engine build 모두 성공(엔진은 수동 실행). APK artifact `henge-g7-lagfx-test-apk` id 15379779159(zip digest sha256:2ab381c96ad3d06edbbccce6e3ec2e535c86026041c3c43bd74198d63f332a11), 실행 https://github.com/muns5965/Henge/actions/runs/46423142593. 이 호스트는 artifact를 내려받을 수 없어(프록시 차단) APK 파일 자체의 SHA-256은 계산하지 못했다.
 - 추적 항목(코드 변경 보류): 연속 8회 지연 뒤의 `pipe_defer_sync_fallback`(횟수 기준 동기 폴백)은 시간 기준 경로와 달리 아직 비차단 실패로 바꾸지 않았다. 비동기 컴파일을 켠 시험에서 이 경로가 실제로 쓰이는지(`g7-pipe-async-stats`의 `defer_sync_fallback` 값)를 S26 시험 로그로 먼저 확인한 뒤 통일 여부를 정한다. 실패 캐시 때문에 해당 파이프라인을 쓰는 화면이 계속 빠질 수 있다: 이는 정체 방지이지 정상 렌더링 보장이 아니다.
+
+## 165. 게스트 패닉 판정 분리 (리뷰 3차 대응, 호스트 시험까지)
+- 기기 로그(S26, APK 32701f5, clone-003): 두 실행 모두 약 1초 안에 `rootvp not authenticated after mounting @bsd_init.c:974` 패닉, GPU 실행 0, 입력 미도달(configured=0). 이전 VERDICT는 이를 outcome=restart 계열로 읽을 여지가 있었음.
+- 변경: `hv_vm_guest_panic()`(host/vm.c, 첫 정지 사유가 HV_HALT_PANIC일 때 1) → 러너 VERDICT `outcome=guest-panic`(재시작 아님), `G7RunVerdict.GUEST_PANIC`, 앱 판정 문구 "게스트 커널 패닉". 호스트 시험: G7RunVerdictTest 4c, G7RestartPolicyTest(guest-panic는 psci 값과 무관하게 재시작 안 함). 런처 시험 스크립트 전체 통과.
+- 미검증: 기기 실기동, 패닉 원인(003 게스트 상태 vs 코드 회귀) 미판정. 스크린샷 프레임(830/1027)은 확인하지 못함.
+- 내보내기: 이전 실행 선택은 GPU 덤프가 있는 실행에 한해 이미 제공됨(`OLDER RUN`). 덤프 없는 이전 로그는 목록에 없음(미구현, 필요 시 후속).
+- `--boot-env-export`: 가상 머신 없이 읽기 전용으로 종료(코드 확인). 003/004 각각 실행 후 `G7BootEnvCompare`로 비교 예정(기기 필요).

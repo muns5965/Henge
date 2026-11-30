@@ -14,6 +14,7 @@ struct HvRunner {
     int ready;
     HvRunnerStats st;
     uint8_t *bounce;            /* our own copy of the picture, tightly packed: what the shared file receives */
+    size_t bounce_cap;
     uint32_t bw, bh;
     int last_source;            /* the HvBootDisplay.source of the most recent successful fetch_cb; read back in hv_runner_pump_frame */
     int fetch_error;
@@ -25,7 +26,8 @@ HvRunner *hv_runner_create(const HvRunnerApi *api, HvShm *shm) {
     if (!r) return NULL;
     r->api = api; r->shm = shm;
     r->db = hv_dispbuf_create();
-    r->bounce = malloc(HV_SHM_PIXEL_BYTES);
+    r->bounce_cap = (size_t)1920 * 1080 * 4;   /* the default picture; grown in fetch_cb when the guest changes resolution */
+    r->bounce = malloc(r->bounce_cap);
     if (!r->db || !r->bounce) { if (r->db) hv_dispbuf_destroy(r->db); free(r->bounce); free(r); return NULL; }
     return r;
 }
@@ -105,8 +107,14 @@ static int fetch_cb(void *ctx, const uint8_t **pixels, uint32_t *width, uint32_t
     r->st.queries_made++;
     if (r->api->boot_display(&d) != 0) { r->st.display_absent++; return -1; }
     uint64_t need = (uint64_t)d.width * 4u;
-    if (!d.pixels || !d.width || !d.height || d.width > HV_DISP_MAX_DIM || d.height > HV_DISP_MAX_DIM || d.stride < need || need * d.height > HV_SHM_PIXEL_BYTES) {
+    size_t total = 0;
+    if (!d.pixels || !d.width || !d.height || d.width > HV_DISP_MAX_DIM || d.height > HV_DISP_MAX_DIM || d.stride < need || hv_shm_frame_bytes(d.width, d.height, &total) != 0) {
         r->st.call_errors++; r->fetch_error = 1; return -1;
+    }
+    if (total > r->bounce_cap) {   /* the resolution grew: one picture's worth, exactly (never shrinks again; the shared file does) */
+        uint8_t *nb = realloc(r->bounce, total);
+        if (!nb) { r->st.call_errors++; r->fetch_error = 1; return -1; }
+        r->bounce = nb; r->bounce_cap = total;
     }
     for (uint32_t y = 0; y < d.height; y++) memcpy(r->bounce + (size_t)y * need, d.pixels + (size_t)y * d.stride, (size_t)need);
     r->bw = d.width; r->bh = d.height;

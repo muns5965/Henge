@@ -2,6 +2,7 @@
 #include "frame_shm.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
@@ -13,7 +14,7 @@
 #include <unistd.h>
 
 #define SHM_MAGIC 0x31534d48u   /* "HMS1" */
-#define SHM_VERSION 1u
+#define SHM_VERSION 2u   /* 2: the file is header + HV_SHM_MAX_PIXEL_BYTES (sparse); px_high added */
 #define HDR_BYTES 16384u
 
 typedef struct {
@@ -28,6 +29,7 @@ typedef struct {
     int32_t ptr_valid, ptr_x, ptr_y;
     uint64_t frames, rejected, cmds_pushed, cmds_popped, cmds_dropped;
     uint32_t recovered;
+    uint64_t px_high;               /* bytes of the picture area that may hold real pages (the high-water mark since the last punch) */
     uint32_t cmd_head, cmd_tail;    /* counted up for ever (unsigned wrap is fine); slot = index % HV_SHM_CMD_SLOTS */
     HvShmCmd cmds[HV_SHM_CMD_SLOTS];
 } Hdr;
@@ -41,7 +43,7 @@ struct HvShm {
     size_t len;
 };
 
-static size_t total_bytes(void) { return (size_t)HDR_BYTES + HV_SHM_PIXEL_BYTES; }
+static size_t total_bytes(void) { return (size_t)HDR_BYTES + HV_SHM_MAX_PIXEL_BYTES; }
 
 static HvShm *map_file(int fd) {
     void *m = mmap(NULL, total_bytes(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -122,11 +124,31 @@ static int lock(HvShm *s) {
 }
 static void unlock(HvShm *s) { __atomic_store_n(&s->h->lock, 0u, __ATOMIC_RELEASE); }
 
+int hv_shm_frame_bytes(uint32_t width, uint32_t height, size_t *bytes) {
+    if (!width || !height || width > HV_SHM_MAX_DIM || height > HV_SHM_MAX_DIM) return -1;
+    uint64_t n = (uint64_t)width * height * 4u;   /* at most 8192 * 8192 * 4 = 2^28: cannot overflow 64 bits */
+    if (n > HV_SHM_MAX_PIXEL_BYTES) return -1;
+    if (bytes) *bytes = (size_t)n;
+    return 0;
+}
+
+/* The writer, under the lock: the picture is now `need` bytes; if that is less than what may be resident, give the tail back to the file system (best effort: errors ignored). */
+static void trim_tail(HvShm *s, uint64_t need) {
+    uint64_t high = s->h->px_high;
+    if (need >= high) { s->h->px_high = need; return; }
+    long pg = sysconf(_SC_PAGESIZE); if (pg < 4096) pg = 4096;
+    uint64_t from = (need + (uint64_t)pg - 1) / (uint64_t)pg * (uint64_t)pg;
+    if (from < high) (void)fallocate(s->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)(HDR_BYTES + from), (off_t)(high - from));
+    s->h->px_high = need;
+}
+
 int hv_shm_publish(HvShm *s, const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t stride) {
     if (lock(s) != 0) return -1;
     int r = 0;
+    size_t total = 0;
     uint64_t need = (uint64_t)width * 4u;
-    if (!bgra || !width || !height || stride < need || need * height > HV_SHM_PIXEL_BYTES) { s->h->rejected++; goto out; }
+    if (!bgra || hv_shm_frame_bytes(width, height, &total) != 0 || stride < need) { s->h->rejected++; goto out; }
+    trim_tail(s, total);
     for (uint32_t y = 0; y < height; y++) memcpy(s->px + (size_t)y * need, bgra + (size_t)y * stride, (size_t)need);
     s->h->width = width; s->h->height = height;
     s->h->frame_seq++; s->h->frames++;
@@ -142,12 +164,33 @@ int hv_shm_read_frame(HvShm *s, uint64_t *seen, uint8_t *dst, size_t cap, uint32
     if (!s->h->width || !s->h->height) r = -1;
     else if (s->h->frame_seq == *seen) r = 0;
     else {
-        size_t n = (size_t)s->h->width * s->h->height * 4u;
-        if (!dst || n > cap) r = -1;
+        size_t n = 0;
+        if (hv_shm_frame_bytes(s->h->width, s->h->height, &n) != 0 || !dst || n > cap) r = -1;   /* a header that fails the size check is not trusted */
         else { memcpy(dst, s->px, n); *seen = s->h->frame_seq; *width = s->h->width; *height = s->h->height; r = 1; }
     }
     unlock(s);
     return r;
+}
+
+int hv_shm_peek_size(HvShm *s, uint32_t *width, uint32_t *height) {
+    if (lock(s) != 0) return -1;
+    size_t n; int r = -1;
+    if (hv_shm_frame_bytes(s->h->width, s->h->height, &n) == 0) { *width = s->h->width; *height = s->h->height; r = 0; }
+    unlock(s);
+    return r;
+}
+
+int hv_shm_read_frame_grow(HvShm *s, uint64_t *seen, uint8_t **buf, size_t *cap, uint32_t *width, uint32_t *height) {
+    for (int tries = 0; tries < 4; tries++) {   /* the picture can grow between the peek and the read: a few rounds, then give up */
+        int r = hv_shm_read_frame(s, seen, *buf, *cap, width, height);
+        if (r != -1) return r;
+        uint32_t w, h; size_t n;
+        if (hv_shm_peek_size(s, &w, &h) != 0 || hv_shm_frame_bytes(w, h, &n) != 0 || n <= *cap) return -1;   /* none / lock / not a size problem */
+        uint8_t *nb = realloc(*buf, n);
+        if (!nb) return -1;
+        *buf = nb; *cap = n;
+    }
+    return -1;
 }
 
 int hv_shm_push_cmd(HvShm *s, uint32_t type, int a, int b) {

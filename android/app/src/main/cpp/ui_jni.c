@@ -43,9 +43,10 @@ static HvTouch g_touch;
 static int g_feedback = 1;
 
 /* C1-1: the runner mode */
-#define SHM_PX_CAP (1920u * 1200u * 4u)
+#define SHM_PX_CAP (1920u * 1200u * 4u)   /* the first size of the bounce buffer; it grows to the picture (hv_shm_read_frame_grow), up to HV_SHM_MAX_PIXEL_BYTES */
 static int g_want_runner;          /* nativeUseRunner: the picture, the input and the pointer feedback go through the shared file */
 static HvShm *g_shm;               /* set by nativeAttachRunner once the runner has made its file; under g_mu */
+static size_t g_shm_px_cap;        /* its capacity; changed only by the render thread inside the gate (or under g_mu at attach / destroy) */
 static uint8_t *g_shm_px;          /* the bounce buffer one picture is copied into before display_buf copies it again */
 static long g_shm_fail;            /* calls that could not take the file's lock */
 static int g_shm_known;
@@ -77,13 +78,13 @@ static int fetch_synthetic(void *ctx, const uint8_t **px, uint32_t *w, uint32_t 
     return 0;
 }
 
-typedef struct { HvShm *shm; uint8_t *px; } ShmSrc;
+typedef struct { HvShm *shm; uint8_t **px; size_t *cap; } ShmSrc;
 static int fetch_shm(void *ctx, const uint8_t **px, uint32_t *w, uint32_t *h, uint32_t *stride) {
     ShmSrc *src = ctx;
     static uint64_t seen;                       /* the render thread only */
-    if (!src->shm || !src->px) return -1;
-    if (hv_shm_read_frame(src->shm, &seen, src->px, SHM_PX_CAP, w, h) != 1) return -1;   /* nothing newer, or none yet */
-    *px = src->px; *stride = *w * 4;
+    if (!src->shm || !*src->px) return -1;
+    if (hv_shm_read_frame_grow(src->shm, &seen, src->px, src->cap, w, h) != 1) return -1;   /* nothing newer, or none yet */
+    *px = *src->px; *stride = *w * 4;
     return 0;
 }
 
@@ -207,7 +208,7 @@ static jint impl_nativeAttachRunner(JNIEnv *env, jstring jpath, jlong pid) {
     uint8_t *px = malloc(SHM_PX_CAP);
     pthread_mutex_lock(&g_mu);
     if (!px || !g_buf || g_shm) { int was = g_shm ? 1 : -1; pthread_mutex_unlock(&g_mu); free(px); hv_shm_close(s); return was; }
-    g_shm = s; g_shm_px = px;
+    g_shm = s; g_shm_px = px; g_shm_px_cap = SHM_PX_CAP;
     pthread_mutex_unlock(&g_mu);
     return 0;
 }
@@ -233,7 +234,7 @@ static jint impl_nativeRender(void) {
     int cx = g_guest.x, cy = g_guest.y;
     uint32_t frame = ++g_frame;
     int want = g_want_runner;
-    ShmSrc ss = {g_shm, g_shm_px};
+    ShmSrc ss = {g_shm, &g_shm_px, &g_shm_px_cap};
     if (!want) hv_testpattern(src, FRAME_W, FRAME_H, FRAME_W * 4, frame, cx, cy);
     pthread_mutex_unlock(&g_mu);
 

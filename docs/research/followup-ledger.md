@@ -1222,3 +1222,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 실험 조건 명시 선택: Raster-order 끄기 체크박스(기본 꺼짐) → `LAGFX_VK_NO_RASTER_ORDER=1`만 재설정, 보고서 머리 `env=`에 기록. 그 밖의 `LAGFX_*`는 계속 제거(SSA 등 다른 조건은 아직 선택 불가).
 - 호스트: `G7PipeReproDrawTest`에 판정 9건·환경 2건·헤더 기록 추가. 기기·APK 미검증.
 - 관리 목록: 관리 항목(M1)과 기술 과제(T 28건)를 분리 집계, 부분 구현 항목(Compute, 422f, 키보드·마우스)은 기존 구현/남은 세부로 구분.
+
+## 139. 검토 반영(29d3a31 이후) + 병렬 에이전트 6건 착수
+
+- **CI**: 29d3a31 Android G7 lagfx APK / IPA / engine 모두 success(앞 보고에서 확인 대기였던 것). APK 설치·기기 실행은 미확인.
+- 기술 과제 #29(Android 전용 코드 사전 컴파일 검사) 등록 → 기술 과제 29건.
+- Draw 판정: FENCE WAIT FAILED는 라이브러리의 `device_lost=1`일 때만 DEVICE_LOST, 아니면 FENCE_WAIT_FAILED_OTHER. SUBMIT FAILED는 `VK_ERROR_DEVICE_LOST` 문자열이 있을 때만 DEVICE_LOST. 출력 변화(COMPLETED_OUTPUT_CHANGED)는 렌더링 정확성의 증거가 아님(정확성 기준은 아직 없음, #17 남은 과제).
+- 환경 옵션: 정적 전역 대신 스레드별(ThreadLocal) 보관.
+- 시간 제한 범위: 프로세스 제한(기본 180 s: 빌드+matrix+기본 fence 10 s) + 사용자가 기본보다 길게 고른 fence 만큼 연장(120 s 선택 시 290 s). 보고서 머리 `limits=`에 기록. 파이프라인 빌드·matrix 개별 제한은 아직 없음(계측 필요).
+- 병렬 에이전트(각자 worktree, push 안 함): A #8 / B #10·11 / C #4·27 / D #13·14·15 / E #12·24 / F #6·7·29. 결과 통합 전이라 해당 과제 상태는 그대로.
+- 디스크: 내 시험 실행이 남긴 /tmp/clone* 1584개 삭제(여유 214 MB→12 GB).

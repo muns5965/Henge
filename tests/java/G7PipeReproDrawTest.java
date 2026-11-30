@@ -103,7 +103,8 @@ public class G7PipeReproDrawTest {
             check("verdict submit failed", G7PipeRepro.drawVerdict("DRAW: SUBMIT FAILED (VkResult -4 VK_ERROR_DEVICE_LOST): x").equals("DEVICE_LOST"));
             check("verdict submit failed other", G7PipeRepro.drawVerdict("DRAW: SUBMIT FAILED (VkResult -1 VK_ERROR_OUT_OF_HOST_MEMORY): x").equals("SUBMIT_FAILED"));
             check("verdict fence timeout", G7PipeRepro.drawVerdict("DRAW: FENCE NOT SIGNALLED within 10000 ms").equals("FENCE_TIMEOUT"));
-            check("verdict fence wait failed", G7PipeRepro.drawVerdict("DRAW: FENCE WAIT FAILED: x").equals("DEVICE_LOST"));
+            check("verdict fence wait failed with device lost", G7PipeRepro.drawVerdict("DRAW: FENCE WAIT FAILED: VK_ERROR_DEVICE_LOST or another error (device_lost=1)").equals("DEVICE_LOST"));
+            check("verdict fence wait failed, device NOT lost", G7PipeRepro.drawVerdict("DRAW: FENCE WAIT FAILED: VK_ERROR_DEVICE_LOST or another error (device_lost=0)").equals("FENCE_WAIT_FAILED_OTHER"));
             check("verdict completed + changed", G7PipeRepro.drawVerdict("DRAW: COMPLETED (x)\nDRAW: FRAGMENT OUTPUT colour 0: CHANGED (3 of 4)\nDRAW: FRAGMENT OUTPUT colour 1: NOT PROVEN - x").equals("COMPLETED_OUTPUT_CHANGED"));
             check("verdict completed, not proven", G7PipeRepro.drawVerdict("DRAW: COMPLETED (x)\nDRAW: FRAGMENT OUTPUT colour 0: NOT PROVEN - x").equals("COMPLETED_NOT_PROVEN"));
             check("verdict completed, unknown format", G7PipeRepro.drawVerdict("DRAW: COMPLETED (x)\nDRAW: FRAGMENT OUTPUT colour 0: UNKNOWN (VkFormat 9)").equals("COMPLETED_UNKNOWN"));
@@ -114,8 +115,9 @@ public class G7PipeReproDrawTest {
             java.util.Map<String, String> envB = new HashMap<>(); envB.put("LAGFX_X", "y");
             G7PipeRepro.prepareEnv(envB, "/x/libg7pipelinerepro.so", null, 0, true);
             check("env: explicit raster-order choice set, nothing else survives", "1".equals(envB.get("LAGFX_VK_NO_RASTER_ORDER")) && !envB.containsKey("LAGFX_X"));
+            check("process limit: default fence leaves the base limit, a 120 s fence extends it by 110 s, no draw = base", G7PipeRepro.procLimitS(true, 10_000) == G7PipeRepro.runTimeoutS && G7PipeRepro.procLimitS(true, 120_000) == G7PipeRepro.runTimeoutS + 110 && G7PipeRepro.procLimitS(false, 120_000) == G7PipeRepro.runTimeoutS);
             G7PipeRepro.Result rv = G7PipeRepro.run(d1.toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true).noRasterOrder(true));
-            check("report header records env and draw verdict", rv.text.contains("env=LAGFX_VK_NO_RASTER_ORDER=1") && rv.text.contains("g7-pipelinerepro-draw-verdict:"));
+            check("report header records env and draw verdict", rv.text.contains("env=LAGFX_VK_NO_RASTER_ORDER=1") && rv.text.contains("g7-pipelinerepro-draw-verdict:") && rv.text.contains("limits=process"));
 
             // ---- missing runner / bundle
             G7PipeRepro.Result rm = G7PipeRepro.run(root.resolve("none").toFile(), b1, false, false, null, logDir, new G7PipeRepro.Options().draw(true));

@@ -27,6 +27,8 @@ final class G7PipeRepro {
     static final int MAX_OUT = 512 * 1024;
     static final long TIMEOUT_S = 180;
     static final int DRAW_TIMEOUT_MS = 10_000;   // the library's own fence wait for the synthetic draw (its default when --draw-timeout is absent is the same 10 s)
+    /** Whole-process limit: the base limit (build + matrix + the default 10 s fence wait) plus whatever fence wait the person chose beyond the default, so a chosen 120 s fence is never cut by the process limit while the build keeps the whole base budget (slowest observed build ~54 s, base 180 s). */
+    static int procLimitS(boolean draw, int drawTimeoutMs) { return runTimeoutS + (draw ? Math.max(0, Math.min(drawTimeoutMs, 120_000) - DRAW_TIMEOUT_MS) / 1000 : 0); }
     static int runTimeoutS = 180;   // whole single run (build + optional matrix + draw); not final only so the JVM test can use a short one
     static int rowTimeoutS = 40;   // per row; not final only so the JVM test (tests/java/G7PipeReproTest.java) can use a short one
 
@@ -381,7 +383,7 @@ final class G7PipeRepro {
 
     /** The environment of the child: every LAGFX_* variable inherited from the app process is removed (LAGFX_REPRO_DRAW, LAGFX_PIPELINE_MATRIX, log switches ... must never change what a run does behind the dialog's back;
      *  draw is switched on by --draw only), then the one variable this tool sets itself and the Turnip driver choice (same fixed names as G7CloneBoot). */
-    static volatile boolean runNoRaster;   // set by the run for its duration (single UI worker); recorded in the header
+    private static final ThreadLocal<Boolean> RUN_NO_RASTER = ThreadLocal.withInitial(() -> false);   // per running thread (one run = one worker thread), so two runs can never share a setting; recorded in the header
     static void prepareEnv(java.util.Map<String, String> env, String exe, File redDir, int driver) { prepareEnv(env, exe, redDir, driver, false); }
     /** noRasterOrder = an explicit, recorded experiment choice: the only inherited-name variable that is set again after the cleaning. */
     static void prepareEnv(java.util.Map<String, String> env, String exe, File redDir, int driver, boolean noRasterOrder) {
@@ -404,7 +406,7 @@ final class G7PipeRepro {
         if (opt.draw && !reduce) { cmd.add("--draw"); cmd.add("--draw-timeout"); cmd.add(String.valueOf(Math.max(1000, Math.min(opt.drawTimeoutMs, 120_000)))); }
         return cmd;
     }
-    /** One verdict word per stage the draw reached, from the DRAW: lines: NONE (no DRAW line), BUILD_FAILED, SKIPPED, SUBMIT_FAILED, FENCE_TIMEOUT, DEVICE_LOST, COMPLETED_OUTPUT_CHANGED, COMPLETED_NOT_PROVEN, COMPLETED_UNKNOWN.
+    /** One verdict word per stage the draw reached, from the DRAW: lines: NONE (no DRAW line), BUILD_FAILED, SKIPPED, SUBMIT_FAILED, FENCE_TIMEOUT, DEVICE_LOST (only when the library reports device_lost=1 or VK_ERROR_DEVICE_LOST), FENCE_WAIT_FAILED_OTHER, COMPLETED_OUTPUT_CHANGED, COMPLETED_NOT_PROVEN, COMPLETED_UNKNOWN.
      *  A completed draw is never called a rendering success unless a colour output differs from the clear colour; SYNTHETIC inputs are appended as a flag (not a reproduction of the recorded failure). */
     static String drawVerdict(String out) {
         String v = "NONE"; boolean changed = false, notProven = false, unknown = false, completed = false, syn = false;
@@ -412,9 +414,9 @@ final class G7PipeRepro {
             int k = ln.indexOf("DRAW:"); if (k < 0) { if (ln.contains("DRAW INPUTS:") && ln.contains("SYNTHETIC")) syn = true; continue; }
             String t = ln.substring(k);
             if (t.contains("NOT RUN")) v = "BUILD_FAILED";
-            else if (t.contains("SUBMIT FAILED")) v = t.contains("DEVICE_LOST") ? "DEVICE_LOST" : "SUBMIT_FAILED";
+            else if (t.contains("SUBMIT FAILED")) v = t.contains("VK_ERROR_DEVICE_LOST") ? "DEVICE_LOST" : "SUBMIT_FAILED";
             else if (t.contains("FENCE NOT SIGNALLED")) v = "FENCE_TIMEOUT";
-            else if (t.contains("FENCE WAIT FAILED")) v = "DEVICE_LOST";
+            else if (t.contains("FENCE WAIT FAILED")) v = t.contains("device_lost=1") ? "DEVICE_LOST" : "FENCE_WAIT_FAILED_OTHER";
             else if (t.contains("SKIPPED")) v = "SKIPPED";
             else if (t.contains("COMPLETED")) completed = true;
             else if (t.contains("FRAGMENT OUTPUT")) { if (t.contains(": CHANGED")) changed = true; else if (t.contains("NOT PROVEN")) notProven = true; else if (t.contains("UNKNOWN")) unknown = true; }
@@ -434,7 +436,7 @@ final class G7PipeRepro {
     /** exitOut[0]: exit value, -2 timeout (tree killed), -6 cancelled (tree killed). killOut[0] gets the kill report when the tree was killed. */
     private static String runOne(List<String> c, File redDir, int timeoutS, int[] exitOut, int maxBytes, Cancel cancel, String[] killOut) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
-        prepareEnv(pb.environment(), c.isEmpty() ? "" : c.get(0), redDir, vkDriver, runNoRaster);
+        prepareEnv(pb.environment(), c.isEmpty() ? "" : c.get(0), redDir, vkDriver, RUN_NO_RASTER.get());
         if (cancel != null && cancel.isCancelled()) { if (exitOut != null) exitOut[0] = -6; return ""; }
         Process p = pb.start();
         if (cancel != null) cancel.attach(p);
@@ -496,14 +498,14 @@ final class G7PipeRepro {
     private static Result run0(File nativeLibDir, File bundle, boolean matrix, boolean reduce, android.content.res.AssetManager assets, File logDir, Options opt) {
         if (!isPackaged(nativeLibDir)) return new Result(false, -1, "재현 실행 파일(" + exeName() + ") 또는 선택한 Turnip 드라이버 파일이 이 APK에 없습니다.", null);
         if (bundle == null || !bundle.isDirectory()) return new Result(false, -1, "번들 폴더가 없습니다.", null);
-        runNoRaster = opt.noRasterOrder;
+        RUN_NO_RASTER.set(opt.noRasterOrder);
         final boolean draw = opt.draw && !reduce;
         List<String> cmd = buildCommand(nativeLibDir, bundle, matrix, reduce, opt);
         File redDir = null; String redNote = "";
         if (reduce) { redDir = new File(logDir, "red-assets"); redNote = stageRedAssets(assets, redDir); }   // --reduce: the A2Xghfc reduction ladder (library f486810), crash-isolated per row
         StringBuilder head = new StringBuilder();
         head.append("g7-pipelinerepro: bundle=").append(bundle.getName()).append(" run=").append(bundle.getParentFile() == null ? "?" : bundle.getParentFile().getName())
-            .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" env=").append(opt.noRasterOrder ? "LAGFX_VK_NO_RASTER_ORDER=1" : "(none: all LAGFX_* removed)").append(" draw=").append(draw ? "on(timeout " + cmd.get(cmd.size() - 1) + " ms)" : opt.draw ? "OFF(not available in ladder mode)" : "off").append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
+            .append(" matrix=").append(matrix).append(" reduce=").append(reduce).append(reduce && matrix ? "(matrix NOT run in ladder mode)" : "").append(redNote.isEmpty() ? "" : " " + redNote).append(" env=").append(opt.noRasterOrder ? "LAGFX_VK_NO_RASTER_ORDER=1" : "(none: all LAGFX_* removed)").append(" limits=process ").append(procLimitS(draw, opt.drawTimeoutMs)).append("s(build+matrix+draw), fence ").append(draw ? opt.drawTimeoutMs + "ms(draw only)" : "n/a").append(" draw=").append(draw ? "on(timeout " + cmd.get(cmd.size() - 1) + " ms)" : opt.draw ? "OFF(not available in ladder mode)" : "off").append(" henge=").append(G7ExecLauncher.HENGE_SHA).append(" lagfx=").append(G7ExecLauncher.LAGFX_SHA).append("\n");
         head.append("g7-pipelinerepro-vk-driver: ").append(G7CloneBoot.vkDriverName(vkDriver)).append(" (exe ").append(exeName()).append(")\n");
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         int code = -1; String note = "";
@@ -511,9 +513,10 @@ final class G7PipeRepro {
             if (reduce) { code = runLadder(nativeLibDir, bundle, redDir, matrix, buf, logDir, opt); return beside(finish(head, code, buf, note, logDir, false), bundle); }
             int[] ec = new int[1];
             String[] kr = new String[1];
-            String outText = runOne(cmd, redDir, runTimeoutS, ec, MAX_OUT, opt.cancel, kr);
+            final int procLimitS = procLimitS(draw, opt.drawTimeoutMs);
+            String outText = runOne(cmd, redDir, procLimitS, ec, MAX_OUT, opt.cancel, kr);
             buf.write(outText.getBytes(StandardCharsets.UTF_8));
-            if (ec[0] == -2) note += "\n[시간 제한 " + runTimeoutS + "초: 강제 종료; " + kr[0] + "]\n";
+            if (ec[0] == -2) note += "\n[시간 제한 " + procLimitS + "초: 강제 종료; " + kr[0] + "]\n";
             if (ec[0] == -6) note += "\n[사용자 취소: " + kr[0] + "]\n";
             if (buf.size() >= MAX_OUT) note += "\n[출력이 " + MAX_OUT + " 바이트에서 잘렸을 수 있습니다]\n";
             code = ec[0];

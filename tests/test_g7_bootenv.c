@@ -1,0 +1,101 @@
+/* host/g7_bootenv.h on SYNTHETIC fixtures (tools/g7-bootenv-fixture.py): no VM, no real image. Linux.
+   Usage: test_g7_bootenv FIXTURE_DIR OUT_DIR   (OUT_DIR: empty scratch folder, gets outA.txt outB.txt and fuzz copies; the fixtures are only read)
+   What it checks: the export runs and has the expected line kinds and counts; the input files are byte-identical and have the same mtime afterwards (read-only); damaged/short/garbage inputs
+   neither crash nor hang (run under ASAN/UBSAN by tools/g7-bootenv-test.sh when available); every output line starts with "g7-bootenv: ".
+   The values (UUIDs, hashes, names) are compared against the generator's expected.json by the shell script with an independent Python parser, not here. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "../host/g7_bootenv.h"
+
+static int g_fail;
+#define CHECK(c, ...) do { if (c) printf("PASS "); else { printf("FAIL "); g_fail++; } printf(__VA_ARGS__); printf("\n"); } while (0)
+
+static char *slurp(const char *p, size_t *n) {
+    FILE *f = fopen(p, "rb"); if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long l = ftell(f); fseek(f, 0, SEEK_SET);
+    char *b = malloc((size_t)l + 1); size_t r = fread(b, 1, (size_t)l, f); b[r] = 0; fclose(f); if (n) *n = r; return b;
+}
+static int count(const char *hay, const char *needle) { int n = 0; for (const char *p = hay; (p = strstr(p, needle)); p += strlen(needle)) n++; return n; }
+static void filehash(const char *p, char out[65], long *mt) {
+    size_t n; char *b = slurp(p, &n); struct stat st; stat(p, &st); *mt = (long)st.st_mtime;
+    g7be_sha_hex((uint8_t *)b, n, out); free(b);
+}
+static int run_export(const char *disk, const char *aux, const char *out, const char *clone, uint64_t ecid, const char *rom) {
+    int dfd = open(disk, O_RDONLY), afd = open(aux, O_RDONLY);
+    if (dfd < 0 || afd < 0) return -1;
+    FILE *o = out ? fopen(out, "w") : fopen("/dev/null", "w");
+    G7BeIn in = {.out = o, .disk_fd = dfd, .aux_fd = afd, .aux_hidden = 16384, .clone_name = clone, .rom_path = rom, .ecid = ecid, .ecid_tag = "0123456789abcdef", .ecid_tag_ok = 1};
+    int rc = g7be_export(&in);
+    fclose(o); close(dfd); close(afd);
+    return rc;
+}
+static void copy_file(const char *from, const char *to) {
+    int a = open(from, O_RDONLY), b = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644); char buf[65536]; ssize_t r;
+    while ((r = read(a, buf, sizeof buf)) > 0) { ssize_t w = write(b, buf, (size_t)r); (void)w; }
+    close(a); close(b);
+}
+static uint32_t rng = 0x12345678u;
+static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
+
+int main(int argc, char **argv) {
+    if (argc < 3) { fprintf(stderr, "usage: %s FIXTURE_DIR OUT_DIR\n", argv[0]); return 2; }
+    char dA[600], aA[600], dB[600], aB[600], rom[600], oA[600], oB[600];
+    snprintf(dA, sizeof dA, "%s/diskA.img", argv[1]); snprintf(aA, sizeof aA, "%s/auxA.img", argv[1]); snprintf(dB, sizeof dB, "%s/diskB.img", argv[1]);
+    snprintf(aB, sizeof aB, "%s/auxB.img", argv[1]); snprintf(rom, sizeof rom, "%s/rom.bin", argv[1]);
+    snprintf(oA, sizeof oA, "%s/outA.txt", argv[2]); snprintf(oB, sizeof oB, "%s/outB.txt", argv[2]);
+    const uint64_t ecid = 0x0012345678ABCDEFull;
+    char h0[4][65]; long m0[4]; const char *ins[4] = {dA, aA, dB, aB};
+    for (int i = 0; i < 4; i++) filehash(ins[i], h0[i], &m0[i]);
+    CHECK(run_export(dA, aA, oA, "clone-A", ecid, rom) == 0, "export of fixture A returns 0");
+    CHECK(run_export(dB, aB, oB, "clone-B", ecid, rom) == 0, "export of fixture B returns 0");
+    for (int i = 0; i < 4; i++) { char h1[65]; long m1; filehash(ins[i], h1, &m1); CHECK(!strcmp(h0[i], h1) && m0[i] == m1, "input %s is byte-identical and keeps its mtime after the export", ins[i] + strlen(argv[1]) + 1); }
+    size_t n; char *A = slurp(oA, &n), *B = slurp(oB, &n);
+    /* every line is a g7-bootenv line */
+    int bad = 0; for (char *p = A; *p;) { char *e = strchr(p, '\n'); if (strncmp(p, "g7-bootenv: ", 12)) bad++; p = e ? e + 1 : p + strlen(p); }
+    CHECK(bad == 0, "every output line of A starts with 'g7-bootenv: ' (%d bad)", bad);
+    CHECK(count(A, "g7-bootenv: begin ") == 1 && count(A, "g7-bootenv: end ") == 1, "A has exactly one begin and one end line");
+    CHECK(count(A, "ecid_tag_match=yes") == 1, "A states ecid_tag_match=yes once");
+    { char dec[32]; snprintf(dec, sizeof dec, "%llu", (unsigned long long)ecid); CHECK(!strstr(A, "0012345678abcdef") && !strstr(A, "0012345678ABCDEF") && !strstr(A, dec), "the ECID itself is not printed (hex or decimal)"); }
+    CHECK(count(A, "g7-bootenv: gpt-part ") == 3, "A: three GPT partitions (%d)", count(A, "g7-bootenv: gpt-part "));
+    CHECK(count(A, "g7-bootenv: apfs-container ") == 3, "A: three APFS containers (%d)", count(A, "g7-bootenv: apfs-container "));
+    CHECK(count(A, "g7-bootenv: apfs-volume ") == 5, "A: five APFS volumes (%d)", count(A, "g7-bootenv: apfs-volume "));
+    CHECK(count(A, "listed=no(") == 2, "A: System and Data are not walked (%d)", count(A, "listed=no("));
+    CHECK(strstr(A, "arm64eBaseSystem.dmg") != NULL, "A lists arm64eBaseSystem.dmg");
+    CHECK(strstr(B, "arm64eBaseSystem.dmg") == NULL, "B has no arm64eBaseSystem.dmg");
+    CHECK(count(A, "g7-bootenv: localpolicy ") == 1 && strstr(A, "ecid_bytes_inside=yes"), "A: one LocalPolicy file, ECID bytes inside yes");
+    CHECK(count(B, "g7-bootenv: localpolicy ") == 1 && strstr(B, "ecid_bytes_inside=no"), "B: one LocalPolicy file, ECID bytes inside no");
+    CHECK(count(A, "g7-bootenv: nvram-bank ") == 2 && count(A, "adler=ok") == 2, "A: two NVRAM banks, both Adler ok (%d)", count(A, "adler=ok"));
+    CHECK(strstr(A, "generation=17") && strstr(A, "generation=16"), "A: generations 17 (0x11) and 16 (0x10)");
+    CHECK(strstr(A, "name=\"auto-boot\"") && strstr(A, "name=\"x-escaped\" len=3 raw=2"), "A: auto-boot and the escaped variable (decoded length 3, raw 2)");
+    CHECK(count(A, "g7-bootenv: nvram-raw bank=0 section=system off=") >= 1, "A: raw system bytes of bank 0 are printed");
+    CHECK(strstr(B, "g7-bootenv: apfs-container part=auxnx@0x200000") && strstr(B, "name=\"xART\""), "B: the container inside the aux was found by the probe");
+    CHECK(strstr(A, "aux-probe gpt=none nxsb_found=0"), "A: aux probe finds no container");
+    CHECK(strstr(A, "source=checkpoint"), "A: the newest checkpoint superblock was used");
+    /* robustness: garbage and damage */
+    char tmp[700], tmp2[700];
+    snprintf(tmp, sizeof tmp, "%s/zero.img", argv[2]); { FILE *f = fopen(tmp, "wb"); char z[4096] = {0}; for (int i = 0; i < 64; i++) fwrite(z, 1, sizeof z, f); fclose(f); }
+    CHECK(run_export(tmp, tmp, NULL, "zero", ecid, rom) == 0, "an all-zero disk and aux give a normal (empty) export");
+    snprintf(tmp2, sizeof tmp2, "%s/tiny.img", argv[2]); { FILE *f = fopen(tmp2, "wb"); fwrite("EFI PART", 1, 8, f); fclose(f); }
+    (void)run_export(tmp2, tmp, NULL, "tiny", ecid, rom); CHECK(1, "an 8-byte disk does not crash");
+    CHECK(run_export(dA, aA, NULL, "norom", ecid, "/nonexistent/rom") == 0, "a missing ROM file is reported, not fatal");
+    snprintf(tmp, sizeof tmp, "%s/fuzz_disk.img", argv[2]); snprintf(tmp2, sizeof tmp2, "%s/fuzz_aux.img", argv[2]);
+    int ok = 1;
+    for (int it = 0; it < 60; it++) {
+        const char *sd = (it & 1) ? dB : dA, *sa = (it & 1) ? aB : aA;
+        copy_file(sd, tmp); copy_file(sa, tmp2);
+        int fd = open(tmp, O_WRONLY), fa = open(tmp2, O_WRONLY);
+        static const off_t zones[] = {0, 1 << 20, 5 << 20, 17 << 20};
+        for (int k = 0; k < 40 + it * 6; k++) {
+            off_t base = zones[rnd() % 4] + (off_t)(rnd() % (700 * 1024)); if (k % 7 == 0) base = 512 + (off_t)(rnd() % 20000);
+            uint8_t v = (uint8_t)rnd(); ssize_t w = pwrite(fd, &v, 1, base); (void)w;
+        }
+        for (int k = 0; k < 10; k++) { uint8_t v = (uint8_t)rnd(); off_t base = 16384 + 0xA00000 + (off_t)(rnd() % 0x80000); ssize_t w = pwrite(fa, &v, 1, base); (void)w; if (k == 0) { base = 16384 + 0x200000 + (off_t)(rnd() % 200000); w = pwrite(fa, &v, 1, base); } }
+        close(fd); close(fa);
+        if (run_export(tmp, tmp2, NULL, "fuzz", ecid, rom) != 0) ok = 0;
+    }
+    CHECK(ok, "60 damaged copies (random bytes in GPT, APFS blocks and NVRAM) all finish with a normal export (run under ASAN/UBSAN to see memory errors)");
+    free(A); free(B);
+    printf("%s\n", g_fail ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED");
+    return g_fail ? 1 : 0;
+}

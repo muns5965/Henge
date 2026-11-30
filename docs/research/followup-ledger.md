@@ -1391,3 +1391,8 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 실제 결함 1(수정, lagfx 0249498): `=swap` 모드(와 실패한 write-back의 재시도)는 표면을 '빚'으로만 표시하고 다음 디스플레이 명령에서만 갚았다 → 게스트가 조용해지기 직전의 마지막 렌더가 게스트 페이지에 영영 도달하지 않음. 이제 완료 타이머(`lagfx_arm64_poll_completions`)가 대기 없이 빚을 갚고(`lagfx_a64_res_present_idle`, 16 ms 간격, `LAGFX_PRESENT_IDLE=0`으로 끔), `lagfx_device_pending_completions`가 빚이 있는 동안 타이머를 유지. 시험: arm64-mapped-unit 3d-idle(lavapipe). 기본 모드(flag 4)에는 영향 없음.
 - 실제 결함 2(수정, D45): g7_frame.bin은 "frame" 줄(버튼, 또는 2~5 s 자동 갱신 체크박스)에서만 쓰여 앱 화면이 요청 사이에 갱신되지 않았다. 러너 `--frame-file-auto-ms N`(기본 0=끔; G7CloneBoot가 1000으로 전달)이 화소 해시가 바뀐 때만 파일+FRAMEFILE 줄을 쓴다(10 s 유지 재발행). 시험: tests/test_frame_auto.c(tools/frame-auto-test.sh, plain+ASan 21개), G7CloneBootTest 2개.
 - 가설(미증명, 로그 증거 없음): swap이 가리킨 표면의 서술자가 잠깐 무효일 때 `hv_vm_boot_display`가 boot_args 그림으로 대체해 깜박일 수 있음 — 업로드된 로그에 `pvgpix live ... no descriptor` 줄이 0건이라 수정하지 않음.
+## 159 — 부팅 환경 읽기 전용 내보내기·비교기 (E4, #13 #14 #15; 호스트 합성 시험만, 기기 검증 없음)
+- 추가: 러너 `--boot-env-export`(기본 꺼짐, 복제본 전용, 머신 생성 전에 종료)와 `host/g7_bootenv.h`(GPT, APFS 컨테이너·볼륨·Preboot/Recovery/LocalPolicy 이름·sha256, aux CHRP 은행 2개의 변수 이름·길이와 system 구역 원시 바이트; ECID 미출력), 런처 체크박스, `tools/g7-bootenv-compare.py`(003 대 004 차이 태그별 출력), 합성 픽스처 생성기와 시험(`tools/g7-bootenv-test.sh`, ASAN/UBSAN, 손상 복사본 60개). 감사 행 D50. 상세·정직한 상태표: `docs/research/boot-env-export.md`.
+- 선택자는 구현하지 않음: 공개 자료(Asahi fw/boot·fw/nvram, Virtual-iBoot-Fun README)도 recovery 선택 변수를 말하지 않고, orchard-ios의 `boot-command=recover`·`0x65`는 README에서 찾지 못해 미검증, TECHNICAL.md는 접근 불가로 못 읽음. `CONFIRMED={true,false,false}` 유지. 결정에 쓸 필드는 문서 3절의 표.
+- 한계: 파서와 생성기가 같은 형식 이해를 공유하므로 실제 이미지 파싱은 미증명. 러너 링크·앱 컴파일은 이 호스트에서 못 함(CI).
+

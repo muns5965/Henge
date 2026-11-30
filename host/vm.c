@@ -102,6 +102,8 @@ int hv_vm_ncpus(void) { return ncpus; }
 static HvSurfaceHold pvg_hold;   /* last non-black PVG surface (host/surface_hold.h) */
 static int pvg_hold_on = -1;     /* -1: from HV_HOLD_LAST_SURFACE (tests), else set by hv_vm_set_hold_last_surface */
 void hv_vm_set_hold_last_surface(int on) { pvg_hold_on = on != 0; }
+/* log only: hold state and how many displayed frames were the HELD picture instead of a freshly rendered one (held_frames) / how many surfaces were stored. */
+void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored) { if (on) *on = pvg_hold_on > 0; if (held_frames) *held_frames = pvg_hold.held_frames; if (stored) *stored = pvg_hold.stored; }
 static int hold_enabled(void) { if (pvg_hold_on < 0) { const char *e = getenv("HV_HOLD_LAST_SURFACE"); pvg_hold_on = e && e[0] == '1' && !e[1]; } return pvg_hold_on; }
 static uint8_t *pvg_live_buf;
 static size_t pvg_live_cap;

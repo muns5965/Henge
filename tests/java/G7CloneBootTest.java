@@ -172,6 +172,7 @@ public class G7CloneBootTest {
         String cmd = String.join(" ", lastCmd);
         check("command: clone dir, ecid-dir, bounded; no ecid value, no original files", cmd.contains("--clone-dir " + clone.getAbsolutePath()) && cmd.contains("--ecid-dir " + priv.getPath()) && cmd.contains("--seconds " + G7CloneBoot.RUN_SECONDS) && !cmd.contains(hex) && !cmd.contains("--ecid ") && !cmd.contains("macos_disk.img"));
         check("default usb mode is A (0) on the command line", cmd.contains("--usb-mode 0"));
+        check("--pointer-overlay is OFF by default (not on the command line)", !cmd.contains("--pointer-overlay") && !G7CloneBoot.pointerOverlay);
         waitDone(s.run);
         File log = G7ExecLauncher.logFile(files, s.run.logName());
         String lt = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
@@ -206,6 +207,15 @@ public class G7CloneBootTest {
             String ev = es.run.verdict();
             check("engine-fatal: exit code 4 is kept, the verdict names the engine, not the guest, and says the VM was stopped", es.started && es.run.exitCode() == 4 && ev.contains("엔진 치명 오류") && !ev.contains("게스트가 스스로 멈춤") && ev.contains("VM 종료 확인: 예"));
             check("engine-fatal is never a restart", es.run.parsedVerdict() != null && !es.run.parsedVerdict().isRestart() && G7RunVerdict.ENGINE_FATAL.equals(es.run.parsedVerdict().outcome));
+        }
+        {   // pointer overlay: default OFF, when set it is one plain flag of the runner command and nothing else changes (host-drawn marker; no guest claim)
+            G7CloneBoot.pointerOverlay = true;
+            Fake pf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
+            G7CloneBoot.Start ps = G7CloneBoot.startWith(sp(pf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+            String pc = String.join(" ", lastCmd);
+            G7CloneBoot.pointerOverlay = false;
+            check("pointer overlay ON: --pointer-overlay appears exactly once, usb mode and installer/ecid flags unchanged", ps.started && pc.split("--pointer-overlay", -1).length == 2 && pc.contains("--usb-mode 0") && !pc.contains("--installer") && !pc.contains("--ecid "));
+            waitDone(ps.run);
         }
         for (int um = 1; um <= 3; um++) {
             Fake uf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);

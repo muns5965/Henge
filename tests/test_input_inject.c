@@ -12,7 +12,8 @@ static char ev[4096]; static int nev;
 static char lg[8192];
 static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)nev, "%s;", s); }
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
-static void mv(int dx, int dy) { gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
+static int nmv;
+static void mv(int dx, int dy) { nmv++; gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%lld", b, d ? 'v' : '^', gx, gy, (long long)T); rec(s); }
 static void lgf(void *c, const char *l) { (void)c; strncat(lg, l, sizeof lg - strlen(lg) - 2); strcat(lg, "\n"); }
 static void run(HvInject *j, int feedback, int ms) { for (int i = 0; i < ms / 5; i++) { hv_inject_tick(j, feedback, gx, gy, T); T += 5; } }
@@ -52,7 +53,15 @@ int main(void) {
     /* a pointer that never moves: the click goes ahead after the timeout and the log says it did not arrive */
     fresh(&j); hv_inject_command(&j, "click 960 397", T, m, sizeof m);
     for (int i = 0; i < 3000 / 5; i++) { hv_inject_tick(&j, 1, 10, 10, T); T += 5; }
-    EXPECT(count("B0v") == 1 && strstr(lg, "did NOT arrive") != NULL, "a stuck pointer: clicked after the timeout, logged as not arrived");
+    EXPECT(count("B0v") == 1 && strstr(lg, "FROZEN") != NULL && strstr(lg, "ESTIMATE ONLY") != NULL, "a stuck pointer feedback: judged FROZEN, dead reckoning takes over, click logged as estimate only (not proven)");
+    /* the S26 run: the display page was never written, so the feedback reads 0,0 forever. The old closed loop sent one step per 50 ms for as long as the job ran (about 11k events from a few commands). */
+    fresh(&j); hv_inject_command(&j, "move 1500 800", T, m, sizeof m);
+    nmv = 0; for (int i = 0; i < 20000 / 5; i++) { hv_inject_tick(&j, 1, 0, 0, T); T += 5; }
+    EXPECT(nmv > 0 && nmv <= 40 && strstr(lg, "FROZEN") != NULL && j.touch.stale == 1, "feedback frozen at 0,0 for 20 s: %d move calls (bounded; the old loop made ~400), feedback judged frozen", nmv);
+    EXPECT(strstr(lg, "arrived at 1500,800") != NULL && strstr(lg, "ESTIMATE ONLY") != NULL, "the job still finishes, by dead reckoning, and says ESTIMATE ONLY");
+    /* a feedback that does change is never judged frozen */
+    fresh(&j); hv_inject_command(&j, "move 960 540", T, m, sizeof m); run(&j, 1, 3000);
+    EXPECT(j.touch.stale == 0 && j.touch.stale_count == 0 && strstr(lg, "FROZEN") == NULL && strstr(lg, "confirmed by the guest") != NULL, "a live feedback (moves with our steps): closed loop kept, never judged frozen");
     /* strict mode: no click without guest-confirmed arrival (estimate-only and a stuck pointer both end without a click); default behaviour untouched */
     fresh(&j); EXPECT(hv_inject_command(&j, "strict on", T, m, sizeof m) == 0 && hv_inject_command(&j, "strict maybe", T, m, sizeof m) == -1, "strict on|off parsed, junk refused");
     hv_inject_command(&j, "click 960 397", T, m, sizeof m); run(&j, 0, 3000);

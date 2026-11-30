@@ -28,7 +28,7 @@ int hv_touch_follow_display(HvTouch *t, int w, int h) {
 
 void hv_touch_pointer(HvTouch *t, int known, int x, int y) {
     if (known) {
-        if (!t->known || x != t->last_fb_x || y != t->last_fb_y) t->fb_changed = 1;
+        if (!t->known || x != t->last_fb_x || y != t->last_fb_y) { t->fb_changed = 1; t->stale = 0; t->nofb_sends = 0; }   /* the feedback moved: it is alive (again) */
         t->last_fb_x = x; t->last_fb_y = y;
         t->px = x; t->py = y;
     }
@@ -47,17 +47,20 @@ static void map_to_target(HvTouch *t, float x, float y) {
 
 static int step_clamp(int v) { return v > HV_TOUCH_STEP_MAX ? HV_TOUCH_STEP_MAX : v < -HV_TOUCH_STEP_MAX ? -HV_TOUCH_STEP_MAX : v; }
 
-static double est_x(const HvTouch *t) { return t->known ? t->px : t->ex; }
-static double est_y(const HvTouch *t) { return t->known ? t->py : t->ey; }
+/* The guest's feedback is only used while it is alive: a pointer word that never changes although we keep moving the pointer (the display page was never written by the guest, so it
+   reads 0,0 = "known, in the corner") would otherwise make the closed loop send a step every NO_FB_WAIT_MS for as long as the finger is down. */
+static int fb_ok(const HvTouch *t) { return t->known && !t->stale; }
+static double est_x(const HvTouch *t) { return fb_ok(t) ? t->px : t->ex; }
+static double est_y(const HvTouch *t) { return fb_ok(t) ? t->py : t->ey; }
 
 static int arrived(const HvTouch *t) {
-    return t->has_target && fabs(t->tx - est_x(t)) <= 1.5 && fabs(t->ty - est_y(t)) <= 1.5 && (t->known || t->homed);
+    return t->has_target && fabs(t->tx - est_x(t)) <= 1.5 && fabs(t->ty - est_y(t)) <= 1.5 && (fb_ok(t) || t->homed);
 }
 
 static void send_move(HvTouch *t, int dx, int dy) {
     if (!dx && !dy) return;
     if (t->sink.mouse_move) t->sink.mouse_move(dx, dy);
-    if (!t->known) { t->ex += dx; t->ey += dy; }
+    if (!fb_ok(t)) { t->ex += dx; t->ey += dy; }
 }
 
 static void click(HvTouch *t, int button) {
@@ -162,15 +165,20 @@ void hv_touch_tick(HvTouch *t, int64_t now) {
         begin_click(t, 1, now);
     }
     if (t->has_target) {
-        if (!t->known && !t->homed) {                 /* no feedback: home the pointer to the top-left corner once */
+        if (!fb_ok(t) && !t->homed) {                 /* no feedback: home the pointer to the top-left corner once */
             send_move(t, -t->dw, -t->dh);
             t->ex = 0; t->ey = 0; t->homed = 1;
         }
-        if (t->known) {
+        if (fb_ok(t)) {
             /* one damped step; wait until the guest has shown the effect of the last one (or a short time) */
             double ex = t->tx - t->px, ey = t->ty - t->py;
             int moving = fabs(ex) > 1.5 || fabs(ey) > 1.5;
             int ready = !t->sent_since_fb || t->fb_changed || now - t->last_send_ms >= NO_FB_WAIT_MS;
+            if (moving && ready && t->sent_since_fb && !t->fb_changed && ++t->nofb_sends >= HV_TOUCH_STALE_STEPS) {
+                /* HV_TOUCH_STALE_STEPS steps in a row changed nothing in the feedback: it is frozen. Ignore it and dead-reckon (home, then count our own moves). */
+                t->stale = 1; t->stale_count++; t->homed = 0; t->sent_since_fb = 0; t->nofb_sends = 0;
+                moving = 0;
+            }
             if (moving && ready) {
                 int dx = (int)lround(ex * 0.6), dy = (int)lround(ey * 0.6);
                 if (!dx && fabs(ex) > 1.5) dx = ex > 0 ? 1 : -1;
@@ -201,8 +209,8 @@ void hv_touch_diag(const HvTouch *t, HvTouchDiag *d) {
     d->last_x = t->ev_last_x; d->last_y = t->ev_last_y; d->last_ms = t->ev_last_ms;
     d->fingers = t->nptr;
     d->has_target = t->has_target; d->target_x = t->tx; d->target_y = t->ty;
-    d->pointer_known = t->known || t->homed;
-    d->pointer_confirmed = t->known;
+    d->pointer_known = fb_ok(t) || t->homed;
+    d->pointer_confirmed = fb_ok(t); d->feedback_stale = t->stale; d->stale_count = t->stale_count;
     d->pointer_x = est_x(t); d->pointer_y = est_y(t);
     d->drag = t->drag; d->button_held = t->button_held;
     d->tgt_seq = t->tgt_seq; d->tgt_src_x = t->tgt_src_x; d->tgt_src_y = t->tgt_src_y;

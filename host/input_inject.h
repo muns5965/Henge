@@ -37,6 +37,7 @@ typedef struct HvInject {
     uint64_t jobs_done, keys_down, keys_up, btn_down, btn_up, refused;
     /* input paths: set by the runner from the machine it really built (default both 1). A path that is 0 makes key / click / dclick answer -2 (REJECTED) and nothing is queued or counted as sent. */
     int key_ok, mouse_ok; char key_why[96], mouse_why[96]; uint64_t rejected_no_path;
+    unsigned stale_seen;               /* how many times hv_touch decided the guest pointer feedback is frozen (logged once each) */
 } HvInject;
 
 void hv_inject_init(HvInject *j, const HvInputSink *sink, void (*log)(void *, const char *), void *log_ctx);

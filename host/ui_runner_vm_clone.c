@@ -178,7 +178,7 @@ static void input_path_line(void) {
     fflush(stdout);
 }
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
-static int g_xhci_intr0;   /* --xhci-intr0: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
+static int g_xhci_intr0;   /* --xhci-intr-zero: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
 static int g_nvram_capture;   /* --nvram-capture: log variable NAME + LENGTH of the CHRP 'nvram' partitions in aux requests (read-only, default OFF) */
 static int cursor_wake_fd = -1;           /* read end of the pointer-moved doorbell pipe (hv_vm_cursor_wake_open), -1 = none */
 static unsigned long cursor_wake_loops;   /* loop passes that the doorbell woke (log only) */
@@ -308,7 +308,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
-        else if (!strcmp(argv[i], "--xhci-intr0")) g_xhci_intr0 = 1;
+        else if (!strcmp(argv[i], "--xhci-intr-zero")) g_xhci_intr0 = 1;
         else if (!strcmp(argv[i], "--nvram-capture")) g_nvram_capture = 1;   /* default OFF: one-shot capture of NVRAM variable names+lengths seen in aux requests (host/g7_nvram.h g7nv_chrp_scan); changes nothing */
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cpus") && more) cpus = atol(argv[++i]);
@@ -316,7 +316,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr0)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr-zero)\n", argv[i]);
             return 2;
         }
     }
@@ -451,7 +451,7 @@ int main(int argc, char **argv) {
     double t0 = now();
     cursor_wake_fd = hv_vm_cursor_wake_open();   /* before the machine: the doorbell listener reads the fd */
     hv_xhci_set_force_intr0(g_xhci_intr0);
-    printf("input: xhci force-interrupter-0 %s (--xhci-intr0, default OFF)\n", g_xhci_intr0 ? "ON" : "OFF");
+    printf("input: xhci force-interrupter-0 %s (--xhci-intr-zero, default OFF)\n", g_xhci_intr0 ? "ON" : "OFF");
     hv_vm_set_pvg_surface_fallback(1);   /* D16: these Android runners have no GPU frame; the other platforms keep the boot_args-only fallback */
     if (hv_vm_create(&cfg, err, sizeof err) != 0) {
         printf("ui_runner_vm_clone RESULT: FAILED, the machine could not be made: %s\n", err);

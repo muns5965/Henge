@@ -11,6 +11,7 @@
 #include "libapplegfx-vulkan.h"
 #include "poll_limit.h"
 #include "machine.h"
+#include "vm.h"
 
 #define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
 struct HvPvgLagfx {
@@ -214,6 +215,10 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
         if (why) *why = reason;
         free(g);
         return NULL;
+    }
+    {   /* display gamma on the scan-out path: opt-in, default OFF (the library applies the accepted op 0x08 table only with LAGFX_GAMMA_APPLY=1 as well) */
+        const char *ge = getenv("LAGFX_GAMMA_APPLY");
+        if (ge && ge[0] == '1' && !ge[1]) hv_vm_set_scanout_filter(lagfx_display_gamma_apply_bgra8);
     }
     {
         static int registered;

@@ -28,6 +28,7 @@
 #define G7FF_TMP "g7_frame.tmp"
 #define G7FF_HDR 32u
 #define G7FF_TRL 16u
+#define G7FF_MAX_DIM 8192u   /* = HV_SHM_MAX_DIM: the shared file cannot carry a larger picture (was 16384, unreachable) */
 
 static inline void g7ff_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static inline void g7ff_put64(uint8_t *p, uint64_t v) { g7ff_put32(p, (uint32_t)v); g7ff_put32(p + 4, (uint32_t)(v >> 32)); }
@@ -40,7 +41,7 @@ static inline int g7ff_write_all(int fd, const uint8_t *p, size_t n) {
 /* Writes dir/g7_frame.tmp and renames it to dir/g7_frame.bin. bgra is tightly packed (width * 4 per row). 0 on success, else -1 (errno set; the old final file is untouched). */
 static inline int g7ff_publish(const char *dir, const uint8_t *bgra, uint32_t w, uint32_t h, uint64_t seq) {
     char tmp[1024], fin[1024];
-    if (!dir || !bgra || !w || !h || w > 16384 || h > 16384) { errno = EINVAL; return -1; }
+    if (!dir || !bgra || !w || !h || w > G7FF_MAX_DIM || h > G7FF_MAX_DIM) { errno = EINVAL; return -1; }
     if (snprintf(tmp, sizeof tmp, "%s/%s", dir, G7FF_TMP) >= (int)sizeof tmp || snprintf(fin, sizeof fin, "%s/%s", dir, G7FF_NAME) >= (int)sizeof fin) { errno = ENAMETOOLONG; return -1; }
     unlink(tmp);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);

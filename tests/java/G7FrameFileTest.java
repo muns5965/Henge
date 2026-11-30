@@ -154,6 +154,39 @@ public class G7FrameFileTest {
         check(G7FrameFile.parseLine(good.replace("g7_frame.bin", "../x.bin")) == null && G7FrameFile.parseLine(good.replace("w=1920", "w=9000")) == null && G7FrameFile.parseLine(good.replace("seq=42", "seq=42 extra")) == null
               && G7FrameFile.parseLine(good.replace("bytes=8294448", "bytes=8294449")) == null && G7FrameFile.parseLine("ui_runner_vm_clone FRAMEFILE failed errno=28 (No space left on device)") == null && G7FrameFile.parseLine(null) == null, "a path-like name, an oversized width, extra text, wrong byte count, the failure line and null are all refused");
 
+        // 7. >4096 end to end behind the guarded constant: refused by default, accepted only after setMaxDim, never above HARD_MAX_DIM (the shared file / g7ff_publish cap)
+        {
+            File big = new File(dir, "big.bin"); Files.write(big.toPath(), file(5000, 8, 9, 9, 0x010101));
+            String line5k = "ui_runner_vm_clone FRAMEFILE name=g7_frame.bin w=5000 h=8 seq=9 bytes=" + (32 + 5000 * 4 * 8 + 16) + " format=bgra8888 stride=20000";
+            check(G7FrameFile.maxDim() == 4096 && G7FrameFile.MAX_DIM == 4096, "default maximum is 4096");
+            check(new G7FrameFile.Reader().read(big, null) == G7FrameFile.TOO_BIG && G7FrameFile.parseLine(line5k) == null, "5000 wide is refused by default (reader and line)");
+            G7FrameFile.setMaxDim(8192);
+            G7FrameFile.Reader r5 = new G7FrameFile.Reader();
+            check(r5.read(big, null) == G7FrameFile.OK && r5.width == 5000 && G7FrameFile.parseLine(line5k) != null, "5000 wide is accepted after setMaxDim(8192)");
+            G7FrameFile.setMaxDim(100000); check(G7FrameFile.maxDim() == G7FrameFile.HARD_MAX_DIM, "setMaxDim clamps to 8192");
+            File huge = new File(dir, "huge.bin"); Files.write(huge.toPath(), file(8193, 1, 3, 3, 0x010101));
+            check(new G7FrameFile.Reader().read(huge, null) == G7FrameFile.TOO_BIG, "8193 is refused even when raised");
+            G7FrameFile.setMaxDim(4096); check(new G7FrameFile.Reader().read(big, null) == G7FrameFile.TOO_BIG, "back to the default: refused again");
+        }
+        // 8. auto refresh policy: default OFF, interval floor, no request while unanswered (until the retry time), stops with the run
+        {
+            G7FrameFile.AutoRefresh ar = new G7FrameFile.AutoRefresh();
+            check(!ar.isOn() && !ar.shouldRequest(0, false) && !ar.shouldRequest(100000, false) && ar.requests == 0, "auto refresh is OFF by default and never asks");
+            ar.setOn(true); ar.setIntervalMs(10);
+            check(ar.intervalMs() == G7FrameFile.AutoRefresh.MIN_INTERVAL_MS, "the interval has a floor of " + G7FrameFile.AutoRefresh.MIN_INTERVAL_MS + " ms");
+            ar.setIntervalMs(5000);
+            check(ar.shouldRequest(1000, false), "first request goes out at once");
+            check(!ar.shouldRequest(3000, false) && !ar.shouldRequest(5999, false), "no second request inside the interval");
+            check(!ar.shouldRequest(6000, false), "interval passed but the first request is unanswered: wait");
+            ar.answered(1); check(ar.shouldRequest(6001, false), "an answer arrived: the next request goes out");
+            check(!ar.shouldRequest(11000, false), "unanswered again");
+            check(ar.shouldRequest(6001 + G7FrameFile.AutoRefresh.UNANSWERED_RETRY_MS, false), "after the retry time a lost answer does not stop the refresh");
+            ar.answered(2); check(!ar.shouldRequest(6001 + G7FrameFile.AutoRefresh.UNANSWERED_RETRY_MS + 1, true), "never asks once the run has finished");
+            long nreq = ar.requests; ar.setOn(false); check(!ar.shouldRequest(99999999L, false) && ar.requests == nreq, "switched off: no request");
+            ar.setOn(true); check(ar.shouldRequest(50, false), "switched on again: asks at once (a clock earlier than before is fine)");
+            check(!ar.shouldRequest(10, false), "a clock that went backwards waits a full interval");
+        }
+
         System.out.println(fail == 0 ? "G7FRAMEFILE OK" : "G7FRAMEFILE FAILED (" + fail + ")");
         System.exit(fail == 0 ? 0 : 1);
     }

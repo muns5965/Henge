@@ -99,6 +99,9 @@ int hv_vm_ncpus(void) { return ncpus; }
    size seen on this device so far (builds 187/188), so that is the starting capacity; devices/pvg_lite.c's
    decode_surface() refuses anything over 8192x8192 either way. */
 #include "surface_hold.h"
+#include "scanout_hook.h"
+static HvScanoutFilter scanout_filter;   /* NULL = no filter (every platform by default); set only by the lagfx glue under LAGFX_GAMMA_APPLY=1 */
+void hv_vm_set_scanout_filter(HvScanoutFilter f) { scanout_filter = f; }
 static HvSurfaceHold pvg_hold;   /* last non-black PVG surface (host/surface_hold.h) */
 static int pvg_hold_on = -1;     /* -1: from HV_HOLD_LAST_SURFACE (tests), else set by hv_vm_set_hold_last_surface */
 void hv_vm_set_hold_last_surface(int on) { pvg_hold_on = on != 0; }
@@ -521,6 +524,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
             frame_pvg_series("pvg_surface", pvg_live_buf, sw, sh);
             if (!bgra_all_black(pvg_live_buf, sw, sh)) {
                 g7_fbp_src(2, "pvg_surface_nonblack", sw, sh);
+                if (scanout_filter) (void)hv_scanout_apply(scanout_filter, pvg_live_buf, sw, sh, sw * 4);   /* the black test above ran on the raw picture; a held copy is stored already filtered, so it is filtered exactly once */
                 if (hold_enabled()) (void)hv_surface_hold_store(&pvg_hold, pvg_live_buf, sw, sh);
                 d->pixels = pvg_live_buf;
                 d->width = sw, d->height = sh, d->stride = sw * 4, d->source = HV_SCREEN_PVG_SURFACE;

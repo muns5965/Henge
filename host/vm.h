@@ -91,6 +91,9 @@ int hv_vm_boot_display_source(const HvBootDisplay *d);
 void hv_vm_set_poll(void (*poll)(void));
 /* 1: when the PVG surface reads all black, keep showing the last non-black PVG surface (the boot logo) instead of the boot framebuffer. Default 0; env HV_HOLD_LAST_SURFACE=1 when no runner set it. */
 void hv_vm_set_hold_last_surface(int on);
+/* Optional in-place filter on the PVG-surface scan-out picture (host/scanout_hook.h). NULL (the default, and what every platform keeps unless the lagfx glue sets it under LAGFX_GAMMA_APPLY=1) = no change. */
+#include "scanout_hook.h"
+void hv_vm_set_scanout_filter(HvScanoutFilter f);
 void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored);
 
 /* Runs CPU 0 on a new thread (unless the caller runs it: cpu0 = 0), the other

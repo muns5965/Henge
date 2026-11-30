@@ -84,6 +84,12 @@ public class G7CloneBootTest {
             check("pipe_async OFF removes an inherited LAGFX_PIPE_ASYNC and says OFF", !pa0.containsKey("LAGFX_PIPE_ASYNC") && G7CloneBoot.lastGpuNote.contains("pipe_async=OFF"));
             java.util.Map<String, String> pa1 = new java.util.HashMap<>(); G7CloneBoot.pipeAsync = true; G7CloneBoot.lagfxEnv(pa1, cmd); G7CloneBoot.pipeAsync = false;
             check("pipe_async ON sets LAGFX_PIPE_ASYNC=1 and says ON (not verified on a device)", "1".equals(pa1.get("LAGFX_PIPE_ASYNC")) && G7CloneBoot.lastGpuNote.contains("pipe_async=ON"));
+            java.util.Map<String, String> ch0 = new java.util.HashMap<>(); ch0.put("LAGFX_PIPE_CHAN_HOLD", "1"); G7CloneBoot.pipeAsync = true; G7CloneBoot.pipeChanHold = false; G7CloneBoot.lagfxEnv(ch0, cmd);
+            check("chan_hold OFF removes an inherited LAGFX_PIPE_CHAN_HOLD and says OFF", !ch0.containsKey("LAGFX_PIPE_CHAN_HOLD") && G7CloneBoot.lastGpuNote.contains("pipe_chan_hold=OFF"));
+            java.util.Map<String, String> ch1 = new java.util.HashMap<>(); G7CloneBoot.pipeChanHold = true; G7CloneBoot.lagfxEnv(ch1, cmd);
+            check("chan_hold ON with async sets LAGFX_PIPE_CHAN_HOLD=1 and says not verified", "1".equals(ch1.get("LAGFX_PIPE_CHAN_HOLD")) && "1".equals(ch1.get("LAGFX_PIPE_ASYNC")) && G7CloneBoot.lastGpuNote.contains("pipe_chan_hold=ON"));
+            G7CloneBoot.pipeAsync = false; java.util.Map<String, String> ch2 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(ch2, cmd); G7CloneBoot.pipeChanHold = false;
+            check("chan_hold without async is not set and says why", !ch2.containsKey("LAGFX_PIPE_CHAN_HOLD") && G7CloneBoot.lastGpuNote.contains("requested, but pipe_async is OFF"));
             java.util.Map<String, String> pcA = new java.util.HashMap<>(); pcA.put("LAGFX_PIPELINE_CACHE", "/x/inherited"); G7CloneBoot.pipeCacheFile = null; G7CloneBoot.lagfxEnv(pcA, cmd);
             check("pipeline cache OFF removes an inherited LAGFX_PIPELINE_CACHE and says OFF", !pcA.containsKey("LAGFX_PIPELINE_CACHE") && G7CloneBoot.lastGpuNote.contains("pipeline_cache=OFF"));
             java.util.Map<String, String> pcB = new java.util.HashMap<>(); G7CloneBoot.pipeCacheFile = new java.io.File("/sdcard/Android/data/x/files/g7_pipeline_cache.bin"); G7CloneBoot.lagfxEnv(pcB, cmd); G7CloneBoot.pipeCacheFile = null;

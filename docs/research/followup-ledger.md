@@ -1436,3 +1436,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 드래그(F6): 러너 `inject down X Y` / `inject up` 추가(host/input_inject.c, 누른 채 `move`가 드래그), 앱은 0.45초 길게 누르기로 시작. 해제 보장: 손가락 뗌, 취소, 두 번째 손가락, 화면 닫기, 앱 일시정지, 뷰 분리, `abort`, 러너의 20초 무명령 가드. 호스트 시험(plain/ASan): 드래그, abort, 가드, 연속 이동 중 가드 무발동, 마우스 장치 없음 시 REJECTED.
 - 패닉 재시작 금지: `G7RunVerdict.isRestart()`는 guest_panic=1이면 거짓, `G7RestartPolicy`가 먼저 막음. 시험 기대값 수정(실제 러너 형식 시험은 guest_panic=0에서 재시작 인정, 1에서 불인정).
 - 미착수: H4 공유 메모리 프레임 경로(15~30 FPS). 파일 게시 방식은 최대 4 FPS.
+
+## 168. 업스트림 대조 1차(입력)와 절대좌표 직접 경로 (호스트 시험까지)
+- 업스트림 Leviidev/Henge main(7b55730) 확인: `hv_vm_touch`/`_frame`/`_button`과 포트 2 Magic Trackpad 2가 업스트림에만 있고 이 포크에는 없음(검색으로 확인). 이 포크의 폐루프 터치, 명령 큐, USB 태블릿, 드래그 명령은 독자 구현이며 업스트림 트랙패드와 기능이 겹침. 근거와 분류는 `docs/research/upstream-input-comparison.md`, 원칙은 `AGENT-COMMON.md`.
+- 지연 원인 하나 제거(df15930): 태블릿이 포인터이면 입력 주입기가 상대 폐루프를 거치던 것을 없애고 절대 위치 보고 1회 + 20 ms 정착 후 버튼. 호스트 시험 4건(plain/ASan). 기기 미검증.
+- IPA 8cecc37 실패는 러너 미배정(인프라). 엔진·APK는 성공.
+- 미착수: 트랙패드 이식(F7/R4/D6), 전체 41개 과제의 업스트림 대조, H4.

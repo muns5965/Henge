@@ -175,6 +175,7 @@ public class G7CloneBootTest {
         check("default usb mode is A (0) on the command line", cmd.contains("--usb-mode 0"));
         check("--pointer-overlay is OFF by default (not on the command line)", !cmd.contains("--pointer-overlay") && !G7CloneBoot.pointerOverlay);
         check("--nvram-capture is OFF by default (not on the command line)", !cmd.contains("--nvram-capture") && !G7CloneBoot.nvramCapture);
+        check("D45: the runner is told to publish the picture itself when it changes (--frame-file-auto-ms 1000, exactly once)", cmd.contains("--frame-file-auto-ms 1000") && cmd.split("--frame-file-auto-ms", -1).length == 2 && G7CloneBoot.frameFileAutoMs == 1000);
         waitDone(s.run);
         File log = G7ExecLauncher.logFile(files, s.run.logName());
         String lt = new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8);
@@ -213,6 +214,15 @@ public class G7CloneBootTest {
             String ev = es.run.verdict();
             check("engine-fatal: exit code 4 is kept, the verdict names the engine, not the guest, and says the VM was stopped", es.started && es.run.exitCode() == 4 && ev.contains("엔진 치명 오류") && !ev.contains("게스트가 스스로 멈춤") && ev.contains("VM 종료 확인: 예"));
             check("engine-fatal is never a restart", es.run.parsedVerdict() != null && !es.run.parsedVerdict().isRestart() && G7RunVerdict.ENGINE_FATAL.equals(es.run.parsedVerdict().outcome));
+        }
+        {   // D45: 0 switches the automatic picture file off: the option is then not on the command line at all
+            G7CloneBoot.frameFileAutoMs = 0;
+            Fake nf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
+            G7CloneBoot.Start ns = G7CloneBoot.startWith(sp(nf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+            String nc = String.join(" ", lastCmd);
+            G7CloneBoot.frameFileAutoMs = 1000;
+            check("D45: frameFileAutoMs = 0 keeps --frame-file-auto-ms off the command line", ns.started && !nc.contains("--frame-file-auto-ms"));
+            waitDone(ns.run);
         }
         {   // pointer overlay: default OFF, when set it is one plain flag of the runner command and nothing else changes (host-drawn marker; no guest claim)
             G7CloneBoot.pointerOverlay = true;

@@ -38,6 +38,7 @@
 #include "clone_dir.h"
 #include "frame_shm.h"
 #include "g7_frame_file.h"
+#include "frame_auto.h"
 #include "input_inject.h"
 #include "pointer_overlay.h"
 #include "xhci.h"
@@ -236,6 +237,28 @@ static void status_line(const char *tag) {
     fflush(stdout);
 }
 
+/* integ7b T9: the same picture at its own size, as a file for the app (the hex line of frame_line stays a low-resolution diagnostic; the app's preview does not use it). Short line, no pixels.
+   D45: also called by the automatic publisher (frame_auto_look below, --frame-file-auto-ms). */
+static void publish_frame_file(uint8_t *buf, uint32_t w, uint32_t h, uint64_t seen) {
+    if (g_frame_dir[0]) {
+        if (g_overlay) {   /* HOST OVERLAY: drawn on this process's own copy, never into the guest picture or the shared file; green = the guest's pointer feedback, orange = host estimate (dead reckoning / frozen feedback) */
+            HvTouchDiag od; int drawn = 0;
+            if (g_inj_on) { hv_touch_diag(&g_inj.touch, &od);
+                if (od.pointer_known) {
+                    HvOverlayPointer op = { (int)lround(od.pointer_x), (int)lround(od.pointer_y), g_inj.dw, g_inj.dh, od.pointer_confirmed, od.has_target, (int)lround(od.target_x), (int)lround(od.target_y) };
+                    drawn = hv_overlay_draw(buf, (int)w, (int)h, (int)w * 4, &op);
+                } }
+            if (drawn) g_overlay_drawn++; else g_overlay_skipped++;
+            printf("ui_runner_vm_clone OVERLAY: HOST-DRAWN pointer marker %s in the frame file copy (drawn %lu, not drawn %lu); it shows where the host aimed injected input, NOT where the guest's own cursor is\n",
+                   drawn ? "drawn" : "not drawn (host pointer position not known yet)", g_overlay_drawn, g_overlay_skipped);
+        }
+        if (g7ff_publish(g_frame_dir, buf, w, h, seen) == 0)
+            printf("ui_runner_vm_clone FRAMEFILE name=%s w=%u h=%u seq=%llu bytes=%llu format=bgra8888 stride=%u\n", G7FF_NAME, w, h, (unsigned long long)seen, (unsigned long long)(G7FF_HDR + (uint64_t)w * 4 * h + G7FF_TRL), w * 4u);
+        else printf("ui_runner_vm_clone FRAMEFILE failed errno=%d (%s)\n", errno, strerror(errno));
+        fflush(stdout);
+    }
+}
+
 /* One picture of what the machine shows now, read back from the shared file this process itself publishes to (read only: nothing is written anywhere). Downsampled to at most 96 columns and printed
    as hex RGB on ONE line so the app can draw it; plus a coarse class. The class is an ESTIMATE from pixel statistics (black / small bright content / content): it cannot say whether content is the Apple logo,
    a progress bar or a desktop; the picture itself is what to look at. */
@@ -270,32 +293,35 @@ static void frame_line(void) {
     const char *cls = nb == 0 ? "all-black" : pct < 5 ? "mostly-black-small-content" : colors < 12 ? "few-colors-content" : "many-colors-content";
     printf("ui_runner_vm_clone FRAME src=%ux%u out=%ux%u class=%s nonblack_pct=%lu colors=%u estimate=pixel-statistics-only data=%s\n", w, h, ow, oh, cls, pct, colors, hex);
     fflush(stdout); free(hex);
-    /* integ7b T9: the same picture at its own size, as a file for the app (the hex line above stays a low-resolution diagnostic; the app's preview does not use it). Short line, no pixels. */
-    if (g_frame_dir[0]) {
-        if (g_overlay) {   /* HOST OVERLAY: drawn on this process's own copy, never into the guest picture or the shared file; green = the guest's pointer feedback, orange = host estimate (dead reckoning / frozen feedback) */
-            HvTouchDiag od; int drawn = 0;
-            if (g_inj_on) { hv_touch_diag(&g_inj.touch, &od);
-                if (od.pointer_known) {
-                    HvOverlayPointer op = { (int)lround(od.pointer_x), (int)lround(od.pointer_y), g_inj.dw, g_inj.dh, od.pointer_confirmed, od.has_target, (int)lround(od.target_x), (int)lround(od.target_y) };
-                    drawn = hv_overlay_draw(buf, (int)w, (int)h, (int)w * 4, &op);
-                } }
-            if (drawn) g_overlay_drawn++; else g_overlay_skipped++;
-            printf("ui_runner_vm_clone OVERLAY: HOST-DRAWN pointer marker %s in the frame file copy (drawn %lu, not drawn %lu); it shows where the host aimed injected input, NOT where the guest's own cursor is\n",
-                   drawn ? "drawn" : "not drawn (host pointer position not known yet)", g_overlay_drawn, g_overlay_skipped);
-        }
-        if (g7ff_publish(g_frame_dir, buf, w, h, seen) == 0)
-            printf("ui_runner_vm_clone FRAMEFILE name=%s w=%u h=%u seq=%llu bytes=%llu format=bgra8888 stride=%u\n", G7FF_NAME, w, h, (unsigned long long)seen, (unsigned long long)(G7FF_HDR + (uint64_t)w * 4 * h + G7FF_TRL), w * 4u);
-        else printf("ui_runner_vm_clone FRAMEFILE failed errno=%d (%s)\n", errno, strerror(errno));
-        fflush(stdout);
-    }
+    publish_frame_file(buf, w, h, seen);
     s_buf = buf; s_cap = cap;
+}
+
+/* D45: continuous presentation. Called from the main loop; does nothing unless --frame-file-auto-ms was given. When a look is due it reads the newest picture of the shared file (the frame pump fills it
+   ten times a second), and publishes g7_frame.bin + the FRAMEFILE line only if the PIXELS changed (host/frame_auto.h). The app already loads the file whenever a FRAMEFILE line arrives (at most once a
+   second), so a picture the guest drew reaches the screen without anybody asking. Never touches the guest; costs one copy + one hash of the picture per look. */
+static HvFrameAuto g_fauto;
+static void frame_auto_look(uint64_t now_ms) {
+    static uint8_t *s_abuf; static size_t s_acap;
+    if (!hv_frame_auto_due(&g_fauto, now_ms) || !g_frame_dir[0]) return;
+    if (!s_abuf) { s_acap = (size_t)1920 * 1080 * 4; s_abuf = malloc(s_acap); if (!s_abuf) { s_acap = 0; hv_frame_auto_looked(&g_fauto, now_ms); return; } }
+    uint64_t seen = 0; uint32_t w = 0, h = 0;
+    uint8_t *buf = s_abuf; size_t cap = s_acap;
+    int r = hv_shm_read_frame_grow(g_shm, &seen, &buf, &cap, &w, &h);
+    s_abuf = buf; s_acap = cap;
+    if (r != 1 || !w || !h || (size_t)w * h * 4 > cap) { hv_frame_auto_looked(&g_fauto, now_ms); return; }
+    uint64_t hash = hv_frame_hash(buf, w, h);
+    if (!hv_frame_auto_decide(&g_fauto, now_ms, hash, w, h)) return;
+    publish_frame_file(buf, w, h, seen);   /* may draw the HOST pointer marker into buf: the hash above was taken before */
+    hv_frame_auto_published(&g_fauto, now_ms, hash, w, h);
+    if (g_fauto.published == 1 || g_fauto.published % 100 == 0) { printf("ui_runner_vm_clone FRAME-AUTO: every %u ms when the picture changed; published %llu, looks %llu, unchanged %llu, keep-alive %llu (the FRAMEFILE line above is the answer the app reads)\n", g_fauto.interval_ms, (unsigned long long)g_fauto.published, (unsigned long long)g_fauto.checks, (unsigned long long)g_fauto.same, (unsigned long long)g_fauto.keepalive); fflush(stdout); }
 }
 
 int main(int argc, char **argv) {
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL; HvClone cl;
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
-    long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
+    long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
     
     for (int i = 1; i < argc; i++) {
         int more = i + 1 < argc;
@@ -305,6 +331,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ecid-dir") && more) ecid_dir = argv[++i];
         else if (!strcmp(argv[i], "--direct")) direct = 1;
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
+        else if (!strcmp(argv[i], "--frame-file-auto-ms") && more) { frame_auto_ms = atol(argv[++i]); if (hv_frame_auto_init(&g_fauto, frame_auto_ms) != 0) { fprintf(stderr, "ui_runner_vm_clone: --frame-file-auto-ms must be 0 (off) or %u..%u\n", HV_FRAME_AUTO_MIN_MS, HV_FRAME_AUTO_MAX_MS); return 2; } }   /* default OFF: publish g7_frame.bin by itself when the picture changed (host/frame_auto.h) */
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
@@ -316,7 +343,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr-zero)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --xhci-intr-zero)\n", argv[i]);
             return 2;
         }
     }
@@ -332,6 +359,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (frame_auto_ms) printf("ui_runner_vm_clone FRAME-AUTO: ON, %ld ms (--frame-file-auto-ms): g7_frame.bin is written by the runner when the picture changed, not only on a \"frame\" request\n", frame_auto_ms);
     install_crash_reports();
 
     char names[512], left[512];
@@ -587,6 +615,7 @@ int main(int argc, char **argv) {
         hv_runner_pump_pointer(g_run);
         double t = now();
         if (t >= next_frame) { hv_runner_pump_frame(g_run); next_frame = t + 0.1; }
+        if (frame_auto_ms) frame_auto_look((uint64_t)(t * 1000.0));
         hv_shm_heartbeat(g_shm);
         if (t >= next_mem) {   /* one memory line every 10 s (read-only procfs), the slower PSS on the first and every 10th */
             HvG7Mem m; hv_g7m_sample(&m); char ml[HV_G7M_LINE_MAX]; hv_g7m_line(ml, sizeof ml, (uint64_t)(t - tstart), &m); fputs(ml, stdout);

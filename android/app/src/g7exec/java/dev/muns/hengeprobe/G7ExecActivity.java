@@ -50,6 +50,7 @@ public class G7ExecActivity extends Activity {
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
     // integ7b T9: the live picture is the runner's full-resolution file (G7FrameFile), read into ONE reused Bitmap; the hex FRAME line is only a diagnostic text
     private final G7FrameFile.Reader cbReader = new G7FrameFile.Reader();
+    private final G7FrameFile.AutoRefresh cbAutoPolicy = new G7FrameFile.AutoRefresh(); private CheckBox cbAuto;   // live refresh: default OFF, not remembered
     private android.graphics.Bitmap cbBitmap; private android.graphics.drawable.BitmapDrawable cbDrawable;
     private G7FrameFile.Info cbShownInfo; private long cbLastReadMs; private int cbShownW, cbShownH; private String cbFileNote = "";
     private static volatile boolean cloneCancel;   // static: the copy thread outlives the Activity; a recreated Activity's cancel button must still reach it
@@ -196,6 +197,8 @@ public class G7ExecActivity extends Activity {
         root.addView(cbScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().density * 360)));
         cbFrame = new Button(this); cbFrame.setText("지금 화면 확인(러너에 요청)"); root.addView(cbFrame);
         cbFrame.setOnClickListener(v -> { G7CloneBoot.Run r = G7CloneBoot.current(); if (r == null || r.finished()) status.setText("실행 중인 복제본 부팅이 없습니다."); else { r.requestFrame(); status.setText("화면을 요청했습니다. 러너 응답이 아래(이미지 자리)에 표시됩니다. 화면이 아직 없으면 그 이유가 나옵니다."); } });
+        cbAuto = shortBox("화면 자동 갱신 (기본 꺼짐, 기억 안 함; 켜면 약 5초마다 러너에 화면을 요청해 버튼 없이 갱신. 전체 해상도 사본을 읽으므로 4K에서는 요청마다 약 33 MB를 읽음)"); cbAuto.setChecked(false);
+        cbAuto.setOnCheckedChangeListener((v, on) -> cbAutoPolicy.setOn(on)); root.addView(cbAuto);
         cbImage = new ImageView(this); cbImage.setAdjustViewBounds(false); cbImage.setFocusable(false);   // fixed reserved area: the page height never changes when a picture arrives
         root.addView(cbImage, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().density * 240)));
         cbBig = new Button(this); cbBig.setText("화면 크게 보기(현재 사본)"); cbBig.setAllCaps(false); root.addView(cbBig);
@@ -872,6 +875,8 @@ public class G7ExecActivity extends Activity {
         showCloneBox(r);
         G7FrameFile.Info fi = r.frameFile();
         long nowMs = System.currentTimeMillis();
+        if (fi != null) cbAutoPolicy.answered(fi.seq);
+        if (cbAutoPolicy.shouldRequest(nowMs, r.finished())) r.requestFrame();   // only when the person ticked the box
         if (fi != null && fi != cbShownInfo && nowMs - cbLastReadMs >= 1000) { cbLastReadMs = nowMs; loadFullFrameAsync(fi); }   // throttled: at most one read a second, on a worker thread
         G7CloneBoot.Frame f = r.frame();   // the low-resolution diagnostic (96x64 hex line): statistics text only, never drawn
         if (cbShownW > 0 || f != null) {

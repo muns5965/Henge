@@ -24,7 +24,9 @@
 typedef struct HvDispBuf HvDispBuf;
 
 /* Larger frames are refused (a phone has no use for them and the copy would be huge): 4096 x 4096 at most, both sides at least 1. */
+#ifndef HV_DISP_MAX_DIM   /* default unchanged; a build may raise it to at most HV_SHM_MAX_DIM (8192) together with G7FrameFile.setMaxDim(8192) on the app side */
 #define HV_DISP_MAX_DIM 4096u
+#endif
 
 enum { HV_DISP_NEW = 1, HV_DISP_NONE = 0, HV_DISP_CLOSED = -1, HV_DISP_REJECTED = -2 };
 

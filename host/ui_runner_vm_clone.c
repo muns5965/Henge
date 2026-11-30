@@ -239,15 +239,19 @@ static void status_line(const char *tag) {
    as hex RGB on ONE line so the app can draw it; plus a coarse class. The class is an ESTIMATE from pixel statistics (black / small bright content / content): it cannot say whether content is the Apple logo,
    a progress bar or a desktop; the picture itself is what to look at. */
 static void frame_line(void) {
-    size_t cap = (size_t)1920 * 1080 * 4;
-    uint8_t *buf = malloc(cap);
+    /* F3: the copy buffer is kept between requests (grown by hv_shm_read_frame_grow, never freed here): with the app's optional auto refresh a 1080p/4K malloc + free of 8-33 MB per request is avoided */
+    static uint8_t *s_buf; static size_t s_cap;
+    if (!s_buf) { s_cap = (size_t)1920 * 1080 * 4; s_buf = malloc(s_cap); if (!s_buf) s_cap = 0; }
+    size_t cap = s_cap;
+    uint8_t *buf = s_buf;
     if (!buf) { printf("ui_runner_vm_clone FRAME none (no memory for a copy)\n"); fflush(stdout); return; }
     uint64_t seen = 0; uint32_t w = 0, h = 0;
     int r = hv_shm_read_frame_grow(g_shm, &seen, &buf, &cap, &w, &h);
-    if (r != 1 || w == 0 || h == 0 || (size_t)w * h * 4 > cap) { printf("ui_runner_vm_clone FRAME none class=no-frame (read=%d)\n", r); fflush(stdout); free(buf); return; }
+    s_buf = buf; s_cap = cap;   /* the helper may have reallocated it */
+    if (r != 1 || w == 0 || h == 0 || (size_t)w * h * 4 > cap) { printf("ui_runner_vm_clone FRAME none class=no-frame (read=%d)\n", r); fflush(stdout); return; }
     uint32_t ow = w < 96 ? w : 96, oh = (uint32_t)((uint64_t)h * ow / w); if (oh < 1) oh = 1; if (oh > 64) oh = 64;
     char *hex = malloc((size_t)ow * oh * 6 + 1);
-    if (!hex) { printf("ui_runner_vm_clone FRAME none (no memory for the line)\n"); fflush(stdout); free(buf); return; }
+    if (!hex) { printf("ui_runner_vm_clone FRAME none (no memory for the line)\n"); fflush(stdout); return; }
     static uint8_t bins[4096]; memset(bins, 0, sizeof bins);
     size_t k = 0; unsigned long nb = 0, total = (unsigned long)ow * oh;
     for (uint32_t y = 0; y < oh; y++) for (uint32_t x = 0; x < ow; x++) {
@@ -283,7 +287,7 @@ static void frame_line(void) {
         else printf("ui_runner_vm_clone FRAMEFILE failed errno=%d (%s)\n", errno, strerror(errno));
         fflush(stdout);
     }
-    free(buf);
+    s_buf = buf; s_cap = cap;
 }
 
 int main(int argc, char **argv) {

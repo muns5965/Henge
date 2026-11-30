@@ -94,6 +94,9 @@ void hv_vm_set_hold_last_surface(int on);
 /* 1 (Android runners): with no GPU frame, show the guest's last-swapped PVG surface before the boot_args framebuffer, and run the boot_args survey log (g7_boot_fb_tick). Default 0 = origin/main: GPU frame, else boot_args. Call before hv_vm_create. */
 void hv_vm_set_pvg_surface_fallback(int on);
 int hv_vm_pvg_surface_fallback(void);
+/* Optional in-place filter on the PVG-surface scan-out picture (host/scanout_hook.h). NULL (the default, and what every platform keeps unless the lagfx glue sets it under LAGFX_GAMMA_APPLY=1) = no change. */
+#include "scanout_hook.h"
+void hv_vm_set_scanout_filter(HvScanoutFilter f);
 void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored);
 
 /* Runs CPU 0 on a new thread (unless the caller runs it: cpu0 = 0), the other

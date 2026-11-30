@@ -16,6 +16,12 @@ public final class G7FrameFile {
     private G7FrameFile() { }
     public static final String NAME = "g7_frame.bin";
     public static final int HDR = 32, TRL = 16, MAX_DIM = 4096;
+    /** The end-to-end ceiling per side: the shared file (HV_SHM_MAX_DIM 8192) and g7ff_publish (G7FF_MAX_DIM 8192) cannot carry more. MAX_DIM (4096, = HV_DISP_MAX_DIM's default) stays the default; a larger picture
+     *  (8192x4320 BGRA is 135 MiB, plus the Bitmap of the same size) is accepted only after setMaxDim(), which nothing calls by default. The runner side needs the matching -DHV_DISP_MAX_DIM=8192u build. */
+    public static final int HARD_MAX_DIM = 8192;
+    private static volatile int maxDim = MAX_DIM;
+    public static void setMaxDim(int d) { maxDim = Math.max(1, Math.min(HARD_MAX_DIM, d)); }
+    public static int maxDim() { return maxDim; }
     public static final int BAND_ROWS = 64;
 
     public static final int OK = 0, NO_FILE = 1, BAD_HEADER = 2, TORN = 3, TOO_BIG = 4, IO_ERROR = 5;
@@ -43,7 +49,7 @@ public final class G7FrameFile {
                 if (!magic(h, 0, "G7FRAME1")) return BAD_HEADER;
                 long w = u32(h, 8), ht = u32(h, 12), fmt = u32(h, 16), stride = u32(h, 20), seq0 = u64(h, 24);
                 if (fmt != 1 || w < 1 || ht < 1 || stride != w * 4) return BAD_HEADER;
-                if (w > MAX_DIM || ht > MAX_DIM) return TOO_BIG;
+                if (w > maxDim || ht > maxDim) return TOO_BIG;
                 if (len != HDR + stride * ht + TRL) return BAD_HEADER;
                 if (!trailerOk(r, len, seq0)) return TORN;
                 int iw = (int) w, ih = (int) ht;
@@ -80,6 +86,32 @@ public final class G7FrameFile {
     static long u32(byte[] b, int o) { return (b[o] & 0xffL) | ((b[o + 1] & 0xffL) << 8) | ((b[o + 2] & 0xffL) << 16) | ((b[o + 3] & 0xffL) << 24); }
     static long u64(byte[] b, int o) { return u32(b, o) | (u32(b, o + 4) << 32); }
 
+    /** Optional live refresh: when on, the activity asks the runner for a picture itself instead of waiting for the button. Default OFF. Pure policy (no clock, no Android): the caller passes the time.
+     *  At most one request per interval (never faster than MIN_INTERVAL_MS), and no new request while the last one is unanswered, until UNANSWERED_RETRY_MS has passed (a lost answer must not stop the refresh for good). */
+    public static final class AutoRefresh {
+        public static final long MIN_INTERVAL_MS = 2000, DEFAULT_INTERVAL_MS = 5000, UNANSWERED_RETRY_MS = 15000;
+        private boolean on; private long intervalMs = DEFAULT_INTERVAL_MS, lastReqMs = -1, answeredSeq = -1, reqSeqAtAsk = -1;
+        public int requests;
+        public void setOn(boolean v) { on = v; if (!v) lastReqMs = -1; }
+        public boolean isOn() { return on; }
+        public void setIntervalMs(long ms) { intervalMs = Math.max(MIN_INTERVAL_MS, ms); }
+        public long intervalMs() { return intervalMs; }
+        /** The newest picture's sequence number the app has seen (a FRAMEFILE answer). */
+        public void answered(long seq) { answeredSeq = seq; }
+        /** True when the caller should send "frame" to the runner now (and has then to call nothing else: the request is counted here). */
+        public boolean shouldRequest(long nowMs, boolean runFinished) {
+            if (!on || runFinished) return false;
+            if (lastReqMs >= 0) {
+                long since = nowMs - lastReqMs;
+                if (since < 0) { lastReqMs = nowMs; return false; }   // the clock went backwards: wait a full interval from now
+                if (since < intervalMs) return false;
+                if (answeredSeq == reqSeqAtAsk && since < UNANSWERED_RETRY_MS) return false;   // the previous request has no newer answer yet
+            }
+            lastReqMs = nowMs; reqSeqAtAsk = answeredSeq; requests++;
+            return true;
+        }
+    }
+
     /** The runner's FRAMEFILE answer: ui_runner_vm_clone FRAMEFILE name=g7_frame.bin w=W h=H seq=N bytes=B format=bgra8888 stride=S. Null when it does not match exactly (a name other than NAME is refused: never a path). */
     public static final class Info {
         public final int w, h; public final long seq;
@@ -91,7 +123,7 @@ public final class G7FrameFile {
         java.util.regex.Matcher m = LINE.matcher(line);
         if (!m.matches()) return null;
         long w = Long.parseLong(m.group(1)), h = Long.parseLong(m.group(2)), bytes = Long.parseLong(m.group(4)), stride = Long.parseLong(m.group(5));
-        if (w < 1 || h < 1 || w > MAX_DIM || h > MAX_DIM || stride != w * 4 || bytes != HDR + stride * h + TRL) return null;
+        if (w < 1 || h < 1 || w > maxDim || h > maxDim || stride != w * 4 || bytes != HDR + stride * h + TRL) return null;
         long seq; try { seq = Long.parseLong(m.group(3)); } catch (NumberFormatException e) { return null; }
         return new Info((int) w, (int) h, seq);
     }

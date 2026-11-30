@@ -615,6 +615,14 @@ int hv_vm_panic_probe(uint32_t *hits, HvPanicHit *first, HvPanicHit *last) {
     return 1;
 }
 
+/* 1 when the first recorded halt reason of the machine is a guest pvpanic (HV_HALT_PANIC); 0 otherwise (still running, PSCI, host stop, engine fatal). hv_machine_halt keeps the first reason, so a
+   panic that came first is not overwritten by the host stop that follows it. Read-only. */
+int hv_vm_guest_panic(void) {
+    for (int i = 0; i < m.ncpus; i++)
+        if (m.cpus[i] && __atomic_load_n(&m.cpus[i]->halted, __ATOMIC_ACQUIRE) == HV_HALT_PANIC) return 1;
+    return 0;
+}
+
 const char *hv_vm_reason_name(int r) {
     switch (r) {
     case HV_EXIT_HALT: return "halt";

@@ -450,7 +450,7 @@ public final class G7CloneBoot {
             G7RunVerdict rv = G7RunVerdict.parse(v);
             String more = "";
             if (rv != null && rv.structured) {
-                String oc = rv.isRestart() ? "게스트가 재시작을 요청함(SYSTEM_RESET)" : rv.outcome.equals("shutdown") ? "게스트가 종료를 요청함(SYSTEM_OFF)" : rv.outcome.equals("halt-other") ? "PSCI 기록 없는 정지(정지 주소 등, 원인 미확인)" : rv.outcome.equals("host-stop") ? "호스트가 멈춤" : rv.outcome.equals("engine-fatal") ? "엔진 치명 오류(번역 실패로 엔진이 VM 전체를 멈춤, 로그의 ENGINE FATAL 줄 참조, 종료 코드 4)" : "종료 미확인";
+                String oc = rv.isRestart() ? "게스트가 재시작을 요청함(SYSTEM_RESET)" : rv.outcome.equals("shutdown") ? "게스트가 종료를 요청함(SYSTEM_OFF)" : rv.outcome.equals("halt-other") ? "PSCI 기록 없는 정지(정지 주소 등, 원인 미확인)" : rv.outcome.equals("host-stop") ? "호스트가 멈춤" : rv.outcome.equals("guest-panic") ? "게스트 커널 패닉(pvpanic 보고, 재시작이 아님. 로그의 panic 줄 참조)" : rv.outcome.equals("engine-fatal") ? "엔진 치명 오류(번역 실패로 엔진이 VM 전체를 멈춤, 로그의 ENGINE FATAL 줄 참조, 종료 코드 4)" : "종료 미확인";
                 more = " 결과: " + oc + ", 가동 " + rv.uptimeS + "초, CPU 스레드·디스크 작업자 정리: " + (rv.quiesced == 1 ? "완료" : rv.quiesced == 0 ? "일부 미종료" : "미보고") + ", 디스크 쓰기 " + rv.diskWrites + "건 중 거부 " + rv.diskWriteRefused + "건.";
             }
             if (rv != null && rv.structured && !rv.diskSplitText().isEmpty()) more += " " + rv.diskSplitText();   // root and AUX counted apart (new runners only); counts, not a persistence claim

@@ -33,6 +33,10 @@ public class G7RunVerdictTest {
         check(efv != null && efv.structured && efv.stopKind.equals("engine-fatal") && G7RunVerdict.ENGINE_FATAL.equals(efv.outcome) && !efv.isRestart() && efv.verifiedQuiesced() && efv.aux.writes == 7, "engine-fatal line parses, is not a restart");
         G7RunVerdict efx = G7RunVerdict.parse(ef.replace("outcome=engine-fatal", "outcome=engine-fatally"));
         check(efx != null && !efx.structured && efx.outcome == null && !efx.isRestart(), "a misspelt outcome is not interpreted (no structured fields)");
+        // 4c. a guest pvpanic: its own outcome, parsed, never a restart (even if a PSCI reset record is also present)
+        String gp = HEAD + " outcome=guest-panic psci=none quiesced=1 uptime_s=1 disk_writes=5 disk_write_refused=0";
+        G7RunVerdict gpv = G7RunVerdict.parse(gp + SPLIT + TAIL);
+        check(gpv != null && gpv.structured && G7RunVerdict.GUEST_PANIC.equals(gpv.outcome) && !gpv.isRestart() && gpv.aux.writes == 7, "guest-panic line parses, is not a restart");
         // 5. an incomplete split block is NOT half-read: the old fields still parse, the split block is ignored
         String half = STRUCT + " root_writes=10 root_write_bytes=40960" + TAIL;
         G7RunVerdict h = G7RunVerdict.parse(half);

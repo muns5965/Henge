@@ -707,12 +707,13 @@ int main(int argc, char **argv) {
     status_line("final");
     printf("ui_runner_vm_clone RESULT: %s (%s), ignored input lines %ld\n", confirmed ? "stopped, confirmed" : "STOP NOT CONFIRMED within the wait; ending the process anyway", why_stop, ignored);
     /* Structured end result for the app (appended AFTER macos_boot=..., so the app's older pattern, which ends in ".*$", still matches). outcome says what the app may do next: only a
-       confirmed guest SYSTEM_RESET is "restart"; everything the host ended, an unconfirmed stop, or a halt without a PSCI record is not. */
+       confirmed guest SYSTEM_RESET is "restart"; a guest pvpanic is "guest-panic"; everything the host ended, an unconfirmed stop, or a halt without a PSCI record is not. */
     uint32_t vfn = 0, vcpu = 0; uint64_t vpc = 0, vlr = 0;
     int have_psci = hv_vm_psci_halt_info(&vfn, &vcpu, &vpc, &vlr);
     const char *psci_name = !have_psci ? "none" : vfn == 0x84000008 ? "SYSTEM_OFF" : "SYSTEM_RESET";
     int guest_end = !strcmp(stop_kind, "guest-initiated");
-    const char *outcome = !confirmed ? "not-confirmed" : engine_fatal ? "engine-fatal" : !guest_end ? "host-stop" : !have_psci ? "halt-other" : vfn == 0x84000008 ? "shutdown" : "restart";
+    int guest_panic = hv_vm_guest_panic();   /* a pvpanic came first: never a restart, whatever the stop that followed */
+    const char *outcome = !confirmed ? "not-confirmed" : engine_fatal ? "engine-fatal" : guest_panic ? "guest-panic" : !guest_end ? "host-stop" : !have_psci ? "halt-other" : vfn == 0x84000008 ? "shutdown" : "restart";
     int qok = hv_vm_quiesced_ok();
     uint64_t wcalls = 0, wrefused = 0; hv_vm_disk_write_stats(&wcalls, &wrefused);
     HvDiskStats vr, va; hv_vm_disk_stats(&vr, &va);   /* the split counters: NEW optional trailing fields of the VERDICT line, after disk_write_refused= */

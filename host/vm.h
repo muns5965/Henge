@@ -128,6 +128,8 @@ void hv_vm_disk_stats(HvDiskStats *root, HvDiskStats *aux);
 /* The auxiliary-storage disk object of the running machine (NVRAM lives in it; host/g7_nvram.h observes and, opt-in, seeds it). Valid after hv_vm_create succeeded. */
 HvDisk *hv_vm_aux_disk(void);
 const char *hv_vm_reason_name(int reason);
+/* 1 when the machine stopped because the guest reported a panic (pvpanic); the first halt reason wins, so a later host stop does not hide it. */
+int hv_vm_guest_panic(void);
 /* Which PSCI call halted the machine (SYSTEM_OFF 0x84000008 or SYSTEM_RESET 0x84000009), and the CPU/PC/LR
    captured at that call (core/exception.c's psci(), core/machine.h's psci_halt_* fields) -- not reconstructed
    from CPU state after the fact. Returns 0 (every out-param left untouched) when the machine has not halted

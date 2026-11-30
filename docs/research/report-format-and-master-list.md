@@ -51,8 +51,17 @@
 | 29 | Android 전용 코드 사전 컴파일 검사(APK 전체 빌드 이전) | 구현 완료·CI 미확인 | tools/check-g7exec-java.sh(STUB/FULL), 중복 정의 재현 시 실패 확인 / FULL 모드는 CI에서 첫 실행 | 불필요 | P1 |
 | 30 | IPSW 다운로더 동시성 시험 플레이키(CI engine, ACT=[0,9] > 8) | 구현 완료·CI 대기 | 원인=시험 서버 카운터; 수정은 e3f5885 이후 CI에서 확인 필요 | 불필요 | P1 |
 | 31 | GPU 단계별 성공률 센서스(기존 로그 전수 분석: 생성·Draw·Submit·Fence·DEVICE_LOST·출력) | 완료(분석 산출물) | tools/gpu-census.py + docs/research/gpu-census*.md/tsv, 34런 / 쌍별 총 시도 수·180초 이후·Adreno 730/725 호스트 모델은 로그에서 알 수 없음 | 불필요 | P0 |
+| 32 | MSAA Resolve | 구현 완료·검증 대기(lavapipe) | g7-msaa da772ee: 구현+lavapipe 시험(ledger 이전 항목) / 게스트 MS 캡처 없음(게스트 요청 미관측), 기기 미검증, DeviceInfo MSAASamples=4 변경 금지 | 필요 | P2 |
+| 33 | AIR Atomic | 부분 구현 | 변환 매트릭스 evidence/2026-11-28/air-atomic-matrix.tsv(SUPPORTED_V / REFUSED 구분, 예: i64 반환 거부) / 거부 조합 구현·실사용 빈도 확인 필요 | 필요 | P2 |
+| 34 | Gamma | 분석 중 | 근거 문서 oss-display-gamma.md(Gamma descriptor 근거) / 현재 구현 대조·누락 확인 중(Agent H) | 필요 | P2 |
+| 35 | Blit·Fill·Copy | 부분 구현 | blit_decoder/blit_opcodes로 주요 연산 연결(M5 20%) / 미지원 opcode·mapped 복사 경계 목록 확인 중(Agent G) | 필요 | P2 |
+| 36 | 초기 Apple 로고 | 분석 중 | 근거 oss-bootfb.md: 로고는 iBoot가 boot_args.Video 프레임버퍼에 그림(XNU/PVG 아님) / 우리 경로에서 안 보이는 이유 미확정(Agent H) | 필요 | P2 |
+| 37 | VBL | 분석 중 | 근거 oss-display-events.md(이벤트 비트 0x8, 마스크 +0x104) / 구현 대조 중(Agent H) | 필요 | P2 |
+| 38 | JIT(256 MB 유지) | 구현 완료·검증 대기 | g7-jit3: emit 실패 재시도 정책·카운터·exact-set 메모리 계산 / 기기 로그로 효과 미확인(Agent I가 부팅 구간 비교) | 필요 | P2 |
+| 39 | RAM·Swap | 분석 중 | 기기 로그의 메모리/swap 수치 분석 대기(Agent I); 과제 미등록이던 항목 | 필요 | P3 |
+| 40 | GPU 실행 완료율(올바른 출력·이전 APK 대비) | 분석 중(Agent J) | #31 센서스는 로그 분석 산출물로 완료; 판정 세분화(지연 성공/완료 미확인/hard timeout/DEVICE_LOST/출력 오류/정상) + sha별 비교표 + 올바른 출력 비율 | 불필요(로그 기반) | P0 |
 
-기술 과제 집계(목록과 대조, ledger 144): 31건 / 최종 완료 3(#6 #7 #31) / 구현 완료·검증 대기 15(#3 #4 #5 #9 #10 #11 #12 #13 #16 #24 #25 #26 #27 #29 #30) / 부분 구현 6(#8 #17 #18 #20 #22 #23) / 분석 중 6(#1 #2 #14 #15 #19 #21) / 검증 중 1(#28) / 미착수 0 / 남은 28. 기기 검증까지 끝난 과제는 0.
+기술 과제 집계(목록과 대조, ledger 146): 40건 / 최종 완료 4(#6 #7 #28 #31) / 구현 완료·검증 대기 17(#3 #4 #5 #9 #10 #11 #12 #13 #16 #24 #25 #26 #27 #29 #30 #32 #38) / 부분 구현 8(#8 #17 #18 #20 #22 #23 #33 #35) / 분석 중 11(#1 #2 #14 #15 #19 #21 #34 #36 #37 #39 #40) / 검증 중 0 / 미착수 0 / 남은 36. 기기 검증까지 끝난 과제는 0.
 
 완료 기준: 기기 시험 불필요 과제는 호스트 시험+CI 성공 및 정해진 산출물이 있으면 완료 처리. 기기 필요 과제는 기기 검증 전에는 "구현 완료·검증 대기"까지만.
 
@@ -60,23 +69,23 @@
 ## C. 기존 핵심 개발 항목 20개 (상위 분류) — 31개 기술 과제는 아래 핵심 항목의 세부 과제
 | # | 핵심 항목 | 세부 과제(기술 과제 번호) | 담당 에이전트 |
 |---|---|---|---|
-| 1 | UberShader | #1 #2 #3 #4 #9 #10 #11 #31 | A·B·C |
+| 1 | UberShader | #1 #2 #3 #4 #9 #10 #11 #31 #40 | A·B·C |
 | 2 | Qualcomm Tile·SIMD·Imageblock | #18 | G |
 | 3 | Framebuffer Fetch | #8 #11 #17 | D |
-| 4 | MSAA Resolve | - | G |
-| 5 | AIR Atomic | - | G |
+| 4 | MSAA Resolve | #32 | G |
+| 5 | AIR Atomic | #33 | G |
 | 6 | Texture·Sampler | #8 #20 | D·G |
-| 7 | Gamma | - | H |
-| 8 | Blit·Fill·Copy | - | G |
+| 7 | Gamma | #34 | H |
+| 8 | Blit·Fill·Copy | #35 | G |
 | 9 | 기타 셰이더 변환 | #2 | B·G |
 | 10 | macOS 부팅·NVRAM | #13 #14 #15 | E |
-| 11 | 초기 Apple 로고 | - | H |
-| 12 | VBL | - | H |
+| 11 | 초기 Apple 로고 | #36 | H |
+| 12 | VBL | #37 | H |
 | 13 | PVG 검은 화면 | #19 #12 | H·C |
 | 14 | 키보드·마우스 | #22 | I |
-| 15 | JIT | - | I |
+| 15 | JIT | #38 | I |
 | 16 | Lock·Fence·Writeback | #3 #4 #5 #24 #27 | F |
-| 17 | RAM·Swap | - | I |
+| 17 | RAM·Swap | #39 | I |
 | 18 | 화면 출력·4K | #23 | H |
 | 19 | 실행 안정성 | #24 #25 #26 #29 #30 | F·J |
 | 20 | Android APK | #28 #29 | 통합·J |

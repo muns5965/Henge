@@ -1274,7 +1274,14 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 지시 중 '기존 핵심 개발 항목 20개' 목록은 저장소에 없어 항목별 작동 성공률 표는 아직 작성하지 못함.
 
 ## 145. 센서스 정정(clone-004) + 핵심 20개 항목 명문화
-- **정정**: ledger 144/센서스의 "TU27/A840 10회 중 9회 DEVICE_LOST, 1회(clone-004) 무오류"는 틀렸다. clone-004 런(1795954472564)의 lagfx 로그 `:210157`에 `exec not finished after the bounded wait (fence NOT signalled) draws=2 fetch_draws=1 last_pipe_ref=86 target=1920x1080`, 최종 `cq_pending=1 vk_wait_timeouts=1 held_exec_mask=0x2`가 있다. Uber draw는 그 런의 마지막 pass(4255)였고 첫 Uber draw 21 s 뒤에 시험이 끝나 DEVICE_LOST가 나올 시간이 없었다. 다른 런은 같은 순서(hang → 이후 DEVICE_LOST; 예: 1795959628507은 :21460 hang, :21517 DEVICE_LOST, 1795969353071은 :20620 hang, :41055 DEVICE_LOST)이다.
-- 결론: TU27/A840 Uber **10/10 최종 실패**(9 DEVICE_LOST + 1 fence 미완료). 정상 Uber draw 완료 런 0건. 같은 유형으로 TU26/A730 1795927374589, TU26/A725 1795951220809도 fence 미완료로 재분류. `tools/gpu-census.py`에 `FINAL_FAIL:uber_built_then_fence_unfinished` 분류 추가.
+- **정정**: ledger 144/센서스의 "TU27/A840 10회 중 9회 DEVICE_LOST, 1회(clone-004) 무오류"는 틀렸다. clone-004 런(1795954472564)의 lagfx 로그 `:210157`에 `exec not finished after the bounded wait (fence NOT signalled) draws=2 fetch_draws=1 last_pipe_ref=86 target=1920x1080`, 최종 `cq_pending=1 vk_wait_timeouts=1 held_exec_mask=0x2`가 있다. Uber draw는 그 런의 마지막 pass(4255)였고 첫 Uber draw 21 s 뒤에 시험이 끝났다(그 뒤 결과는 알 수 없다: DEVICE_LOST·hard timeout·늦은 완료 모두 가능). 다른 런은 같은 순서(fence 미서명 → 이후 DEVICE_LOST; 예: 1795959628507은 :21460 hang, :21517 DEVICE_LOST, 1795969353071은 :20620 hang, :41055 DEVICE_LOST)이다.
+- 결론(146에서 판정 정정): TU27/A840 Uber 생성 10/10, DEVICE_LOST 9/10, **완료 미확인 1/10**(fence 미서명 상태로 시험 종료), 정상 실행 입증 0/10. TU26/A730 1795927374589도 완료 미확인, TU26/A725 1795951220809는 fence 미서명 후 hard timeout(실패). `tools/gpu-census.py`에 `UNCONFIRMED:uber_built_fence_unfinished_at_end` 분류 추가.
 - 검토 지시 "clone-004만 오류 없음 → 조건 비교"의 전제가 사라졌다. 003과 004의 차이는 성공/실패가 아니라 첫 Uber draw 시점(+23~56 s 대 +137 s)과 관측 시간뿐이다.
 - 핵심 20개 항목은 `report-format-and-master-list.md` 섹션 C에 명문화(검토자 목록 복원).
+
+## 146. 센서스 판정 세분화 + 핵심 항목 연결 + 병렬 에이전트 A–J 시작
+- 검토 수용: `exec not finished after the bounded wait`만으로 최종 실패로 분류하지 않는다. `tools/gpu-census.py`: 이후 DEVICE_LOST/hard timeout 줄이 있으면 FINAL_FAIL, 없이 시험이 끝났으면 `UNCONFIRMED:uber_built_fence_unfinished_at_end`(완료 미확인). 해당: TU27/A840 clone-004(1795954472564), TU26/A730 1795927374589. TU26/A725 1795951220809는 fence 미서명 후 `cq: GPU FAULT (hard timeout)`(실패). 145의 "시간이 없었다" 표현은 추정이라 삭제.
+- 수정 수치(Uber, TU27/A840): 생성 10/10, DEVICE_LOST 9/10, 완료 미확인 1/10, 정상 실행 입증 0/10. Qualcomm A840: 생성 0/5(-13), 정상 실행 0/5. 핵심 지표를 '생성 성공률'이 아니라 '실행 완료율'로 둔다.
+- 아직 안 된 것: 개별 Submit(seq)과 Fence 완료 기록을 연결한 '지연 성공' 판정(Agent A/J 진행 중). 현재 도구는 줄 순서 기준.
+- 핵심 20개 중 과제 미연결 8개를 기술 과제 #32~#39로 등록(MSAA, AIR Atomic, Gamma, Blit·Fill·Copy, Apple 로고, VBL, JIT, RAM·Swap)하고 #40(GPU 실행 완료율·올바른 출력·이전 APK 비교)을 추가. 기술 과제 31→40, 남은 27→36. 상태는 저장소 문서·기존 항목의 근거만 반영(#32 MSAA lavapipe 구현, #38 JIT g7-jit3 구현은 기기 미검증).
+- 병렬 개발: 에이전트 A–J를 각자 worktree(wt6-X-henge/lagfx)에서 시작(기준 Henge f590485 / lagfx 5f94fa7). A 역할은 공통 실패 조건·정체 시점으로 조정, D에 캡처 목록 표시 항목(셰이더명·pipe_ref·draw·타깃·fetch) 지시, J에 판정 세분화 지시.

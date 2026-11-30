@@ -46,7 +46,7 @@
 | 24 | GPU sync guards 간헐 SIGSEGV | 부분 구현(방어 수정 있음 / 근본 원인 미확정 — 원인 해결이 완료 기준이므로 대기가 아닌 부분 구현으로 재분류, ledger 151) | shutdown에 제한 시간 wait-idle 추가+setvbuf; 수정 전 0/150·수정 후 0/40 크래시 = 비재현이라 가설 미증명 | 필요 | P1 |
 | 25 | 공통 run_id | 완료(호스트 + 실제 기기 산출물 확인, ledger 148) | G7RunId + lagfx 로그 첫 줄 `g7-run-id:`; 1796011443753 실행에서 VM 로그·GPU 로그 첫 줄·ZIP export-info 모두 20261130-130403-753 일치(run_id_consistent=yes) / 남은 것 없음 | 불필요 | P2 |
 | 26 | ZIP 내부 검증 | 완료(호스트 + 실제 기기 ZIP, ledger 148) | G7ZipVerify(CLI)+export-members.txt; 실제 기기 ZIP g7_export_20261130-130403-753에 프로젝트 검증기 실행: `ZIP OK: 153 members`, run_id 일치; 목록 152개의 크기·CRC 독립 대조 불일치 0 / 시간대 다른 PC 검증 결함 수정(Agent J) | 불필요 | P3 |
-| 27 | async 컴파일 호스트 시험 모음 | 구현 완료·호스트 시험 통과(CI 대기) | 에이전트 C: 롤백·혼합·다채널·종료·RSS 시험(arm64-pipe-async-bound-unit, lavapipe) / 실제 mapped surface·Compute 활성 경로 미시험 | 불필요 | P1 |
+| 27 | async 컴파일 호스트 시험 모음 | 구현 완료·호스트 시험 통과(종료 수명 결함 수정, ledger 153)(CI 대기) | 에이전트 C: 롤백·혼합·다채널·종료·RSS 시험(arm64-pipe-async-bound-unit, lavapipe) / 실제 mapped surface·Compute 활성 경로 미시험 | 불필요 | P1 |
 | 28 | 통합 APK CI 확인 | 완료(CI 성공) | 132da77 APK CI 성공(henge-g7-lagfx-test-apk 약 16.7 MB), IPA 성공 / 설치·기기 실행은 이 과제의 범위 밖(완료 기준: CI 성공) | 불필요 | P1 |
 | 29 | Android 전용 코드 사전 컴파일 검사(APK 전체 빌드 이전) | 구현 완료·CI 미확인 | tools/check-g7exec-java.sh(STUB/FULL), 중복 정의 재현 시 실패 확인 / FULL 모드는 CI에서 첫 실행 | 불필요 | P1 |
 | 30 | IPSW 다운로더 동시성 시험 플레이키(CI engine, ACT=[0,9] > 8) | 구현 완료·CI 대기 | 원인=시험 서버 카운터; 수정은 e3f5885 이후 CI에서 확인 필요 | 불필요 | P1 |

@@ -49,6 +49,8 @@ static int g_drop_acks;                 /* OUT pieces on ep 0x02 are taken and n
 static int g_ack_delay_ms;              /* each OUT piece is answered after this long */
 static int g_in_len = 64;               /* an IN request is answered with this many bytes (0: not answered at all) */
 __attribute__((weak)) void hv_libusb_set_queue_wait_ms(int ms) { (void)ms; } /* old sources have no hook */
+__attribute__((weak)) void hv_libusb_set_strict_queue(int on) { (void)on; }
+int hv_libusb_strict_queue(void);
 static int g_out_bytes, g_out_pieces, g_acks_sent;   /* what the guest was given on the OUT endpoint 0x02 */
 static int g_fail_threads;              /* the wrapped pthread_create fails (except for the fake guest itself) */
 static pthread_t g_th;
@@ -149,6 +151,23 @@ static void s_in_full(void) {
     Job *b = bulk(0x81, 64, 1500);
     libusb_submit_transfer(b->t); pump(b, 4000);
     EXPECT(b->calls == 1 && b->status == LIBUSB_TRANSFER_COMPLETED && b->actual == 64, "in_full: the next IN transfer asks the guest again and gets its 64 bytes (status %d, actual %d, %d ms)", b->status, b->actual, b->took_ms);
+    libusb_free_transfer(a->t); libusb_free_transfer(b->t);
+    teardown();
+}
+
+/* D18 default (strict queue OFF = origin/main, the macOS / iOS restore stack): a request that cannot be queued ends the transfer at once with NO_DEVICE, no waiting, no ack debt. */
+static void s_default_mode(void) {
+    hv_libusb_set_strict_queue(0);
+    EXPECT(hv_libusb_strict_queue() == 0, "default_mode: strict queue is off");
+    if (setup()) { printf("FAIL harness\n"); exit(2); }
+    ST(g_paused, 1);
+    fill_requests();
+    Job *a = bulk(0x81, 64, 0);
+    libusb_submit_transfer(a->t); pump(a, 3000);
+    EXPECT(a->calls == 1 && a->status == LIBUSB_TRANSFER_NO_DEVICE && a->took_ms < 1000, "default_mode: a full ring ends an IN transfer at once with NO_DEVICE (status %d, %d ms)", a->status, a->took_ms);
+    Job *b = bulk(0x02, 40000, 0);
+    libusb_submit_transfer(b->t); pump(b, 3000);
+    EXPECT(b->calls == 1 && b->status == LIBUSB_TRANSFER_NO_DEVICE && b->took_ms < 1000, "default_mode: a full ring ends an OUT transfer at once with NO_DEVICE, no 60 s wait (status %d, %d ms)", b->status, b->took_ms);
     libusb_free_transfer(a->t); libusb_free_transfer(b->t);
     teardown();
 }
@@ -384,6 +403,8 @@ static void s_workers(void) {
 int main(int argc, char **argv) {
     const char *sc = argc > 1 ? argv[1] : "all";
     int all = !strcmp(sc, "all");
+    hv_libusb_set_strict_queue(1);   /* every scenario below is about the strict mode (the Android restore runner's); default_mode checks the other one */
+    if (!strcmp(sc, "default_mode")) s_default_mode();
     if (all || !strcmp(sc, "in_full")) s_in_full();
     if (all || !strcmp(sc, "out_room")) s_out_room();
     if (all || !strcmp(sc, "lost")) s_lost();

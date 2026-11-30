@@ -189,6 +189,13 @@ size_t hv_pvg_lite_chan_diag(HvPvgLite *p, char *out, size_t cap) {
     return len;
 }
 
+/* D9 (platform-compat audit): a command whose length is not a multiple of 4 is dropped only when this is on. Default OFF = the behaviour of origin/main (macOS/iOS/Linux):
+   such a length is accepted and the ring keeps walking (the header reads are byte-wise, so a non-4-aligned position is safe). The Android clone runner turns it on. The other checks
+   in do_root/do_channel (pending >= 12, length <= bytes pending) stay unconditional: without them rp could be moved past wp and the walk would run through ~4 GiB of stale ring. */
+static int g_strict_len4;
+void hv_pvg_lite_set_strict_len4(int on) { g_strict_len4 = on != 0; }
+int hv_pvg_lite_strict_len4(void) { return g_strict_len4; }
+
 static void do_root(HvPvgLite *p) {
     uint64_t buf = (uint64_t)reg(p, 0x1030) << 14;
     uint32_t off = reg(p, 0x1010), size = reg(p, 0x1004), wp = reg(p, 0x1008);
@@ -206,7 +213,7 @@ static void do_root(HvPvgLite *p) {
         uint32_t at = p->root_rp % ring, hdr[3] = {0, 0, 0};
         if (pending >= 12)
             for (int i = 0; i < 3; i++) { int ok = 1; hdr[i] = root_ring32(p, buf, off, ring, at + 4u * i, &ok); }
-        if (pending < 12 || hdr[1] < 12 || hdr[1] > pending || (hdr[1] & 3)) {
+        if (pending < 12 || hdr[1] < 12 || hdr[1] > pending || ((hdr[1] & 3) && g_strict_len4)) {
             fprintf(stderr, "hengevm: pvg-lite: bad root command %x length %x (%x bytes pending)\n", hdr[0], hdr[1], pending);
             p->root_rp = wp;
             break;
@@ -1139,7 +1146,7 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
                 ring_read(p, table, size, rd + 4u * i, b4, 4);
                 hdr[i] = (uint32_t)b4[0] | (uint32_t)b4[1] << 8 | (uint32_t)b4[2] << 16 | (uint32_t)b4[3] << 24;
             }
-        if (pending < 12 || hdr[1] < 12 || hdr[1] > pending || (hdr[1] & 3)) {
+        if (pending < 12 || hdr[1] < 12 || hdr[1] > pending || ((hdr[1] & 3) && g_strict_len4)) {
             fprintf(stderr, "hengevm: pvg-lite: channel %u: bad command %x length %x at %x (%x bytes pending)\n", ch, hdr[0], hdr[1], rd, pending);
             rd = wr;
             break;

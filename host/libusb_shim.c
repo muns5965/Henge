@@ -291,10 +291,19 @@ static void complete(Xfer *x, enum libusb_transfer_status st, int actual) {
    there): wait for room, in short steps, until the transfer's own deadline; a cancel ends the wait. Nothing is queued by a failed try, so trying again repeats no data. */
 /* The longest a request waits for room in the guest's request ring when the transfer has no time limit of its own (usbmuxd passes 0), and the longest a new OUT transfer waits for
    the answers an earlier, ended one left behind. Before this, a full ring failed at once with NO_DEVICE. Test hook below. */
+/* D18 (platform-compat audit): the shim's STRICT QUEUE mode. Default OFF = origin/main behaviour (macOS / iOS restore stack, Linux): a request that cannot be queued ends the transfer at once with
+   NO_DEVICE, an OUT transfer that ended early leaves no ack debt (the next transfer does not wait for the answers), and a response the virtio-usb layer reports as dropped is not looked for.
+   ON (hv_libusb_set_strict_queue(1), called by the Android G7 restore runner, host/g7_runner_real.c): wait up to g_queue_wait_ms for room in the guest's ring, settle the ack debt before the
+   next OUT, and end a transfer whose answer was dropped with ERROR. What stays unconditional (shared defect fixes: use-after-free of the device on handle close, double submission, stale state
+   of a finished connection reaching the next one, deadlines counted in real time, a worker that did not start): they only differ from origin/main in situations that were broken there. */
+static int g_strict_queue;
+void hv_libusb_set_strict_queue(int on) { __atomic_store_n(&g_strict_queue, on != 0, __ATOMIC_RELEASE); }
+int hv_libusb_strict_queue(void) { return __atomic_load_n(&g_strict_queue, __ATOMIC_ACQUIRE); }
 static int g_queue_wait_ms = 60000;
 void hv_libusb_set_queue_wait_ms(int ms) { g_queue_wait_ms = ms > 0 ? ms : 60000; }
 #define SHIM_QUEUE_WAIT_MS g_queue_wait_ms
 static int send_when_room(Xfer *x, int64_t end, uint8_t type, uint8_t ep, const void *data, uint32_t len) {
+    if (!hv_libusb_strict_queue()) return hv_vusb_send_bound(g_usb, type, ep, data, len, x->dev->session);   /* origin/main: one try, a failure ends the transfer */
     for (;;) {
         int r = hv_vusb_send_bound(g_usb, type, ep, data, len, x->dev->session);   /* only into the connection this transfer was submitted on */
         if (r != HV_VUSB_E_FULL) return r;
@@ -304,6 +313,7 @@ static int send_when_room(Xfer *x, int64_t end, uint8_t type, uint8_t ep, const 
     }
 }
 static enum libusb_transfer_status send_failure_status(int r) {
+    if (!hv_libusb_strict_queue()) return LIBUSB_TRANSFER_NO_DEVICE;   /* origin/main: every failed send was reported as the device being gone */
     return r == -100 ? LIBUSB_TRANSFER_CANCELLED : r == HV_VUSB_E_OFFLINE ? LIBUSB_TRANSFER_NO_DEVICE : LIBUSB_TRANSFER_ERROR;
 }
 
@@ -315,13 +325,14 @@ static uint32_t epoch_now(void) {
 }
 /* `n` answers of an OUT transfer that is ending now are still to come (see g_ack_debt). Not if the connection ended meanwhile: the reset already forgot them. */
 static void debt_add(int ix, uint32_t epoch, int n) {
-    if (n <= 0) return;
+    if (n <= 0 || !hv_libusb_strict_queue()) return;
     pthread_mutex_lock(&g_mu);
     if (epoch == g_epoch) g_ack_debt[ix] += (uint32_t)n;
     pthread_mutex_unlock(&g_mu);
 }
 /* Before an OUT transfer sends anything: take the answers an earlier transfer left. 0: none left; else the status to end the transfer with. */
 static int settle_debt(Xfer *x, int ix, uint8_t ep, int64_t end, uint32_t epoch) {
+    if (!hv_libusb_strict_queue()) return 0;
     for (;;) {
         pthread_mutex_lock(&g_mu);
         uint32_t left = epoch == g_epoch ? g_ack_debt[ix] : 0;
@@ -414,7 +425,7 @@ static void run(Xfer *x) {
                     if (limit && shim_mono_ms() >= end) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_TIMED_OUT, 0); return; }
                     continue;
                 }
-                if (hv_vusb_take_lost(g_usb, ep)) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_ERROR, 0); return; }
+                if (hv_libusb_strict_queue() && hv_vusb_take_lost(g_usb, ep)) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_ERROR, 0); return; }
                 if (__atomic_load_n(&x->cancel, __ATOMIC_ACQUIRE)) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_CANCELLED, 0); return; }
                 if (limit && shim_mono_ms() >= end) { debt_add(ix, epoch, acks); complete(x, LIBUSB_TRANSFER_TIMED_OUT, 0); return; }
             }
@@ -502,7 +513,7 @@ static void run(Xfer *x) {
             complete(x, st, n);
             return;
         }
-        if (hv_vusb_take_lost(g_usb, ep)) {   /* the answer this transfer waits for was dropped (response ring full): it will never come */
+        if (hv_libusb_strict_queue() && hv_vusb_take_lost(g_usb, ep)) {   /* the answer this transfer waits for was dropped (response ring full): it will never come */
             if (in) {
                 pthread_mutex_lock(&g_mu);
                 if (epoch == g_epoch) g_outstanding[ix] = 0;   /* the guest's request is spent: the next transfer asks again (this connection's count only) */

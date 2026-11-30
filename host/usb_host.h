@@ -59,6 +59,9 @@ int hv_libusb_data_transfer_count(void); /* bulk/interrupt/isochronous transfers
 int hv_libusb_xfer_dev_refs(int *acquired, int *released);
 /* How long a bulk transfer waits for room in the guest's request ring, and for the answers an earlier OUT transfer left, when it has no time limit of its own (default 60000 ms). For tests. */
 void hv_libusb_set_queue_wait_ms(int ms);
+/* Strict queue mode of the shim (default OFF = origin/main: a full ring fails the transfer at once with NO_DEVICE, no ack debt, no lost-answer detection). ON: wait for room, settle ack debt, end on a dropped answer. Process-wide; the Android G7 restore runner turns it on. */
+void hv_libusb_set_strict_queue(int on);
+int hv_libusb_strict_queue(void);
 int hv_libusb_open_handles(void);          /* device handles opened and not yet closed */
 int hv_libusb_handles_opened_total(void);  /* handles opened so far */
 int hv_libusb_hotplug_live(void);          /* hotplug callbacks registered and not yet deregistered (the restore tool's device-event subscription) */

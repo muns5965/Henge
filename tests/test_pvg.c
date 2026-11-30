@@ -721,8 +721,18 @@ static void s_len_checks(void) {
        so a non-4-aligned rd/root_rp is no longer a safety concern: the checks below confirm the ring still
        reads and advances correctly at that position, not that the position becomes aligned -- it does not,
        and no longer needs to. */
+    /* D9 default (strict_len4 OFF, the origin/main behaviour of macOS/iOS/Linux): the same length 13 is accepted, consumed and stamped. */
+    EXPECT(hv_pvg_lite_strict_len4() == 0, "len4: the strict length check is OFF by default");
+    chan_raw(2, 0x99, 13, 70, NULL, 0, 13);
+    ring_bell(2);
+    EXPECT(rd_ptr(2) == chs[2].wr && stamp_of(2) == 70, "len4 default: a non-4-aligned length (13) is accepted: consumed and stamped (stamp %u)", stamp_of(2));
+    root_cmd(0x99, 13, 0x2f0, NULL, 0);
+    EXPECT((uint32_t)Rg(0x100c) == root_wp && stamp_of(0) == 0x2f0, "len4 default: a non-4-aligned root length (13) is accepted: consumed and stamped (%x)", stamp_of(0));
+    /* the Android runner's mode: rejected */
+    hv_pvg_lite_set_strict_len4(1);
     chan_raw(2, 0x99, 13, 7, NULL, 0, 13);
     ring_bell(2);
+    EXPECT(stamp_of(2) == 70, "len4 strict: the 13-byte command is not stamped (stamp stays %u)", stamp_of(2));
     uint32_t wr_after_unaligned = chs[2].wr;
     EXPECT(rd_ptr(2) == wr_after_unaligned, "channel: a non-4-aligned length (13) is rejected, ring dropped to wp");
     EXPECT((wr_after_unaligned & 3) != 0, "channel: wp (113) was itself non-4-aligned, so rd is left non-4-aligned too -- no longer a safety issue now that header/field reads are byte-wise (guest32_val), not a uint32_t* dereference");
@@ -738,6 +748,7 @@ static void s_len_checks(void) {
     EXPECT((root_wp & 3) != 0, "root: wp (13) was itself non-4-aligned, so root_rp is left non-4-aligned too -- no longer a safety issue, same as the channel ring");
     root_cmd(0x3b, 12, 0x202, NULL, 0);
     EXPECT((uint32_t)Rg(0x100c) == root_wp && stamp_of(0) == 0x202, "root: after the unaligned-length drop, the ring keeps working despite staying off a 4-byte boundary");
+    hv_pvg_lite_set_strict_len4(0);   /* back to the default for the scenarios after this one */
 }
 
 /* ---- random content in well-formed rings: must not crash (ASan / UBSan builds are what makes this mean something). The commands are chained from the start of the

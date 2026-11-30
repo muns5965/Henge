@@ -190,6 +190,7 @@ int main(int argc, char **argv) {
 
     char err[256] = "";
     double t0 = now();
+    hv_vm_set_pvg_surface_fallback(1);   /* D16: these Android runners have no GPU frame; the other platforms keep the boot_args-only fallback */
     if (hv_vm_create(&cfg, err, sizeof err) != 0) {
         printf("ui_runner_vm_installed RESULT: FAILED, the machine could not be made: %s\n", err);
         hv_shm_set_state(g_shm, HV_SHM_STOPPED);

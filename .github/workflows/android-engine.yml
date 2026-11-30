@@ -39,6 +39,8 @@ on:
       - tools/check-apk-update.sh
       - tools/check-g7exec-apk.sh
       - tools/engine-build.sh
+      - tools/platform-compat-gate.sh
+      - docs/research/platform-compat-audit.md
       - tools/devices-build.sh
       - tools/restore-android-check.sh
       - tools/curl-test.sh
@@ -152,6 +154,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: "Platform compatibility gate (informational: common-engine files changed vs origin/main must be in docs/research/platform-compat-audit.md)"
+        continue-on-error: true
+        run: |
+          git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main || echo "could not fetch origin/main; the gate will skip"
+          sh tools/platform-compat-gate.sh origin/main
       - name: Build the engine core and link test_mmu
         run: CC=clang EXTRA_LIBS="-lpthread -lm" tools/engine-build.sh build-linux
       - name: Run the engine tests natively (each test reported on its own)

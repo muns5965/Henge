@@ -113,6 +113,10 @@ jobs:
           # the clone-boot runner (host/ui_runner_vm_clone.c): a normal boot of a verified CLONE, storage writable only there; a separate binary so the installed runner stays read-only. Link + static check, NOT run.
           CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" tools/ui-runner-vm-clone-build.sh build-engine
           cp build-engine/ui_runner_vm_clone android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot.so
+          # the COW clone tool (host/cow_tool.c): makes and resets COW clone folders; its own small program so the clone-boot runner never creates, renames or removes a file. Link + static check, NOT run.
+          CC="$T/aarch64-linux-android30-clang" EXTRA_LIBS="" PF_THREADLIB="" tools/cow-tool-build.sh build-cowtool
+          NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXPECT_ARCH=AArch64 tools/check-cow-tool-safe.sh build-cowtool/cow_tool
+          cp build-cowtool/cow_tool android/app/src/g7exec/jniLibs/arm64-v8a/libg7cowtool.so
       - name: Build the first-time setup programs (vmrun for the ROM test and ECID, ROM extractor, IPSW downloader, HTTPS check) so one APK can do the whole setup
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"

@@ -4,6 +4,9 @@ set -u
 cd "$(dirname "$0")/.."
 OUT=${1:?dir}; rm -rf "$OUT"; mkdir -p "$OUT"
 CC=${CC:-gcc}
+# the real cow_tool program (the one the app ships) is run by the test through COW_TOOL
+COW_WARN=-Wno-format-truncation bash tools/cow-tool-build.sh "$OUT/tool" > "$OUT/tool-build.log" 2>&1 || { echo "FAILED build (cow_tool)"; cat "$OUT/tool-build.log"; exit 1; }
+export COW_TOOL="$PWD/$OUT/tool/cow_tool"; case "$OUT" in /*) export COW_TOOL="$OUT/tool/cow_tool";; esac
 W="-std=gnu11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-result -Wno-format-truncation -Icore -Ihost -Idevices"
 for san in "" "-fsanitize=address,undefined"; do
   tag=$(echo "$san" | tr -c 'a-z' '_')

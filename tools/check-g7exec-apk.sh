@@ -10,6 +10,7 @@ L=$(unzip -l "$APK" 2>/dev/null)
 echo "$L" | grep -q "AndroidManifest.xml" || { echo "FAIL not an APK: $APK"; exit 1; }
 has_lib=$(echo "$L" | grep -c "lib/arm64-v8a/libg7runner.so")
 has_cb=$(echo "$L" | grep -c "lib/arm64-v8a/libg7cloneboot.so")
+has_cw=$(echo "$L" | grep -c "lib/arm64-v8a/libg7cowtool.so")
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 unzip -q -o "$APK" 'classes*.dex' -d "$D" 2>/dev/null
 has_cls=$(cat "$D"/classes*.dex 2>/dev/null | grep -a -c "G7ExecLauncher\|G7ExecActivity\|G7LogProvider\|G7Isolation")
@@ -18,6 +19,7 @@ case $M in
   general)
     [ "$has_lib" = 0 ] || bad "the general APK contains libg7runner.so"
     [ "$has_cb" = 0 ] || bad "the general APK contains libg7cloneboot.so"
+    [ "$has_cw" = 0 ] || bad "the general APK contains libg7cowtool.so"
     [ "$has_cls" = 0 ] || bad "the general APK contains the G7 execution launcher or activity"
     [ "$k_off" = 0 ] && [ "$k_on" = 0 ] || bad "the general APK carries a G7 build-kind marker"
     ;;
@@ -27,6 +29,7 @@ case $M in
     [ "$has_lib" = 1 ] || bad "the execution APK does not contain libg7runner.so"
     [ "$has_cls" != 0 ] || bad "the execution APK does not contain the launcher/activity"
     [ "$has_cb" = 1 ] || bad "the execution APK does not contain libg7cloneboot.so"
+    [ "$has_cw" = 1 ] || bad "the execution APK does not contain libg7cowtool.so (COW clone create/reset)"
     # the pipeline repro tool is linked with libapplegfx-vulkan: only the lagfx workflow builds it (G7_REQUIRE_PIPEREPRO=1); the plain g7exec workflow has no library
     if [ "${G7_REQUIRE_PIPEREPRO:-0}" = 1 ]; then echo "$L" | grep -q "lib/arm64-v8a/libg7pipelinerepro.so" || bad "the execution APK does not contain libg7pipelinerepro.so"; fi
     # first-time setup on a device with nothing installed: the ROM extractor and the IPSW downloader must ship in the SAME APK (a missing one only shows up as "libipswdl.so is not in this APK" on a new device)

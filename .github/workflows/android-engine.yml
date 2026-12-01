@@ -36,6 +36,10 @@ on:
       - tools/disk-cow-test.sh
       - tools/disk-cow-enospc-test.sh
       - tools/cow-clone-test.sh
+      - tools/cow-tool-build.sh
+      - tools/check-cow-tool-safe.sh
+      - host/cow_tool.c
+      - host/cow_make.h
       - tests/test_cow_clone.c
       - host/cow_clone.h
       - host/clone_dir.h
@@ -286,7 +290,9 @@ jobs:
           ENOSPC_REQUIRED=1 tools/disk-cow-enospc-test.sh build-disk-cow-enospc
           # verification of a copy-on-write clone folder, descriptor-based cow disk, lock ownership of the base
           bash -n tools/cow-clone-test.sh
-          tools/cow-clone-test.sh build-cow-clone
+          bash -n tools/cow-tool-build.sh tools/check-cow-tool-safe.sh
+          tools/cow-clone-test.sh build-cow-clone   # also builds and runs the real cow_tool
+          tools/check-cow-tool-safe.sh build-cow-clone/tool/cow_tool
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs

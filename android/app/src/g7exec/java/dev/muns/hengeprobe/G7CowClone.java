@@ -15,13 +15,17 @@ import java.util.function.IntSupplier;
 
 /**
  * [G7-EXEC] Only in the g7exec source set. Creates and resets COPY-ON-WRITE clones (vm/clones/clone-NNN holding only macos_aux.img, macos_disk.cow, macos_disk.cow.lock and cow_state.txt; its disk is a finished
- * base clone, read-only). Java never writes that format: it starts the runner in its management mode (--cow-make NAME --cow-base BASE, or --cow-reset NAME; no machine, no ROM) and shows the result. The runner
- * (host/cow_clone.h) verifies the base exactly as for a boot, locks it, copies the ~32 MiB AUX, makes the empty overlay and writes cow_state.txt LAST; a failure removes what it made.
+ * base clone, read-only). Java never writes that format: it starts the small program libg7cowtool.so (host/cow_tool.c: --make NAME --base BASE, or --reset NAME; no machine, no ROM) and shows the result. The program
+ * (host/cow_make.h) verifies the base exactly as for a boot, locks it, copies the ~32 MiB AUX, makes the empty overlay and writes cow_state.txt LAST; a failure removes what it made.
  * Same gate as every other start/delete: inside G7ExecLauncher.START_LOCK, no live install run, no live clone boot or copy, no runner process (or unknown), no unfinished isolation.
  * No Android classes: tests/java/G7CowCloneTest.java runs on a plain JVM with a fake process.
  */
 public final class G7CowClone {
     private G7CowClone() {}
+
+    /** The small program that makes and resets COW clone folders (host/cow_tool.c). Not the boot runner: that binary never creates, renames or removes a file. */
+    static final String LIB_NAME = "libg7cowtool.so";
+    static boolean isPackaged(File nativeLibDir) { return nativeLibDir != null && new File(nativeLibDir, LIB_NAME).isFile(); }
 
     public interface Spawner { Process spawn(List<String> command) throws IOException; }
     static final Spawner REAL = c -> new ProcessBuilder(c).redirectErrorStream(true).start();
@@ -58,7 +62,7 @@ public final class G7CowClone {
             String g = G7Isolation.gate(enabled, live, runnerStatus);
             if (g != null) return new Result(false, g.replace("격리하지", verb).replace("아무것도 옮기지", "아무것도 바꾸지"), null);
             if (otherLive != null && otherLive.getAsBoolean()) return new Result(false, "복제본 부팅 또는 복제가 진행 중이라 " + verb + " 않았습니다. 아무것도 바꾸지 않았습니다.", null);
-            if (!G7CloneBoot.isPackaged(nativeLibDir)) return new Result(false, "실행 파일(" + G7CloneBoot.LIB_NAME + ")이 이 빌드에 없어 " + verb + " 않았습니다.", null);
+            if (!isPackaged(nativeLibDir)) return new Result(false, "실행 파일(" + LIB_NAME + ")이 이 빌드에 없어 " + verb + " 않았습니다.", null);
             final File priv;
             try { priv = privIn.getCanonicalFile(); } catch (IOException e) { return new Result(false, "경로를 확인하지 못해 " + verb + " 않았습니다.", null); }
             long ecid = G7ProbeLauncher.readEcid(priv);
@@ -80,13 +84,13 @@ public final class G7CowClone {
                 name = resetName;
             }
             List<String> cmd = new ArrayList<>();
-            cmd.add(new File(nativeLibDir, G7CloneBoot.LIB_NAME).getPath());
-            if (make) { cmd.add("--cow-make"); cmd.add(name); cmd.add("--cow-base"); cmd.add(base); } else { cmd.add("--cow-reset"); cmd.add(name); }
+            cmd.add(new File(nativeLibDir, LIB_NAME).getPath());
+            if (make) { cmd.add("--make"); cmd.add(name); cmd.add("--base"); cmd.add(base); } else { cmd.add("--reset"); cmd.add(name); }
             cmd.add("--ecid-dir"); cmd.add(priv.getPath());   // plain canonical path; the ECID itself never travels on a command line
             final StringBuilder out = new StringBuilder();
             Process p;
             try { p = sp.spawn(cmd); }
-            catch (IOException e) { return new Result(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
+            catch (IOException e) { return new Result(false, "COW 도구를 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
             Thread rd = new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                     String l; while ((l = r.readLine()) != null) { synchronized (out) { if (out.length() < 8192) out.append(l).append('\n'); } }
@@ -99,12 +103,12 @@ public final class G7CowClone {
             if (!done) { p.destroyForcibly(); return new Result(false, name + " 작업이 " + TIMEOUT_S + "초 안에 끝나지 않아 중단했습니다. 완성되지 않은 폴더는 삭제 목록에서 지울 수 있고, 초기화는 다시 실행하면 이어서 고칩니다.", name); }
             try { rd.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             String text; synchronized (out) { text = out.toString(); }
-            boolean ok = rc == 0 && text.contains("ui_runner_vm_clone RESULT: OK");
+            boolean ok = rc == 0 && text.contains("cow_tool RESULT: OK");
             String line = "";
-            for (String l : text.split("\n")) if (l.startsWith("ui_runner_vm_clone COW-")) line = l.substring("ui_runner_vm_clone ".length());
+            for (String l : text.split("\n")) if (l.startsWith("cow_tool COW-")) line = l.substring("cow_tool ".length());
             String m = G7ExecLauncher.mask(line, ecid);
             if (ok) return new Result(true, name + (make ? "을(를) 만들었습니다(기준 " + base + ", 디스크 복사 없음)." : "을(를) 초기화했습니다(변경분 삭제, AUX 복원).") + " " + m, name);
-            return new Result(false, name + (make ? " 생성" : " 초기화") + " 실패: " + (m.isEmpty() ? "실행 파일이 결과를 알리지 않았습니다(종료 코드 " + rc + ")" : m), name);
+            return new Result(false, name + (make ? " 생성" : " 초기화") + " 실패: " + (m.isEmpty() ? "COW 도구가 결과를 알리지 않았습니다(종료 코드 " + rc + ")" : m), name);
         }
     }
 

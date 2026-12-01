@@ -4,7 +4,8 @@
 #define _GNU_SOURCE
 #endif
 #include <sys/types.h>
-#include "cow_clone.h"
+#include <sys/wait.h>
+#include "cow_make.h"
 #include "disk.h"
 #include "disk_cow.h"
 
@@ -138,6 +139,25 @@ int main(void) {
         hv_cowclone_close(&cc);
         CHECK(fhash(b1, "macos_disk.img") == bd && fhash(b1, "macos_aux.img") == ba, "create/reset never changed the base clone's disk or AUX");
         CHECK(hv_cowclone_make(root, ECID, "clone-001", NULL, 1, why, sizeof why) != 0, "reset: a plain clone is not a cow clone: %s", why);
+    }
+
+    /* ---- the real cow_tool program (COW_TOOL): the same work through its command line, and its refusals ---- */
+    {
+        const char *tool = getenv("COW_TOOL");
+        CHECK(tool != NULL, "COW_TOOL is set (the test runs the real program)");
+        if (tool) {
+            char c[PATH_MAX * 3], t30[PATH_MAX]; snprintf(t30, sizeof t30, "%s/clone-030", clones);
+            wr(root, "vm_ecid.txt", "ecid=0x12345678901\n", 0);
+            snprintf(c, sizeof c, "%s --make clone-030 --base clone-001 --ecid-dir %s > /dev/null", tool, root);
+            int rc = system(c); CHECK(rc == 0 && hv_cowclone_open(t30, root, ECID, &cc, why, sizeof why) == 0, "cow_tool --make: exit 0 and the folder opens as a cow clone: %s", why); hv_cowclone_close(&cc);
+            snprintf(c, sizeof c, "%s --make clone-030 --base clone-001 --ecid-dir %s > /dev/null 2>&1", tool, root); CHECK(system(c) != 0, "cow_tool --make: an existing name fails");
+            snprintf(c, sizeof c, "%s --reset clone-030 --ecid-dir %s > /dev/null", tool, root); CHECK(system(c) == 0, "cow_tool --reset: exit 0");
+            snprintf(c, sizeof c, "%s --reset clone-001 --ecid-dir %s > /dev/null 2>&1", tool, root); CHECK(system(c) != 0, "cow_tool --reset: a plain clone fails");
+            snprintf(c, sizeof c, "%s --make clone-031 --ecid-dir %s > /dev/null 2>&1", tool, root); rc = system(c); CHECK(WIFEXITED(rc) && WEXITSTATUS(rc) == 2, "cow_tool: --make without --base is a usage error (exit 2)");
+            snprintf(c, sizeof c, "%s --disk x --ecid-dir %s > /dev/null 2>&1", tool, root); rc = system(c); CHECK(WIFEXITED(rc) && WEXITSTATUS(rc) == 2, "cow_tool: an unknown option is refused (exit 2)");
+            snprintf(c, sizeof c, "%s --make clone-031 --base clone-001 --ecid-dir %s/../x > /dev/null 2>&1", tool, root); CHECK(system(c) != 0, "cow_tool: an ecid-dir that is not the plain path fails");
+            CHECK(fhash(b1, "macos_disk.img") == base_h0 && fhash(b1, "macos_aux.img") == aux_h0, "cow_tool never changed the base clone's disk or AUX");
+        }
     }
 
     char cmd[PATH_MAX + 20]; snprintf(cmd, sizeof cmd, "rm -rf %s", root); if (system(cmd)) {}

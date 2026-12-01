@@ -1261,13 +1261,14 @@ public class G7ExecActivity extends Activity {
         final List<G7Storage.Item> items = G7Storage.listClones(privDir, SIZER);
         if (items.isEmpty()) { status.setText("삭제할 복제본이 없습니다."); return; }
         final String[] names = new String[items.size()];
-        for (int i = 0; i < names.length; i++) names[i] = items.get(i).name + " · 확보 " + G7Storage.fmt(items.get(i).allocated);
+        for (int i = 0; i < names.length; i++) names[i] = items.get(i).name + " · " + (items.get(i).state.equals("cow") ? "COW" : items.get(i).state.equals("cow-base") ? "기준(삭제 불가)" : "희소") + " · 확보 " + G7Storage.fmt(items.get(i).allocated);
         new AlertDialog.Builder(this).setTitle("삭제할 복제본 고르기")
                 .setItems(names, (d, which) -> {
                     final G7Storage.Item it = items.get(which);
+                    if (!it.deletable) { new AlertDialog.Builder(this).setTitle(it.name + " 삭제 불가").setMessage(it.note).setPositiveButton("확인", null).show(); return; }
                     new AlertDialog.Builder(this).setTitle(it.name + " 영구 삭제")
                             .setMessage(it.name + "을(를) 영구 삭제하고 약 " + G7Storage.fmt(it.allocated) + "을(를) 확보합니다. 되돌릴 수 없습니다. 설치 쌍과 다른 복제본은 지우지 않습니다."
-                                    + (it.name.equals("clone-001") ? "\n\n주의: clone-001은 새 복제본을 만드는 기준(원본)으로 쓰던 복제본입니다. 지우면 다시 설치 쌍에서 복제해야 합니다." : "")
+                                    + (it.state.equals("cow") ? "\nCOW 복제본이라 이 복제본의 변경분과 AUX만 지우고, 기준 복제본의 디스크는 그대로 둡니다." : "") + (it.name.equals("clone-001") ? "\n\n주의: clone-001은 새 복제본을 만드는 기준(원본)으로 쓰던 복제본입니다. 지우면 다시 설치 쌍에서 복제해야 합니다." : "")
                                     + "\n복제본 부팅이나 복제가 진행 중이면 삭제되지 않습니다.")
                             .setNegativeButton("취소", null)
                             .setPositiveButton("삭제", (dd, ww) -> runDelete(() -> G7Storage.deleteClone(privDir, it.name, runnerSt(),

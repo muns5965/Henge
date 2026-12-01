@@ -296,7 +296,11 @@ public final class G7Storage {
             long alloc = 0; boolean measured = true; File[] in = d.listFiles();
             if (in == null) measured = false;
             else for (File f : in) { try { alloc += sizer.allocated(f); } catch (IOException | RuntimeException e) { measured = false; /* the sum is then a minimum */ } }
-            out.add(new Item(d.getName(), d.lastModified(), alloc, "clone", true, "", "", measured, false, "clone", ""));
+            boolean cow = isCowDir(d);
+            List<String> deps = cow ? new ArrayList<>() : cowDependents(new File(priv, "clones"), d.getName());
+            String kind = cow ? "cow" : (deps.isEmpty() ? "clone" : "cow-base");
+            String note = cow ? "COW 복제본(기준 " + cowBase(d) + ")" : deps.isEmpty() ? "" : "기준 복제본: 의존 COW " + deps + " 때문에 삭제 불가";
+            out.add(new Item(d.getName(), d.lastModified(), alloc, kind, deps.isEmpty(), note, "", measured, false, deps.isEmpty() ? "clone" : "cow_base_in_use", ""));
         }
         return out;
     }
@@ -322,6 +326,10 @@ public final class G7Storage {
             if (!Files.isDirectory(d.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Result(false, name + "이(가) 폴더가 아니어서 삭제하지 않았습니다. 아무것도 지우지 않았습니다.");
             File[] in = d.listFiles();
             if (in == null) return new Result(false, name + " 안을 읽지 못해 삭제하지 않았습니다. 아무것도 지우지 않았습니다.");
+            if (!isCowDir(d)) {
+                List<String> deps = cowDependents(clones, name);
+                if (!deps.isEmpty()) return new Result(false, name + "은(는) COW 복제본 " + deps + "의 기준이라 삭제하지 않았습니다. 먼저 그 COW 복제본을 삭제하세요. 아무것도 지우지 않았습니다.");
+            }
             for (File f : in) if (!regular(f.toPath())) return new Result(false, name + " 안의 " + f.getName() + "이(가) 일반 파일이 아니어서(폴더·링크 등) 삭제하지 않았습니다. 아무것도 지우지 않았습니다.");
             List<File> order = new ArrayList<>(Arrays.asList(in));
             order.sort((a, b) -> Integer.compare(rank(a.getName()), rank(b.getName())));
@@ -337,7 +345,36 @@ public final class G7Storage {
     }
 
     /** Marker first (no longer a clone), then the big files, then the rest. */
-    private static int rank(String n) { return n.equals("clone_state.txt") ? 0 : n.startsWith("macos_disk") ? 1 : n.startsWith("macos_") ? 2 : 3; }
+    private static int rank(String n) { return n.equals("clone_state.txt") || n.equals("cow_state.txt") ? 0 : n.startsWith("macos_disk") ? 1 : n.startsWith("macos_") ? 2 : 3; }
+
+    static final String COW_MARKER = "cow_state.txt";
+
+    /** A COW clone folder has the marker cow_state.txt or an overlay (an unfinished one may have only the overlay). */
+    static boolean isCowDir(File d) { return new File(d, COW_MARKER).exists() || new File(d, "macos_disk.cow").exists() || new File(d, "macos_disk.cow.new").exists(); }
+
+    /** base= line of cow_state.txt, or null (missing/unreadable). */
+    static String cowBase(File d) {
+        try {
+            File m = new File(d, COW_MARKER);
+            if (!regular(m.toPath()) || m.length() > 4096) return null;
+            for (String l : new String(Files.readAllBytes(m.toPath()), java.nio.charset.StandardCharsets.US_ASCII).split("\n"))
+                if (l.startsWith("base=") && CLONE_NAME.matcher(l.substring(5).trim()).matches()) return l.substring(5).trim();
+        } catch (IOException | RuntimeException e) { /* null */ }
+        return null;
+    }
+
+    /** The COW clones that depend on `base`. A COW folder whose base cannot be read counts as depending on EVERY clone ("?"): fail closed, so a damaged marker never lets a base go. */
+    static List<String> cowDependents(File clones, String base) {
+        List<String> out = new ArrayList<>();
+        File[] all = clones.listFiles();
+        if (all == null) { out.add("?"); return out; }
+        for (File d : all) {
+            if (d.getName().equals(base) || !Files.isDirectory(d.toPath(), LinkOption.NOFOLLOW_LINKS) || !isCowDir(d)) continue;
+            String b = cowBase(d);
+            if (b == null || b.equals(base)) out.add(d.getName());
+        }
+        return out;
+    }
 
     /** Deletes the pair's files in DELETE_ORDER (those that exist) and, for an archive folder, the empty folder. Null when everything is gone; else what happened. Never touches an entry outside DELETE_ORDER. */
     private static String deleteMembers(Deleter del, File dir, boolean removeDir) {

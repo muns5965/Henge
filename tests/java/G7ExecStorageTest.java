@@ -189,6 +189,30 @@ public class G7ExecStorageTest {
         r = G7Storage.deleteCloneWith(p -> { if (p.getFileName().toString().equals("macos_disk.img")) throw new IOException("x"); Files.delete(p); }, true, NOT_LIVE, () -> false, vcl, "clone-004", () -> 0);
         check("clones: an error in the middle leaves a folder without marker (no longer a clone) and says so", !r.ok && !new File(c4, "clone_state.txt").exists() && new File(c4, "macos_disk.img").exists() && G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, vcl, "clone-004", () -> 0).ok);
 
+        // ---- COW clones: a base with dependents cannot be deleted; a COW clone can; marker (cow_state.txt) goes first; damaged marker fails closed
+        {
+            File v = vm(); File cw = new File(v, "clones"); File b1 = new File(cw, "clone-001"), w5 = new File(cw, "clone-005"), w6 = new File(cw, "clone-006"); b1.mkdirs(); w5.mkdirs(); w6.mkdirs();
+            put(b1, "macos_disk.img", 900); put(b1, "macos_aux.img", 40); put(b1, "clone_state.txt", 5);
+            for (File w : new File[] {w5, w6}) { put(w, "macos_aux.img", 40); put(w, "macos_disk.cow", 20); put(w, "macos_disk.cow.lock", 0); }
+            Files.write(new File(w5, "cow_state.txt").toPath(), "state=cow_clone_complete\nbase=clone-001\nbase_disk_bytes=900\naux_bytes=40\necid_tag=x\n".getBytes());
+            Files.write(new File(w6, "cow_state.txt").toPath(), "state=cow_clone_complete\nbase=clone-001\nbase_disk_bytes=900\naux_bytes=40\necid_tag=x\n".getBytes());
+            List<G7Storage.Item> lic = G7Storage.listClones(v, SZ);
+            check("cow: list marks base and cow", lic.get(0).state.equals("cow-base") && !lic.get(0).deletable && lic.get(1).state.equals("cow") && lic.get(1).deletable);
+            check("cow: the cow clone shows only its own small size", lic.get(1).allocated == 40 + 20 + 0 + new File(w5, "cow_state.txt").length());
+            String b1s = snap(b1);
+            r = G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, v, "clone-001", () -> 0);
+            check("cow: base with dependents is refused and untouched", !r.ok && snap(b1).equals(b1s));
+            List<String> oc = new ArrayList<>();
+            r = G7Storage.deleteCloneWith(p -> { oc.add(p.getFileName().toString()); Files.delete(p); }, true, NOT_LIVE, () -> false, v, "clone-005", () -> 0);
+            check("cow: cow clone deleted, cow_state.txt first, folder last", r.ok && !w5.exists() && oc.get(0).equals("cow_state.txt") && oc.get(oc.size() - 1).equals("clone-005"));
+            check("cow: base still refused with one dependent left, base untouched", !G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, v, "clone-001", () -> 0).ok && snap(b1).equals(b1s));
+            Files.write(new File(w6, "cow_state.txt").toPath(), "garbage\n".getBytes());
+            check("cow: unreadable marker fails closed (base kept)", !G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, v, "clone-001", () -> 0).ok && snap(b1).equals(b1s));
+            check("cow: the damaged cow clone itself can be deleted, then the base", G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, v, "clone-006", () -> 0).ok && G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, v, "clone-001", () -> 0).ok && !b1.exists());
+            File w7 = new File(cw, "clone-007"); w7.mkdirs(); put(w7, "macos_disk.cow.new", 7); put(w7, "macos_aux.img", 3);
+            check("cow: an unfinished cow leftover (only .new) is cleaned", G7Storage.deleteCloneWith(OK, true, NOT_LIVE, () -> false, v, "clone-007", () -> 0).ok && !w7.exists());
+        }
+
         // ---- the opt-in NVRAM pre-seed marker: ON writes exactly auto-boot=true, OFF writes 0 (never deletes), a non-regular marker is refused
         {
             File pq = Files.createTempDirectory("pre").toFile();

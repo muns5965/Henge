@@ -37,9 +37,9 @@
 | 15 | Recovery 부팅 선택(별도 새 clone) | 분석 중(설계 문서만; 구현 보류: 변수명 미확정) | 호스트에 선택 로직 없음 확인 | 필요 | P0 |
 | 16 | lavapipe 시험 계측·재개 | 구현 완료·검증 대기(호스트) | lagfx_progress.h 단계 시간·하트비트·저널/blob 이어하기, pipeline-repro --resume, spv-ssa 계측 / 큰 셰이더 기준 실행이 60초 안에 안 끝나 blob 재사용 경로는 큰 셰이더로 미확인 | 불필요 | P1 |
 | 17 | repro 출력 판정 | 부분 구현 | 다중 attachment 판정·±1 허용 / clear-only 기준 | 불필요 | P2 |
-| 18 | Compute 구간 | 부분 구현 | 실험 옵션(기본 꺼짐)·legacy 변환기 문제 식별 / 기기 로그·주소 수정 통합 | 필요 | P2 |
+| 18 | Compute 구간 | 부분 구현 | 실험 옵션(기본 꺼짐)·legacy 변환기 문제 식별 / 기기 로그·주소 수정 통합 | 필요 | P0 |
 | 19 | PVG 표면 publish | 분석 중(문서 완료: 게시 경로는 끝까지 구현됨) | 남은 것은 게시가 아니라 GPU 이미지 내용(거의 검정); swap 모드 기기 실행으로 확인 필요 / docs/g7-surface-publish-status.md | 필요 | P2 |
-| 20 | 422f mapped texture | 부분 구현 | planar422 구현(호스트) / plane offset 미확정·기기 미검증 | 필요 | P2 |
+| 20 | 422f mapped texture | 부분 구현 | planar422 구현(호스트) / plane offset 미확정·기기 미검증 | 필요 | P0 |
 | 21 | S8·Y700 GPU 호환(다음 통합 APK 목표: 두 기기에서 Choose Startup Disk·Macintosh HD 표시, ledger 155) | 분석 중(요구 항목표·기기 체크리스트 완료) | lagfx 하드 요구는 dynamicRendering 하나; 730/725 stock 드라이버 1.1대로 불가 추정, Turnip 필요 / Y700이 725인지 730인지 미확인 / docs/g7-adreno7xx-compat.md | 필요 | P2 |
 | 22 | 게스트 키보드·마우스 | 부분 구현(P0로 상향) | xHCI 키보드·virtio 마우스 존재, 버퍼 전달(마우스 11k·키보드 95) 로그; 게스트 소비 증거 카운터(xHCI guest_consumed, virtio 마우스 recycled·config_queries, 주기·종료 로그 줄) 추가 / 게스트 포인터 0,0·GPU 커서 op 0(이전 기기 로그). 새 APK의 마우스 이동·클릭·드래그 실기 확인 대기(ABC 메뉴는 자동 표시라 근거 아님). 호스트 시험 완료·기기 미확인: 절대좌표 직접 경로(USB 태블릿이 실제 있고 strict 꺼짐일 때만, 없으면 상대 폐루프), 드래그(down/up), 해제 우선 처리·큐 포화 안전. 업스트림 트랙패드(Magic Trackpad 2, 포트 2)는 미이식 | 필요 | P0 |
 | 23 | 4K 지원 · 실시간 화면(H4 연동) | 부분 구현(23a 4K 동적 크기: 호스트 시험까지 / 23b 실시간 화면 H4: 구현 완료·CI 컴파일 통과(7bdceb4), 기기 검증 대기) | SHM을 해상도별 sparse 파일(최대 8192x4320)로 변경, 4K 31.6 MiB 통과, 검증 함수·시험 95건 / JNI(ui_jni.c)·runner 변경은 NDK 없이 미컴파일, 4K 기기 실행·락 시간(4K ~10 ms 추정) 미측정; H4: G7Exec 전체 화면이 기존 frame_shm을 JNI(g7shm_jni.c)로 읽음(러너 --shm-frame-ms 33, PID 검증, 대기 1장 제한, 파일 자동 복귀) / 실제 FPS·복사 시간·메모리 미측정, display_buf 4096 한도는 유지 | 필요 | 23b 실시간 화면 P0 / 23a 4K P3 |
@@ -55,7 +55,7 @@
 | 33 | AIR Atomic | 부분 구현 | 변환 매트릭스 evidence/2026-11-28/air-atomic-matrix.tsv(SUPPORTED_V / REFUSED 구분, 예: i64 반환 거부) / 거부 조합 구현·실사용 빈도 확인 필요 | 필요 | P2 |
 | 34 | Gamma | 분석 중 | 근거 문서 oss-display-gamma.md(Gamma descriptor 근거) / 현재 구현 대조·누락 확인 중(Agent H) | 필요 | P2 |
 | 35 | Blit·Fill·Copy | 부분 구현 | blit_decoder/blit_opcodes로 주요 연산 연결(M5 20%) / 미지원 opcode·mapped 복사 경계 목록 확인 중(Agent G) | 필요 | P2 |
-| 36 | 초기 Apple 로고 (+ 부팅 단계별 화면 이력·시간 계측) | 분석 중(화면 이력 계측은 구현 완료·호스트 시험: 러너 --screen-history-dir, FRAME-STAMP·SCREEN-FIRST 로그, 로그 내보내기 포함, 기기 검증 대기; 화면 내용 자동 판별은 하지 않음) | 근거 oss-bootfb.md: 로고는 iBoot가 boot_args.Video 프레임버퍼에 그림(XNU/PVG 아님) / 우리 경로에서 안 보이는 이유 미확정(Agent H) | 필요 | P2 |
+| 36 | 초기 Apple 로고 (+ 부팅 단계별 화면 이력·시간 계측) | 분석 중(화면 이력 계측은 구현 완료·호스트 시험: 러너 --screen-history-dir, FRAME-STAMP·SCREEN-FIRST 로그, 로그 내보내기 포함, 기기 검증 대기; 화면 내용 자동 판별은 하지 않음) | 근거 oss-bootfb.md: 로고는 iBoot가 boot_args.Video 프레임버퍼에 그림(XNU/PVG 아님) / 우리 경로에서 안 보이는 이유 미확정(Agent H) | 필요 | P0 |
 | 37 | VBL | 분석 중 | 근거 oss-display-events.md(이벤트 비트 0x8, 마스크 +0x104) / 구현 대조 중(Agent H) | 필요 | P2 |
 | 38 | JIT(256 MB 유지) | 구현 완료·검증 대기 | g7-jit3: emit 실패 재시도 정책·카운터·exact-set 메모리 계산 / 기기 로그로 효과 미확인(Agent I가 부팅 구간 비교) | 필요 | P2 |
 | 39 | RAM·Swap | 분석 중 | 기기 로그의 메모리/swap 수치 분석 대기(Agent I); 과제 미등록이던 항목 | 필요 | P3 |

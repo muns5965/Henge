@@ -37,6 +37,10 @@ int main(int argc, char **argv) {
     for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) { uint8_t *q = px + (y * 4 + x) * 4; q[0] = 200; q[1] = 100; q[2] = 50; q[3] = 255; }
     uint8_t rgb[2 * 3]; unsigned long nb = hv_sh_downscale(px, 4, 2, rgb, 2, 1);
     EXPECT(nb == 1 && rgb[0] == 50 && rgb[1] == 100 && rgb[2] == 200 && rgb[3] == 0, "downscale maps BGRA to RGB and counts non-black (%lu: %d %d %d / %d)", nb, rgb[0], rgb[1], rgb[2], rgb[3]);
+    /* aspect ratio kept: a tall all-white 100x200 picture into 40x20 is a 10x20 white strip centred, black bars left and right */
+    static uint8_t tall[100 * 200 * 4]; memset(tall, 255, sizeof tall);
+    uint8_t lb[40 * 20 * 3]; unsigned long nbl = hv_sh_downscale(tall, 100, 200, lb, 40, 20);
+    EXPECT(nbl == 10 * 20 && lb[(10 * 40 + 0) * 3] == 0 && lb[(10 * 40 + 20) * 3] == 255 && lb[(10 * 40 + 39) * 3] == 0, "letterbox keeps the aspect (nonblack %lu of 800)", nbl);
     /* PNG: a 480x270 gradient */
     static uint8_t big[HV_SH_W * HV_SH_H * 3];
     for (int y = 0; y < HV_SH_H; y++) for (int x = 0; x < HV_SH_W; x++) { uint8_t *q = big + ((size_t)y * HV_SH_W + x) * 3; q[0] = (uint8_t)x; q[1] = (uint8_t)y; q[2] = (uint8_t)(x ^ y); }

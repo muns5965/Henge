@@ -70,7 +70,8 @@ final class G7BootDialogUi {
 
     /** Colour + bold for a checked option (the checkmark alone is easy to miss). */
     static void paint(CheckBox cb) {
-        View row = (View) cb.getParent() == null ? null : (View) ((View) cb.getParent()).getParent();
+        View p1 = (View) cb.getParent(), row = p1 == null ? null : (View) p1.getParent();
+        if (row != null && row.getTag() != cb) row = null;   // only an option row made by optionRow() is tinted, never a wider layout
         boolean on = cb.isChecked();
         cb.setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
         cb.setTextColor(on ? OK_GREEN : 0xFF222222);

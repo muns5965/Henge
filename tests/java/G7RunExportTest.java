@@ -34,9 +34,12 @@ public class G7RunExportTest {
         try (ZipFile z = new ZipFile(zip)) { for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) { ZipEntry ze = e.nextElement(); m.put(ze.getName(), new String(z.getInputStream(ze).readAllBytes(), "UTF-8")); } }
         return m;
     }
-    /** The export time (exported_at_ms=<epoch ms>) is a number that can contain "004" by chance (e.g. 1796100457...), so that line is not searched. */
-    static String noClock(String v) { StringBuilder b = new StringBuilder(); for (String ln : v.split("\n", -1)) if (!ln.startsWith("exported_at_ms=")) b.append(ln).append('\n'); return b.toString(); }
-    static boolean has004(Map<String, String> z) { for (String v : z.values()) { String w = noClock(v); if (w.contains("004") || w.contains("MARK4")) return true; } return false; }
+    /** Structural check: 004's identifiers (clone name and the test marker written into its logs), never a bare "004" (numbers such as the export clock can contain it by chance). */
+    static boolean has004(Map<String, String> z) {
+        String[] ids = {"clone-004", "MARK4"};   // export-info of an older run may NAME the newest run's log file (the "older run" label), so file names are not evidence of a leak; content is
+        for (Map.Entry<String, String> e : z.entrySet()) for (String id : ids) if (e.getKey().contains(id) || e.getValue().contains(id)) { System.out.println("has004: '" + id + "' found in " + e.getKey()); return true; }
+        return false;
+    }
     static G7ExecDumpExport.DumpRun first(List<G7ExecDumpExport.DumpRun> l) { return l.get(0); }
     static G7ExecDumpExport.DumpRun exp(File fd, G7ExecDumpExport.DumpRun r) throws Exception { return r; }
 

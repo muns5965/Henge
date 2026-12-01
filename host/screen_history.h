@@ -69,13 +69,21 @@ static inline int hv_sh_want_final(HvScreenHist *s, uint64_t hash) {
 }
 
 /* BGRA (tightly packed w*h*4) -> RGB ow*oh by box sampling at the cell centre (cheap, no filtering). Returns the number of non-black pixels (any channel > 24) for the statistics. */
+/* Fits the picture into ow x oh KEEPING its aspect ratio (black bars around it); the count is of non-black pixels inside the drawn picture only. */
 static inline unsigned long hv_sh_downscale(const uint8_t *bgra, uint32_t w, uint32_t h, uint8_t *rgb, uint32_t ow, uint32_t oh) {
     unsigned long nb = 0;
-    for (uint32_t y = 0; y < oh; y++) for (uint32_t x = 0; x < ow; x++) {
-        uint64_t sx = (uint64_t)x * w / ow + w / (2 * ow), sy = (uint64_t)y * h / oh + h / (2 * oh);
+    memset(rgb, 0, (size_t)ow * oh * 3);
+    if (!w || !h) return 0;
+    uint32_t dw, dh;
+    if ((uint64_t)w * oh > (uint64_t)h * ow) { dw = ow; dh = (uint32_t)((uint64_t)h * ow / w); } else { dh = oh; dw = (uint32_t)((uint64_t)w * oh / h); }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    uint32_t ox = (ow - dw) / 2, oy = (oh - dh) / 2;
+    for (uint32_t y = 0; y < dh; y++) for (uint32_t x = 0; x < dw; x++) {
+        uint64_t sx = (uint64_t)x * w / dw + w / (2 * dw), sy = (uint64_t)y * h / dh + h / (2 * dh);
         if (sx >= w) sx = w - 1;
         if (sy >= h) sy = h - 1;
-        const uint8_t *p = bgra + (sy * w + sx) * 4; uint8_t *o = rgb + ((size_t)y * ow + x) * 3;
+        const uint8_t *p = bgra + (sy * w + sx) * 4; uint8_t *o = rgb + ((size_t)(y + oy) * ow + (x + ox)) * 3;
         o[0] = p[2]; o[1] = p[1]; o[2] = p[0];
         if (o[0] > 24 || o[1] > 24 || o[2] > 24) nb++;
     }

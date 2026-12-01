@@ -125,6 +125,20 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         job.kind = J_DOWN; job.x = x; job.y = y;
         snprintf(job.text, sizeof job.text, "down %d,%d", x, y);
     } else if (!strcmp(w, "up")) {   /* release the held left button (nothing held: a no-op that is logged) */
+        /* a release keeps its place in the order (it must not overtake the drag's own moves), but it is never refused and never waits for a free slot: when the queue is full the oldest queued MOVE is dropped
+           for it, and when there is nothing to drop the held button is released at once; an idle injector releases at once too */
+        if (j->held_btn && !j->active && j->qhead == j->qtail) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; j->jobs_done++; say(j, "button left UP (drag end, at once)"); if (msg && cap) snprintf(msg, cap, "up done"); return 0; }
+        if (j->qtail - j->qhead >= HV_INJECT_QUEUE) {
+            int dropped = 0;
+            for (int i = j->qhead; i != j->qtail && !dropped; i++) if (j->q[i % HV_INJECT_QUEUE].kind == J_MOVE) {
+                for (int k2 = i; k2 + 1 != j->qtail; k2++) j->q[k2 % HV_INJECT_QUEUE] = j->q[(k2 + 1) % HV_INJECT_QUEUE];
+                j->qtail--; dropped = 1; say(j, "queue full: an older move was dropped to make room for the release");
+            }
+            if (!dropped) {
+                if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; j->jobs_done++; say(j, "queue full: button left UP at once (the queued jobs stay)"); if (msg && cap) snprintf(msg, cap, "up done"); return 0; }
+                REFUSE("queue full");
+            }
+        }
         job.kind = J_UP; snprintf(job.text, sizeof job.text, "up");
     } else if (!strcmp(w, "move")) {   /* pointer only: no button, so hover / menus / "pointer follows my finger" work without clicking */
         if (n < 2 || sscanf(line, "%*s %d %d", &x, &y) != 2) REFUSE("move needs X Y");
@@ -165,18 +179,20 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     }
     if (!j->active) {
         if (j->qhead == j->qtail) return;
-        j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now;
+        j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now; j->abs_job = 0; j->abs_denied = 0;
         say(j, "start: %s (guest pointer feedback %s)", j->cur.text, known ? "known" : "NOT available, dead reckoning");
     }
     HvInjectJob *c = &j->cur;
-    if (j->sink.mouse_abs && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
+    if (j->sink.mouse_abs && !j->strict && !j->abs_denied && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
         /* an absolute pointer device (USB tablet): one position report is the whole move; no closed loop, no arrival wait */
-        j->sink.mouse_abs(c->x, c->y, j->dw, j->dh);
-        j->abs_moves++;
+        if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { j->abs_denied = 1; say(j, "no USB tablet is present: this job uses the relative closed loop"); }
+        else {
+        j->abs_moves++; j->abs_job = 1;
         if (c->kind == J_MOVE) { finish(j); return; }
         say(j, "absolute pointer at guest %d,%d (one report, no closed loop)", c->x, c->y);
         j->phase = 2; j->phase_ms = now; j->abs_wait = 1;
         return;
+        }
     }
     if (c->kind == J_UP) {
         if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; say(j, "button left UP (drag end)"); }
@@ -241,8 +257,8 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         if (j->abs_wait) { if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break; j->abs_wait = 0; }
         if (c->kind == J_DOWN && j->held_btn) { say(j, "down: the button is already held"); finish(j); break; }
         if (j->sink.mouse_button) j->sink.mouse_button(0, 1);
-        j->held_btn = 1; j->btn_down++; say(j, "button left DOWN -> hv_vm_mouse_button (virtio-input event queued)");
-        if (c->kind == J_DOWN) { j->held_ms = now; finish(j); break; }   /* held until "up" */
+        j->held_btn = 1; j->btn_down++; say(j, j->abs_job ? "button left DOWN -> hv_vm_mouse_button (USB tablet button report queued)" : "button left DOWN -> hv_vm_mouse_button (pointer-device event queued)");
+        if (c->kind == J_DOWN) { j->held_ms = now; finish(j); break; }   /* held until "up" (a release asked for earlier is done by the next tick) */
         j->phase = 3; j->phase_ms = now;
         break;
     case 3:

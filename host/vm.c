@@ -1083,10 +1083,12 @@ void hv_vm_key_hid(uint8_t usage, int down) {
 static int tablet_pointer(void) { return board.usb && hv_xhci_tablet_present(board.usb); }
 
 /* The injector's absolute path (only wired when the USB tablet is the pointer): guest pixel x,y of a dw x dh display -> the tablet's 0..0x7fff space in one report. */
-void hv_vm_mouse_abs(int x, int y, int dw, int dh) {
-    if (!tablet_pointer() || dw < 2 || dh < 2) return;
-    if (x < 0) x = 0; if (y < 0) y = 0; if (x > dw - 1) x = dw - 1; if (y > dh - 1) y = dh - 1;
+int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
+    if (!tablet_pointer() || dw < 2 || dh < 2) return 0;
+    x = x < 0 ? 0 : x > dw - 1 ? dw - 1 : x;
+    y = y < 0 ? 0 : y > dh - 1 ? dh - 1 : y;
     hv_xhci_tablet_abs(board.usb, (int)((long long)x * 0x7fff / (dw - 1)), (int)((long long)y * 0x7fff / (dh - 1)));
+    return 1;
 }
 
 static void move_now(void *ctx) {

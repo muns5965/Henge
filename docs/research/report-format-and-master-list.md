@@ -16,7 +16,7 @@
 ### M. 개발 관리 항목
 | M1 | 보고 형식·관리 목록 저장소 반영(이 문서) | 완료 |
 
-### T. 기술 개발 과제 31건 (매 보고에 31건의 이름과 상태를 모두 적는다)
+### T. 기술 개발 과제 41건 (매 보고에 41건의 이름과 상태를 모두 적는다)
 기존 구현이 있는 항목은 "기존 구현 / 남은 세부 과제"를 구분한다. 어떤 항목도 기기 검증 전에는 "검증 완료"로 옮기지 않는다.
 | # | 과제 | 상태 | 기존 구현 / 남은 세부 | 기기 시험 | 우선 |
 |---|---|---|---|---|---|
@@ -41,8 +41,8 @@
 | 19 | PVG 표면 publish | 분석 중(문서 완료: 게시 경로는 끝까지 구현됨) | 남은 것은 게시가 아니라 GPU 이미지 내용(거의 검정); swap 모드 기기 실행으로 확인 필요 / docs/g7-surface-publish-status.md | 필요 | P2 |
 | 20 | 422f mapped texture | 부분 구현 | planar422 구현(호스트) / plane offset 미확정·기기 미검증 | 필요 | P2 |
 | 21 | S8·Y700 GPU 호환(다음 통합 APK 목표: 두 기기에서 Choose Startup Disk·Macintosh HD 표시, ledger 155) | 분석 중(요구 항목표·기기 체크리스트 완료) | lagfx 하드 요구는 dynamicRendering 하나; 730/725 stock 드라이버 1.1대로 불가 추정, Turnip 필요 / Y700이 725인지 730인지 미확인 / docs/g7-adreno7xx-compat.md | 필요 | P2 |
-| 22 | 게스트 키보드·마우스 | 부분 구현(P0로 상향) | xHCI 키보드·virtio 마우스 존재, 버퍼 전달(마우스 11k·키보드 95) 로그; 게스트 소비 증거 카운터(xHCI guest_consumed, virtio 마우스 recycled·config_queries, 주기·종료 로그 줄) 추가 / 게스트 포인터 0,0·GPU 커서 op 0·화면 반응 미확인(ABC 메뉴는 자동 표시라 근거 아님) | 필요 | P0 |
-| 23 | 4K 지원 | 부분 구현(Henge SHM 동적 크기 구현·호스트 시험) | SHM을 해상도별 sparse 파일(최대 8192x4320)로 변경, 4K 31.6 MiB 통과, 검증 함수·시험 95건 / JNI(ui_jni.c)·runner 변경은 NDK 없이 미컴파일, 4K 기기 실행·락 시간(4K ~10 ms 추정) 미측정, display_buf 4096 한도는 유지 | 필요 | P3 |
+| 22 | 게스트 키보드·마우스 | 부분 구현(P0로 상향) | xHCI 키보드·virtio 마우스 존재, 버퍼 전달(마우스 11k·키보드 95) 로그; 게스트 소비 증거 카운터(xHCI guest_consumed, virtio 마우스 recycled·config_queries, 주기·종료 로그 줄) 추가 / 게스트 포인터 0,0·GPU 커서 op 0·화면 반응 미확인(ABC 메뉴는 자동 표시라 근거 아님). 호스트 시험 완료·기기 미확인: 절대좌표 직접 경로(USB 태블릿이 실제 있고 strict 꺼짐일 때만, 없으면 상대 폐루프), 드래그(down/up), 해제 우선 처리·큐 포화 안전. 업스트림 트랙패드(Magic Trackpad 2, 포트 2)는 미이식 | 필요 | P0 |
+| 23 | 4K 지원 · 실시간 화면(H4 연동) | 부분 구현(Henge SHM 동적 크기 구현·호스트 시험; H4 G7Exec 연결은 코드 구현·CI 컴파일 대기) | SHM을 해상도별 sparse 파일(최대 8192x4320)로 변경, 4K 31.6 MiB 통과, 검증 함수·시험 95건 / JNI(ui_jni.c)·runner 변경은 NDK 없이 미컴파일, 4K 기기 실행·락 시간(4K ~10 ms 추정) 미측정; H4: G7Exec 전체 화면이 기존 frame_shm을 JNI(g7shm_jni.c)로 읽음(러너 --shm-frame-ms 33, PID 검증, 대기 1장 제한, 파일 자동 복귀) / 실제 FPS·복사 시간·메모리 미측정, display_buf 4096 한도는 유지 | 필요 | P3 |
 | 24 | GPU sync guards 간헐 SIGSEGV | 부분 구현(방어 수정 있음 / 근본 원인 미확정 — 원인 해결이 완료 기준이므로 대기가 아닌 부분 구현으로 재분류, ledger 151) | shutdown에 제한 시간 wait-idle 추가+setvbuf; 수정 전 0/150·수정 후 0/40 크래시 = 비재현이라 가설 미증명 | 필요 | P1 |
 | 25 | 공통 run_id | 완료(호스트 + 실제 기기 산출물 확인, ledger 148) | G7RunId + lagfx 로그 첫 줄 `g7-run-id:`; 1796011443753 실행에서 VM 로그·GPU 로그 첫 줄·ZIP export-info 모두 20261130-130403-753 일치(run_id_consistent=yes) / 남은 것 없음 | 불필요 | P2 |
 | 26 | ZIP 내부 검증 | 완료(호스트 + 실제 기기 ZIP, ledger 148) | G7ZipVerify(CLI)+export-members.txt; 실제 기기 ZIP g7_export_20261130-130403-753에 프로젝트 검증기 실행: `ZIP OK: 153 members`, run_id 일치; 목록 152개의 크기·CRC 독립 대조 불일치 0 / 시간대 다른 PC 검증 결함 수정(Agent J) | 불필요 | P3 |

@@ -13,7 +13,8 @@ static char lg[8192];
 static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)nev, "%s;", s); }
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
 static int nmv;
-static void ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); rec(b); gx = x; gy = y; }
+static int abs_present = 1;
+static int ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); if (!abs_present) return 0; rec(b); gx = x; gy = y; return 1; }
 static void mv(int dx, int dy) { nmv++; gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%lld", b, d ? 'v' : '^', gx, gy, (long long)T); rec(s); }
 static void lgf(void *c, const char *l) { (void)c; strncat(lg, l, sizeof lg - strlen(lg) - 2); strcat(lg, "\n"); }
@@ -139,6 +140,21 @@ int main(void) {
         EXPECT(p1 && p2 && p3 && p4 && p1 < p2 && p2 < p3 && p3 < p4, "abs drag: position, down, absolute move, up: %s", ev); }
       nev = 0; ev[0] = 0; hv_inject_command(&j, "dclick 700 700", T, m, sizeof m); run(&j, 0, 600);
       EXPECT(count("B0v") == 2 && count("B0^") == 2 && count("A(700,700") == 1, "abs dclick: one position, two clicks: %s", ev); }
+    /* the abs path is only taken when it is real: strict mode and a missing tablet both use the closed loop; the log names the right device; a release is never lost to a full queue */
+    { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; char big[64];
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m);
+      hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 3000);
+      EXPECT(count("A(") == 0 && count("B0v") == 0 && strstr(lg, "strict") != NULL, "strict on: no absolute shortcut and no click without guest-confirmed arrival: %s", ev);
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m);
+      hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 3000);
+      EXPECT(count("A(") == 0 && count("B0v") == 1 && nmv > 0 && strstr(lg, "no USB tablet is present") && !strstr(lg, "USB tablet button report"), "no tablet present: the relative closed loop is used (%d moves), the log says so: %s", nmv, ev);
+      abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 300);
+      EXPECT(strstr(lg, "USB tablet button report queued") && !strstr(lg, "virtio-input"), "abs click: the log names the USB tablet, not virtio-input");
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "down 10 10", T, m, sizeof m); run(&j, 0, 100);
+      for (int i = 0; i < HV_INJECT_QUEUE + 4; i++) { snprintf(big, sizeof big, "click %d %d", 100 + i, 100 + i); hv_inject_command(&j, big, T, m, sizeof m); }
+      EXPECT(hv_inject_command(&j, "up", T, m, sizeof m) == 0, "up is accepted even when the queue is full");
+      nev = 0; ev[0] = 0; run(&j, 0, 6000);
+      EXPECT(count("B0^") >= 1 && !j.held_btn, "the held button was released although the queue was full (held=%d): %s", j.held_btn, ev); }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

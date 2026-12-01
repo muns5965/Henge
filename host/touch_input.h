@@ -26,7 +26,7 @@ typedef struct {
     void (*mouse_button)(int button, int down);
     void (*mouse_wheel)(int notches);
     void (*mouse_hwheel)(int notches);
-    void (*mouse_abs)(int x, int y, int dw, int dh);   /* optional (NULL = relative only): put the pointer at guest pixel x,y of a dw x dh display in ONE step (the USB tablet); the injector then skips the closed loop and its arrival wait */
+    int (*mouse_abs)(int x, int y, int dw, int dh);   /* optional (NULL = relative only): put the pointer at guest pixel x,y of a dw x dh display in ONE step (the USB tablet); returns 1 when the report was handed to a tablet that is really present, 0 when there is none (the injector then uses the closed loop for that job). Not used in strict mode (arrival must be proven by the guest). */
 } HvInputSink;
 
 enum { HV_TOUCH_DOWN = 0, HV_TOUCH_UP = 1, HV_TOUCH_MOVE = 2, HV_TOUCH_CANCEL = 3 };

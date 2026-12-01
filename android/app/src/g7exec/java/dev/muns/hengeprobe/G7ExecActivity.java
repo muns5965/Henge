@@ -382,49 +382,84 @@ public class G7ExecActivity extends Activity {
     // ---- live full-screen mode: the same running VM, the same frame loader and the same input path as the page; only the presentation is new ----
     private G7LiveView liveView; private android.app.Dialog liveDlg; private int liveOldOrientation; private boolean liveDouble;
     private long liveMoveMs; private int liveMoveX = -99, liveMoveY = -99;
-    // the live picture from the runner's shared file (about 30 FPS when the runner publishes that fast); the page's file loader stays the fallback
-    private volatile boolean liveShmStop, liveShmOn; private Thread liveShmThread; private TextView liveFps;
-    private final java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap> liveBack = new java.util.concurrent.atomic.AtomicReference<>();
-    private android.graphics.Bitmap liveFront;
+    // the live picture from the runner's shared file (about 30 FPS when the runner publishes that fast); the page's file loader stays the fallback.
+    // One reader thread per generation: a thread or a queued UI job of an older generation changes nothing. At most ONE picture waits for the UI thread (newer pictures are
+    // simply not taken until it has been shown), and only two bitmaps exist (shown / being filled), so a slow UI cannot pile up memory.
+    private final java.util.concurrent.atomic.AtomicInteger liveGen = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile boolean liveShmOn; private Thread liveShmThread; private TextView liveFps;
+    private final java.util.concurrent.atomic.AtomicBoolean liveUiPending = new java.util.concurrent.atomic.AtomicBoolean();
+    private android.graphics.Bitmap liveFront, liveSpare;   // UI thread only (the reader fills the spare only while nothing is pending)
+    private final java.util.concurrent.atomic.AtomicLong liveShown = new java.util.concurrent.atomic.AtomicLong();
 
     private void startLiveShm() {
-        if (!G7ShmFrame.LOADED || liveShmThread != null) { if (liveFps != null) liveFps.setText(G7ShmFrame.LOADED ? "" : "화면: 파일(공유 메모리 라이브러리 없음)"); return; }
+        if (!G7ShmFrame.LOADED) { if (liveFps != null) liveFps.setText("화면: 파일(공유 메모리 라이브러리 없음)"); return; }
+        stopLiveShm();
+        final int gen = liveGen.incrementAndGet();
         final String path = new File(getFilesDir(), "g7_cloneboot.shm").getPath();
-        liveShmStop = false;
-        liveShmThread = new Thread(() -> {
-            G7ShmFrame f = new G7ShmFrame(); int[] wh = new int[2]; long t0 = android.os.SystemClock.uptimeMillis(); int n = 0; android.graphics.Bitmap spare = null;
+        liveUiPending.set(false); liveFront = null; liveSpare = null; liveShown.set(0);
+        Thread th = new Thread(() -> {
+            G7ShmFrame f = new G7ShmFrame(); int[] wh = new int[2]; long[] st = new long[4];
+            long t0 = android.os.SystemClock.uptimeMillis(), lastBeatChange = t0, lastStat = 0, lastBeat = -1, pub0 = -1, shown0 = 0; int rx = 0; android.graphics.Bitmap fill = null;
             try {
-                while (!liveShmStop) {
-                    if (!f.open(path)) { try { Thread.sleep(300); } catch (InterruptedException ie) { return; } continue; }
+                while (liveGen.get() == gen) {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (!f.open(path, pidOfRun())) { setShmOn(gen, false, "화면: 파일(공유 메모리 연결 대기)"); lastBeat = -1; pub0 = -1; lastBeatChange = now; if (!nap(300)) return; continue; }
+                    if (now - lastStat >= 500) {   // liveness: the runner's heartbeat must keep growing; a stopped or replaced runner drops us back to the file loader and we reconnect
+                        lastStat = now;
+                        boolean ok = f.stats(st) && st[0] == pidOfRun();
+                        if (ok && st[1] != lastBeat) { lastBeat = st[1]; lastBeatChange = now; }
+                        if (!ok || now - lastBeatChange > 3000) { f.close(); setShmOn(gen, false, "화면: 파일(공유 메모리 응답 없음, 다시 연결 중)"); lastBeat = -1; pub0 = -1; lastBeatChange = now; if (!nap(300)) return; continue; }
+                        if (pub0 < 0) pub0 = st[2];
+                    }
+                    if (liveUiPending.get()) { if (!nap(2)) return; continue; }   // a picture is still waiting for the screen: take no newer one yet
                     int rc = f.next(wh);
-                    if (rc != 1) { try { Thread.sleep(rc == 0 ? 4 : 100); } catch (InterruptedException ie) { return; } continue; }
-                    android.graphics.Bitmap b = liveBack.getAndSet(null);
-                    if (b == null) b = spare;   // the screen thread still holds both: use the spare once
+                    if (rc != 1) { if (!nap(rc == 0 ? 4 : 100)) return; continue; }
+                    rx++;
+                    android.graphics.Bitmap b = liveSpare0();
                     if (b == null || b.getWidth() != wh[0] || b.getHeight() != wh[1]) b = android.graphics.Bitmap.createBitmap(wh[0], wh[1], android.graphics.Bitmap.Config.ARGB_8888);
+                    long tb = android.os.SystemClock.uptimeMillis();
                     if (f.blit(b) != 0) continue;
+                    long blitMs = android.os.SystemClock.uptimeMillis() - tb;
                     final android.graphics.Bitmap nb = b; final int w = wh[0], h = wh[1];
-                    spare = null;
+                    liveUiPending.set(true);
                     runOnUiThread(() -> {
-                        if (liveView == null) return;
-                        android.graphics.Bitmap old = liveFront; liveFront = nb; liveShmOn = true;
-                        liveView.setFrame(nb, w, h);
-                        if (old != null && old.getWidth() == w && old.getHeight() == h) liveBack.set(old);
+                        try {
+                            if (liveGen.get() != gen || liveView == null) return;
+                            android.graphics.Bitmap old = liveFront; liveFront = nb; liveSpare = (old != null && old.getWidth() == w && old.getHeight() == h) ? old : null;
+                            liveShmOn = true; liveShown.incrementAndGet();
+                            liveView.setFrame(nb, w, h);
+                        } finally { liveUiPending.set(false); }
                     });
-                    n++; long now = android.os.SystemClock.uptimeMillis();
-                    if (now - t0 >= 1000) { final String t = String.format(java.util.Locale.US, "화면: 공유 메모리 %.0f fps", n * 1000.0 / (now - t0)); n = 0; t0 = now; runOnUiThread(() -> { if (liveFps != null) liveFps.setText(t); }); }
-                    try { Thread.sleep(2); } catch (InterruptedException ie) { return; }
+                    long t1 = android.os.SystemClock.uptimeMillis();
+                    if (t1 - t0 >= 1000) {
+                        long shown = liveShown.get(); double sec = (t1 - t0) / 1000.0; long pub = f.stats(st) ? st[2] : -1;
+                        final String t = String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 화면 갱신 %.0f · 러너 게시 %s fps · 복사 %d ms", rx / sec, (shown - shown0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs);
+                        rx = 0; shown0 = shown; pub0 = pub; t0 = t1;
+                        runOnUiThread(() -> { if (liveGen.get() == gen && liveFps != null) liveFps.setText(t); });
+                    }
+                    if (!nap(1)) return;
                 }
             } finally { f.close(); }
-        }, "g7-live-shm");
-        liveShmThread.setDaemon(true);
-        liveShmThread.start();
+        }, "g7-live-shm-" + gen);
+        th.setDaemon(true);
+        liveShmThread = th;
+        th.start();
+    }
+    /** The spare bitmap, taken from the UI thread's side only while nothing is pending (then the UI thread no longer touches it). */
+    private android.graphics.Bitmap liveSpare0() { android.graphics.Bitmap b = liveSpare; liveSpare = null; return b; }
+    private static boolean nap(long ms) { try { Thread.sleep(ms); return true; } catch (InterruptedException ie) { return false; } }
+    private int pidOfRun() { G7CloneBoot.Run r = G7CloneBoot.current(); return r == null || r.finished() ? 0 : r.runnerPid; }
+    /** Back to the file loader (on) / the shared picture is shown (UI thread decides). */
+    private void setShmOn(int gen, boolean on, String text) {
+        runOnUiThread(() -> { if (liveGen.get() != gen) return; liveShmOn = on; if (!on && liveFps != null) liveFps.setText(text); });
     }
     private void stopLiveShm() {
-        liveShmStop = true; liveShmOn = false;
+        liveGen.incrementAndGet(); liveShmOn = false;   // older readers and queued UI jobs now do nothing
         Thread t = liveShmThread; liveShmThread = null;
-        if (t != null) { t.interrupt(); try { t.join(500); } catch (InterruptedException ignored) { } }
-        liveBack.set(null); liveFront = null;
+        if (t != null) { t.interrupt(); try { t.join(300); } catch (InterruptedException ignored) { } }
+        liveFront = null; liveSpare = null; liveUiPending.set(false);
     }
+
 
     private void openLiveScreen() {
         G7CloneBoot.Run r = G7CloneBoot.current();
@@ -958,7 +993,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? 250 : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
+                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? (G7ShmFrame.LOADED ? 500 : 250) : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
                     G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
                     G7CloneBoot.statsExact = jex.isChecked();
                     G7CloneBoot.jitRelease = jrc.isChecked();

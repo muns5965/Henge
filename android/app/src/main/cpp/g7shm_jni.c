@@ -10,7 +10,8 @@
 
 typedef struct { HvShm *shm; uint8_t *buf; size_t cap; uint64_t seen; uint32_t w, h; } G7S;
 
-JNIEXPORT jlong JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeOpen(JNIEnv *e, jclass c, jstring path) {
+/* Opens the file only when it names `pid` (the runner the app started; pid <= 0: refuse, the caller retries once it knows the pid) - a file an earlier runner left behind is not read (same rule as ui_jni.c). */
+JNIEXPORT jlong JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeOpen(JNIEnv *e, jclass c, jstring path, jlong pid) {
     (void)c;
     const char *p = (*e)->GetStringUTFChars(e, path, NULL);
     if (!p) return 0;
@@ -18,6 +19,8 @@ JNIEXPORT jlong JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeOpen(JNIEnv *e
     int rc = hv_shm_open(p, &s);
     (*e)->ReleaseStringUTFChars(e, path, p);
     if (rc != 0 || !s) return 0;
+    HvShmStats rs;
+    if (pid <= 0 || hv_shm_stats(s, &rs) != 0 || rs.runner_pid != (uint32_t)pid) { hv_shm_close(s); return 0; }
     G7S *g = calloc(1, sizeof *g);
     if (!g) { hv_shm_close(s); return 0; }
     g->shm = s;
@@ -63,5 +66,16 @@ JNIEXPORT jint JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeBlit(JNIEnv *e,
         for (uint32_t x = 0; x < g->w; x++) { uint32_t v = s[x]; d[x] = 0xff000000u | (v & 0x0000ff00u) | ((v >> 16) & 0xffu) | ((v & 0xffu) << 16); }
     }
     AndroidBitmap_unlockPixels(e, bmp);
+    return 0;
+}
+
+/* st[0] runner pid, st[1] heartbeat, st[2] pictures the runner has published, st[3] pictures it refused. 0 ok, -1 lock not taken / bad arguments. */
+JNIEXPORT jint JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeStats(JNIEnv *e, jclass c, jlong h, jlongArray st) {
+    (void)c;
+    G7S *g = (G7S *)(intptr_t)h;
+    HvShmStats rs;
+    if (!g || !st || (*e)->GetArrayLength(e, st) < 4 || hv_shm_stats(g->shm, &rs) != 0) return -1;
+    jlong v[4] = { (jlong)rs.runner_pid, (jlong)rs.heartbeat, (jlong)rs.frames, (jlong)rs.rejected };
+    (*e)->SetLongArrayRegion(e, st, 0, 4, v);
     return 0;
 }

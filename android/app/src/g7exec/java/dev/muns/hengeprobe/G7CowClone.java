@@ -31,7 +31,10 @@ public final class G7CowClone {
     static final Spawner REAL = c -> new ProcessBuilder(c).redirectErrorStream(true).start();
     /** Room that must stay free besides the AUX copy (the overlay starts at ~260 KiB; it grows with what the guest writes). */
     public static final long RESERVE_BYTES = 512L << 20;
-    static final long TIMEOUT_S = 120;
+    static long TIMEOUT_S = 120;   // not final: the test shortens it
+    /** A tool process that did not end after destroyForcibly: nothing else (make, reset, delete) may touch clones until it is really gone. */
+    private static volatile Process stuck = null;
+    public static boolean hasLive() { Process p = stuck; if (p == null) return false; if (p.isAlive()) return true; stuck = null; return false; }
 
     public static final class Result {
         public final boolean ok; public final String message; public final String name;
@@ -61,6 +64,7 @@ public final class G7CowClone {
         synchronized (G7ExecLauncher.START_LOCK) {
             String g = G7Isolation.gate(enabled, live, runnerStatus);
             if (g != null) return new Result(false, g.replace("격리하지", verb).replace("아무것도 옮기지", "아무것도 바꾸지"), null);
+            if (hasLive()) return new Result(false, "이전 COW 작업의 프로세스가 아직 끝나지 않아 " + verb + " 않았습니다. 잠시 후 다시 시도하세요.", null);
             if (otherLive != null && otherLive.getAsBoolean()) return new Result(false, "복제본 부팅 또는 복제가 진행 중이라 " + verb + " 않았습니다. 아무것도 바꾸지 않았습니다.", null);
             if (!isPackaged(nativeLibDir)) return new Result(false, "실행 파일(" + LIB_NAME + ")이 이 빌드에 없어 " + verb + " 않았습니다.", null);
             final File priv;
@@ -75,7 +79,9 @@ public final class G7CowClone {
                 String bad = G7Clone.validate(new File(clones, base), priv, ecid);
                 if (bad != null) return new Result(false, "기준으로 쓸 수 없는 복제본입니다(" + base + "): " + bad + ". 기준은 검증된 일반(희소) 복제본이어야 합니다.", null);
                 if (G7Storage.isCowDir(new File(clones, base))) return new Result(false, "COW 복제본은 기준이 될 수 없습니다.", null);
-                if (free.getAsLong() < RESERVE_BYTES) return new Result(false, "여유 공간이 " + G7Storage.fmt(RESERVE_BYTES) + " 미만이라 " + verb + " 않았습니다.", null);
+                long auxLen = new File(new File(clones, base), "macos_aux.img").length();
+                long need = Math.max(auxLen, 0) * 2 + RESERVE_BYTES;   // the AUX copy (+ its temporary .new while it is renamed) and room for the overlay to grow
+                if (free.getAsLong() < need) return new Result(false, "여유 공간이 필요한 " + G7Storage.fmt(need) + "(AUX 복사 " + G7Storage.fmt(auxLen) + " x2 + 여유 " + G7Storage.fmt(RESERVE_BYTES) + ") 미만이라 " + verb + " 않았습니다.", null);
                 name = nextName(clones);
                 if (name == null) return new Result(false, "더 만들 수 있는 복제본 번호가 없습니다.", null);
             } else {
@@ -100,7 +106,13 @@ public final class G7CowClone {
             boolean done; int rc = -1;
             try { done = p.waitFor(TIMEOUT_S, TimeUnit.SECONDS); if (done) rc = p.exitValue(); }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); done = false; }
-            if (!done) { p.destroyForcibly(); return new Result(false, name + " 작업이 " + TIMEOUT_S + "초 안에 끝나지 않아 중단했습니다. 완성되지 않은 폴더는 삭제 목록에서 지울 수 있고, 초기화는 다시 실행하면 이어서 고칩니다.", name); }
+            if (!done) {
+                p.destroyForcibly();
+                boolean gone = false;
+                try { gone = p.waitFor(10, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                if (!gone) stuck = p;
+                return new Result(false, name + " 작업이 " + TIMEOUT_S + "초 안에 끝나지 않아 중단했습니다." + (gone ? " 프로세스 종료를 확인했습니다." : " 프로세스가 아직 끝나지 않아 종료될 때까지 다른 복제본 작업을 막습니다.") + " 완성되지 않은 폴더는 삭제 목록에서 지울 수 있고, 초기화는 다시 실행하면 이어서 고칩니다.", name);
+            }
             try { rd.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             String text; synchronized (out) { text = out.toString(); }
             boolean ok = rc == 0 && text.contains("cow_tool RESULT: OK");

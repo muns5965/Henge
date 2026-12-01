@@ -12,6 +12,19 @@ public class G7CowCloneTest {
     static void check(String n, boolean ok) { System.out.println((ok ? "PASS " : "FAIL ") + n); if (!ok) fails++; }
     static int spawned; static List<String> last;
     static G7CowClone.Spawner sp(String out, int exit) { return c -> { spawned++; last = c; return new G7CloneBootTest.Fake(out, exit, false); }; }
+    static final class Hang extends Process {
+        final boolean diesOnKill; volatile boolean dead;
+        Hang(boolean d) { diesOnKill = d; }
+        public java.io.OutputStream getOutputStream() { return new java.io.ByteArrayOutputStream(); }
+        public java.io.InputStream getInputStream() { return new java.io.ByteArrayInputStream(new byte[0]); }
+        public java.io.InputStream getErrorStream() { return new java.io.ByteArrayInputStream(new byte[0]); }
+        public int waitFor() { return 0; }
+        public boolean waitFor(long t, java.util.concurrent.TimeUnit u) throws InterruptedException { long end = System.currentTimeMillis() + Math.min(u.toMillis(t), 1500); while (!dead && System.currentTimeMillis() < end) Thread.sleep(10); return dead; }
+        public int exitValue() { if (!dead) throw new IllegalThreadStateException(); return 137; }
+        public boolean isAlive() { return !dead; }
+        public void destroy() { }
+        public Process destroyForcibly() { if (diesOnKill) dead = true; return this; }
+    }
     static final String OK_MAKE = "cow_tool COW-MAKE: OK clone-002\ncow_tool RESULT: OK, cow clone ready\n";
     static void cowFolder(File clones, String name, String base, String state) throws Exception {
         File d = new File(clones, name); d.mkdirs();
@@ -88,6 +101,29 @@ public class G7CowCloneTest {
         G7CloneBoot.bootEnvExport = false;
         check("boot: boot-environment export of a COW clone is refused (not implemented)", !st.started && G7CloneBootTest.spawned == 0);
         check("describeAll names COW clones", G7CloneBoot.describeAll(priv).toString().contains("clone-005(COW): 부팅 가능"));
+
+
+        // ---- review follow-ups: export of a base is allowed, free space counts the AUX, a tool that does not end blocks other work
+        G7CloneBoot.bootEnvExport = true; G7CloneBootTest.spawned = 0;
+        st = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, base, true, none);
+        G7CloneBoot.bootEnvExport = false;
+        check("boot: a READ-ONLY boot-environment export of a base with COW clones is allowed", st.started && G7CloneBootTest.spawned == 1 && G7CloneBootTest.lastCmd.contains("--boot-env-export"));
+        if (G7CloneBoot.current() != null) for (int i = 0; i < 600 && !G7CloneBoot.current().finished(); i++) Thread.sleep(10);
+        long auxLen = new File(base, "macos_aux.img").length();
+        spawned = 0;
+        check("create: free space must cover 2 x AUX + reserve", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, none, () -> G7CowClone.RESERVE_BYTES + auxLen).ok && spawned == 0
+                && G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, none, () -> G7CowClone.RESERVE_BYTES + auxLen * 2).ok);
+        G7CowClone.TIMEOUT_S = 1;
+        r = G7CowClone.run((c) -> new Hang(true), true, () -> false, () -> false, lib, priv, bn, null, none, big);
+        check("timeout: a tool that ends after destroy is reported as ended, nothing stays blocked", !r.ok && r.message.contains("종료를 확인") && !G7CowClone.hasLive());
+        Hang stuck = new Hang(false);
+        r = G7CowClone.run((c) -> stuck, true, () -> false, () -> false, lib, priv, bn, null, none, big);
+        check("timeout: a tool that does NOT end blocks make, reset and live checks", !r.ok && r.message.contains("아직 끝나지 않아") && G7CowClone.hasLive());
+        spawned = 0;
+        check("timeout: while it lives nothing is spawned", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, none, big).ok && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, null, "clone-005", none, big).ok && spawned == 0);
+        stuck.dead = true;
+        check("timeout: once it is gone, work is allowed again", !G7CowClone.hasLive() && G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, none, big).ok);
+        G7CowClone.TIMEOUT_S = 120;
 
         System.out.println(fails == 0 ? "G7 COW CLONE OK (0 failed)" : "G7 COW CLONE FAILED (" + fails + ")");
         if (fails != 0) System.exit(1);

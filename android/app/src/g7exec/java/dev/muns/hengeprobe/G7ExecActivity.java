@@ -1329,7 +1329,7 @@ public class G7ExecActivity extends Activity {
                                     + "\n복제본 부팅이나 복제가 진행 중이면 삭제되지 않습니다.")
                             .setNegativeButton("취소", null)
                             .setPositiveButton("삭제", (dd, ww) -> runDelete(() -> G7Storage.deleteClone(privDir, it.name, runnerSt(),
-                                    () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running).message)).show();
+                                    () -> G7CloneBoot.hasLive() || G7CowClone.hasLive() || G7CloneProgress.current().running).message)).show();
                 })
                 .setNegativeButton("취소", null).show();
     }

@@ -347,13 +347,13 @@ public final class G7Storage {
     /** Marker first (no longer a clone), then the big files, then the rest. */
     private static int rank(String n) { return n.equals("clone_state.txt") || n.equals("cow_state.txt") ? 0 : n.startsWith("macos_disk") ? 1 : n.startsWith("macos_") ? 2 : 3; }
 
-    static final String COW_MARKER = "cow_state.txt";
+    public static final String COW_MARKER = "cow_state.txt";
 
     /** A COW clone folder has the marker cow_state.txt or an overlay (an unfinished one may have only the overlay). */
-    static boolean isCowDir(File d) { return new File(d, COW_MARKER).exists() || new File(d, "macos_disk.cow").exists() || new File(d, "macos_disk.cow.new").exists(); }
+    public static boolean isCowDir(File d) { return new File(d, COW_MARKER).exists() || new File(d, "macos_disk.cow").exists() || new File(d, "macos_disk.cow.new").exists(); }
 
     /** base= line of cow_state.txt, or null (missing/unreadable). */
-    static String cowBase(File d) {
+    public static String cowBase(File d) {
         try {
             File m = new File(d, COW_MARKER);
             if (!regular(m.toPath()) || m.length() > 4096) return null;

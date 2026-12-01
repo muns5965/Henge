@@ -104,6 +104,42 @@ int main(void) {
     CHECK(hv_cowclone_open(c2, root, 0, &cc, why, sizeof why) != 0, "no ECID");
     CHECK(hv_cowclone_open(b1, root, ECID, &cc, why, sizeof why) != 0, "a plain clone (no cow files) is not a cow clone: %s", why);
 
+
+    /* ---- hv_cowclone_make: create and reset from the base clone, without copying the disk ---- */
+    {
+        char n10[PATH_MAX], f[PATH_MAX]; snprintf(n10, sizeof n10, "%s/clone-020", clones);
+        uint32_t bd = fhash(b1, "macos_disk.img"), ba = fhash(b1, "macos_aux.img");
+        CHECK(hv_cowclone_make(root, ECID, "clone-020", "clone-001", 0, why, sizeof why) == 0, "create: a new cow clone from clone-001: %s", why);
+        snprintf(f, sizeof f, "%s/macos_disk.img", n10); struct stat st; CHECK(stat(f, &st) != 0, "create: NO disk image was copied into the new folder");
+        DIR *dd = opendir(n10); int cnt = 0; struct dirent *de; while ((de = readdir(dd))) if (de->d_name[0] != '.') cnt++; closedir(dd);
+        CHECK(cnt == 4, "create: exactly four files (%d)", cnt);
+        CHECK(hv_cowclone_open(n10, root, ECID, &cc, why, sizeof why) == 0 && !strcmp(cc.base_name, "clone-001"), "create: the new folder opens as a cow clone: %s", why);
+        HvDisk d; int bf = dup(cc.base.disk_fd), of = dup(cc.ovl_fd), lf = dup(cc.lock_fd);
+        uint8_t buf[32], w[4] = {'Z','Z','Z','Z'};
+        CHECK(hv_disk_open_cow_fds(&d, bf, of, lf, 0) == 0 && hv_disk_write(&d, 0, w, 4) == 0 && hv_disk_flush(&d) == 0 && hv_disk_read(&d, 0, buf, 4) == 0 && !memcmp(buf, "ZZZZ", 4), "create: a write lands in the overlay");
+        hv_disk_close(&d);
+        CHECK(hv_cowclone_make(root, ECID, "clone-020", NULL, 1, why, sizeof why) != 0 && strstr(why, "in use"), "reset: refused while the clone is open (running): %s", why);
+        hv_cowclone_close(&cc);
+        CHECK(hv_cowclone_make(root, ECID, "clone-020", "clone-001", 0, why, sizeof why) != 0, "create: an existing name is refused: %s", why);
+        CHECK(hv_cowclone_make(root, ECID, "clone-021", "clone-021", 0, why, sizeof why) != 0 && hv_cowclone_make(root, ECID, "clone-021", "clone-099", 0, why, sizeof why) != 0, "create: own base / missing base refused: %s", why);
+        snprintf(f, sizeof f, "%s/clone-021", clones); CHECK(stat(f, &st) != 0, "create: a failed creation leaves no folder behind");
+        wr(n10, "macos_aux.img", "dirtied-aux", 0);
+        CHECK(hv_cowclone_make(root, ECID, "clone-020", NULL, 1, why, sizeof why) == 0, "reset: succeeds when stopped: %s", why);
+        CHECK(hv_cowclone_open(n10, root, ECID, &cc, why, sizeof why) == 0, "reset: the clone opens again: %s", why);
+        struct stat sa; fstat(cc.aux_fd, &sa); struct stat sb2; stat((snprintf(f, sizeof f, "%s/macos_aux.img", b1), f), &sb2);
+        CHECK(sa.st_size == sb2.st_size, "reset: the AUX is restored from the base (size %lld)", (long long)sa.st_size);
+        bf = dup(cc.base.disk_fd); of = dup(cc.ovl_fd); lf = dup(cc.lock_fd);
+        CHECK(hv_disk_open_cow_fds(&d, bf, of, lf, 0) == 0 && hv_disk_read(&d, 0, buf, 4) == 0 && !memcmp(buf, "BASE", 4), "reset: the disk reads as the base again"); hv_disk_close(&d);
+        hv_cowclone_close(&cc);
+        /* an interrupted reset leaves an in-progress marker: the clone cannot run, and reset can be repeated */
+        FILE *m = fopen((snprintf(f, sizeof f, "%s/cow_state.txt", n10), f), "w"); fputs("state=cow_reset_in_progress\nbase=clone-001\nbase_disk_bytes=1048576\naux_bytes=1\necid_tag=", m); fputs(tag, m); fputs("\n", m); fclose(m);
+        CHECK(hv_cowclone_open(n10, root, ECID, &cc, why, sizeof why) != 0 && strstr(why, "cow_clone_complete"), "interrupted reset: running it is refused: %s", why);
+        CHECK(hv_cowclone_make(root, ECID, "clone-020", NULL, 1, why, sizeof why) == 0 && hv_cowclone_open(n10, root, ECID, &cc, why, sizeof why) == 0, "interrupted reset: reset again repairs it: %s", why);
+        hv_cowclone_close(&cc);
+        CHECK(fhash(b1, "macos_disk.img") == bd && fhash(b1, "macos_aux.img") == ba, "create/reset never changed the base clone's disk or AUX");
+        CHECK(hv_cowclone_make(root, ECID, "clone-001", NULL, 1, why, sizeof why) != 0, "reset: a plain clone is not a cow clone: %s", why);
+    }
+
     char cmd[PATH_MAX + 20]; snprintf(cmd, sizeof cmd, "rm -rf %s", root); if (system(cmd)) {}
     printf(g_fail ? "COW-CLONE FAILED\n" : "COW-CLONE OK\n");
     return g_fail != 0;

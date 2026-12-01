@@ -192,7 +192,7 @@ int hv_cow_open_fds(HvCow **out, int base_fd, int overlay_fd, int lock_fd, uint6
     HvCow *c = NULL;
     uint8_t h[HDR_BYTES];
     struct stat bs;
-    if (flock(lfd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) { e = EWOULDBLOCK; goto fail; }
+    if (flock(lfd, LOCK_EX | LOCK_NB) != 0) { e = errno; goto fail; }   /* the COW paths fail CLOSED on any lock error (the raw hv_disk_open keeps its older tolerance for file systems without flock) */
     if (full_pread(ofd, h, sizeof h, 0) != 0 || memcmp(h, HDR_MAGIC, 8) != 0 || get32(h + HDR_CRC_AT) != crc32_of(h, HDR_CRC_AT) || get32(h + 8) != HV_COW_BLOCK) { e = EINVAL; goto fail; }
     if (fstat(bfd, &bs) != 0) { e = errno; goto fail; }
     uint64_t size = get64(h + 16), nblocks, bbytes, doff, fp;
@@ -201,9 +201,9 @@ int hv_cow_open_fds(HvCow **out, int base_fd, int overlay_fd, int lock_fd, uint6
     if (get64(h + 56) != nblocks || get64(h + 64) != HDR_BYTES || get64(h + 72) != doff || size != (uint64_t)bs.st_size - offset) { e = EINVAL; goto fail; }
     if (base_fingerprint(bfd, offset, size, &fp) != 0) { e = EIO; goto fail; }
     if (get64(h + 80) != fp) { e = ESTALE; goto fail; }
-    if (flock(ofd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) { e = EWOULDBLOCK; goto fail; }
+    if (flock(ofd, LOCK_EX | LOCK_NB) != 0) { e = errno; goto fail; }
     /* a shared advisory lock on the BASE: hv_disk_open of a writable disk probes it, so a plain writable boot of this base is refused while the overlay runs (cooperative: our own paths) */
-    if (flock(bfd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK) { e = EWOULDBLOCK; goto fail; }
+    if (flock(bfd, LOCK_SH | LOCK_NB) != 0) { e = errno; goto fail; }
     c = calloc(1, sizeof *c);
     if (!c) { e = ENOMEM; goto fail; }
     c->bfd = bfd; c->ofd = ofd; c->lfd = lfd; c->offset = offset; c->size = size; c->nblocks = nblocks; c->bitmap_off = HDR_BYTES; c->bitmap_bytes = bbytes; c->data_off = doff;

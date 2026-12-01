@@ -396,7 +396,7 @@ static void screen_history_final(void) {
 
 int main(int argc, char **argv) {
     g_boot_t0 = now();
-    const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL, *cow_dir = NULL; HvClone cl; HvCowClone cc; int is_cow = 0;
+    const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL, *cow_dir = NULL; HvClone cl; HvCowClone cc; int is_cow = 0; const char *cow_make = NULL, *cow_base = NULL, *cow_reset = NULL;
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
     long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0, shm_frame_ms = 100; unsigned sh_ms = 0, sh_max = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
@@ -406,6 +406,9 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--shm") && more) shm_path = argv[++i];
         else if (!strcmp(argv[i], "--rom") && more) rom = argv[++i];
         else if (!strcmp(argv[i], "--clone-dir") && more) clone_dir = argv[++i];
+        else if (!strcmp(argv[i], "--cow-make") && more) cow_make = argv[++i];   /* create the COW clone folder clone-NNN of this name from --cow-base, then exit (no machine) */
+        else if (!strcmp(argv[i], "--cow-base") && more) cow_base = argv[++i];
+        else if (!strcmp(argv[i], "--cow-reset") && more) cow_reset = argv[++i]; /* reset the COW clone clone-NNN (empty overlay + AUX restored from its base), then exit (no machine) */
         else if (!strcmp(argv[i], "--cow-clone-dir") && more) cow_dir = argv[++i];   /* a copy-on-write clone (host/cow_clone.h): its disk is a verified base clone read-only plus its own overlay; see ledger 182 */
         else if (!strcmp(argv[i], "--ecid-dir") && more) ecid_dir = argv[++i];
         else if (!strcmp(argv[i], "--direct")) direct = 1;
@@ -437,6 +440,19 @@ int main(int argc, char **argv) {
         fprintf(stderr, "ui_runner_vm_clone: --boot-mode %s is %s; only normal is supported\n", boot_mode, known ? "UNCONFIRMED (no boot-mode variable or option is confirmed for this guest)" : "unknown");
         printf("ui_runner_vm_clone RESULT: FAILED, boot mode %s is %s; not started\n", known ? boot_mode : "?", known ? "unconfirmed" : "unknown");
         return 2;
+    }
+    if (cow_make || cow_reset) {   /* management modes: only the folder work of host/cow_clone.h, no machine, no ROM, no shared memory; the ECID is read from <ecid-dir>/vm_ecid.txt as always */
+        if ((cow_make && cow_reset) || (cow_make && !cow_base) || (!cow_make && cow_base) || !ecid_dir || clone_dir || cow_dir || direct || g_boot_env_export) {
+            fprintf(stderr, "ui_runner_vm_clone: --cow-make NAME --cow-base BASE | --cow-reset NAME, with --ecid-dir only\n");
+            printf("ui_runner_vm_clone RESULT: FAILED, bad combination of --cow-make/--cow-base/--cow-reset; nothing changed\n");
+            return 2;
+        }
+        char mwhy[300] = "";
+        uint64_t mecid = hv_clone_read_ecid(ecid_dir);
+        int mr = hv_cowclone_make(ecid_dir, mecid, cow_make ? cow_make : cow_reset, cow_base, cow_reset != NULL, mwhy, sizeof mwhy);
+        printf("ui_runner_vm_clone COW-%s: %s %s%s%s\n", cow_make ? "MAKE" : "RESET", mr == 0 ? "OK" : "FAILED", cow_make ? cow_make : cow_reset, mr == 0 ? "" : ": ", mr == 0 ? "" : mwhy);
+        printf("ui_runner_vm_clone RESULT: %s\n", mr == 0 ? "OK, cow clone ready" : "FAILED, see COW line; nothing half-made is left");
+        return mr == 0 ? 0 : 1;
     }
     if (g_boot_env_export && direct) {
         fprintf(stderr, "ui_runner_vm_clone: --boot-env-export works on a verified clone only, not with --direct\n");

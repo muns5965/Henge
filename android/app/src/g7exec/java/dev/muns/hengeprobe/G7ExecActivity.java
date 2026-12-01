@@ -168,6 +168,10 @@ public class G7ExecActivity extends Activity {
         cloneBtn.setOnClickListener(v -> confirmClone());
         cloneFromBtn = new Button(this); cloneFromBtn.setText("기존 복제본에서 복제본 만들기(그 복제본은 읽기만)"); root.addView(cloneFromBtn);
         cloneFromBtn.setOnClickListener(v -> confirmCloneFrom());
+        cowMakeBtn = new Button(this); cowMakeBtn.setText("COW 복제본 만들기(기준 복제본 선택 · 디스크 복사 없음)"); root.addView(cowMakeBtn);
+        cowMakeBtn.setOnClickListener(v -> confirmCowMake());
+        cowResetBtn = new Button(this); cowResetBtn.setText("COW 복제본 초기화(변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
+        cowResetBtn.setOnClickListener(v -> confirmCowReset());
         add(root, "[복제본 부팅] 검증된 복제본(vm/clones/)을 설치 단계가 아닌 일반 부팅으로 시험합니다. 이 복제본의 디스크·AUX만 쓰며 원본 설치 쌍은 사용하지 않습니다(최대 15분, 취소 가능). 화면이 나왔는지는 이 앱에서 '화면 프레임 수'와 부팅 단계 추정으로만 보입니다(실측 아님).", 13);
         cbtn = new Button(this); cbtn.setText("복제본 부팅 시작"); root.addView(cbtn);
         directBtn = new Button(this); directBtn.setText("원본 직접 부팅 (복제 없음 · 원본에 기록)"); root.addView(directBtn);
@@ -889,7 +893,7 @@ public class G7ExecActivity extends Activity {
     }
 
     private void confirmCloneBoot() {
-        final List<File> clones = G7CloneBoot.listValid(privDir);
+        final List<File> clones = G7CloneBoot.listBootable(privDir);
         if (clones.isEmpty()) {
             List<String> all = G7CloneBoot.describeAll(privDir);
             status.setText("부팅할 수 있는 검증된 복제본이 없습니다." + (all.isEmpty() ? "(복제본을 먼저 만드세요)" : "\n" + android.text.TextUtils.join("\n", all)));
@@ -1257,6 +1261,59 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Pick ONE clone folder (name and the space it frees), confirm, delete. The install pair and the other clones are not touched; a live boot or copy blocks it (checked again inside G7Storage). */
+    private Button cowMakeBtn, cowResetBtn;
+
+    /** COW clone: pick a verified sparse clone as the BASE; the runner makes clone-NNN with only an independent AUX (~32 MiB) and an empty overlay. The base is only read. */
+    private void confirmCowMake() {
+        final List<File> bases = G7CloneBoot.listValid(privDir);
+        if (bases.isEmpty()) { status.setText("기준으로 쓸 검증된 복제본이 없습니다."); return; }
+        final String[] names = new String[bases.size()];
+        for (int i = 0; i < names.length; i++) names[i] = G7CloneHistory.label(getFilesDir(), privDir, bases.get(i));
+        new AlertDialog.Builder(this).setTitle("기준 복제본 고르기")
+                .setItems(names, (d, which) -> {
+                    final File base = bases.get(which);
+                    new AlertDialog.Builder(this).setTitle(base.getName() + " 기준 COW 복제본 만들기")
+                            .setMessage(base.getName() + "의 디스크는 복사하지 않습니다. 새 폴더에는 독립 AUX(약 32 MiB)와 빈 변경분 파일만 만들어지고, 게스트가 쓴 부분만 거기에 쌓입니다.\n\n"
+                                    + "• " + base.getName() + "은(는) 읽기 전용 기준이 됩니다. 이 COW 복제본이 실행되는 동안에는 기준을 일반 부팅할 수 없고, COW 복제본이 남아 있는 동안에는 기준을 삭제할 수 없습니다.\n"
+                                    + "• 같은 기준에서 만든 COW 복제본은 한 번에 하나만 실행할 수 있습니다.\n• 복제본 부팅이나 복제가 진행 중이면 만들지 않습니다.")
+                            .setNegativeButton("취소", null)
+                            .setPositiveButton("만들기", (dd, ww) -> runCowJob(() -> G7CowClone.create(nativeDirRef, privDir, base.getName(), runnerSt(),
+                                    () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running).message)).show();
+                })
+                .setNegativeButton("취소", null).show();
+    }
+
+    /** Reset: the overlay is made empty again and the AUX is restored from the base's AUX, then the marker says complete. A clone whose reset was interrupted is not bootable until a reset finishes. */
+    private void confirmCowReset() {
+        final List<G7Storage.Item> all = G7Storage.listClones(privDir, SIZER);
+        final List<G7Storage.Item> cows = new ArrayList<>();
+        for (G7Storage.Item it : all) if (it.state.equals("cow")) cows.add(it);
+        if (cows.isEmpty()) { status.setText("초기화할 COW 복제본이 없습니다."); return; }
+        final String[] names = new String[cows.size()];
+        for (int i = 0; i < names.length; i++) names[i] = cows.get(i).name + " · " + cows.get(i).note + " · 사용 " + G7Storage.fmt(cows.get(i).allocated);
+        new AlertDialog.Builder(this).setTitle("초기화할 COW 복제본 고르기")
+                .setItems(names, (d, which) -> {
+                    final G7Storage.Item it = cows.get(which);
+                    new AlertDialog.Builder(this).setTitle(it.name + " 초기화")
+                            .setMessage(it.name + "의 변경분(약 " + G7Storage.fmt(it.allocated) + ")과 AUX를 지우고 기준 복제본의 처음 상태로 되돌립니다. 되돌릴 수 없습니다. 기준 복제본은 바뀌지 않습니다.\n초기화가 끝나기 전에는 이 복제본을 부팅할 수 없습니다.")
+                            .setNegativeButton("취소", null)
+                            .setPositiveButton("초기화", (dd, ww) -> runCowJob(() -> G7CowClone.reset(nativeDirRef, privDir, it.name, runnerSt(),
+                                    () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running).message)).show();
+                })
+                .setNegativeButton("취소", null).show();
+    }
+
+    private void runCowJob(final java.util.function.Supplier<String> job) {
+        setDeleteButtons(false); cowMakeBtn.setEnabled(false); cowResetBtn.setEnabled(false);
+        status.setText("COW 복제본 작업 중입니다…");
+        new Thread(() -> {
+            String m;
+            try { m = job.get(); } catch (RuntimeException e) { m = "COW 복제본 작업 중 예기치 못한 오류가 났습니다. 기준 복제본은 바뀌지 않았습니다."; }
+            final String msg = m;
+            runOnUiThread(() -> { refreshStorage(); showSummary(); setDeleteButtons(true); cowMakeBtn.setEnabled(true); cowResetBtn.setEnabled(true); statusWithPreflight(msg); });
+        }, "g7-cow").start();
+    }
+
     private void confirmDeleteClone() {
         final List<G7Storage.Item> items = G7Storage.listClones(privDir, SIZER);
         if (items.isEmpty()) { status.setText("삭제할 복제본이 없습니다."); return; }

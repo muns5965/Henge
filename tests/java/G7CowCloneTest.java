@@ -1,0 +1,95 @@
+package dev.muns.hengeprobe;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+
+/** COW clone management and boot wiring in Java, on a plain JVM with a fake runner process (no real runner, no device). */
+public class G7CowCloneTest {
+    static int fails = 0;
+    static void check(String n, boolean ok) { System.out.println((ok ? "PASS " : "FAIL ") + n); if (!ok) fails++; }
+    static int spawned; static List<String> last;
+    static G7CowClone.Spawner sp(String out, int exit) { return c -> { spawned++; last = c; return new G7CloneBootTest.Fake(out, exit, false); }; }
+    static final String OK_MAKE = "ui_runner_vm_clone COW-MAKE: OK clone-002\nui_runner_vm_clone RESULT: OK, cow clone ready\n";
+    static void cowFolder(File clones, String name, String base, String state) throws Exception {
+        File d = new File(clones, name); d.mkdirs();
+        Files.write(new File(d, "macos_aux.img").toPath(), new byte[40]); Files.write(new File(d, "macos_disk.cow").toPath(), new byte[20]); Files.write(new File(d, "macos_disk.cow.lock").toPath(), new byte[0]);
+        Files.write(new File(d, "cow_state.txt").toPath(), ("state=" + state + "\nbase=" + base + "\nbase_disk_bytes=900\naux_bytes=40\necid_tag=0123456789abcdef\n").getBytes(StandardCharsets.US_ASCII));
+    }
+
+    public static void main(String[] x) throws Exception {
+        File priv = G7CloneTest.pair("in_progress");
+        File lib = Files.createTempDirectory("lib").toFile(), ext = Files.createTempDirectory("ext").toFile(), files = Files.createTempDirectory("files").toFile();
+        File rom = new File(priv, "AVPBooter.vmapple2.bin"); Files.write(rom.toPath(), new byte[] {1, 2, 3}); G7CloneBootTest.rom = rom;
+        Files.write(new File(priv, "vm_ecid.txt").toPath(), ("ecid=0x" + Long.toHexString(G7CloneTest.ECID) + "\n").getBytes());
+        Files.write(new File(lib, G7CloneBoot.LIB_NAME).toPath(), new byte[] {1});
+        G7Clone.Result cr = G7CloneTest.run(true, false, priv, 0, G7CloneTest.SCAN, 1L << 40, () -> false);
+        File base = cr.dir; check("setup: a verified base clone exists", cr.ok && base != null);
+        File clones = new File(priv.getCanonicalFile(), "clones");
+        java.util.function.IntSupplier none = () -> 0;
+        java.util.function.LongSupplier big = () -> 1L << 40;
+        String bn = base.getName();
+
+        // ---- create
+        spawned = 0;
+        G7CowClone.Result r = G7CowClone.run(sp(OK_MAKE.replace("clone-002", "clone-002"), 0), true, () -> false, () -> false, lib, priv, bn, null, none, big);
+        check("create: ok, runs --cow-make with the next free number and the base", r.ok && spawned == 1 && last.contains("--cow-make") && last.contains("clone-002") && last.contains("--cow-base") && last.contains(bn) && r.name.equals("clone-002"));
+        check("create: the command has the vm folder as --ecid-dir and no ECID value", last.contains("--ecid-dir") && !String.join(" ", last).contains(Long.toHexString(G7CloneTest.ECID)));
+        r = G7CowClone.run(sp("ui_runner_vm_clone COW-MAKE: FAILED clone-002: the base clone-001 was refused: x\nui_runner_vm_clone RESULT: FAILED, see COW line\n", 1), true, () -> false, () -> false, lib, priv, bn, null, none, big);
+        check("create: a runner failure is reported with its reason", !r.ok && r.message.contains("실패") && r.message.contains("refused"));
+        r = G7CowClone.run(sp("", 0), true, () -> false, () -> false, lib, priv, bn, null, none, big);
+        check("create: exit 0 without the RESULT line is NOT a success", !r.ok);
+        spawned = 0;
+        check("create: switch off / live run / live boot-or-copy / runner busy are refused, nothing spawned",
+                !G7CowClone.run(sp(OK_MAKE, 0), false, () -> false, () -> false, lib, priv, bn, null, none, big).ok
+                && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> true, () -> false, lib, priv, bn, null, none, big).ok
+                && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> true, lib, priv, bn, null, none, big).ok
+                && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, () -> 1, big).ok && spawned == 0);
+        check("create: a bad / missing base name is refused", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, "../x", null, none, big).ok && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, "clone-099", null, none, big).ok && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, null, null, none, big).ok && spawned == 0);
+        check("create: too little free space is refused", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, none, () -> 1000).ok && spawned == 0);
+        check("create: no packaged runner is refused", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, Files.createTempDirectory("nolib").toFile(), priv, bn, null, none, big).ok && spawned == 0);
+
+        // ---- a COW folder: shape check, list, base rule
+        cowFolder(clones, "clone-005", bn, "cow_clone_complete");
+        check("validate: a finished COW folder of a valid base passes", G7CowClone.validate(new File(clones, "clone-005"), priv, G7CloneTest.ECID) == null && G7CowClone.listValid(priv).size() == 1);
+        check("create: a COW clone cannot be a base", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, "clone-005", null, none, big).ok && spawned == 0);
+        cowFolder(clones, "clone-006", bn, "cow_reset_in_progress");
+        check("validate: an unfinished reset is refused and says so", G7CowClone.validate(new File(clones, "clone-006"), priv, G7CloneTest.ECID).contains("초기화가 끝나지 않았"));
+        cowFolder(clones, "clone-007", "clone-099", "cow_clone_complete");
+        check("validate: a missing base is refused", G7CowClone.validate(new File(clones, "clone-007"), priv, G7CloneTest.ECID).contains("기준"));
+        cowFolder(clones, "clone-008", bn, "cow_clone_complete"); Files.write(new File(clones, "clone-008/stray.bin").toPath(), new byte[1]);
+        check("validate: a stray file is refused", G7CowClone.validate(new File(clones, "clone-008"), priv, G7CloneTest.ECID) != null);
+        cowFolder(clones, "clone-009", bn, "cow_clone_complete"); Files.delete(new File(clones, "clone-009/macos_disk.cow").toPath());
+        check("validate: a missing overlay is refused", G7CowClone.validate(new File(clones, "clone-009"), priv, G7CloneTest.ECID) != null);
+        check("list: only the finished COW clone is bootable", G7CowClone.listValid(priv).size() == 1 && G7CloneBoot.listBootable(priv).size() == 2 && G7CloneBoot.listValid(priv).size() == 1);
+
+        // ---- reset
+        spawned = 0;
+        r = G7CowClone.run(sp("ui_runner_vm_clone COW-RESET: OK clone-005\nui_runner_vm_clone RESULT: OK, cow clone ready\n", 0), true, () -> false, () -> false, lib, priv, null, "clone-005", none, big);
+        check("reset: ok, runs --cow-reset NAME", r.ok && spawned == 1 && last.contains("--cow-reset") && last.contains("clone-005") && !last.contains("--cow-make"));
+        spawned = 0;
+        check("reset: a plain clone and a bad name are refused", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, null, bn, none, big).ok && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, null, "clone-005/..", none, big).ok && spawned == 0);
+        check("reset: an unfinished reset can be reset again", G7CowClone.run(sp("ui_runner_vm_clone COW-RESET: OK clone-006\nui_runner_vm_clone RESULT: OK, cow clone ready\n", 0), true, () -> false, () -> false, lib, priv, null, "clone-006", none, big).ok);
+        check("next number skips every existing folder (also damaged ones)", G7CowClone.nextName(clones).equals("clone-010"));
+
+        // ---- boot wiring: COW folder uses --cow-clone-dir; a base with dependents is not booted normally; export refused for COW
+        for (String n : new String[] {"clone-006", "clone-007", "clone-008", "clone-009"}) { new File(clones, n + "/macos_aux.img").delete(); new File(clones, n + "/macos_disk.cow").delete(); new File(clones, n + "/macos_disk.cow.lock").delete(); new File(clones, n + "/cow_state.txt").delete(); new File(clones, n + "/stray.bin").delete(); new File(clones, n).delete(); }
+        G7CloneBootTest.spawned = 0;
+        G7CloneBoot.Start st = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, new File(clones, "clone-005"), true, none);
+        check("boot: a COW clone starts with --cow-clone-dir and not --clone-dir", st.started && G7CloneBootTest.lastCmd.contains("--cow-clone-dir") && !G7CloneBootTest.lastCmd.contains("--clone-dir"));
+        if (G7CloneBoot.current() != null) for (int i = 0; i < 600 && !G7CloneBoot.current().finished(); i++) Thread.sleep(10);
+        G7CloneBootTest.spawned = 0;
+        st = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, base, true, none);
+        check("boot: the base of a COW clone is NOT started normally", !st.started && G7CloneBootTest.spawned == 0 && st.message.contains("기준"));
+        G7CloneBoot.bootEnvExport = true;
+        st = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, new File(clones, "clone-005"), true, none);
+        G7CloneBoot.bootEnvExport = false;
+        check("boot: boot-environment export of a COW clone is refused (not implemented)", !st.started && G7CloneBootTest.spawned == 0);
+        check("describeAll names COW clones", G7CloneBoot.describeAll(priv).toString().contains("clone-005(COW): 부팅 가능"));
+
+        System.out.println(fails == 0 ? "G7 COW CLONE OK (0 failed)" : "G7 COW CLONE FAILED (" + fails + ")");
+        if (fails != 0) System.exit(1);
+    }
+}

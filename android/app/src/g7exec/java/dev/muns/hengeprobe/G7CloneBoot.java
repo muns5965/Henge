@@ -328,6 +328,14 @@ public final class G7CloneBoot {
         return out;
     }
 
+    /** What the boot picker lists: the verified sparse clones plus the finished COW clones (the copy-source picker keeps using listValid: a COW clone has no disk image to copy). */
+    public static List<File> listBootable(File privIn) {
+        List<File> out = new ArrayList<>(listValid(privIn));
+        out.addAll(G7CowClone.listValid(privIn));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
     /** One line per folder under vm/clones/: usable, or why it cannot be booted (so a clone that cannot boot is shown as such, not hidden). */
     public static List<String> describeAll(File privIn) {
         List<String> out = new ArrayList<>();
@@ -336,7 +344,7 @@ public final class G7CloneBoot {
         File[] k = new File(priv, "clones").listFiles();
         if (k == null) return out;
         Arrays.sort(k);
-        for (File d : k) { String bad = G7Clone.validate(d, priv, ecid); out.add(d.getName() + ": " + (bad == null ? "부팅 가능(검증됨)" : "부팅 불가 - " + bad)); }
+        for (File d : k) { boolean cw = G7Storage.isCowDir(d); String bad = cw ? G7CowClone.validate(d, priv, ecid) : G7Clone.validate(d, priv, ecid); out.add(d.getName() + (cw ? "(COW)" : "") + ": " + (bad == null ? "부팅 가능(검증됨)" : "부팅 불가 - " + bad)); }
         return out;
     }
 
@@ -544,6 +552,8 @@ public final class G7CloneBoot {
         if (usbMode == USB_AUTOBOOT_FIX && (direct || cloneDir == null || !"clone-001".equals(cloneDir.getName()))) return new Start(false, "E 모드(auto-boot 켜기)는 clone-001에서만 허용됩니다. 시작하지 않았습니다.", null);
         final boolean exportNow = bootEnvExport;   // one read: the check, the command line and the log use this value
         if (exportNow && direct) return new Start(false, "부팅 환경 내보내기는 복제본 전용입니다(원본 직접 부팅에서는 허용되지 않음). 시작하지 않았습니다.", null);
+        final boolean cow = !direct && cloneDir != null && G7Storage.isCowDir(cloneDir);   // a copy-on-write clone: its disk is a finished base clone (read-only) plus its own overlay (host/cow_clone.h)
+        if (exportNow && cow) return new Start(false, "COW 복제본은 아직 부팅 환경 내보내기를 지원하지 않습니다(논리 디스크 읽기 미구현). 시작하지 않았습니다.", null);
         final int bm = bootMode;   // one read: the check, the command line and the log use this value
         { String bmWhy = G7BootMode.refuse(bm, direct, cloneDir, priv, filesDir); if (bmWhy != null) return new Start(false, bmWhy, null); }
         synchronized (G7ExecLauncher.START_LOCK) {
@@ -561,8 +571,12 @@ public final class G7CloneBoot {
             if (rom == null || ecid <= 0) return new Start(false, "ROM 또는 ECID를 확인하지 못해 시작하지 않았습니다.", null);
             File cdir = null, pdir;
             try { cdir = direct ? null : cloneDir.getCanonicalFile(); pdir = priv.getCanonicalFile(); } catch (IOException e) { return new Start(false, "경로를 확인하지 못해 시작하지 않았습니다.", null); }
-            String bad = direct ? G7Clone.validateOriginal(pdir, ecid) : G7Clone.validate(cdir, pdir, ecid);
+            String bad = direct ? G7Clone.validateOriginal(pdir, ecid) : cow ? G7CowClone.validate(cdir, pdir, ecid) : G7Clone.validate(cdir, pdir, ecid);
             if (bad != null) return new Start(false, (direct ? "원본 설치 쌍으로 부팅하지 않았습니다: " : "이 복제본으로 부팅하지 않았습니다: ") + bad, null);
+            if (!direct && !cow) {   // a base that COW clones depend on is read-only for as long as one exists: a normal (writing) boot would change the disk under them
+                List<String> deps = G7Storage.cowDependents(new File(pdir, "clones"), cdir.getName());
+                if (!deps.isEmpty()) return new Start(false, cdir.getName() + "은(는) COW 복제본 " + deps + "의 기준이라 일반 부팅하지 않았습니다(디스크가 바뀌면 그 COW 복제본이 깨집니다). COW 복제본으로 부팅하거나, 그 COW 복제본을 먼저 삭제하세요.", null);
+            }
             final G7RunId rid = G7RunId.begin(filesDir, System.currentTimeMillis(), direct ? "original" : cdir.getName(), direct ? "n/a" : originAtStart(pdir, cdir.getName()));   // the ONE clock read of this run: VM log, GPU log, dump folder and export all carry it
             File log = new File(filesDir, rid.cbootName());
             vmLogName = log.getName();
@@ -573,7 +587,7 @@ public final class G7CloneBoot {
             cmd.add(new File(nativeLibDir, tu ? LIB_NAME_TU : LIB_NAME).getPath());
             cmd.add("--shm"); cmd.add(new File(filesDir, "g7_cloneboot.shm").getPath());
             cmd.add("--rom"); cmd.add(rom.getPath());
-            if (direct) cmd.add("--direct"); else { cmd.add("--clone-dir"); cmd.add(cdir.getPath()); }
+            if (direct) cmd.add("--direct"); else { cmd.add(cow ? "--cow-clone-dir" : "--clone-dir"); cmd.add(cdir.getPath()); }
             cmd.add("--ecid-dir"); cmd.add(pdir.getPath());   // plain canonical paths: the runner refuses anything else
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
             cmd.add("--ram-mb"); cmd.add(String.valueOf(RAM_MB)); cmd.add("--cpus"); cmd.add(String.valueOf(CPUS)); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256

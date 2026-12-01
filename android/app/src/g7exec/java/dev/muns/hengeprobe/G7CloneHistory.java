@@ -70,6 +70,13 @@ public final class G7CloneHistory {
     public static String label(File filesDir, File priv, File cloneDir) {
         String name = cloneDir.getName();
         StringBuilder sb = new StringBuilder(name);
+        if (G7Storage.isCowDir(cloneDir)) {   // a COW clone has no disk image or clone_state.txt: its own marker and sizes
+            File cm = new File(cloneDir, G7Storage.COW_MARKER);
+            sb.append(" · COW(기준 ").append(G7Storage.cowBase(cloneDir)).append(")\n  ").append(cm.lastModified() > 0 ? fmtDate(cm.lastModified()) + " 기록" : "기록 시각 모름");
+            long a = 0; File[] in = cloneDir.listFiles(); if (in != null) for (File f : in) { long x = allocatedOf(f); if (x > 0) a += x; }
+            sb.append(", 실제 ").append(G7Storage.fmt(a)).append("\n  ").append(summary(bootsOf(filesDir, name)));
+            return sb.toString();
+        }
         File mk = new File(cloneDir, G7Clone.MARKER);
         long made = mk.lastModified();
         String from = G7Clone.originOf(priv, name);

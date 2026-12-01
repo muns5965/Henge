@@ -1,4 +1,4 @@
-/* The G7Exec screen's reader of the runner's shared picture file (host/frame_shm.h, the repository's own frame_shm.c, unchanged). The runner already publishes the guest picture into that file
+/* The G7 live screen's reader of the runner's shared picture file (host/frame_shm.h, the repository's own frame_shm.c, unchanged). The runner already publishes the guest picture into that file
    (hv_runner_pump_frame, every --shm-frame-ms); this is only the app-side read: copy the newest picture out under the file's lock, then turn BGRA into the bitmap's RGBA. Nothing is written to the file
    from here (the app side never touches the frame, pointer or state words; only a command ring, which this library does not use). */
 #include <jni.h>

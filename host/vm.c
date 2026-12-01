@@ -1,3 +1,4 @@
+#include <errno.h>
 #include "vm.h"
 #include "pvg_lite.h"
 #include "panic_latch.h"
@@ -771,6 +772,11 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     sigaction(SIGSEGV, &ill, &prior_segv);
 #endif
     signal(SIGPIPE, SIG_IGN); /* a guest connection closing at the far end must not end the machine */
+    if (c->disk_overlay) {
+        if (c->readonly_storage) return fail(err, errlen, "A copy-on-write disk needs writable storage.");
+        if (hv_disk_open_cow(&disk, c->disk, c->disk_overlay, 0) != 0)
+            return fail(err, errlen, errno == ESTALE ? "The copy-on-write base changed since the overlay was made." : errno == EWOULDBLOCK ? "The copy-on-write overlay is already in use." : "Cannot open the copy-on-write disk.");
+    } else
     if (hv_disk_open(&disk, c->disk, 0, c->readonly_storage ? 1 : 0) != 0) return fail(err, errlen, "Cannot open the disk image.");
     if (hv_disk_open(&aux, c->aux, c->aux_offset ? c->aux_offset : 16384, c->readonly_storage ? 1 : 0) != 0)
         return fail(err, errlen, "Cannot open the auxiliary storage.");

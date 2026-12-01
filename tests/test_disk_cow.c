@@ -5,6 +5,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +50,153 @@ static void *worker(void *a) {
         if ((k % 500) == 0) hv_disk_flush(j->d);
     }
     return NULL;
+}
+
+
+/* ---- round 2: review items (ledger 180) ---- */
+#define PG 4096u
+static uint8_t big_byte(uint64_t i) { return (uint8_t)(1 + (i * 17u + (i >> 12)) % 120u); }   /* 1..120, so fills >= 0x80 are told apart */
+typedef struct { HvDisk *d; int id, stop; } PgJob;
+static int g_stop;
+#define STOPPED() __atomic_load_n(&g_stop, __ATOMIC_RELAXED)
+static void *pg_writer(void *a) {
+    PgJob *j = a; uint8_t b[PG]; unsigned s = 77u + (unsigned)j->id;
+    while (!STOPPED()) { s = s * 1103515245u + 12345u; uint64_t pg = ((s >> 8) % 256) * 4 + (uint64_t)j->id; memset(b, 0xA0 + j->id, PG); if (hv_disk_write(j->d, pg * PG, b, PG) != 0) __atomic_add_fetch(&g_fail, 1, __ATOMIC_RELAXED); if ((s & 255) == 0) hv_disk_flush(j->d); }
+    return NULL;
+}
+/* Readers only look at pages no writer touches (page % 4 in {2,3}) but that share 64 KiB blocks with the written ones: they must ALWAYS read the base, while the blocks around them switch from base to overlay.
+   (Reading the very page that is being written at that moment can be torn by the host file system itself, as on any plain raw image, so that is not asserted.) */
+static void *pg_reader(void *a) {
+    PgJob *j = a; uint8_t b[PG]; unsigned s = 991u + (unsigned)j->id; long n = 0;
+    while (!STOPPED()) {
+        s = s * 1103515245u + 12345u; uint64_t pg = ((s >> 8) % 256) * 4 + 2 + (s & 1);
+        if (hv_disk_read(j->d, pg * PG, b, PG) != 0) { __atomic_add_fetch(&g_fail, 1, __ATOMIC_RELAXED); break; }
+        for (unsigned i = 0; i < PG; i++) if (b[i] != big_byte(pg * PG + i)) { __atomic_add_fetch(&g_fail, 1, __ATOMIC_RELAXED); printf("changed page %llu\n", (unsigned long long)pg); return NULL; }
+        n++;
+    }
+    j->stop = (int)n; return NULL;
+}
+
+static void round2(const char *dir) {
+    char base[200], ov[200], tmpn[220]; uint8_t pgb[PG];
+    snprintf(base, sizeof base, "%s/r2.img", dir); snprintf(ov, sizeof ov, "%s/r2.cow", dir); snprintf(tmpn, sizeof tmpn, "%s.new", ov);
+    { FILE *f = fopen(base, "wb"); for (uint64_t i = 0; i < (4u << 20); i++) fputc(big_byte(i), f); fclose(f); }
+    uint32_t bh = file_hash(base);
+
+    /* 1. the overlay path must never be the base: same path, symlink, hard link */
+    CHECK(hv_cow_create(base, base, 0, 1) == -1 && errno == EINVAL && file_hash(base) == bh, "create force with overlay == base path: refused, base untouched");
+    char sl[220], hl[220]; snprintf(sl, sizeof sl, "%s/r2.link", dir); snprintf(hl, sizeof hl, "%s/r2.hard", dir);
+    CHECK(symlink(base, sl) == 0 && hv_cow_create(base, sl, 0, 1) == -1 && errno == EINVAL && file_hash(base) == bh, "create force through a symlink to the base: refused, base untouched");
+    CHECK(link(base, hl) == 0 && hv_cow_create(base, hl, 0, 1) == -1 && errno == EINVAL && file_hash(base) == bh, "create force on a hard link of the base: refused, base untouched");
+    unlink(sl); unlink(hl);
+
+    /* 2. a reset that fails keeps the old overlay; a reset that works replaces it atomically */
+    HvDisk d; memset(pgb, 0xC3, sizeof pgb);
+    CHECK(hv_cow_create(base, ov, 0, 0) == 0 && hv_disk_open_cow(&d, base, ov, 0) == 0 && hv_disk_write(&d, 5 * PG, pgb, PG) == 0 && hv_disk_flush(&d) == 0, "overlay with one flushed page");
+    hv_disk_close(&d);
+    CHECK(mkdir(tmpn, 0700) == 0, "block the temporary name with a directory");
+    CHECK(hv_cow_create(base, ov, 0, 1) == -1, "reset fails (cannot build the temporary file)");
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0 && hv_disk_read(&d, 5 * PG, pgb, PG) == 0 && pgb[0] == 0xC3 && pgb[PG - 1] == 0xC3, "the old overlay is intact after the failed reset");
+    hv_disk_close(&d); rmdir(tmpn);
+    { FILE *f = fopen(tmpn, "wb"); fputs("leftover", f); fclose(f); }
+    CHECK(hv_cow_create(base, ov, 0, 1) == 0 && access(tmpn, F_OK) != 0, "a leftover .new from an interrupted create is replaced, and none remains");
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0 && hv_disk_read(&d, 5 * PG, pgb, PG) == 0 && pgb[0] == big_byte(5 * PG), "after the reset the page reads as the base");
+    hv_disk_close(&d);
+
+    /* 3. process-level lock */
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0, "open once");
+    HvDisk d2; CHECK(hv_disk_open_cow(&d2, base, ov, 0) == -1 && errno == EWOULDBLOCK, "second open of the same overlay is refused (EWOULDBLOCK)");
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) { HvDisk d3; _exit(hv_disk_open_cow(&d3, base, ov, 0) == -1 && errno == EWOULDBLOCK ? 0 : 1); }
+    int st = 0; waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "a second PROCESS is refused too");
+
+    /* 4. the base changes while the disk is open: the next flush says so */
+    struct stat bst; stat(base, &bst);
+    struct timespec ts[2] = { bst.st_atim, { bst.st_mtim.tv_sec + 5, 0 } };
+    CHECK(hv_disk_flush(&d) == 0, "flush with the base unchanged");
+    utimensat(AT_FDCWD, base, ts, 0);
+    CHECK(hv_disk_flush(&d) == -1 && errno == ESTALE, "flush after the base's mtime moved: refused (ESTALE)");
+    hv_disk_close(&d);
+    ts[1] = bst.st_mtim; utimensat(AT_FDCWD, base, ts, 0);
+
+    /* 5. a replaced base of the same size with the old mtime restored is still caught by the fingerprint */
+    { FILE *f = fopen(base, "r+b"); fseek(f, 3, SEEK_SET); fputc(0xFE, f); fclose(f); }
+    utimensat(AT_FDCWD, base, (struct timespec[2]){ bst.st_atim, bst.st_mtim }, 0);
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == -1 && errno == ESTALE, "same size, same mtime, different content in the sampled start: refused (fingerprint)");
+    { FILE *f = fopen(base, "r+b"); fseek(f, 3, SEEK_SET); fputc(big_byte(3), f); fclose(f); }
+    utimensat(AT_FDCWD, base, (struct timespec[2]){ bst.st_atim, bst.st_mtim }, 0);
+    CHECK(file_hash(base) == bh && hv_disk_open_cow(&d, base, ov, 0) == 0, "content and mtime restored: opens again");
+    hv_disk_close(&d);
+
+    /* 6. out of space / write limit: a block write that fails leaves the block as the base, and a bitmap write that fails keeps the bit pending */
+    signal(SIGXFSZ, SIG_IGN);
+    struct rlimit old, lim; getrlimit(RLIMIT_FSIZE, &old);
+    CHECK(hv_cow_create(base, ov, 0, 1) == 0 && hv_disk_open_cow(&d, base, ov, 0) == 0, "fresh overlay for the limit tests");
+    HvCowInfo ci; hv_cow_info(d.cow, &ci);
+    lim = old; lim.rlim_cur = 4096u + ci.blocks_total / 8 + 4096u + 2 * HV_COW_BLOCK; setrlimit(RLIMIT_FSIZE, &lim);
+    memset(pgb, 0xD4, sizeof pgb);
+    CHECK(hv_disk_write(&d, 0, pgb, PG) == 0, "a write within the limit works");
+    CHECK(hv_disk_write(&d, 40 * HV_COW_BLOCK / 4, pgb, 100) == -1, "a first partial write beyond the limit fails (ENOSPC-like)");
+    HvDiskStats s; hv_disk_stats(&d, &s);
+    CHECK(s.write_failed == 1 && s.cow_blocks_written == 1, "counted as failed; the block was NOT marked written");
+    CHECK(hv_disk_read(&d, 40 * HV_COW_BLOCK / 4, pgb, 100) == 0 && pgb[0] == big_byte(40 * HV_COW_BLOCK / 4), "and it still reads as the base");
+    lim.rlim_cur = 4096; setrlimit(RLIMIT_FSIZE, &lim);   /* now the bitmap (at 4096) cannot be written */
+    CHECK(hv_disk_flush(&d) == -1, "flush: data synced, bitmap write fails -> flush reports failure");
+    hv_disk_stats(&d, &s); CHECK(s.flush_last == HV_FLUSH_FAILED && s.flush_failed == 1, "reported as FAILED");
+    setrlimit(RLIMIT_FSIZE, &old);
+    CHECK(hv_disk_flush(&d) == 0, "the bit is still pending: the next flush (space back) succeeds");
+    hv_disk_close(&d);
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0 && hv_disk_read(&d, 0, pgb, PG) == 0 && pgb[0] == 0xD4, "and it persisted");
+    hv_disk_stats(&d, &s);
+    CHECK(s.cow == 1 && s.cow_block_size == HV_COW_BLOCK && s.cow_blocks_written == 1 && s.cow_overlay_alloc > 0 && s.cow_overlay_alloc < (1u << 20) && s.file_size == (4u << 20), "stats: cow flag, blocks written, overlay allocation reported apart from the base size");
+    hv_disk_close(&d);
+
+    /* 7. a real SIGKILL in the middle of writing */
+    CHECK(hv_cow_create(base, ov, 0, 1) == 0, "fresh overlay for the kill test");
+    int pp[2]; if (pipe(pp)) return;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        HvDisk k; if (hv_disk_open_cow(&k, base, ov, 0) != 0) _exit(2);
+        uint8_t b[PG];
+        for (int i = 0;; i++) {
+            uint64_t pg = ((uint64_t)i * 37u) % 1024; memset(b, 0x80 + (i % 100), PG);
+            hv_disk_write(&k, pg * PG, b, PG);
+            if (i % 50 == 49 && hv_disk_flush(&k) == 0) { int n = i + 1; if (write(pp[1], &n, sizeof n) != sizeof n) _exit(3); }
+        }
+    }
+    int flushed = 0, n;
+    while (flushed < 400 && read(pp[0], &n, sizeof n) == sizeof n) flushed = n;
+    usleep(30000); kill(pid, SIGKILL); waitpid(pid, &st, 0);
+    { int fl; while (fcntl(pp[0], F_SETFL, O_NONBLOCK) == 0 && read(pp[0], &fl, sizeof fl) == sizeof fl) if (fl > flushed) flushed = fl; }
+    close(pp[0]); close(pp[1]);
+    CHECK(WIFSIGNALED(st) && flushed >= 50, "writer process killed with SIGKILL after %d flushed writes", flushed);
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0, "overlay opens after the kill (the dead process's lock is gone)");
+    int bad = 0, last_of[1024]; for (int i = 0; i < 1024; i++) last_of[i] = -1;
+    for (int i = 0; i < flushed; i++) last_of[(i * 37) % 1024] = i;
+    for (uint64_t pg = 0; pg < 1024; pg++) {
+        hv_disk_read(&d, pg * PG, pgb, PG);
+        int uni = 1; for (unsigned i = 1; i < PG; i++) if (pgb[i] != pgb[0]) uni = 0;
+        int isb = !memcmp(pgb, (uint8_t[]){0}, 0); for (unsigned i = 0; i < PG && isb; i++) if (pgb[i] != big_byte(pg * PG + i)) isb = 0;
+        if (last_of[pg] >= 0) { if (!(uni && pgb[0] >= 0x80)) bad++; }          /* flushed pages hold SOME fill written by the child (a later, unflushed rewrite may have replaced the value) */
+        else if (!(isb || (uni && pgb[0] >= 0x80))) bad++;                       /* never-flushed pages: base or a whole fill, never a torn mix */
+    }
+    CHECK(bad == 0, "after SIGKILL: every flushed page is present, no page is torn (%d bad)", bad);
+    hv_disk_close(&d);
+
+    /* 8. readers and writers at the same time, page-sized */
+    CHECK(hv_cow_create(base, ov, 0, 1) == 0 && hv_disk_open_cow(&d, base, ov, 0) == 0, "fresh overlay for the read/write race");
+    pthread_t th[4]; PgJob jb[4]; __atomic_store_n(&g_stop, 0, __ATOMIC_RELAXED);
+    for (int i = 0; i < 4; i++) { jb[i] = (PgJob){ &d, i % 2, 0 }; pthread_create(&th[i], NULL, i < 2 ? pg_writer : pg_reader, &jb[i]); }
+    usleep(700000); __atomic_store_n(&g_stop, 1, __ATOMIC_RELAXED);
+    for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+    CHECK(__atomic_load_n(&g_fail, __ATOMIC_RELAXED) == 0, "2 writers + 2 readers: untouched pages sharing blocks with written ones always read as the base (%d + %d reads)", jb[2].stop, jb[3].stop);
+    { int badp = 0, owned = 0; for (uint64_t pg = 0; pg < 1024; pg++) { hv_disk_read(&d, pg * PG, pgb, PG); int uni = 1, isb = 1; for (unsigned i = 0; i < PG; i++) { if (pgb[i] != pgb[0]) uni = 0; if (pgb[i] != big_byte(pg * PG + i)) isb = 0; }
+        if (pg % 4 >= 2) { if (!isb) badp++; } else if (uni && pgb[0] == 0xA0 + (pg % 4)) owned++; else if (!isb) badp++; }
+      CHECK(badp == 0 && owned > 100, "after the race: written pages hold their writer's fill (%d of 512 written), the rest are the base (%d bad)", owned, badp); }
+    hv_disk_close(&d);
 }
 
 int main(void) {
@@ -152,6 +302,7 @@ int main(void) {
     CHECK(bst.st_blocks == 0, "and the base stayed a hole");
     hv_disk_close(&d);
 
+    round2(dir);
     free(model); free(got); free(z);
     char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
     printf(g_fail ? "DISK-COW FAILED\n" : "DISK-COW OK\n");

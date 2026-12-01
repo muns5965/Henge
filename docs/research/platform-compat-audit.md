@@ -71,7 +71,7 @@ Agent R, branch `wt7-R-henge-b`. Question from review: the Android work changes 
 | `devices/xhci.c` | M | +29/-5 | macOS, iOS, Android, Linux | D14 slot-id bounds check; D15 full-queue coalesce; Linux->HID table fixes (hv_xhci_key_linux = Android only) | LOW |
 | `devices/xhci.h` | M | +15/-0 | macOS, iOS, Android, Linux | counters | LOW |
 | `host/crypto_portable.h` | A | +15/-0 | header-only, included by Apple-compiled sources | Apple keeps CommonCrypto (#if __APPLE__) | LOW |
-| `host/disk.c` | M | +114/-10 | macOS, iOS, Android, Linux | D7 waitdiag + stats counters per I/O; F_NOCACHE/F_BARRIERFSYNC macros keep Apple behaviour; ledger 179: `HvDisk.cow` (NULL = every existing path byte-for-byte as before), `host/disk_cow.c` compiled inside disk.c (one TU), `st_mtimespec` on Apple; nothing opens a cow disk yet | LOW-MED |
+| `host/disk.c` | M | +114/-10 | macOS, iOS, Android, Linux | D7 waitdiag + stats counters per I/O; F_NOCACHE/F_BARRIERFSYNC macros keep Apple behaviour; ledger 179: `HvDisk.cow` (NULL = every existing path byte-for-byte as before), `host/disk_cow.c` compiled inside disk.c (one TU), `st_mtimespec` on Apple; nothing opens a cow disk yet; ledger 180: `HvVmConfig.disk_overlay` (NULL default, configs are memset) selects `hv_disk_open_cow` in host/vm.c, no runner sets it | LOW-MED |
 | `host/disk.h` | M | +26/-0 | see note | stats/trace decls | LOW |
 | `host/enter.S` | M | +30/-23 | macOS, iOS, Android, Linux | SYM() macro: Apple keeps leading underscore; assembled output for Mach-O should be identical (NOT built here) | MED (unbuilt) |
 | `host/g7_fb0.h` | A | +87/-0 | header-only, included by Apple-compiled sources | only used if G7_FB0=1 | LOW |

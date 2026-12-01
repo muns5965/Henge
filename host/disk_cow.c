@@ -2,8 +2,10 @@
 #define _GNU_SOURCE
 #endif
 #include <errno.h>
+#include <sys/file.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -19,7 +21,7 @@
 
 #define HDR_BYTES 4096u
 #define HDR_MAGIC "HVCOWv01"
-#define HDR_CRC_AT 80u
+#define HDR_CRC_AT 88u
 
 struct HvCow {
     int bfd, ofd;
@@ -27,6 +29,7 @@ struct HvCow {
     uint8_t *bits;                   /* in memory; set with __atomic_fetch_or, read with acquire loads */
     uint64_t dirty_lo, dirty_hi;     /* bitmap byte range not yet written (lo > hi: clean); guarded by lock */
     uint64_t written;
+    uint64_t b_size, b_mtime_s, b_mtime_ns;   /* the base as it was when the overlay was made: re-checked at every flush */
     pthread_mutex_t lock;            /* writers and flush; readers take none */
     uint8_t *scratch;                /* one block, for read-modify-write; guarded by lock */
 };
@@ -69,24 +72,76 @@ static void layout(uint64_t size, uint64_t *nblocks, uint64_t *bitmap_bytes, uin
     *data_off = HDR_BYTES + *bitmap_bytes;
 }
 
+/* A cheap identity of the base beyond size and mtime: crc of three 64 KiB samples (start, middle, end) plus the size. A replaced file of equal size and a restored mtime still has to match here. */
+static uint64_t base_fingerprint(int bfd, uint64_t offset, uint64_t total) {
+    uint8_t *buf = malloc(HV_COW_BLOCK);
+    if (!buf) return 0;
+    uint64_t at[3] = { 0, (total / 2) & ~(uint64_t)4095, total > HV_COW_BLOCK ? total - HV_COW_BLOCK : 0 };
+    uint32_t c = 0;
+    for (int i = 0; i < 3; i++) {
+        size_t n = total - at[i] < HV_COW_BLOCK ? (size_t)(total - at[i]) : HV_COW_BLOCK;
+        memset(buf, 0, HV_COW_BLOCK);
+        if (full_pread(bfd, buf, n, offset + at[i]) != 0) { free(buf); return 0; }
+        c = crc32_of(buf, HV_COW_BLOCK) ^ (c * 2654435761u);
+    }
+    free(buf);
+    return ((uint64_t)c << 32) | (uint32_t)(total ^ (total >> 32));
+}
+
+static void fsync_dir_of(const char *path) {
+    char d[4096]; size_t n = strlen(path);
+    if (n >= sizeof d) return;
+    memcpy(d, path, n + 1);
+    char *sl = strrchr(d, '/');
+    if (sl) { if (sl == d) sl[1] = 0; else *sl = 0; } else { d[0] = '.'; d[1] = 0; }
+    int fd = open(d, O_RDONLY);
+    if (fd >= 0) { (void)fsync(fd); close(fd); }
+}
+
+/* Builds the new overlay under a temporary name, syncs it, and only then puts it in place: an existing overlay is never truncated, so a failure (no space, I/O error) keeps it as it was.
+   The overlay path, a symlink to it, or a hard link to it must not be the base file itself: that is checked by inode before anything is created or replaced. */
 int hv_cow_create(const char *base, const char *overlay, uint64_t offset, int force) {
-    struct stat bs;
+    struct stat bs, os;
     if (stat(base, &bs) != 0) return -1;
     if ((uint64_t)bs.st_size < offset) { errno = EINVAL; return -1; }
+    int exists = stat(overlay, &os) == 0;
+    if (exists && os.st_dev == bs.st_dev && os.st_ino == bs.st_ino) { errno = EINVAL; return -1; }
+    if (exists && !force) { errno = EEXIST; return -1; }
+    char tmp[4096];
+    if (snprintf(tmp, sizeof tmp, "%s.new", overlay) >= (int)sizeof tmp) { errno = ENAMETOOLONG; return -1; }
+    struct stat ts;
+    if (lstat(tmp, &ts) == 0) {   /* a leftover from an interrupted create; never the base or the overlay itself */
+        if ((ts.st_dev == bs.st_dev && ts.st_ino == bs.st_ino) || (exists && ts.st_dev == os.st_dev && ts.st_ino == os.st_ino)) { errno = EINVAL; return -1; }
+        if (unlink(tmp) != 0) return -1;
+    }
     uint64_t size = (uint64_t)bs.st_size - offset, nblocks, bbytes, doff;
     layout(size, &nblocks, &bbytes, &doff);
-    int fd = open(overlay, O_RDWR | O_CREAT | (force ? O_TRUNC : O_EXCL), 0600);
+    int bfd = open(base, O_RDONLY);
+    if (bfd < 0) return -1;
+    uint64_t fp = base_fingerprint(bfd, offset, size);   /* guest-visible part only */
+    close(bfd);
+    int fd = open(tmp, O_RDWR | O_CREAT | O_EXCL, 0600);
     if (fd < 0) return -1;
     uint8_t h[HDR_BYTES]; memset(h, 0, sizeof h);
     memcpy(h, HDR_MAGIC, 8);
     put32(h + 8, HV_COW_BLOCK);
     put64(h + 16, size); put64(h + 24, (uint64_t)bs.st_size);
     put64(h + 32, (uint64_t)HV_MTIM(bs).tv_sec); put64(h + 40, (uint64_t)HV_MTIM(bs).tv_nsec);
-    put64(h + 48, offset); put64(h + 56, nblocks); put64(h + 64, HDR_BYTES); put64(h + 72, doff);
+    put64(h + 48, offset); put64(h + 56, nblocks); put64(h + 64, HDR_BYTES); put64(h + 72, doff); put64(h + 80, fp);
     put32(h + HDR_CRC_AT, crc32_of(h, HDR_CRC_AT));
-    /* header first, then the length: bitmap area is zeros (a hole), the data area is a hole too */
-    if (full_pwrite(fd, h, sizeof h, 0) != 0 || ftruncate(fd, (off_t)doff) != 0 || fsync(fd) != 0) { int e = errno; close(fd); unlink(overlay); errno = e; return -1; }
+    int e = 0;
+    if (full_pwrite(fd, h, sizeof h, 0) != 0 || ftruncate(fd, (off_t)doff) != 0 || fsync(fd) != 0) e = errno ? errno : EIO;
     close(fd);
+    if (!e && !exists) {   /* "create only if absent", atomic where hard links exist */
+        if (link(tmp, overlay) == 0) unlink(tmp);
+        else if (errno == EEXIST) e = EEXIST;
+        else if (access(overlay, F_OK) == 0) e = EEXIST;
+        else if (rename(tmp, overlay) != 0) e = errno;
+    } else if (!e) {
+        if (rename(tmp, overlay) != 0) e = errno;
+    }
+    if (e) { unlink(tmp); errno = e; return -1; }
+    fsync_dir_of(overlay);
     return 0;
 }
 
@@ -104,8 +159,11 @@ int hv_cow_open(HvCow **out, const char *base, const char *overlay, uint64_t off
     layout(size, &nblocks, &bbytes, &doff);
     if (get64(h + 48) != offset || (uint64_t)bs.st_size != get64(h + 24) || (uint64_t)HV_MTIM(bs).tv_sec != get64(h + 32) || (uint64_t)HV_MTIM(bs).tv_nsec != get64(h + 40)) { close(ofd); close(bfd); errno = ESTALE; return -1; }
     if (get64(h + 56) != nblocks || get64(h + 64) != HDR_BYTES || get64(h + 72) != doff || size != (uint64_t)bs.st_size - offset) { close(ofd); close(bfd); errno = EINVAL; return -1; }
+    if (get64(h + 80) != base_fingerprint(bfd, offset, size)) { close(ofd); close(bfd); errno = ESTALE; return -1; }
+    if (flock(ofd, LOCK_EX | LOCK_NB) != 0) { int e = errno; close(ofd); close(bfd); errno = e; return -1; }   /* a second opener (any process) gets EWOULDBLOCK; the lock goes with the descriptor */
     HvCow *c = calloc(1, sizeof *c);
     if (!c) { close(ofd); close(bfd); errno = ENOMEM; return -1; }
+    c->b_size = (uint64_t)bs.st_size; c->b_mtime_s = (uint64_t)HV_MTIM(bs).tv_sec; c->b_mtime_ns = (uint64_t)HV_MTIM(bs).tv_nsec;
     c->bfd = bfd; c->ofd = ofd; c->offset = offset; c->size = size; c->nblocks = nblocks; c->bitmap_off = HDR_BYTES; c->bitmap_bytes = bbytes; c->data_off = doff;
     c->bits = calloc(1, (size_t)bbytes); c->scratch = malloc(HV_COW_BLOCK);
     c->dirty_lo = 1; c->dirty_hi = 0;
@@ -183,6 +241,8 @@ int hv_cow_write(HvCow *c, uint64_t off, const void *buf, uint64_t len) {
 
 int hv_cow_flush(HvCow *c) {
     int rc = 0;
+    struct stat bs;   /* the base must still be the file this overlay was made for; if not, nothing more is declared durable */
+    if (fstat(c->bfd, &bs) != 0 || (uint64_t)bs.st_size != c->b_size || (uint64_t)HV_MTIM(bs).tv_sec != c->b_mtime_s || (uint64_t)HV_MTIM(bs).tv_nsec != c->b_mtime_ns) { errno = ESTALE; return -1; }
     pthread_mutex_lock(&c->lock);
     if (fsync(c->ofd) != 0) rc = -1;                       /* data first */
     else if (c->dirty_lo <= c->dirty_hi) {

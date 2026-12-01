@@ -184,6 +184,8 @@ void hv_disk_stats(const HvDisk *d, HvDiskStats *s) {
     s->flush_failed = __atomic_load_n(&d->flush_failed, __ATOMIC_RELAXED);
     s->flush_last = __atomic_load_n(&d->flush_last, __ATOMIC_RELAXED);
     s->file_size = s->mtime_s = 0;
+    s->cow = d->cow != NULL; s->cow_blocks_written = s->cow_block_size = s->cow_overlay_alloc = 0;
+    if (d->cow) { HvCowInfo ci; hv_cow_info(d->cow, &ci); s->cow_blocks_written = ci.blocks_written; s->cow_block_size = ci.block_size; s->cow_overlay_alloc = ci.overlay_bytes_allocated; }
     struct stat st;
     if (d->fd >= 0 && fstat(d->fd, &st) == 0) { s->file_size = (uint64_t)st.st_size; s->mtime_s = (uint64_t)st.st_mtime; }
 }

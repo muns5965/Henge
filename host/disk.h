@@ -46,6 +46,8 @@ typedef struct HvDiskStats {
     uint64_t write_calls, write_refused, write_failed, write_bytes;
     uint64_t flush_calls, flush_failed;
     int flush_last;               /* HV_FLUSH_* */
+    int cow;                      /* 1: copy-on-write disk; file_size/mtime_s are then the BASE's, and the three fields below describe the overlay */
+    uint64_t cow_blocks_written, cow_block_size, cow_overlay_alloc;   /* overlay blocks the guest wrote (incl. unflushed); st_blocks*512 of the overlay file */
     uint64_t file_size, mtime_s;  /* fstat of the backing file (whole file, including any hidden offset); 0 when unknown */
 } HvDiskStats;
 void hv_disk_stats(const HvDisk *d, HvDiskStats *s);

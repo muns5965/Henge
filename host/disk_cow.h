@@ -10,7 +10,9 @@
    Overlay layout: 4 KiB header | bitmap (1 bit per block) | data area (sparse; block n lives at data_off + n * block_size, so there is no remap table).
    Durability: hv_cow_flush syncs the data area first and only then writes and syncs the bitmap, so a bit on disk always has its data behind it; a crash between two flushes
    leaves some unflushed blocks reading as the base, the same freedom a normal disk has for unflushed writes.
-   Errors set errno: ESTALE base changed since the overlay was made, EINVAL bad or foreign overlay header, EEXIST create refused on an existing file. */
+   Errors set errno: ESTALE base changed since the overlay was made (size, mtime, hidden offset or the 3-sample content fingerprint), EINVAL bad or foreign overlay header or overlay path is the base itself (same inode: symlink, hard link),
+   EEXIST create refused on an existing file, EWOULDBLOCK the overlay is already open (flock, any process). A flush also re-checks the base's size and mtime and fails with ESTALE if it changed while the disk was open.
+   create builds the overlay under "<overlay>.new", syncs it and puts it in place with link/rename, so replacing (force=1) never truncates the old overlay and a failure leaves it as it was. */
 
 #define HV_COW_BLOCK (64u * 1024u)
 
@@ -30,6 +32,7 @@ int hv_cow_write(HvCow *c, uint64_t off, const void *buf, uint64_t len);   /* 0,
 int hv_cow_flush(HvCow *c);                        /* data, then bitmap, each synced; 0 or -1 */
 
 typedef struct HvCowInfo {
+    int overlay_fd_locked;                               /* always 1 for an open disk (flock held) */
     uint64_t block_size, blocks_total, blocks_written;   /* blocks_written: bits set (including unflushed ones) */
     uint64_t overlay_bytes_allocated;                    /* st_blocks * 512 of the overlay file; 0 when unknown */
 } HvCowInfo;

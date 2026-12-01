@@ -124,6 +124,18 @@ public class G7CowCloneTest {
         stuck.dead = true;
         check("timeout: once it is gone, work is allowed again", !G7CowClone.hasLive() && G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, bn, null, none, big).ok);
         G7CowClone.TIMEOUT_S = 120;
+        // reset also needs room; a stuck tool is seen by the common live check that every start/copy/delete uses
+        spawned = 0;
+        check("reset: too little free space is refused", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, null, "clone-005", none, () -> G7CowClone.RESERVE_BYTES + auxLen).ok && spawned == 0
+                && G7CowClone.run(sp("cow_tool COW-RESET: OK clone-005\ncow_tool RESULT: OK, cow clone ready\n", 0), true, () -> false, () -> false, lib, priv, null, "clone-005", none, () -> G7CowClone.RESERVE_BYTES + auxLen * 2).ok);
+        Hang st2 = new Hang(false); G7CowClone.TIMEOUT_S = 1;
+        G7CowClone.run((c) -> st2, true, () -> false, () -> false, lib, priv, bn, null, none, big); G7CowClone.TIMEOUT_S = 120;
+        check("common live check (G7ExecLauncher.hasLiveRun) sees a tool that does not end", G7ExecLauncher.hasLiveRun());
+        G7CloneBootTest.spawned = 0;
+        st = G7CloneBoot.start(lib, ext, priv, files, new File(clones, "clone-005"), true, none);
+        check("a boot is refused while it lives", !st.started);
+        st2.dead = true;
+        check("and allowed again once it is gone", !G7ExecLauncher.hasLiveRun());
 
         System.out.println(fails == 0 ? "G7 COW CLONE OK (0 failed)" : "G7 COW CLONE FAILED (" + fails + ")");
         if (fails != 0) System.exit(1);

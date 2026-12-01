@@ -88,6 +88,10 @@ public final class G7CowClone {
                 if (resetName == null || !NAME.matcher(resetName).matches()) return new Result(false, "올바른 복제본 이름이 아닙니다.", null);
                 if (!G7Storage.isCowDir(new File(clones, resetName))) return new Result(false, resetName + "은(는) COW 복제본이 아닙니다. 아무것도 바꾸지 않았습니다.", null);
                 name = resetName;
+                String rb = G7Storage.cowBase(new File(clones, resetName));
+                long auxLen = rb == null ? 0 : new File(new File(clones, rb), "macos_aux.img").length();
+                long need = auxLen * 2 + RESERVE_BYTES;   // the restored AUX is written next to the old one before it replaces it
+                if (free.getAsLong() < need) return new Result(false, "여유 공간이 필요한 " + G7Storage.fmt(need) + " 미만이라 " + verb + " 않았습니다.", null);
             }
             List<String> cmd = new ArrayList<>();
             cmd.add(new File(nativeLibDir, LIB_NAME).getPath());

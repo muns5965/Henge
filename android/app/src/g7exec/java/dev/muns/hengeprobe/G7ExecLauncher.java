@@ -114,7 +114,7 @@ public final class G7ExecLauncher {
     /** True while a run of this app process is going (what start() refuses on and G7Isolation checks). */
     /** A second kind of live process (the clone-boot runner, G7CloneBoot) reports itself here, so every gate that asks "is anything of ours live" sees both. */
     static volatile java.util.function.BooleanSupplier OTHER_LIVE = () -> false;
-    static boolean hasLiveRun() { Run c = CURRENT; return (c != null && !c.finished()) || OTHER_LIVE.getAsBoolean(); }
+    static boolean hasLiveRun() { Run c = CURRENT; return (c != null && !c.finished()) || OTHER_LIVE.getAsBoolean() || G7CowClone.hasLive(); }   // a COW tool that did not end after destroyForcibly blocks every start, copy, delete and make (all use this check)
 
     /** After the runner has ended, how long the output pipe may stay open before the log is closed as incomplete (a child that kept the pipe must not keep the screen on "running"). */
     static volatile long drainMillis = 3000;

@@ -37,6 +37,13 @@ case $M in
         [ "$(stat -c %s "$D/lib/arm64-v8a/$nl")" -gt 20000 ] || bad "$nl is too small to be the real program"
       else bad "the execution APK does not contain $nl (first-time setup needs it)"; fi
     done
+    # the live screen's shared-memory reader (g7shm_jni.c): a missing library only shows up on the device as "file" instead of "shared memory" in the screen caption
+    if echo "$L" | grep -q "lib/arm64-v8a/libhenge_g7shm.so"; then
+      unzip -q -o "$APK" "lib/arm64-v8a/libhenge_g7shm.so" -d "$D"
+      "$READELF" -h "$D/lib/arm64-v8a/libhenge_g7shm.so" 2>/dev/null | grep -q "AArch64" || bad "libhenge_g7shm.so is not AArch64"
+      [ "$(stat -c %s "$D/lib/arm64-v8a/libhenge_g7shm.so")" -gt 5000 ] || bad "libhenge_g7shm.so is too small to be the real library"
+      if "$READELF" -lW "$D/lib/arm64-v8a/libhenge_g7shm.so" 2>/dev/null | awk '$1=="LOAD" && ($NF!="0x4000" && $NF!="0x10000"){x=1} END{exit !x}'; then bad "libhenge_g7shm.so has a LOAD segment aligned below 16 KiB"; fi
+    else bad "the execution APK does not contain libhenge_g7shm.so (live screen shared-memory reader)"; fi
     grep -a -q "usage: vmrun --rom" "$D/lib/arm64-v8a/libvmrun.so" 2>/dev/null || bad "libvmrun.so is not vmrun"
     grep -a -q "romextract: cannot read" "$D/lib/arm64-v8a/libromextract.so" 2>/dev/null || bad "libromextract.so is not the ROM extractor"
     grep -a -q "dl: RESULT" "$D/lib/arm64-v8a/libipswdl.so" 2>/dev/null || bad "libipswdl.so is not the IPSW downloader"

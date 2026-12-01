@@ -390,6 +390,7 @@ public class G7ExecActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean liveUiPending = new java.util.concurrent.atomic.AtomicBoolean();
     private android.graphics.Bitmap liveFront, liveSpare;   // UI thread only (the reader fills the spare only while nothing is pending)
     private final java.util.concurrent.atomic.AtomicLong liveShown = new java.util.concurrent.atomic.AtomicLong();
+    private volatile long liveInputAt; private volatile int liveLatMs = -1;   // time from an input to the NEXT new picture shown (an upper bound of the reaction, and a new picture is not proof that the input caused it)
 
     private void startLiveShm() {
         if (!G7ShmFrame.LOADED) { if (liveFps != null) liveFps.setText("화면: 파일(공유 메모리 라이브러리 없음)"); return; }
@@ -399,7 +400,7 @@ public class G7ExecActivity extends Activity {
         liveUiPending.set(false); liveFront = null; liveSpare = null; liveShown.set(0);
         Thread th = new Thread(() -> {
             G7ShmFrame f = new G7ShmFrame(); int[] wh = new int[2]; long[] st = new long[4];
-            long t0 = android.os.SystemClock.uptimeMillis(), lastBeatChange = t0, lastStat = 0, lastBeat = -1, pub0 = -1, shown0 = 0; int rx = 0; android.graphics.Bitmap fill = null;
+            int badRead = 0, badBlit = 0; long draw0 = 0; long t0 = android.os.SystemClock.uptimeMillis(), lastBeatChange = t0, lastStat = 0, lastBeat = -1, pub0 = -1, shown0 = 0; int rx = 0; android.graphics.Bitmap fill = null;
             try {
                 while (liveGen.get() == gen) {
                     long now = android.os.SystemClock.uptimeMillis();
@@ -413,12 +414,16 @@ public class G7ExecActivity extends Activity {
                     }
                     if (liveUiPending.get()) { if (!nap(2)) return; continue; }   // a picture is still waiting for the screen: take no newer one yet
                     int rc = f.next(wh);
-                    if (rc != 1) { if (!nap(rc == 0 ? 4 : 100)) return; continue; }
-                    rx++;
+                    if (rc != 1) {   // 0 = nothing newer (a still screen is normal); -1 over and over while the heartbeat is fine = the picture cannot be read
+                        if (rc < 0 && ++badRead >= 30) { badRead = 0; f.close(); setShmOn(gen, false, "화면: 파일(공유 메모리 읽기 반복 실패, 다시 연결 중)"); }
+                        if (!nap(rc == 0 ? 4 : 100)) return; continue;
+                    }
+                    badRead = 0; rx++;
                     android.graphics.Bitmap b = liveSpare0();
                     if (b == null || b.getWidth() != wh[0] || b.getHeight() != wh[1]) b = android.graphics.Bitmap.createBitmap(wh[0], wh[1], android.graphics.Bitmap.Config.ARGB_8888);
                     long tb = android.os.SystemClock.uptimeMillis();
-                    if (f.blit(b) != 0) continue;
+                    if (f.blit(b) != 0) { if (++badBlit >= 10) { badBlit = 0; f.close(); setShmOn(gen, false, "화면: 파일(그림 변환 반복 실패, 다시 연결 중)"); if (!nap(300)) return; } continue; }
+                    badBlit = 0;
                     long blitMs = android.os.SystemClock.uptimeMillis() - tb;
                     final android.graphics.Bitmap nb = b; final int w = wh[0], h = wh[1];
                     liveUiPending.set(true);
@@ -428,12 +433,14 @@ public class G7ExecActivity extends Activity {
                             android.graphics.Bitmap old = liveFront; liveFront = nb; liveSpare = (old != null && old.getWidth() == w && old.getHeight() == h) ? old : null;
                             liveShmOn = true; liveShown.incrementAndGet();
                             liveView.setFrame(nb, w, h);
-                        } finally { liveUiPending.set(false); }
+                            long ia = liveInputAt; if (ia != 0) { liveLatMs = (int) (android.os.SystemClock.uptimeMillis() - ia); liveInputAt = 0; }
+                        } finally { if (liveGen.get() == gen) liveUiPending.set(false); }   // an older generation never touches the newer one's flag
                     });
                     long t1 = android.os.SystemClock.uptimeMillis();
                     if (t1 - t0 >= 1000) {
-                        long shown = liveShown.get(); double sec = (t1 - t0) / 1000.0; long pub = f.stats(st) ? st[2] : -1;
-                        final String t = String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 화면 갱신 %.0f · 러너 게시 %s fps · 복사 %d ms", rx / sec, (shown - shown0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs);
+                        long shown = liveShown.get(); long dr = liveView != null ? liveView.draws() : 0; double sec = (t1 - t0) / 1000.0; long pub = f.stats(st) ? st[2] : -1;
+                        final String t = String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 화면 갱신 %.0f · 그려짐 %.0f · 러너 게시 %s fps · 복사 %d ms · 입력→다음 그림 %s", rx / sec, (shown - shown0) / sec, (dr - draw0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs, liveLatMs >= 0 ? liveLatMs + " ms" : "-");
+                        draw0 = dr;
                         rx = 0; shown0 = shown; pub0 = pub; t0 = t1;
                         runOnUiThread(() -> { if (liveGen.get() == gen && liveFps != null) liveFps.setText(t); });
                     }
@@ -546,6 +553,7 @@ public class G7ExecActivity extends Activity {
         String w = r.sendInject(G7InputMap.display(gw, gh)); if (w != null) { injNote("입력 보내기 실패: " + w); return; }
         String why = r.sendInject(cmd);
         if (why != null) injNote(label + " 실패: " + why);
+        else if (liveInputAt == 0) liveInputAt = android.os.SystemClock.uptimeMillis();   // the first input nobody has seen an answer to yet
     }
 
     /** Soft keyboard: an on-screen key grid over the live picture (no text field: the app has no typed input). Shift / Ctrl / Alt / Cmd are sticky for the next key; each key is one runner key job (US layout). */
@@ -948,6 +956,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox xic = shortBox("xHCI 이벤트를 인터럽터 0으로 (--xhci-intr-zero, 기본 꺼짐, 기억 안 함; QEMU vmapple의 conditional-intr-mapping과 같은 동작: macOS가 이벤트 링 1·2를 지정해도 모든 xHCI 이벤트를 링 0으로 보냄. 키보드 입력이 게스트에 안 닿는 원인 후보에 대한 실험이며 효과는 미검증)"); xic.setChecked(false);   // default OFF, not remembered
         final CheckBox utc = shortBox("USB 태블릿 포인터 (--usb-tablet, 기본 꺼짐, 기억 안 함; xHCI 두 번째 포트에 절대 좌표 USB 태블릿(QEMU usb-tablet 형식)을 추가하고, 켜면 포인터 입력을 virtio 마우스 대신 이 태블릿으로 보냄. 끄면 지금까지와 같음. 효과는 미검증)"); utc.setChecked(false);   // default OFF, not remembered
         final CheckBox ffc = shortBox("빠른 화면 게시 (--shm-frame-ms 33 + --frame-file-auto-ms 250, 기본 꺼짐=100/1000ms, 기억 안 함; 실시간 전체 화면용: 공유 메모리로 약 30 FPS를 시도하고 안 되면 파일로 되돌아갑니다. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
+        final CheckBox shc = shortBox("화면 이력 저장(진단) (--screen-history-dir, 기본 꺼짐, 기억 안 함: 화면이 바뀔 때 480x270 그림을 1초에 한 장 이하·60장·32 MiB까지 저장하고 로그 내보내기 ZIP에 넣습니다. 어떤 화면인지는 사람이 그림으로 판단합니다)");
         final CheckBox suc = shortBox("Uber 건너뛰기 (임시 호환 경로, LAGFX_SKIP_UBER=1, 기본 꺼짐, 기억 안 함; VfxXgh/A2Xghfc 파이프라인을 만들지 않고 해당 draw를 건너뜀. 정식 해결이 아님; 건너뛴 draw 수는 g7-uber-skip 줄에 기록; Qualcomm 시동 디스크 화면과 비교용)"); suc.setChecked(false);
         final CheckBox dmc = shortBox("Dispatch 루프 상한 256 진단 (LAGFX_DISPATCH_MAX_ITERS=256, 기본 꺼짐, 기억 안 함; 번역된 Uber의 dispatch 루프 종료 조건을 65536에서 256으로 낮춤; 렌더 결과가 달라질 수 있는 진단 전용)"); dmc.setChecked(false);
         final CheckBox pcc = shortBox("파이프라인 캐시 파일 실험 (LAGFX_PIPELINE_CACHE=<앱 외부 파일 폴더>/g7_pipeline_cache.bin, 기본 꺼짐, 기억 안 함; 17~54초 컴파일의 결과를 파일에 저장해 다음 실행에서 드라이버가 재사용할 수 있게 함. 첫 컴파일은 줄이지 않고 DEVICE_LOST와 무관하며, Turnip이 실제로 재사용하는지는 기기 검증 안 됨)"); pcc.setChecked(false);
@@ -969,7 +978,7 @@ public class G7ExecActivity extends Activity {
         box.addView(labelRow("복제본", cloneSp)); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
-        box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
+        box.addView(shc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
         box.addView(jrc);
         final Runnable cdcShow = () -> {
             boolean want = cdc.isChecked(), active = want && gx.isChecked() && gd.isChecked();
@@ -993,7 +1002,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? (G7ShmFrame.LOADED ? 500 : 250) : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
+                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? (G7ShmFrame.LOADED ? 500 : 250) : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.screenHistory = shc.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
                     G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
                     G7CloneBoot.statsExact = jex.isChecked();
                     G7CloneBoot.jitRelease = jrc.isChecked();

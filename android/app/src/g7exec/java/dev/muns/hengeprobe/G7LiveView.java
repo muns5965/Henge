@@ -51,7 +51,11 @@ final class G7LiveView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) { xf.setView(w, h); report(); }
 
+    private volatile long draws;
+    /** How many times the picture was really drawn (onDraw calls): the number to compare with "screen updates" to see whether the view keeps up. */
+    long draws() { return draws; }
     @Override protected void onDraw(Canvas c) {
+        draws++;
         c.drawColor(Color.BLACK);
         if (bmp == null || !xf.ready()) return;
         float s = (float) xf.scale();

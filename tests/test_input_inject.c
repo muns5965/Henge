@@ -155,6 +155,15 @@ int main(void) {
       EXPECT(hv_inject_command(&j, "up", T, m, sizeof m) == 0, "up is accepted even when the queue is full");
       nev = 0; ev[0] = 0; run(&j, 0, 6000);
       EXPECT(count("B0^") >= 1 && !j.held_btn, "the held button was released although the queue was full (held=%d): %s", j.held_btn, ev); }
+    /* a full queue made only of clicks plus a pending "down": the release cancels the down instead of being refused */
+    { HvInputSink sa = {k, mv, bt, NULL, NULL, NULL}; char big[64]; (void)sa;
+      fresh(&j); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 50 50", T, m, sizeof m);
+      for (int i = 0; i < HV_INJECT_QUEUE - 2; i++) { snprintf(big, sizeof big, "click %d %d", 100 + i, 100 + i); hv_inject_command(&j, big, T, m, sizeof m); }
+      hv_inject_command(&j, "down 20 20", T, m, sizeof m);
+      for (int i = 0; i < 8; i++) { snprintf(big, sizeof big, "click %d %d", 300 + i, 300 + i); hv_inject_command(&j, big, T, m, sizeof m); }
+      EXPECT(hv_inject_command(&j, "up", T, m, sizeof m) == 0, "up with a full queue and a pending down is accepted");
+      nev = 0; ev[0] = 0; run(&j, 1, 60000);
+      EXPECT(!j.held_btn && count("B0v") == count("B0^"), "no button is left held (downs %d, ups %d)", count("B0v"), count("B0^")); }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

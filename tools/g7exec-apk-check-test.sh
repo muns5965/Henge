@@ -18,7 +18,8 @@ PAD = b"\0" * 30000
 RX = "lib/arm64-v8a/libromextract.so"; DL = "lib/arm64-v8a/libipswdl.so"
 rx = elf(183, b"romextract: cannot read" + PAD); dl = elf(183, b"dl: RESULT" + PAD)
 VM = "lib/arm64-v8a/libvmrun.so"; vm = elf(183, b"usage: vmrun --rom" + PAD)
-SETUP = {RX: rx, DL: dl, VM: vm}
+SH = "lib/arm64-v8a/libhenge_g7shm.so"; sh = elf(183, b"g7shm" + PAD)
+SETUP = {RX: rx, DL: dl, VM: vm, SH: sh}
 good = elf(183, b"G7RUN RESULT g7-result: ")
 cb = elf(183, b"ui_runner_vm_clone")
 cb_old = elf(183, b"ui_runner_vm_clone")   # a runner without the frame-file writer
@@ -34,6 +35,9 @@ apk("start", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + ON, "lib/arm
 S0 = {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + ON, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr}
 apk("start_no_ipswdl", {**S0, RX: rx, VM: vm})
 apk("start_no_romextract", {**S0, DL: dl, VM: vm})
+apk("start_no_g7shm", {**S0, RX: rx, DL: dl, VM: vm})
+apk("start_g7shm_x86", {**S0, RX: rx, DL: dl, VM: vm, SH: elf(62, b"g7shm" + PAD)})
+apk("start_g7shm_tiny", {**S0, RX: rx, DL: dl, VM: vm, SH: elf(183, b"g7shm")})
 apk("start_no_vmrun", {**S0, RX: rx, DL: dl})
 apk("start_vmrun_wrong", {**S0, RX: rx, DL: dl, VM: elf(183, b"hello" + PAD)})
 apk("start_vmrun_x86", {**S0, RX: rx, DL: dl, VM: elf(62, b"usage: vmrun --rom" + PAD)})
@@ -79,6 +83,9 @@ t bad exec exec_cb_noframes
 t bad start start_no_ipswdl
 t bad start start_no_romextract
 t bad start start_no_vmrun
+t bad start start_no_g7shm
+t bad start start_g7shm_x86
+t bad start start_g7shm_tiny
 t bad start start_vmrun_wrong
 t bad start start_vmrun_x86
 t bad start start_ipswdl_x86

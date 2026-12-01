@@ -144,6 +144,8 @@ public final class G7CloneBoot {
     static volatile int frameFileAutoMs = 1000;
     /** Live screen: how often the runner publishes the picture into the shared file (--shm-frame-ms, 16..1000). 0 = leave the runner's own default (100 ms) and put nothing on the command line. */
     static volatile int shmFrameMs = 0;
+    /** Diagnostic screen history (--screen-history-dir): a 480x270 picture whenever the screen changed (at most 1/s, 60 files / 32 MiB), saved in a folder of the app's files and put into the log export. Off by default; not remembered. */
+    static volatile boolean screenHistory = false;
     static volatile boolean bootEnvExport = false;   // --boot-env-export (default OFF, not remembered): the runner opens the clone's disk and AUX READ-ONLY, writes 'g7-bootenv:' lines (GPT, APFS volumes, Preboot/Recovery names, NVRAM variable names, LocalPolicy sha256; never the ECID) to the run log and exits WITHOUT creating a machine. Clone only (refused for the direct boot). docs/research/boot-env-export.md
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
@@ -575,6 +577,7 @@ public final class G7CloneBoot {
             cmd.add("--ram-mb"); cmd.add("2048"); cmd.add("--cpus"); cmd.add("2"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             if (holdLastSurface) cmd.add("--hold-last-surface");
+            if (screenHistory) { cmd.add("--screen-history-dir"); cmd.add(new File(filesDir, "g7_screen_history_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }
             if (shmFrameMs >= 16 && shmFrameMs <= 1000) { cmd.add("--shm-frame-ms"); cmd.add(Integer.toString(shmFrameMs)); }
             if (frameFileAutoMs > 0) { cmd.add("--frame-file-auto-ms"); cmd.add(Integer.toString(frameFileAutoMs)); }
             if (pointerOverlay) cmd.add("--pointer-overlay");

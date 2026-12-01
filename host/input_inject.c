@@ -136,7 +136,14 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
             }
             if (!dropped) {
                 if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; j->jobs_done++; say(j, "queue full: button left UP at once (the queued jobs stay)"); if (msg && cap) snprintf(msg, cap, "up done"); return 0; }
-                REFUSE("queue full");
+                /* nothing is held yet, but a "down" may still be waiting (queued or being positioned): cancel it, so the release cannot be lost and the button never goes down after it */
+                int cancelled = 0, w2 = j->qhead;
+                for (int i = j->qhead; i != j->qtail; i++) { HvInjectJob q = j->q[i % HV_INJECT_QUEUE]; if (q.kind == J_DOWN) { cancelled++; continue; } j->q[w2++ % HV_INJECT_QUEUE] = q; }
+                j->qtail = w2;
+                if (j->active && j->cur.kind == J_DOWN && !j->held_btn) { j->active = 0; cancelled++; }
+                say(j, "queue full: %d waiting down command(s) cancelled instead of the release", cancelled);
+                if (msg && cap) snprintf(msg, cap, "up: %d pending down cancelled", cancelled);
+                return 0;
             }
         }
         job.kind = J_UP; snprintf(job.text, sizeof job.text, "up");

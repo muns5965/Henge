@@ -39,6 +39,7 @@
 #include "frame_shm.h"
 #include "g7_frame_file.h"
 #include "frame_auto.h"
+#include "screen_history.h"
 #include "input_inject.h"
 #include "pointer_overlay.h"
 #include "xhci.h"
@@ -245,8 +246,12 @@ static void status_line(const char *tag) {
 
 /* integ7b T9: the same picture at its own size, as a file for the app (the hex line of frame_line stays a low-resolution diagnostic; the app's preview does not use it). Short line, no pixels.
    D45: also called by the automatic publisher (frame_auto_look below, --frame-file-auto-ms). */
+static double g_boot_t0;   /* the runner's own start: the zero of every t_ms in the screen timeline */
+static uint64_t boot_ms(void) { double d = now() - g_boot_t0; return d < 0 ? 0 : (uint64_t)(d * 1000.0); }
 static void publish_frame_file(uint8_t *buf, uint32_t w, uint32_t h, uint64_t seen) {
     if (g_frame_dir[0]) {
+        /* its own line (the FRAMEFILE answer line is parsed exactly by the app and stays as it was): when this picture was published, counted from the runner's start, and a hash of the guest pixels (taken before any host overlay) */
+        printf("ui_runner_vm_clone FRAME-STAMP t_ms=%llu seq=%llu w=%u h=%u hash=%016llx\n", (unsigned long long)boot_ms(), (unsigned long long)seen, w, h, (unsigned long long)hv_frame_hash(buf, w, h));
         if (g_overlay) {   /* HOST OVERLAY: drawn on this process's own copy, never into the guest picture or the shared file; green = the guest's pointer feedback, orange = host estimate (dead reckoning / frozen feedback) */
             HvTouchDiag od; int drawn = 0;
             if (g_inj_on) { hv_touch_diag(&g_inj.touch, &od);
@@ -323,11 +328,43 @@ static void frame_auto_look(uint64_t now_ms) {
     if (g_fauto.published == 1 || g_fauto.published % 100 == 0) { printf("ui_runner_vm_clone FRAME-AUTO: every %u ms when the picture changed; published %llu, looks %llu, unchanged %llu, keep-alive %llu (the FRAMEFILE line above is the answer the app reads)\n", g_fauto.interval_ms, (unsigned long long)g_fauto.published, (unsigned long long)g_fauto.checks, (unsigned long long)g_fauto.same, (unsigned long long)g_fauto.keepalive); fflush(stdout); }
 }
 
+/* Diagnostic screen history (--screen-history-dir, host/screen_history.h): while the machine runs, every 250 ms look at the newest picture of the shared file (the frame pump fills it), note the FIRST picture and the
+   FIRST non-black picture (pixel statistics only: no claim about what is on screen), and save a 480x270 PNG when the picture CHANGED and the interval has passed. Costs one copy + one hash per look; reads only. */
+static HvScreenHist g_sh; static int g_sh_on;
+static void screen_history_look(void) {
+    static uint8_t *s_hbuf, *s_rgb; static size_t s_hcap; static uint64_t next_ms, first_pic = (uint64_t)-1, first_nb = (uint64_t)-1; static unsigned warned;
+    uint64_t t = boot_ms();
+    if (t < next_ms) return;
+    next_ms = t + 250;
+    if (!s_hbuf) { s_hcap = (size_t)1920 * 1080 * 4; s_hbuf = malloc(s_hcap); if (!s_hbuf) { s_hcap = 0; return; } }
+    if (!s_rgb) { s_rgb = malloc((size_t)HV_SH_W * HV_SH_H * 3); if (!s_rgb) return; }
+    uint64_t seen = 0; uint32_t w = 0, h = 0; uint8_t *buf = s_hbuf; size_t cap = s_hcap;
+    int r = hv_shm_read_frame_grow(g_shm, &seen, &buf, &cap, &w, &h);
+    s_hbuf = buf; s_hcap = cap;
+    if (r != 1 || !w || !h || (size_t)w * h * 4 > cap) return;
+    uint64_t hash = hv_frame_hash(buf, w, h);
+    if (first_pic == (uint64_t)-1) { first_pic = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-picture t_ms=%llu seq=%llu src=%ux%u hash=%016llx\n", (unsigned long long)t, (unsigned long long)seen, w, h, (unsigned long long)hash); fflush(stdout); }
+    if (!hv_sh_decide(&g_sh, t, hash) && first_nb != (uint64_t)-1) {
+        if (g_sh.full && !warned) { warned = 1; printf("ui_runner_vm_clone SCREEN-HISTORY full: %u files, %llu bytes (caps %u files / %llu bytes): no more pictures are saved\n", g_sh.saved, (unsigned long long)g_sh.bytes, g_sh.max_files, (unsigned long long)g_sh.max_bytes); fflush(stdout); }
+        return;
+    }
+    unsigned long nb = hv_sh_downscale(buf, w, h, s_rgb, HV_SH_W, HV_SH_H);
+    if (nb > 0 && first_nb == (uint64_t)-1) { first_nb = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-nonblack t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu hash=%016llx estimate=pixel-statistics-only\n", (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash); fflush(stdout); }
+    if (!hv_sh_decide(&g_sh, t, hash)) return;
+    char path[1000]; uint64_t fb = 0;
+    snprintf(path, sizeof path, "%s/hist_%03u_t%07llums_%016llx.png", g_sh.dir, g_sh.saved + 1, (unsigned long long)t, (unsigned long long)hash);
+    if (hv_sh_write_png(path, s_rgb, HV_SH_W, HV_SH_H, &fb) != 0) { hv_sh_saved(&g_sh, t, hash, 0); printf("ui_runner_vm_clone SCREEN-HISTORY failed errno=%d (%s) path=%s\n", errno, strerror(errno), path); fflush(stdout); return; }
+    hv_sh_saved(&g_sh, t, hash, fb);
+    printf("ui_runner_vm_clone SCREEN-HISTORY n=%u t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu hash=%016llx bytes=%llu total_bytes=%llu file=%s\n", g_sh.saved, (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash, (unsigned long long)fb, (unsigned long long)g_sh.bytes, strrchr(path, '/') + 1);
+    fflush(stdout);
+}
+
 int main(int argc, char **argv) {
+    g_boot_t0 = now();
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL; HvClone cl;
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
-    long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0, shm_frame_ms = 100;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
+    long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0, shm_frame_ms = 100; unsigned sh_ms = 0, sh_max = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
     
     for (int i = 1; i < argc; i++) {
         int more = i + 1 < argc;
@@ -339,6 +376,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
         else if (!strcmp(argv[i], "--frame-file-auto-ms") && more) { frame_auto_ms = atol(argv[++i]); if (hv_frame_auto_init(&g_fauto, frame_auto_ms) != 0) { fprintf(stderr, "ui_runner_vm_clone: --frame-file-auto-ms must be 0 (off) or %u..%u\n", HV_FRAME_AUTO_MIN_MS, HV_FRAME_AUTO_MAX_MS); return 2; } }   /* default OFF: publish g7_frame.bin by itself when the picture changed (host/frame_auto.h) */
         else if (!strcmp(argv[i], "--shm-frame-ms") && more) { shm_frame_ms = atol(argv[++i]); if (shm_frame_ms < 16 || shm_frame_ms > 1000) { fprintf(stderr, "ui_runner_vm_clone: --shm-frame-ms must be 16..1000 (default 100): how often the runner looks for a new picture and publishes it to the shared file\n"); return 2; } }
+        else if (!strcmp(argv[i], "--screen-history-dir") && more) { const char *d = argv[++i]; if (hv_sh_init(&g_sh, d, g_sh.interval_ms ? g_sh.interval_ms : HV_SH_DEFAULT_INTERVAL_MS, g_sh.max_files ? g_sh.max_files : HV_SH_DEFAULT_MAX_FILES, 0) != 0) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-dir needs a folder name\n"); return 2; } g_sh_on = 1; }
+        else if (!strcmp(argv[i], "--screen-history-ms") && more) { long v = atol(argv[++i]); if (v < 250 || v > 600000) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-ms must be 250..600000 (default 1000)\n"); return 2; } sh_ms = (unsigned)v; }
+        else if (!strcmp(argv[i], "--screen-history-max") && more) { long v = atol(argv[++i]); if (v < 1 || v > 500) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-max must be 1..500 (default 60)\n"); return 2; } sh_max = (unsigned)v; }
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
@@ -352,7 +392,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max)\n", argv[i]);
             return 2;
         }
     }
@@ -373,6 +413,12 @@ int main(int argc, char **argv) {
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (g_sh_on) {   /* the options may come in any order: the interval and the count are applied once all are read */
+        char sd[900]; snprintf(sd, sizeof sd, "%s", g_sh.dir);
+        if (hv_sh_init(&g_sh, sd, sh_ms ? sh_ms : HV_SH_DEFAULT_INTERVAL_MS, sh_max ? sh_max : HV_SH_DEFAULT_MAX_FILES, 0) != 0 || hv_sh_mkdir(&g_sh) != 0) { printf("ui_runner_vm_clone SCREEN-HISTORY OFF: the folder '%s' cannot be used (errno=%d)\n", sd, errno); g_sh_on = 0; }
+        else printf("ui_runner_vm_clone SCREEN-HISTORY: ON, folder %s, a 480x270 PNG when the picture changed, at most every %u ms, at most %u files / %llu bytes (diagnostic; reads the shared picture only)\n", sd, g_sh.interval_ms, g_sh.max_files, (unsigned long long)g_sh.max_bytes);
+        fflush(stdout);
+    }
     if (frame_auto_ms) printf("ui_runner_vm_clone FRAME-AUTO: ON, %ld ms (--frame-file-auto-ms): g7_frame.bin is written by the runner when the picture changed, not only on a \"frame\" request\n", frame_auto_ms);
     install_crash_reports();
 
@@ -619,7 +665,9 @@ int main(int argc, char **argv) {
         /* fd 0 is the app's command line; the second fd (when the pipe could be made) is the pointer-moved doorbell: the loop wakes at once and the pump below asks for the pointer. */
         struct pollfd pf[2] = {{0, POLLIN, 0}, {cursor_wake_fd, POLLIN, 0}};
         struct pollfd p;
-        int r = poll(pf, cursor_wake_fd >= 0 ? 2 : 1, 10);
+        int poll_ms = 10;   /* wake for the next picture publication, not only on the 10 ms grid: with a 33 ms interval a fixed 10 ms wait publishes every ~40 ms */
+        { double due = (next_frame - now()) * 1000.0; if (due < 10.0) poll_ms = due <= 1.0 ? 1 : (int)(due + 0.999); }
+        int r = poll(pf, cursor_wake_fd >= 0 ? 2 : 1, poll_ms);
         p = pf[0];
         if (r < 0 && errno != EINTR) { why_stop = "input error"; stop_kind = "input-error"; break; }
         if (r > 0 && cursor_wake_fd >= 0 && (pf[1].revents & POLLIN)) { hv_vm_cursor_wake_drain(); cursor_wake_loops++; r = (p.revents & (POLLIN | POLLHUP | POLLERR)) ? r : 0; }   /* the pointer is asked for at work: just below, before anything else */
@@ -648,8 +696,9 @@ int main(int argc, char **argv) {
         hv_runner_pump_cmds(g_run);
         hv_runner_pump_pointer(g_run);
         double t = now();
-        if (t >= next_frame) { hv_runner_pump_frame(g_run); next_frame = t + (double)shm_frame_ms / 1000.0; }
+        if (t >= next_frame) { double iv = (double)shm_frame_ms / 1000.0; hv_runner_pump_frame(g_run); next_frame += iv; if (next_frame < t) next_frame = t + iv; }   /* fixed rhythm (no drift); after a long stall it restarts from now instead of firing a burst */
         if (frame_auto_ms) frame_auto_look((uint64_t)(t * 1000.0));
+        if (g_sh_on) screen_history_look();
         hv_shm_heartbeat(g_shm);
         if (t >= next_mem) {   /* one memory line every 10 s (read-only procfs), the slower PSS on the first and every 10th */
             HvG7Mem m; hv_g7m_sample(&m); char ml[HV_G7M_LINE_MAX]; hv_g7m_line(ml, sizeof ml, (uint64_t)(t - tstart), &m); fputs(ml, stdout);

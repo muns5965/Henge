@@ -41,28 +41,28 @@
 | 19 | PVG 표면 publish | 분석 중(문서 완료: 게시 경로는 끝까지 구현됨) | 남은 것은 게시가 아니라 GPU 이미지 내용(거의 검정); swap 모드 기기 실행으로 확인 필요 / docs/g7-surface-publish-status.md | 필요 | P2 |
 | 20 | 422f mapped texture | 부분 구현 | planar422 구현(호스트) / plane offset 미확정·기기 미검증 | 필요 | P2 |
 | 21 | S8·Y700 GPU 호환(다음 통합 APK 목표: 두 기기에서 Choose Startup Disk·Macintosh HD 표시, ledger 155) | 분석 중(요구 항목표·기기 체크리스트 완료) | lagfx 하드 요구는 dynamicRendering 하나; 730/725 stock 드라이버 1.1대로 불가 추정, Turnip 필요 / Y700이 725인지 730인지 미확인 / docs/g7-adreno7xx-compat.md | 필요 | P2 |
-| 22 | 게스트 키보드·마우스 | 부분 구현(P0로 상향) | xHCI 키보드·virtio 마우스 존재, 버퍼 전달(마우스 11k·키보드 95) 로그; 게스트 소비 증거 카운터(xHCI guest_consumed, virtio 마우스 recycled·config_queries, 주기·종료 로그 줄) 추가 / 게스트 포인터 0,0·GPU 커서 op 0·화면 반응 미확인(ABC 메뉴는 자동 표시라 근거 아님). 호스트 시험 완료·기기 미확인: 절대좌표 직접 경로(USB 태블릿이 실제 있고 strict 꺼짐일 때만, 없으면 상대 폐루프), 드래그(down/up), 해제 우선 처리·큐 포화 안전. 업스트림 트랙패드(Magic Trackpad 2, 포트 2)는 미이식 | 필요 | P0 |
-| 23 | 4K 지원 · 실시간 화면(H4 연동) | 부분 구현(Henge SHM 동적 크기 구현·호스트 시험; H4 G7Exec 연결은 코드 구현·CI 컴파일 대기) | SHM을 해상도별 sparse 파일(최대 8192x4320)로 변경, 4K 31.6 MiB 통과, 검증 함수·시험 95건 / JNI(ui_jni.c)·runner 변경은 NDK 없이 미컴파일, 4K 기기 실행·락 시간(4K ~10 ms 추정) 미측정; H4: G7Exec 전체 화면이 기존 frame_shm을 JNI(g7shm_jni.c)로 읽음(러너 --shm-frame-ms 33, PID 검증, 대기 1장 제한, 파일 자동 복귀) / 실제 FPS·복사 시간·메모리 미측정, display_buf 4096 한도는 유지 | 필요 | P3 |
+| 22 | 게스트 키보드·마우스 | 부분 구현(P0로 상향) | xHCI 키보드·virtio 마우스 존재, 버퍼 전달(마우스 11k·키보드 95) 로그; 게스트 소비 증거 카운터(xHCI guest_consumed, virtio 마우스 recycled·config_queries, 주기·종료 로그 줄) 추가 / 게스트 포인터 0,0·GPU 커서 op 0(이전 기기 로그). 새 APK의 마우스 이동·클릭·드래그 실기 확인 대기(ABC 메뉴는 자동 표시라 근거 아님). 호스트 시험 완료·기기 미확인: 절대좌표 직접 경로(USB 태블릿이 실제 있고 strict 꺼짐일 때만, 없으면 상대 폐루프), 드래그(down/up), 해제 우선 처리·큐 포화 안전. 업스트림 트랙패드(Magic Trackpad 2, 포트 2)는 미이식 | 필요 | P0 |
+| 23 | 4K 지원 · 실시간 화면(H4 연동) | 부분 구현(23a 4K 동적 크기: 호스트 시험까지 / 23b 실시간 화면 H4: 구현 완료·CI 컴파일 통과(7bdceb4), 기기 검증 대기) | SHM을 해상도별 sparse 파일(최대 8192x4320)로 변경, 4K 31.6 MiB 통과, 검증 함수·시험 95건 / JNI(ui_jni.c)·runner 변경은 NDK 없이 미컴파일, 4K 기기 실행·락 시간(4K ~10 ms 추정) 미측정; H4: G7Exec 전체 화면이 기존 frame_shm을 JNI(g7shm_jni.c)로 읽음(러너 --shm-frame-ms 33, PID 검증, 대기 1장 제한, 파일 자동 복귀) / 실제 FPS·복사 시간·메모리 미측정, display_buf 4096 한도는 유지 | 필요 | 23b 실시간 화면 P0 / 23a 4K P3 |
 | 24 | GPU sync guards 간헐 SIGSEGV | 부분 구현(방어 수정 있음 / 근본 원인 미확정 — 원인 해결이 완료 기준이므로 대기가 아닌 부분 구현으로 재분류, ledger 151) | shutdown에 제한 시간 wait-idle 추가+setvbuf; 수정 전 0/150·수정 후 0/40 크래시 = 비재현이라 가설 미증명 | 필요 | P1 |
 | 25 | 공통 run_id | 완료(호스트 + 실제 기기 산출물 확인, ledger 148) | G7RunId + lagfx 로그 첫 줄 `g7-run-id:`; 1796011443753 실행에서 VM 로그·GPU 로그 첫 줄·ZIP export-info 모두 20261130-130403-753 일치(run_id_consistent=yes) / 남은 것 없음 | 불필요 | P2 |
 | 26 | ZIP 내부 검증 | 완료(호스트 + 실제 기기 ZIP, ledger 148) | G7ZipVerify(CLI)+export-members.txt; 실제 기기 ZIP g7_export_20261130-130403-753에 프로젝트 검증기 실행: `ZIP OK: 153 members`, run_id 일치; 목록 152개의 크기·CRC 독립 대조 불일치 0 / 시간대 다른 PC 검증 결함 수정(Agent J) | 불필요 | P3 |
 | 27 | async 컴파일 호스트 시험 모음 | 구현 완료·호스트 시험 통과(종료 수명 결함 수정, ledger 153)(CI 대기) | 에이전트 C: 롤백·혼합·다채널·종료·RSS 시험(arm64-pipe-async-bound-unit, lavapipe) / 실제 mapped surface·Compute 활성 경로 미시험 | 불필요 | P1 |
 | 28 | 통합 APK CI 확인 | 완료(CI 성공) | 132da77 APK CI 성공(henge-g7-lagfx-test-apk 약 16.7 MB), IPA 성공 / 설치·기기 실행은 이 과제의 범위 밖(완료 기준: CI 성공) | 불필요 | P1 |
-| 29 | Android 전용 코드 사전 컴파일 검사(APK 전체 빌드 이전) | 구현 완료·CI 미확인 | tools/check-g7exec-java.sh(STUB/FULL), 중복 정의 재현 시 실패 확인 / FULL 모드는 CI에서 첫 실행 | 불필요 | P1 |
-| 30 | IPSW 다운로더 동시성 시험 플레이키(CI engine, ACT=[0,9] > 8) | 구현 완료·CI 대기 | 원인=시험 서버 카운터; 수정은 e3f5885 이후 CI에서 확인 필요 | 불필요 | P1 |
+| 29 | Android 전용 코드 사전 컴파일 검사(APK 전체 빌드 이전) | 완료(호스트+CI 성공) | tools/check-g7exec-java.sh(STUB/FULL), check-android-jni-c.sh: 중복 정의 재현 시 실패 확인, 실제 android.jar(FULL) 컴파일은 g7exec·lagfx CI 성공(dded28c·8cecc37·7bdceb4), 70303d7에서 JNI 스텁 누락 1건을 실제로 잡아 수정 | 불필요 | P1 |
+| 30 | IPSW 다운로더 동시성 시험 플레이키(CI engine, ACT=[0,9] > 8) | 구현 완료·CI 반복 관찰 중(CI는 7bdceb4에서 1회 성공, 로컬 7회 반복은 "FAILED: none"으로 끝났으나 로그를 남기지 않아 근거로 쓰지 않음; 완료 기준=연속 CI 3회 이상 성공) | 원인=시험 서버 카운터; 수정은 e3f5885 이후 CI에서 확인 필요 | 불필요 | P1 |
 | 31 | GPU 단계별 성공률 센서스(기존 로그 전수 분석: 생성·Draw·Submit·Fence·DEVICE_LOST·출력) | 완료(분석 산출물) | tools/gpu-census.py + docs/research/gpu-census*.md/tsv, 34런 / 쌍별 총 시도 수·180초 이후·Adreno 730/725 호스트 모델은 로그에서 알 수 없음 | 불필요 | P0 |
 | 32 | MSAA Resolve | 구현 완료·검증 대기(lavapipe) | g7-msaa da772ee: 구현+lavapipe 시험(ledger 이전 항목) / 게스트 MS 캡처 없음(게스트 요청 미관측), 기기 미검증, DeviceInfo MSAASamples=4 변경 금지 | 필요 | P2 |
 | 33 | AIR Atomic | 부분 구현 | 변환 매트릭스 evidence/2026-11-28/air-atomic-matrix.tsv(SUPPORTED_V / REFUSED 구분, 예: i64 반환 거부) / 거부 조합 구현·실사용 빈도 확인 필요 | 필요 | P2 |
 | 34 | Gamma | 분석 중 | 근거 문서 oss-display-gamma.md(Gamma descriptor 근거) / 현재 구현 대조·누락 확인 중(Agent H) | 필요 | P2 |
 | 35 | Blit·Fill·Copy | 부분 구현 | blit_decoder/blit_opcodes로 주요 연산 연결(M5 20%) / 미지원 opcode·mapped 복사 경계 목록 확인 중(Agent G) | 필요 | P2 |
-| 36 | 초기 Apple 로고 | 분석 중 | 근거 oss-bootfb.md: 로고는 iBoot가 boot_args.Video 프레임버퍼에 그림(XNU/PVG 아님) / 우리 경로에서 안 보이는 이유 미확정(Agent H) | 필요 | P2 |
+| 36 | 초기 Apple 로고 (+ 부팅 단계별 화면 이력·시간 계측) | 분석 중(화면 이력 계측은 구현 완료·호스트 시험: 러너 --screen-history-dir, FRAME-STAMP·SCREEN-FIRST 로그, 로그 내보내기 포함, 기기 검증 대기; 화면 내용 자동 판별은 하지 않음) | 근거 oss-bootfb.md: 로고는 iBoot가 boot_args.Video 프레임버퍼에 그림(XNU/PVG 아님) / 우리 경로에서 안 보이는 이유 미확정(Agent H) | 필요 | P2 |
 | 37 | VBL | 분석 중 | 근거 oss-display-events.md(이벤트 비트 0x8, 마스크 +0x104) / 구현 대조 중(Agent H) | 필요 | P2 |
 | 38 | JIT(256 MB 유지) | 구현 완료·검증 대기 | g7-jit3: emit 실패 재시도 정책·카운터·exact-set 메모리 계산 / 기기 로그로 효과 미확인(Agent I가 부팅 구간 비교) | 필요 | P2 |
 | 39 | RAM·Swap | 분석 중 | 기기 로그의 메모리/swap 수치 분석 대기(Agent I); 과제 미등록이던 항목 | 필요 | P3 |
 | 40 | GPU 실행 완료율(올바른 출력·이전 APK 대비) | 분석 중(Agent J) | #31 센서스는 로그 분석 산출물로 완료; 판정 세분화(지연 성공/완료 미확인/hard timeout/DEVICE_LOST/출력 오류/정상) + sha별 비교표 + 올바른 출력 비율 | 불필요(로그 기반) | P0 |
 | 41 | 플랫폼 호환 회귀 관리(Apple·Linux 기존 경로 보호) | 부분 구현(Agent R) | 기존: 파일 분류 감사(Henge 784·lagfx 780파일)·공통 엔진 기본 동작 변경 D1~D20 목록·`tools/platform-compat-gate.sh`·엔진 CI의 핵심 장치 시험 continue-on-error 3곳 제거; 남음: macOS/iOS 실행·arm64 엔진 시험은 CI·기기에서만 확인 가능, D2/D3/D9/D16/D18 소유자 판단, lagfx descriptor ABI 결정 | Apple 실행 확인 필요 | P1 |
 
-기술 과제 집계(목록과 대조, ledger 152): 41건 / 최종 완료 6(#6 #7 #25 #26 #28 #31) / 구현 완료·검증 대기 14(#3 #4 #5 #9 #10 #11 #12 #13 #16 #27 #29 #30 #32 #38) / 부분 구현 10(#8 #17 #18 #20 #22 #23 #24 #33 #35 #41) / 분석 중 11(#1 #2 #14 #15 #19 #21 #34 #36 #37 #39 #40) / 검증 중 0 / 미착수 0 / 남은 35. 핵심 20 완료 0/20.
+기술 과제 집계(목록과 대조, ledger 170): 41건 / 최종 완료 7(#6 #7 #25 #26 #28 #29 #31) / 구현 완료·검증 대기 13(#3 #4 #5 #9 #10 #11 #12 #13 #16 #27 #30 #32 #38) / 부분 구현 10(#8 #17 #18 #20 #22 #23 #24 #33 #35 #41) / 분석 중 11(#1 #2 #14 #15 #19 #21 #34 #36 #37 #39 #40) / 검증 중 0 / 미착수 0 / 남은 34. 핵심 20 완료 0/20. (#30은 "구현 완료" 군에 두되 CI 반복 관찰 중.)
 
 완료 기준: 기기 시험 불필요 과제는 호스트 시험+CI 성공 및 정해진 산출물이 있으면 완료 처리. 기기 필요 과제는 기기 검증 전에는 "구현 완료·검증 대기"까지만.
 

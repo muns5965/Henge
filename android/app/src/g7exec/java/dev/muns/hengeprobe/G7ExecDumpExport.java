@@ -107,6 +107,26 @@ final class G7ExecDumpExport {
         } catch (IOException | RuntimeException e) { return null; }
     }
 
+    /** The screen-history folder THIS run wrote: the one its own VM log names ("SCREEN-HISTORY: ON, folder X,"), and only when it is a g7_screen_history* folder directly under the app's files folder. null = none (option was off, or the log names nothing usable). Never "the newest folder". */
+    static File screenHistoryDir(File filesDir, File cboot) {
+        String p = logScan(cboot, "SCREEN-HISTORY: ON, folder ([^,\\n]+),");
+        if (p == null || filesDir == null) return null;
+        try {
+            File d = new File(p).getCanonicalFile(), root = filesDir.getCanonicalFile();
+            if (!d.isDirectory() || !root.equals(d.getParentFile()) || !d.getName().startsWith("g7_screen_history")) return null;
+            return d;
+        } catch (IOException | RuntimeException e) { return null; }
+    }
+    /** The PNGs of that folder, oldest name first (names carry the count and the time), at most 200. */
+    static java.util.List<File> screenHistoryFiles(File d) {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File[] a = d == null ? null : d.listFiles();
+        if (a == null) return out;
+        java.util.Arrays.sort(a, (x, y) -> x.getName().compareTo(y.getName()));
+        for (File f : a) if (f.isFile() && f.getName().startsWith("hist_") && f.getName().endsWith(".png") && out.size() < 200) out.add(f);
+        return out;
+    }
+
     private static String first(String a, String b) { return a != null ? a : b; }
 
     private static String opt(String v, String why) { return v == null ? "UNKNOWN (" + why + ")" : v; }
@@ -324,6 +344,8 @@ final class G7ExecDumpExport {
         StringBuilder fr = new StringBuilder(); int nfr = 0;
         for (File f : files) if (f.getName().startsWith("g7_frame_") && f.getName().endsWith(".png")) { nfr++; fr.append(' ').append(f.getName()).append('(').append(f.length()).append(" B)"); }
         m.append("frame_files=").append(nfr).append(run.noDump() ? " (none: " + NO_DUMP_TEXT + ")" : nfr == 0 ? " (none: the dump folder was off, or no frame was seen)" : " (boot_args_* = the framebuffer XNU's boot_args points at; pvg_surface_* = the guest's PVG surface, n = time series, _last_ = newest at stop):" + fr).append('\n');
+        File shDir = screenHistoryDir(filesDir, cboot); java.util.List<File> shFiles = screenHistoryFiles(shDir);
+        m.append("screen_history=").append(shDir == null ? "none (the option was off for this run, or the VM log names no folder)" : shDir.getName() + " " + shFiles.size() + " pictures (screen_history/*.png in this ZIP; names = number, ms since the runner started, hash; the log's SCREEN-HISTORY / SCREEN-FIRST / FRAME-STAMP lines carry the same times)").append('\n');
         m.append("aircapture_folder=").append(run.air == null ? "NONE (no g7_aircapture folder belongs to this run; an older run's folder is never substituted)" : run.air.getName()).append('\n');
         m.append("pipefail_bundles=").append(airCnt[0] + dumpCnt[0]).append(" (aircapture ").append(airCnt[0]).append(", dump ").append(dumpCnt[0]).append(") segdump_files=").append(airCnt[1] + dumpCnt[1]).append(" (aircapture ").append(airCnt[1]).append(", dump ").append(dumpCnt[1]).append(") aircapture_total_files=").append(airFiles.size()).append('\n');
         m.append("note=originals are not deleted or changed; the app keeps its own copies\n");
@@ -336,6 +358,7 @@ final class G7ExecDumpExport {
                 String ab = run.air.getCanonicalPath() + File.separator;
                 for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f, tally); }
             }
+            for (File f : shFiles) putFile(z, "screen_history/" + f.getName(), f, tally);
             String base = run.noDump() ? null : run.dir.getCanonicalPath() + File.separator;
             for (File f : files) {
                 String p = f.getCanonicalPath();

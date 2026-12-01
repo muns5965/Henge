@@ -30,6 +30,8 @@ on:
       - android/app/src/main/cpp/**
       - tools/poll-limit-test.sh
       - tools/g7exec-apk-check-test.sh
+      - tools/screen-history-test.sh
+      - host/screen_history.h
       - tools/apk-version-test.sh
       - tools/g7-ipsw-check-test.sh
       - tools/gpu-census.py
@@ -251,6 +253,7 @@ jobs:
           bash -n tools/check-android-jni-c.sh
           tools/check-android-jni-c.sh
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
+          tools/screen-history-test.sh build-screen-history
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs

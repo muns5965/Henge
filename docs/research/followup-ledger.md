@@ -1449,3 +1449,13 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 절대좌표: strict 켜짐이면 우회하지 않음, 실제 태블릿이 없으면(`hv_vm_mouse_abs` 반환 0) 해당 작업은 상대 폐루프, 로그 문구를 장치별로 구분(virtio-input 오표기 제거), `up`은 순서를 지키되 큐가 가득 차면 오래된 move를 버려 자리를 만들고 그래도 없으면 즉시 해제.
 - 문서: 업스트림 비교 문서 정정(`hv_vm_key_hid` 있음, 공통 조상 17e9ed9, snapshot.c 별도 후보, dt_fixup.c는 인증 해결책 아님), 마스터 목록 제목 41건·#22·#23(H4 연동) 갱신.
 - 미검증: NDK 컴파일, APK의 henge_g7shm.so 포함·16KiB 페이지 호환, 실제 FPS·복사 시간·메모리, 입력 지연, 기기 동작.
+
+## 170. 리뷰 반영(2차)과 화면 이력 계측 (호스트 시험까지)
+- 7bdceb4 CI: 엔진·APK·IPA 모두 성공(70303d7은 JNI 스텁 누락, 36fb984는 일반 소스에 "G7Exec" 이름이 있어 check-no-test-flags 실패 → 각각 수정). APK 파일 SHA-256은 CI 요약에 출력되나 아티팩트 다운로드는 프록시에 막혀 이 환경에서 확인하지 못함.
+- 공유 메모리: 이전 세대 UI 작업이 새 세대의 대기 플래그를 지우던 문제 수정(세대가 같을 때만 해제), 하트비트가 정상이어도 읽기 30회·변환 10회 연속 실패하면 파일로 복귀 후 재연결(정지 화면의 "새 그림 없음"은 실패로 세지 않음). 러너 대기는 다음 게시 시각까지 남은 시간으로 계산(고정 10 ms 격자에서 33 ms 설정이 약 40 ms가 되는 문제 제거), 게시 주기는 누적 방식(드리프트 없음). 실제 효과는 미측정.
+- 계측: 전체 화면 문구에 그려짐 fps(onDraw), 입력→다음 새 그림 ms 추가(원인 증명은 아님).
+- 입력: 큐가 가득 차고 눌림 대기 중인 down이 있으면 up이 그 down을 취소(해제 명령 유실 방지). 시험 추가.
+- CI 검사: APK에 libhenge_g7shm.so 포함·AArch64·16 KiB 정렬 검사 추가(tools/check-g7exec-apk.sh, 가짜 APK 시험 3건 추가).
+- 화면 이력(진단, 기본 꺼짐): 러너 `--screen-history-dir/-ms/-max`(host/screen_history.h, 변화 시 480x270 PNG, 기본 1초 간격·60장·32 MiB 상한), 로그 줄 `FRAME-STAMP t_ms seq hash`(FRAMEFILE 줄은 앱이 정확히 파싱하므로 그대로 둠), `SCREEN-FIRST kind=first-picture|first-nonblack`, `SCREEN-HISTORY n t_ms ... file`. 앱: 옵션 체크박스, 로그 내보내기 ZIP의 screen_history/ (그 실행의 VM 로그가 가리키는 폴더만). 분석: tools/frame-lines-to-png.py(기존 로그의 FRAME hex 줄을 PNG로 복원, --timeline). 시험: tools/screen-history-test.sh(정책·다운스케일·PNG 복호).
+- 하지 않은 것: Apple 로고·진행 표시줄·Choose Startup Disk·Macintosh HD의 자동 판별(사진으로 사람이 판별), 기기·APK별 도달 시간 비교표 자동 생성(로그의 t_ms로 수동 작성 가능), 첫 GPU 실행·첫 Swap의 t_ms는 기존 로그에 상대 시각이 없어 이번에 추가하지 못함.
+- #29 완료 처리, #30은 CI 연속 3회 성공 전까지 관찰 중(로컬 7회 반복 결과는 로그를 남기지 않아 근거로 쓰지 않음). 마스터 집계 완료 7/41.

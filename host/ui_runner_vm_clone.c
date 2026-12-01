@@ -40,6 +40,7 @@
 #include "g7_frame_file.h"
 #include "frame_auto.h"
 #include "screen_history.h"
+#include "panic_latch.h"
 #include "input_inject.h"
 #include "pointer_overlay.h"
 #include "xhci.h"
@@ -797,7 +798,7 @@ int main(int argc, char **argv) {
     const char *psci_name = !have_psci ? "none" : vfn == 0x84000008 ? "SYSTEM_OFF" : "SYSTEM_RESET";
     int guest_end = !strcmp(stop_kind, "guest-initiated");
     int guest_panic = hv_vm_guest_panic();   /* a pvpanic came first: never a restart, whatever the stop that followed */
-    const char *outcome = !confirmed ? "not-confirmed" : engine_fatal ? "engine-fatal" : guest_panic ? "guest-panic" : !guest_end ? "host-stop" : !have_psci ? "halt-other" : vfn == 0x84000008 ? "shutdown" : "restart";
+    const char *outcome = hv_run_outcome(confirmed, engine_fatal, guest_panic, guest_end, have_psci, vfn);
     int qok = hv_vm_quiesced_ok();
     uint64_t wcalls = 0, wrefused = 0; hv_vm_disk_write_stats(&wcalls, &wrefused);
     HvDiskStats vr, va; hv_vm_disk_stats(&vr, &va);   /* the split counters: NEW optional trailing fields of the VERDICT line, after disk_write_refused= */

@@ -1,5 +1,6 @@
 #include "vmapple.h"
 #include "pvg_lite.h"
+#include "panic_latch.h"
 #include "sysreg.h"
 
 #include <errno.h>
@@ -32,7 +33,7 @@ static uint64_t pvpanic_read(void *opaque, uint64_t off, unsigned size) {
 static void pvpanic_write(void *opaque, uint64_t off, uint64_t v, unsigned size) {
     (void)off, (void)size;
     HvVmapple *b = opaque;
-    __atomic_fetch_or(&b->panic_events, v, __ATOMIC_RELEASE);   /* sticky: every event the guest ever reported (event 2 = "crash loaded" does not halt, but it was a panic) */
+    hv_panic_latch_note(&b->panic_events, v);   /* sticky: every event the guest ever reported (event 2 = "crash loaded" does not halt, but it was a panic) */
     fprintf(stderr, "hengevm: guest reported a panic (pvpanic event %llx)\n", (unsigned long long)v);
     /* The panic text, wherever the kernel formatted it (pram is not always
        where the log ends up, e.g. in the restore OS). */

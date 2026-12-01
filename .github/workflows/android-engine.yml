@@ -32,6 +32,15 @@ on:
       - tools/g7exec-apk-check-test.sh
       - tools/screen-history-test.sh
       - host/screen_history.h
+      - tools/g7-input-test.sh
+      - host/input_inject.c
+      - host/input_inject.h
+      - host/touch_input.c
+      - host/touch_input.h
+      - devices/panic_latch.h
+      - tests/test_input_inject.c
+      - tests/test_touch_*.c
+      - tests/test_panic_latch.c
       - tools/apk-version-test.sh
       - tools/g7-ipsw-check-test.sh
       - tools/gpu-census.py
@@ -254,6 +263,7 @@ jobs:
           tools/check-android-jni-c.sh
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/screen-history-test.sh build-screen-history
+          tools/g7-input-test.sh build-g7-input
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs

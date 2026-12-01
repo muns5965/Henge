@@ -1,5 +1,6 @@
 #include "vm.h"
 #include "pvg_lite.h"
+#include "panic_latch.h"
 #include "g7_fbprobe.h"
 #include "g7_fb0.h"
 
@@ -619,7 +620,7 @@ int hv_vm_panic_probe(uint32_t *hits, HvPanicHit *first, HvPanicHit *last) {
    at all (board.panic_events != 0). The second matters because XNU reports "crash loaded" (event 2, bit 1), which does not halt the machine; the kernel then ends with a PSCI SYSTEM_RESET, which without this
    check was logged as an ordinary restart (S26 log 2026-12-01: "guest reported a panic (pvpanic event 2)", "rootvp not authenticated", then outcome=restart guest_panic=0). Read-only. */
 int hv_vm_guest_panic(void) {
-    if (__atomic_load_n(&board.panic_events, __ATOMIC_ACQUIRE) != 0) return 1;
+    if (hv_panic_latch_set(&board.panic_events)) return 1;
     for (int i = 0; i < m.ncpus; i++)
         if (m.cpus[i] && __atomic_load_n(&m.cpus[i]->halted, __ATOMIC_ACQUIRE) == HV_HALT_PANIC) return 1;
     return 0;

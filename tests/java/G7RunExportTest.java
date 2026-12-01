@@ -34,7 +34,9 @@ public class G7RunExportTest {
         try (ZipFile z = new ZipFile(zip)) { for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) { ZipEntry ze = e.nextElement(); m.put(ze.getName(), new String(z.getInputStream(ze).readAllBytes(), "UTF-8")); } }
         return m;
     }
-    static boolean has004(Map<String, String> z) { for (String v : z.values()) if (v.contains("004") || v.contains("MARK4")) return true; return false; }
+    /** The export time (exported_at_ms=<epoch ms>) is a number that can contain "004" by chance (e.g. 1796100457...), so that line is not searched. */
+    static String noClock(String v) { StringBuilder b = new StringBuilder(); for (String ln : v.split("\n", -1)) if (!ln.startsWith("exported_at_ms=")) b.append(ln).append('\n'); return b.toString(); }
+    static boolean has004(Map<String, String> z) { for (String v : z.values()) { String w = noClock(v); if (w.contains("004") || w.contains("MARK4")) return true; } return false; }
     static G7ExecDumpExport.DumpRun first(List<G7ExecDumpExport.DumpRun> l) { return l.get(0); }
     static G7ExecDumpExport.DumpRun exp(File fd, G7ExecDumpExport.DumpRun r) throws Exception { return r; }
 

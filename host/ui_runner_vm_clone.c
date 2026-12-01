@@ -443,9 +443,13 @@ int main(int argc, char **argv) {
         printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not allowed with --direct; not started\n");
         return 2;
     }
+    if (g_boot_env_export && cow_dir) {
+        fprintf(stderr, "ui_runner_vm_clone: --boot-env-export reads the files themselves and does not support a copy-on-write clone yet\n");
+        printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not supported with --cow-clone-dir yet; not started\n");
+        return 2;
+    }
     if (cow_dir) {
         if (clone_dir || direct) { fprintf(stderr, "ui_runner_vm_clone: --cow-clone-dir excludes --clone-dir and --direct\n"); return 2; }
-        if (g_boot_env_export) { fprintf(stderr, "ui_runner_vm_clone: --boot-env-export reads the files themselves and does not support a copy-on-write clone yet\n"); printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not supported with --cow-clone-dir yet; not started\n"); return 2; }
         is_cow = 1;
     } else
     if (direct ? clone_dir != NULL : !clone_dir) { fprintf(stderr, "ui_runner_vm_clone: give exactly one of --clone-dir (a verified copy), --cow-clone-dir (a copy-on-write clone) or --direct (the restored original pair)\n"); return 2; }

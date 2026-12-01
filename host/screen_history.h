@@ -23,6 +23,7 @@ typedef struct {
     unsigned interval_ms, max_files, saved;
     uint64_t max_bytes, bytes, last_hash, last_save_ms;
     int have_hash, have_save, full;
+    unsigned failed, fail_streak; uint64_t last_fail_ms; int gave_up, final_saved;
 } HvScreenHist;
 
 static inline int hv_sh_init(HvScreenHist *s, const char *dir, unsigned interval_ms, unsigned max_files, uint64_t max_bytes) {
@@ -38,17 +39,33 @@ static inline int hv_sh_init(HvScreenHist *s, const char *dir, unsigned interval
 /* The history folder (one level; 0700): 0 ok / already there, -1 error. Lives here, not in the runner source, which by its safety check has no file-creating call of its own. */
 static inline int hv_sh_mkdir(const HvScreenHist *s) { return mkdir(s->dir, 0700) == 0 || errno == EEXIST ? 0 : -1; }
 
-/* 1 = save this picture now: it differs from the last one SEEN-AND-SAVED-OR-SKIPPED hash, the interval since the last save has passed, and the caps are not reached. A changed picture inside the interval is NOT lost:
-   the hash is only remembered when it is saved, so the next look after the interval saves it. */
+/* The interval grows as pictures are saved (base << (saved / 12), at most 32 s), so a fixed number of files covers a long run instead of being used up by the first minute: with 60 files and a 1 s base the
+   history reaches about 370 s, with the early boot (when the screen changes fastest) in finest detail. The picture of the moment is what is saved, so a change between two saves can be missed: the files
+   are a sample, not a recording. */
+static inline unsigned hv_sh_interval(const HvScreenHist *s) {
+    unsigned sh = s->saved / 12; if (sh > 5) sh = 5;
+    unsigned long v = (unsigned long)s->interval_ms << sh; return v > 32000ul && s->interval_ms <= 32000 ? 32000u : (unsigned)v;
+}
+/* 1 = save this picture now: it differs from the last SAVED one, the (grown) interval since the last save has passed, the caps are not reached and saving has not been given up after repeated write failures.
+   A changed picture inside the interval is not lost: the hash is only remembered when it is saved, so the next look after the interval saves it. */
 static inline int hv_sh_decide(HvScreenHist *s, uint64_t now_ms, uint64_t hash) {
-    if (s->full) return 0;
+    if (s->full || s->gave_up) return 0;
     if (s->saved >= s->max_files || s->bytes >= s->max_bytes) { s->full = 1; return 0; }
+    if (s->fail_streak && now_ms - s->last_fail_ms < 2000) return 0;   /* after a failed write wait before trying again */
     if (s->have_hash && hash == s->last_hash) return 0;
-    if (s->have_save && now_ms - s->last_save_ms < s->interval_ms) return 0;
+    if (s->have_save && now_ms - s->last_save_ms < hv_sh_interval(s)) return 0;
     return 1;
 }
 static inline void hv_sh_saved(HvScreenHist *s, uint64_t now_ms, uint64_t hash, uint64_t file_bytes) {
-    s->saved++; s->bytes += file_bytes; s->last_hash = hash; s->have_hash = 1; s->last_save_ms = now_ms; s->have_save = 1;
+    s->saved++; s->bytes += file_bytes; s->last_hash = hash; s->have_hash = 1; s->last_save_ms = now_ms; s->have_save = 1; s->fail_streak = 0;
+}
+/* A write that failed is NOT a saved picture: nothing is counted as saved and the picture is tried again later; after 5 failures in a row saving is given up (the log says so). */
+static inline void hv_sh_failed(HvScreenHist *s, uint64_t now_ms) { s->failed++; s->fail_streak++; s->last_fail_ms = now_ms; if (s->fail_streak >= 5) s->gave_up = 1; }
+/* The last picture of the run is kept whatever the caps say (one extra file, once), unless it is the one already saved last or saving was given up. */
+static inline int hv_sh_want_final(HvScreenHist *s, uint64_t hash) {
+    if (s->final_saved || s->gave_up) return 0;
+    if (s->have_hash && hash == s->last_hash) return 0;
+    s->final_saved = 1; return 1;
 }
 
 /* BGRA (tightly packed w*h*4) -> RGB ow*oh by box sampling at the cell centre (cheap, no filtering). Returns the number of non-black pixels (any channel > 24) for the statistics. */

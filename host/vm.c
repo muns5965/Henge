@@ -615,9 +615,11 @@ int hv_vm_panic_probe(uint32_t *hits, HvPanicHit *first, HvPanicHit *last) {
     return 1;
 }
 
-/* 1 when the first recorded halt reason of the machine is a guest pvpanic (HV_HALT_PANIC); 0 otherwise (still running, PSCI, host stop, engine fatal). hv_machine_halt keeps the first reason, so a
-   panic that came first is not overwritten by the host stop that follows it. Read-only. */
+/* 1 when the guest reported a panic through pvpanic, whatever it did next. Two ways: the first recorded halt reason is HV_HALT_PANIC (event bit 0, "panicked": the machine halts), OR any pvpanic event was written
+   at all (board.panic_events != 0). The second matters because XNU reports "crash loaded" (event 2, bit 1), which does not halt the machine; the kernel then ends with a PSCI SYSTEM_RESET, which without this
+   check was logged as an ordinary restart (S26 log 2026-12-01: "guest reported a panic (pvpanic event 2)", "rootvp not authenticated", then outcome=restart guest_panic=0). Read-only. */
 int hv_vm_guest_panic(void) {
+    if (__atomic_load_n(&board.panic_events, __ATOMIC_ACQUIRE) != 0) return 1;
     for (int i = 0; i < m.ncpus; i++)
         if (m.cpus[i] && __atomic_load_n(&m.cpus[i]->halted, __ATOMIC_ACQUIRE) == HV_HALT_PANIC) return 1;
     return 0;

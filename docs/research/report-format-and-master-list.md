@@ -33,7 +33,7 @@
 | 11 | fbfetch 제거 변형(원인 분리 전용) | 구현 완료·호스트 시험 통과(기기 실행 대기) | w군 fetch 제거 행 7개(FBK·FBKD·FBKDL·FBS·FBSR 등) / 기기 미실행 | 불필요 | P1 |
 | 12 | site 8 실패 단계·VkResult 로그 | 구현 완료·호스트 시험 통과(기기 로그 대기) | create_image 실패 단계·VkResult·shape 로그 + fault injection 시험 / 이미지 뷰 실패 경로는 미포함 | 필요 | P1 |
 | 13 | AUX NVRAM 읽기 전용 덤프 | 구현 완료·검증 대기(Python 도구 + 앱 메뉴 G7BootEnvCompare) | 읽기 전용; 합성 aux 시험 / 실제 003·004 aux 실행 미확인(형식이 다르면 "형식 미확인"으로 표시) | 필요(읽기 전용, VM 부팅 없음) | P1 |
-| 14 | 003/004 부팅 환경·ROM 비교 | 분석 중(비교 메뉴 구현, 004 자료 필요) | cmdline/DT 차이 확인 / 004 ROM 해시 | 불필요 | P1 |
+| 14 | 003/004 부팅 환경·ROM 비교 | 분석 중(S26 기기 로그 2차 확보: APK 2429b9a·clone-003도 약 1초 만에 같은 rootvp 패닉, GPU 0·입력 미도달 → 이 APK의 H4·입력·화면 이력과 무관한 부팅 초기 문제; 003 상태 대 코드 회귀는 같은 APK로 clone-004 실행 결과가 있어야 구분; 비교 메뉴 구현, 004 자료 필요) | cmdline/DT 차이 확인 / 004 ROM 해시 | 불필요 | P1 |
 | 15 | Recovery 부팅 선택(별도 새 clone) | 분석 중(설계 문서만; 구현 보류: 변수명 미확정) | 호스트에 선택 로직 없음 확인 | 필요 | P2 |
 | 16 | lavapipe 시험 계측·재개 | 구현 완료·검증 대기(호스트) | lagfx_progress.h 단계 시간·하트비트·저널/blob 이어하기, pipeline-repro --resume, spv-ssa 계측 / 큰 셰이더 기준 실행이 60초 안에 안 끝나 blob 재사용 경로는 큰 셰이더로 미확인 | 불필요 | P1 |
 | 17 | repro 출력 판정 | 부분 구현 | 다중 attachment 판정·±1 허용 / clear-only 기준 | 불필요 | P2 |

@@ -17,8 +17,21 @@ int main(int argc, char **argv) {
     hv_sh_saved(&s, 1000, 222, 1000);
     hv_sh_saved(&s, 2000, 333, 1000);
     EXPECT(hv_sh_decide(&s, 5000, 444) == 0 && s.full, "the file cap stops saving");
+    EXPECT(hv_sh_want_final(&s, 555) == 1 && hv_sh_want_final(&s, 666) == 0, "the final picture is still kept once, past the cap");
     hv_sh_init(&s, dir, 1000, 100, 1500); hv_sh_saved(&s, 0, 1, 1000); hv_sh_saved(&s, 1000, 2, 1000);
     EXPECT(hv_sh_decide(&s, 9000, 3) == 0 && s.full, "the byte cap stops saving");
+    /* the interval grows so that 60 files reach far past the first minute */
+    hv_sh_init(&s, dir, 1000, 60, 1ull << 30); { uint64_t t = 0; unsigned n = 0; uint64_t h = 1;
+        while (n < 60) { if (hv_sh_decide(&s, t, h)) { hv_sh_saved(&s, t, h, 1000); n++; h++; } t += 250; }
+        EXPECT(t > 300000 && t < 450000, "60 files with a 1 s base cover the whole 300 s test (reached %llu ms)", (unsigned long long)t); }
+    EXPECT(hv_sh_interval(&s) == 32000, "the interval stops growing at 32 s");
+    /* a failed write is not a saved picture */
+    hv_sh_init(&s, dir, 1000, 60, 1ull << 30);
+    EXPECT(hv_sh_decide(&s, 0, 7) == 1, "picture due"); hv_sh_failed(&s, 0);
+    EXPECT(s.saved == 0 && s.failed == 1 && s.bytes == 0 && !s.have_hash, "a failed write counts no saved picture and remembers no hash");
+    EXPECT(hv_sh_decide(&s, 500, 7) == 0 && hv_sh_decide(&s, 2100, 7) == 1, "retried only after a pause");
+    for (int i = 0; i < 4; i++) hv_sh_failed(&s, 2100);
+    EXPECT(s.gave_up && hv_sh_decide(&s, 99999, 8) == 0 && hv_sh_want_final(&s, 9) == 0, "five failures in a row: saving is given up");
     /* downscale: a 4x2 BGRA picture, left half blue-ish, right half black -> 2x1 */
     uint8_t px[4 * 2 * 4]; memset(px, 0, sizeof px);
     for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) { uint8_t *q = px + (y * 4 + x) * 4; q[0] = 200; q[1] = 100; q[2] = 50; q[3] = 255; }

@@ -400,7 +400,7 @@ public class G7ExecActivity extends Activity {
         liveUiPending.set(false); liveFront = null; liveSpare = null; liveShown.set(0);
         Thread th = new Thread(() -> {
             G7ShmFrame f = new G7ShmFrame(); int[] wh = new int[2]; long[] st = new long[4];
-            int badRead = 0, badBlit = 0; long draw0 = 0; long t0 = android.os.SystemClock.uptimeMillis(), lastBeatChange = t0, lastStat = 0, lastBeat = -1, pub0 = -1, shown0 = 0; int rx = 0; android.graphics.Bitmap fill = null;
+            int badRead = 0, badBlit = 0, changed = 0; long draw0 = 0, lastHash = 0; boolean haveHash = false; long t0 = android.os.SystemClock.uptimeMillis(), lastBeatChange = t0, lastStat = 0, lastBeat = -1, pub0 = -1, shown0 = 0; int rx = 0; android.graphics.Bitmap fill = null;
             try {
                 while (liveGen.get() == gen) {
                     long now = android.os.SystemClock.uptimeMillis();
@@ -415,10 +415,11 @@ public class G7ExecActivity extends Activity {
                     if (liveUiPending.get()) { if (!nap(2)) return; continue; }   // a picture is still waiting for the screen: take no newer one yet
                     int rc = f.next(wh);
                     if (rc != 1) {   // 0 = nothing newer (a still screen is normal); -1 over and over while the heartbeat is fine = the picture cannot be read
+                        if (rc == 0) badRead = 0;   // a clean "nothing newer" proves the file is readable: only UNBROKEN failures count
                         if (rc < 0 && ++badRead >= 30) { badRead = 0; f.close(); setShmOn(gen, false, "화면: 파일(공유 메모리 읽기 반복 실패, 다시 연결 중)"); }
                         if (!nap(rc == 0 ? 4 : 100)) return; continue;
                     }
-                    badRead = 0; rx++;
+                    badRead = 0; rx++; { long hh = f.hash(); if (!haveHash || hh != lastHash) { changed++; lastHash = hh; haveHash = true; } }
                     android.graphics.Bitmap b = liveSpare0();
                     if (b == null || b.getWidth() != wh[0] || b.getHeight() != wh[1]) b = android.graphics.Bitmap.createBitmap(wh[0], wh[1], android.graphics.Bitmap.Config.ARGB_8888);
                     long tb = android.os.SystemClock.uptimeMillis();
@@ -439,9 +440,9 @@ public class G7ExecActivity extends Activity {
                     long t1 = android.os.SystemClock.uptimeMillis();
                     if (t1 - t0 >= 1000) {
                         long shown = liveShown.get(); long dr = liveView != null ? liveView.draws() : 0; double sec = (t1 - t0) / 1000.0; long pub = f.stats(st) ? st[2] : -1;
-                        final String t = String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 화면 갱신 %.0f · 그려짐 %.0f · 러너 게시 %s fps · 복사 %d ms · 입력→다음 그림 %s", rx / sec, (shown - shown0) / sec, (dr - draw0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs, liveLatMs >= 0 ? liveLatMs + " ms" : "-");
+                        final String t = String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 바뀐 그림 %.0f · 화면 갱신 %.0f · 그려짐(onDraw) %.0f · 러너 게시 %s fps · 복사 %d ms · 입력→다음 그림 %s", rx / sec, changed / sec, (shown - shown0) / sec, (dr - draw0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs, liveLatMs >= 0 ? liveLatMs + " ms" : "-");
                         draw0 = dr;
-                        rx = 0; shown0 = shown; pub0 = pub; t0 = t1;
+                        rx = 0; changed = 0; shown0 = shown; pub0 = pub; t0 = t1;
                         runOnUiThread(() -> { if (liveGen.get() == gen && liveFps != null) liveFps.setText(t); });
                     }
                     if (!nap(1)) return;

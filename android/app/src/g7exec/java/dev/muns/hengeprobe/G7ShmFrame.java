@@ -16,9 +16,12 @@ final class G7ShmFrame {
     int next(int[] wh) { return h == 0 ? -1 : nativeNext(h, wh); }
     /** 0 copied, -2 wrong bitmap size, -1 error. */
     int blit(Bitmap b) { return h == 0 ? -1 : nativeBlit(h, b); }
+    /** Hash of the picture the last next()==1 buffered (same function as the runner's FRAME-STAMP hash). */
+    long hash() { return h == 0 ? 0 : nativeHash(h); }
     void close() { if (h != 0) { nativeClose(h); h = 0; } }
 
     private static native long nativeOpen(String path, long pid);
+    private static native long nativeHash(long h);
     private static native int nativeStats(long h, long[] st);
     private static native void nativeClose(long h);
     private static native int nativeNext(long h, int[] wh);

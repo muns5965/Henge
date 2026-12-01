@@ -7,8 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "frame_shm.h"
+#include "frame_auto.h"   /* hv_frame_hash: the same hash the runner logs in FRAME-STAMP / SCREEN-HISTORY */
 
-typedef struct { HvShm *shm; uint8_t *buf; size_t cap; uint64_t seen; uint32_t w, h; } G7S;
+typedef struct { HvShm *shm; uint8_t *buf; size_t cap; uint64_t seen; uint32_t w, h; uint64_t hash; } G7S;
 
 /* Opens the file only when it names `pid` (the runner the app started; pid <= 0: refuse, the caller retries once it knows the pid) - a file an earlier runner left behind is not read (same rule as ui_jni.c). */
 JNIEXPORT jlong JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeOpen(JNIEnv *e, jclass c, jstring path, jlong pid) {
@@ -44,7 +45,7 @@ JNIEXPORT jint JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeNext(JNIEnv *e,
     uint32_t w = 0, hh = 0;
     int rc = hv_shm_read_frame_grow(g->shm, &g->seen, &g->buf, &g->cap, &w, &hh);
     if (rc != 1) return rc == 0 ? 0 : -1;
-    g->w = w; g->h = hh;
+    g->w = w; g->h = hh; g->hash = hv_frame_hash(g->buf, w, hh);
     jint v[2] = { (jint)w, (jint)hh };
     (*e)->SetIntArrayRegion(e, wh, 0, 2, v);
     return 1;
@@ -78,4 +79,11 @@ JNIEXPORT jint JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeStats(JNIEnv *e
     jlong v[4] = { (jlong)rs.runner_pid, (jlong)rs.heartbeat, (jlong)rs.frames, (jlong)rs.rejected };
     (*e)->SetLongArrayRegion(e, st, 0, 4, v);
     return 0;
+}
+
+/* Hash of the picture copied by the last successful nativeNext (the runner's hv_frame_hash over the guest's own pixels): lets the app count PICTURES THAT CHANGED, not just sequence numbers. */
+JNIEXPORT jlong JNICALL Java_dev_muns_hengeprobe_G7ShmFrame_nativeHash(JNIEnv *e, jclass c, jlong h) {
+    (void)e; (void)c;
+    G7S *g = (G7S *)(intptr_t)h;
+    return g ? (jlong)g->hash : 0;
 }

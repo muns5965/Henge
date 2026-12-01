@@ -331,31 +331,64 @@ static void frame_auto_look(uint64_t now_ms) {
 /* Diagnostic screen history (--screen-history-dir, host/screen_history.h): while the machine runs, every 250 ms look at the newest picture of the shared file (the frame pump fills it), note the FIRST picture and the
    FIRST non-black picture (pixel statistics only: no claim about what is on screen), and save a 480x270 PNG when the picture CHANGED and the interval has passed. Costs one copy + one hash per look; reads only. */
 static HvScreenHist g_sh; static int g_sh_on;
+static uint8_t *s_hbuf, *s_hrgb; static size_t s_hcap;
+static double g_sh_cost_ms, g_sh_cost_max_ms; static unsigned long g_sh_looks, g_sh_cost_n;   /* what the diagnostic itself costs: time inside screen_history_look (one copy + hash + downscale per look) */
+/* The newest picture of the shared file into the history buffers; 1 = got one. */
+static int sh_read(uint64_t *seen, uint32_t *w, uint32_t *h) {
+    if (!s_hbuf) { s_hcap = (size_t)1920 * 1080 * 4; s_hbuf = malloc(s_hcap); if (!s_hbuf) { s_hcap = 0; return 0; } }
+    if (!s_hrgb) { s_hrgb = malloc((size_t)HV_SH_W * HV_SH_H * 3); if (!s_hrgb) return 0; }
+    uint8_t *buf = s_hbuf; size_t cap = s_hcap;
+    int r = hv_shm_read_frame_grow(g_shm, seen, &buf, &cap, w, h);
+    s_hbuf = buf; s_hcap = cap;
+    return r == 1 && *w && *h && (size_t)*w * *h * 4 <= cap;
+}
+/* Writes the downscaled picture (s_hrgb is filled) as a PNG: 0 ok (counted as saved), -1 failed (counted as a FAILURE, not as a saved picture). */
+static int sh_write(const char *tag, uint64_t t, uint64_t seen, uint32_t w, uint32_t h, unsigned long nb, uint64_t hash) {
+    char path[1000]; uint64_t fb = 0;
+    if (tag) snprintf(path, sizeof path, "%s/hist_%s_t%07llums_%016llx.png", g_sh.dir, tag, (unsigned long long)t, (unsigned long long)hash);
+    else snprintf(path, sizeof path, "%s/hist_%03u_t%07llums_%016llx.png", g_sh.dir, g_sh.saved + 1, (unsigned long long)t, (unsigned long long)hash);
+    if (hv_sh_write_png(path, s_hrgb, HV_SH_W, HV_SH_H, &fb) != 0) {
+        hv_sh_failed(&g_sh, t);
+        printf("ui_runner_vm_clone SCREEN-HISTORY write failed errno=%d (%s) failures=%u%s path=%s\n", errno, strerror(errno), g_sh.failed, g_sh.gave_up ? " GIVEN UP (5 in a row): no more pictures are saved" : "", path); fflush(stdout); return -1;
+    }
+    if (tag) { g_sh.bytes += fb; } else hv_sh_saved(&g_sh, t, hash, fb);
+    printf("ui_runner_vm_clone SCREEN-HISTORY %s%s%u t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu hash=%016llx bytes=%llu total_bytes=%llu next_interval_ms=%u file=%s\n", tag ? tag : "n=", tag ? " n=" : "", g_sh.saved, (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash, (unsigned long long)fb, (unsigned long long)g_sh.bytes, hv_sh_interval(&g_sh), strrchr(path, '/') + 1);
+    fflush(stdout); return 0;
+}
 static void screen_history_look(void) {
-    static uint8_t *s_hbuf, *s_rgb; static size_t s_hcap; static uint64_t next_ms, first_pic = (uint64_t)-1, first_nb = (uint64_t)-1; static unsigned warned;
+    static uint64_t next_ms, first_pic = (uint64_t)-1, first_nb = (uint64_t)-1; static unsigned warned;
     uint64_t t = boot_ms();
     if (t < next_ms) return;
     next_ms = t + 250;
-    if (!s_hbuf) { s_hcap = (size_t)1920 * 1080 * 4; s_hbuf = malloc(s_hcap); if (!s_hbuf) { s_hcap = 0; return; } }
-    if (!s_rgb) { s_rgb = malloc((size_t)HV_SH_W * HV_SH_H * 3); if (!s_rgb) return; }
-    uint64_t seen = 0; uint32_t w = 0, h = 0; uint8_t *buf = s_hbuf; size_t cap = s_hcap;
-    int r = hv_shm_read_frame_grow(g_shm, &seen, &buf, &cap, &w, &h);
-    s_hbuf = buf; s_hcap = cap;
-    if (r != 1 || !w || !h || (size_t)w * h * 4 > cap) return;
-    uint64_t hash = hv_frame_hash(buf, w, h);
+    double c0 = now(); uint64_t seen = 0; uint32_t w = 0, h = 0;
+    if (!sh_read(&seen, &w, &h)) return;
+    g_sh_looks++;
+    uint64_t hash = hv_frame_hash(s_hbuf, w, h);
     if (first_pic == (uint64_t)-1) { first_pic = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-picture t_ms=%llu seq=%llu src=%ux%u hash=%016llx\n", (unsigned long long)t, (unsigned long long)seen, w, h, (unsigned long long)hash); fflush(stdout); }
-    if (!hv_sh_decide(&g_sh, t, hash) && first_nb != (uint64_t)-1) {
-        if (g_sh.full && !warned) { warned = 1; printf("ui_runner_vm_clone SCREEN-HISTORY full: %u files, %llu bytes (caps %u files / %llu bytes): no more pictures are saved\n", g_sh.saved, (unsigned long long)g_sh.bytes, g_sh.max_files, (unsigned long long)g_sh.max_bytes); fflush(stdout); }
-        return;
+    int due = hv_sh_decide(&g_sh, t, hash);
+    if (!due && first_nb != (uint64_t)-1) {
+        if (g_sh.full && !warned) { warned = 1; printf("ui_runner_vm_clone SCREEN-HISTORY full: %u files, %llu bytes (caps %u files / %llu bytes): no more pictures are saved, except the last one at the end\n", g_sh.saved, (unsigned long long)g_sh.bytes, g_sh.max_files, (unsigned long long)g_sh.max_bytes); fflush(stdout); }
+    } else {
+        unsigned long nb = hv_sh_downscale(s_hbuf, w, h, s_hrgb, HV_SH_W, HV_SH_H);
+        if (nb > 0 && first_nb == (uint64_t)-1) {
+            first_nb = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-nonblack t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu hash=%016llx estimate=pixel-statistics-only\n", (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash); fflush(stdout);
+            if (!due && !g_sh.full && !g_sh.gave_up) due = 1;   /* the first non-black picture is always kept, whatever the interval says */
+        }
+        if (due && hv_sh_decide(&g_sh, t, hash) == 1) sh_write(NULL, t, seen, w, h, nb, hash);
+        else if (due && g_sh.saved == 0) sh_write(NULL, t, seen, w, h, nb, hash);
     }
-    unsigned long nb = hv_sh_downscale(buf, w, h, s_rgb, HV_SH_W, HV_SH_H);
-    if (nb > 0 && first_nb == (uint64_t)-1) { first_nb = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-nonblack t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu hash=%016llx estimate=pixel-statistics-only\n", (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash); fflush(stdout); }
-    if (!hv_sh_decide(&g_sh, t, hash)) return;
-    char path[1000]; uint64_t fb = 0;
-    snprintf(path, sizeof path, "%s/hist_%03u_t%07llums_%016llx.png", g_sh.dir, g_sh.saved + 1, (unsigned long long)t, (unsigned long long)hash);
-    if (hv_sh_write_png(path, s_rgb, HV_SH_W, HV_SH_H, &fb) != 0) { hv_sh_saved(&g_sh, t, hash, 0); printf("ui_runner_vm_clone SCREEN-HISTORY failed errno=%d (%s) path=%s\n", errno, strerror(errno), path); fflush(stdout); return; }
-    hv_sh_saved(&g_sh, t, hash, fb);
-    printf("ui_runner_vm_clone SCREEN-HISTORY n=%u t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu hash=%016llx bytes=%llu total_bytes=%llu file=%s\n", g_sh.saved, (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash, (unsigned long long)fb, (unsigned long long)g_sh.bytes, strrchr(path, '/') + 1);
+    double d = (now() - c0) * 1000.0; g_sh_cost_ms += d; g_sh_cost_n++; if (d > g_sh_cost_max_ms) g_sh_cost_max_ms = d;
+    if (g_sh_cost_n % 240 == 0) { printf("ui_runner_vm_clone SCREEN-HISTORY-COST looks=%lu avg_ms=%.2f max_ms=%.2f (copy + hash + downscale per look every 250 ms; compare runs with and without --screen-history-dir)\n", g_sh_looks, g_sh_cost_ms / (double)g_sh_cost_n, g_sh_cost_max_ms); fflush(stdout); }
+}
+/* At the end of the run: the last picture is kept even past the caps (one extra file), and the cost line is printed once. */
+static void screen_history_final(void) {
+    if (!g_sh_on) return;
+    uint64_t seen = 0; uint32_t w = 0, h = 0;
+    if (sh_read(&seen, &w, &h)) {
+        uint64_t hash = hv_frame_hash(s_hbuf, w, h);
+        if (hv_sh_want_final(&g_sh, hash)) { unsigned long nb = hv_sh_downscale(s_hbuf, w, h, s_hrgb, HV_SH_W, HV_SH_H); sh_write("final", boot_ms(), seen, w, h, nb, hash); }
+    }
+    if (g_sh_cost_n) printf("ui_runner_vm_clone SCREEN-HISTORY-COST looks=%lu avg_ms=%.2f max_ms=%.2f saved=%u failed=%u (final)\n", g_sh_looks, g_sh_cost_ms / (double)g_sh_cost_n, g_sh_cost_max_ms, g_sh.saved, g_sh.failed);
     fflush(stdout);
 }
 
@@ -736,6 +769,7 @@ int main(int argc, char **argv) {
     hv_runner_close_display(g_run);
     hv_vm_save_last_frame();   /* the newest PVG surface, as a file next to the GPU dump (a worker thread writes it; nothing happens without LAGFX_ARM64_DUMP_DIR) */
     hv_vm_frames_flush();
+    screen_history_final();   /* the picture of the last moment, before the machine is stopped */
     if (!atomic_load(&g_exited)) hv_vm_stop();
     double ts = now();
     while (!atomic_load(&g_exited) && (now() - ts) * 1000 < (double)stop_wait_ms) usleep(2000);

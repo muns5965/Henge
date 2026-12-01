@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <errno.h>
+#include <sys/file.h>
 #include "../core/machine.h"
 #include "disk.h"
 #include "disk_cow.h"
@@ -39,6 +40,10 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
         d->fd = -1;   /* as the original: a failed open leaves no descriptor number behind that a later close could hit */
         return -1;
     }
+    /* A writable open is refused while a copy-on-write disk holds this file as its BASE (hv_cow_open takes a shared flock on it). The probe takes the exclusive lock and drops it at once, so it
+       changes nothing for opens that are not in conflict (including two opens of one file in the same process). A file system without flock just skips the check. */
+    if (!readonly && flock(d->fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) { close(d->fd); d->fd = -1; errno = EWOULDBLOCK; return -1; }
+    if (!readonly) (void)flock(d->fd, LOCK_UN);
     d->offset = offset;
     d->size = (uint64_t)st.st_size - offset;
     d->readonly = readonly;

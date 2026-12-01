@@ -199,7 +199,97 @@ static void round2(const char *dir) {
     hv_disk_close(&d);
 }
 
-int main(void) {
+/* ---- round 3: lifecycle lock, base lock, flush fingerprint, same-page comparison with the raw path (ledger 181) ---- */
+typedef struct { HvDisk *d; int stop; } TornW;
+static void *torn_writer(void *a) { TornW *x = a; uint8_t f[PG]; int k = 0; while (!__atomic_load_n(&x->stop, __ATOMIC_RELAXED)) { memset(f, 0xA0 + (k++ & 1), PG); hv_disk_write(x->d, 3 * PG, f, PG); } return NULL; }
+static long torn_run(HvDisk *d, int ms, long *reads) {
+    static TornW w; w.d = d; w.stop = 0; *reads = 0;
+    pthread_t t; long torn = 0; uint8_t b[PG];
+    memset(b, 0xA0, PG); hv_disk_write(d, 3 * PG, b, PG);
+    pthread_create(&t, NULL, torn_writer, &w);
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    do {
+        hv_disk_read(d, 3 * PG, b, PG); (*reads)++;
+        for (unsigned i = 1; i < PG; i++) if (b[i] != b[0]) { torn++; break; }
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+    } while ((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 < ms);
+    __atomic_store_n(&w.stop, 1, __ATOMIC_RELAXED); pthread_join(t, NULL);
+    return torn;
+}
+
+static void round3(const char *dir) {
+    char base[200], ov[200], raw[200]; HvDisk d; uint8_t pgb[PG];
+    snprintf(base, sizeof base, "%s/r3.img", dir); snprintf(ov, sizeof ov, "%s/r3.cow", dir); snprintf(raw, sizeof raw, "%s/r3raw.img", dir);
+    { FILE *f = fopen(base, "wb"); for (uint64_t i = 0; i < (4u << 20); i++) fputc(big_byte(i), f); fclose(f); }
+    CHECK(hv_cow_create(base, ov, 0, 0) == 0 && hv_disk_open_cow(&d, base, ov, 0) == 0, "overlay open");
+    struct stat a, b2; stat(ov, &a);
+    CHECK(hv_cow_create(base, ov, 0, 1) == -1 && errno == EWOULDBLOCK, "reset of an overlay that is open (running) is refused by the lifecycle lock (EWOULDBLOCK)");
+    CHECK(hv_cow_create(base, ov, 0, 0) == -1, "so is a create over it");
+    stat(ov, &b2);
+    CHECK(a.st_ino == b2.st_ino && hv_disk_write(&d, 0, pgb, 100) == 0 && hv_disk_flush(&d) == 0, "the running overlay is the same file as before and still works");
+    HvDisk w;
+    CHECK(hv_disk_open(&w, base, 0, 0) == -1 && errno == EWOULDBLOCK, "a plain WRITABLE open of the base is refused while the overlay runs");
+    CHECK(hv_disk_open(&w, base, 0, 1) == 0, "a read-only open of the base is allowed"); hv_disk_close(&w);
+    hv_disk_close(&d);
+    CHECK(hv_disk_open(&w, base, 0, 0) == 0, "after the overlay closes, the writable open works again"); hv_disk_close(&w);
+    CHECK(hv_cow_create(base, ov, 0, 1) == 0, "and the reset now succeeds");
+
+    /* flush re-reads the content samples: a base edited in place that kept size and mtime is caught */
+    struct stat bst; stat(base, &bst);
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0, "reopen");
+    { FILE *f = fopen(base, "r+b"); fseek(f, (4u << 20) / 2, SEEK_SET); fputc(0xFD, f); fclose(f); }
+    utimensat(AT_FDCWD, base, (struct timespec[2]){ bst.st_atim, bst.st_mtim }, 0);
+    usleep(1200000);
+    CHECK(hv_disk_flush(&d) == -1 && errno == ESTALE, "same size, same mtime, middle sample edited while running: the next flush (after the 1 s recheck interval) says ESTALE");
+    hv_disk_close(&d);
+    { FILE *f = fopen(base, "r+b"); fseek(f, (4u << 20) / 2, SEEK_SET); fputc(big_byte((4u << 20) / 2), f); fclose(f); }
+    utimensat(AT_FDCWD, base, (struct timespec[2]){ bst.st_atim, bst.st_mtim }, 0);
+
+    /* format version: a v01 header is refused */
+    { int fd = open(ov, O_RDWR); pwrite(fd, "HVCOWv01", 8, 0); close(fd); }
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == -1 && errno == EINVAL, "an overlay with the old v01 magic is refused (EINVAL)");
+
+    /* the same-page read/write behaviour, measured on the plain raw path and on the cow path, one after the other; reported, not asserted */
+    { FILE *f = fopen(raw, "wb"); for (uint64_t i = 0; i < (4u << 20); i++) fputc(big_byte(i), f); fclose(f); }
+    HvDisk r; long rr = 0, rc2 = 0, tr, tc;
+    CHECK(hv_disk_open(&r, raw, 0, 0) == 0, "raw disk open");
+    tr = torn_run(&r, 600, &rr); hv_disk_close(&r);
+    CHECK(hv_cow_create(base, ov, 0, 1) == 0 && hv_disk_open_cow(&d, base, ov, 0) == 0, "cow disk open");
+    tc = torn_run(&d, 600, &rc2); hv_disk_close(&d);
+    printf("INFO same-page read while written (4 KiB): torn raw=%ld of %ld reads, torn cow=%ld of %ld reads\n", tr, rr, tc, rc2);
+    CHECK(rr > 0 && rc2 > 0, "both measurements ran");
+}
+
+/* real out-of-space: the overlay lives on a small tmpfs (mounted by tools/disk-cow-enospc-test.sh), the base on an ordinary directory */
+static int enospc_main(const char *small, const char *big) {
+    char base[300], ov[300], filler[300]; HvDisk d; uint8_t blk[HV_COW_BLOCK], got[HV_COW_BLOCK];
+    snprintf(base, sizeof base, "%s/e.img", big); snprintf(ov, sizeof ov, "%s/e.cow", small); snprintf(filler, sizeof filler, "%s/filler", small);
+    { FILE *f = fopen(base, "wb"); for (uint64_t i = 0; i < (8u << 20); i++) fputc(big_byte(i), f); fclose(f); }
+    CHECK(hv_cow_create(base, ov, 0, 0) == 0 && hv_disk_open_cow(&d, base, ov, 0) == 0, "overlay on the small file system");
+    { int fd = open(filler, O_CREAT | O_WRONLY, 0600); uint8_t z[4096] = {1}; for (int i = 0; i < 64; i++) if (write(fd, z, sizeof z) < 0) break; close(fd); }   /* 256 KiB of other data to give back later */
+    int ok = 0, failed_at = -1;
+    for (int i = 0; i < 128; i++) { memset(blk, 0x40 + (i % 90), sizeof blk); if (hv_disk_write(&d, (uint64_t)i * HV_COW_BLOCK, blk, sizeof blk) != 0) { failed_at = i; break; } ok++; }
+    CHECK(failed_at > 0 && failed_at < 128, "writing whole blocks runs the file system out of space at block %d (ENOSPC)", failed_at);
+    HvDiskStats s; hv_disk_stats(&d, &s);
+    CHECK(s.write_failed >= 1 && s.cow_blocks_written == (uint64_t)ok, "the failed write is counted; the failed block was NOT marked written (%llu marked, %d ok)", (unsigned long long)s.cow_blocks_written, ok);
+    CHECK(hv_disk_read(&d, (uint64_t)failed_at * HV_COW_BLOCK, got, sizeof got) == 0 && got[0] == big_byte((uint64_t)failed_at * HV_COW_BLOCK) && got[1000] == big_byte((uint64_t)failed_at * HV_COW_BLOCK + 1000), "the block that failed still reads as the base");
+    int good = 1; for (int i = 0; i < ok; i++) { hv_disk_read(&d, (uint64_t)i * HV_COW_BLOCK, got, sizeof got); if (got[0] != 0x40 + (i % 90) || got[sizeof got - 1] != 0x40 + (i % 90)) good = 0; }
+    CHECK(good, "every block written before the failure still reads back");
+    int f1 = hv_disk_flush(&d);
+    printf("INFO flush while the file system is full: %s\n", f1 == 0 ? "ok (bitmap fit in already allocated space)" : "failed (reported)");
+    unlink(filler);
+    CHECK(hv_disk_flush(&d) == 0, "after space is given back the flush succeeds (a failed flush kept the bits pending)");
+    hv_disk_close(&d);
+    CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0, "reopen after the out-of-space episode");
+    good = 1; for (int i = 0; i < ok; i++) { hv_disk_read(&d, (uint64_t)i * HV_COW_BLOCK, got, sizeof got); if (got[0] != 0x40 + (i % 90) || got[sizeof got - 1] != 0x40 + (i % 90)) good = 0; }
+    CHECK(good, "all %d blocks written before ENOSPC are there after reopen", ok);
+    hv_disk_close(&d);
+    printf(g_fail ? "DISK-COW-ENOSPC FAILED\n" : "DISK-COW-ENOSPC OK\n");
+    return g_fail != 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "enospc")) return enospc_main(argv[2], argv[3]);
     char dir[] = "/tmp/hvcow-XXXXXX";
     if (!mkdtemp(dir)) return 2;
     char base[200], ov[200], out[200];
@@ -303,6 +393,7 @@ int main(void) {
     hv_disk_close(&d);
 
     round2(dir);
+    round3(dir);
     free(model); free(got); free(z);
     char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
     printf(g_fail ? "DISK-COW FAILED\n" : "DISK-COW OK\n");

@@ -34,6 +34,9 @@ on:
       - host/screen_history.h
       - tools/g7-input-test.sh
       - tools/disk-cow-test.sh
+      - tools/disk-cow-enospc-test.sh
+      - host/vm.c
+      - host/vm.h
       - host/disk.c
       - host/disk.h
       - host/disk_cow.c
@@ -273,6 +276,9 @@ jobs:
           # copy-on-write disk layer (base protection, partial blocks, zero vs unwritten, flush ordering, concurrency): plain, ASan+UBSan, TSan
           bash -n tools/disk-cow-test.sh
           tools/disk-cow-test.sh build-disk-cow
+          # real out-of-space: overlay on a 1 MiB tmpfs (needs mount; a missing mount permission FAILS here, it is not skipped)
+          bash -n tools/disk-cow-enospc-test.sh
+          ENOSPC_REQUIRED=1 tools/disk-cow-enospc-test.sh build-disk-cow-enospc
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs

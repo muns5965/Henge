@@ -1496,3 +1496,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **#20 Mapped Texture 160건**: 전부 `by_site[0=160]`. 로그 `g7-mapdesc-undecoded`: fourcc 0x34323266('422f'), mtl_format 541, plane 0. `ms_plane_for()`가 1·10(휘도)·30(색차)만 알고 541은 0을 돌려줘 site 0에서 거부됨. 3840x2160 'format 123' 로그 156건과 규모가 맞음. **541이 무엇인지는 근거가 없어 구현하지 않음**(추측 구현 금지); 필요한 것은 541을 쓰는 draw의 AIR/텍스처 사용 방식.
 - 다음 기기 시험 요청(한 번): "Compute 실행 실험"만 추가로 켠 실행 1회(보고된 가정 레이아웃이라 게스트 버퍼에 쓰는 실험임).
 - 하지 않은 것: 541의 의미 확정, Compute 켠 실행, -13 분석, 004 로고 깨짐 분석.
+
+## 176. S26 4차 로그(clone-003, 일반 부팅 재실행, 2429b9a) 분석 — 부팅 환경 가설 수정
+- 로그(g7_cboot_1796103802367): clone-003, `clone_origin_at_start=clone-001/in_progress`, usb_mode 0, 입력 옵션 모두 꺼짐(기본 설정). 약 2초에 `rootvp not authenticated after mounting @bsd_init.c:974` 패닉, 이어서 SYSTEM_RESET. GPU 명령 exec 0, 디스크 쓰기 0건(root·aux). **`cmdline_len=0`** (빈 커널 명령줄).
+- **가설 수정**: 이전 요약은 "003은 BaseSystem 루트(cmdline 196)로 부팅하고 004는 cmdline 0"라 003/004 차이를 cmdline으로 설명했다. 이번 003은 cmdline 0인데도 패닉 → **cmdline 차이는 원인이 아니다.** 4개 관찰이 일관됨: (1) 004(origin install-pair/done)는 같은 APK·cmdline 0에서 정상 진행, (2) 003(origin clone-001/in_progress)은 두 APK(32701f5, 2429b9a)와 두 번의 실행 모두 같은 패닉, (3) 11/29 003의 정상 화면은 BaseSystem(Recovery) 경로였음, (4) 이번 003은 디스크에 쓰지 않았음. 따라서 가장 유력한 후보는 "003의 시스템 디스크가 완료되지 않은 복원 상태에서 복제되어 루트 볼륨 인증이 실패함"이다. 확정하려면 003/004 부팅 환경 내보내기(디스크 레이아웃·AUX 비교)가 필요하며, 아직 없음.
+- 이 실행도 APK 2429b9a라 `guest_panic=0 / outcome=restart` 오분류가 그대로 나옴(패닉 래치는 0b849fb 이후 빌드부터).
+- 시사점: 일반 부팅 시험은 004(done)를 쓰고, #15 Recovery 경로는 완료된 설치 쌍에서 새 clone을 만들어 BaseSystem으로 부팅하는 설계로 가야 함. 003은 삭제·재복원하지 않고 보존.
+- 하지 않은 것: 부팅 환경 내보내기 비교, Recovery 선택 구현.

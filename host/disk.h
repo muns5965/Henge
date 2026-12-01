@@ -17,6 +17,7 @@ typedef struct HvDisk {
     int flush_last;                        /* HV_FLUSH_* result of the newest hv_disk_flush call */
     void (*trace)(void *ctx, int op, uint64_t off, const void *buf, uint64_t len, int rc);   /* optional, read-only observer (host/g7_nvram.h); NULL = none. Set before the machine runs; never changes a request. */
     void *trace_ctx;
+    struct HvCow *cow;   /* non-NULL: a copy-on-write disk (host/disk_cow.h); fd is then the base's read-only descriptor and wfd is -1 */
 } HvDisk;
 #define HV_DISK_TRACE_READ 0    /* buf holds what was read (valid when rc == 0) */
 #define HV_DISK_TRACE_WRITE 1   /* buf holds what the guest asked to write; rc is the write's result */
@@ -29,6 +30,9 @@ void hv_disk_set_trace(HvDisk *d, void (*fn)(void *ctx, int op, uint64_t off, co
 #define HV_FLUSH_SKIPPED 2      /* nothing was synced: read-only disk, or HV_FLUSH knob 1 */
 
 int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly);
+/* A copy-on-write disk: `base` is only ever read, every guest write goes to the existing `overlay` (made by hv_cow_create). Same read/write/flush/stats calls as any other HvDisk.
+   Refuses (-1, errno ESTALE) an overlay whose base changed since it was made. The plain hv_disk_open path is untouched by this. */
+int hv_disk_open_cow(HvDisk *d, const char *base, const char *overlay, uint64_t offset);
 void hv_disk_close(HvDisk *d);
 /* Return 0, or -1 on an I/O error or an access past the end. */
 int hv_disk_read(HvDisk *d, uint64_t off, void *buf, uint64_t len);

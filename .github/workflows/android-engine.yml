@@ -33,6 +33,12 @@ on:
       - tools/screen-history-test.sh
       - host/screen_history.h
       - tools/g7-input-test.sh
+      - tools/disk-cow-test.sh
+      - host/disk.c
+      - host/disk.h
+      - host/disk_cow.c
+      - host/disk_cow.h
+      - tests/test_disk_cow.c
       - host/input_inject.c
       - host/input_inject.h
       - host/touch_input.c
@@ -264,6 +270,9 @@ jobs:
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/screen-history-test.sh build-screen-history
           tools/g7-input-test.sh build-g7-input
+          # copy-on-write disk layer (base protection, partial blocks, zero vs unwritten, flush ordering, concurrency): plain, ASan+UBSan, TSan
+          bash -n tools/disk-cow-test.sh
+          tools/disk-cow-test.sh build-disk-cow
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs

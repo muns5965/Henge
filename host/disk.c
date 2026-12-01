@@ -2,6 +2,8 @@
 #include <errno.h>
 #include "../core/machine.h"
 #include "disk.h"
+#include "disk_cow.h"
+#include "disk_cow.c"   /* one translation unit: no new file in any build list */
 #include "../core/waitdiag.h"
 
 /* F_NOCACHE and F_BARRIERFSYNC are Apple's. Elsewhere: no uncached writes (the
@@ -27,6 +29,7 @@
 
 int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
     d->wfd = -1;
+    d->cow = NULL;
     d->trace = NULL; d->trace_ctx = NULL;
     d->fd = open(path, readonly ? O_RDONLY : O_RDWR);
     if (d->fd < 0) return -1;
@@ -57,7 +60,23 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
     return 0;
 }
 
+int hv_disk_open_cow(HvDisk *d, const char *base, const char *overlay, uint64_t offset) {
+    d->wfd = -1; d->fd = -1; d->trace = NULL; d->trace_ctx = NULL; d->cow = NULL;
+    HvCow *c;
+    if (hv_cow_open(&c, base, overlay, offset) != 0) return -1;
+    d->cow = c;
+    d->fd = hv_cow_base_fd(c);   /* owned by the cow object: hv_disk_close must not close it twice */
+    d->offset = 0;               /* the cow layer applies the hidden offset itself */
+    d->size = hv_cow_size(c);
+    d->readonly = 0;
+    d->write_calls = d->write_refused = d->write_failed = d->write_bytes = 0;
+    d->flush_calls = d->flush_failed = 0;
+    d->flush_last = HV_FLUSH_NEVER;
+    return 0;
+}
+
 void hv_disk_close(HvDisk *d) {
+    if (d->cow) { hv_cow_close(d->cow); d->cow = NULL; d->fd = d->wfd = -1; return; }
     if (d->fd >= 0) close(d->fd);
     if (d->wfd >= 0) close(d->wfd);
     d->fd = d->wfd = -1;
@@ -65,6 +84,7 @@ void hv_disk_close(HvDisk *d) {
 
 static int disk_read_impl(HvDisk *d, uint64_t off, void *buf, uint64_t len) {
     if (off > d->size || len > d->size - off) return -1;
+    if (d->cow) return hv_cow_read(d->cow, off, buf, len);
     uint8_t *p = buf;
     while (len) {
         size_t count = len > DISK_IO_CHUNK ? DISK_IO_CHUNK : (size_t)len;
@@ -83,6 +103,11 @@ static int disk_write_impl(HvDisk *d, uint64_t off, const void *buf, uint64_t le
     if (d->readonly || off > d->size || len > d->size - off) {
         __atomic_add_fetch(&d->write_refused, 1, __ATOMIC_RELAXED);
         return -1;
+    }
+    if (d->cow) {
+        if (hv_cow_write(d->cow, off, buf, len) != 0) { __atomic_add_fetch(&d->write_failed, 1, __ATOMIC_RELAXED); return -1; }
+        __atomic_add_fetch(&d->write_bytes, len, __ATOMIC_RELAXED);
+        return 0;
     }
     const uint8_t *p = buf;
     while (len) {
@@ -122,6 +147,7 @@ static int disk_flush_impl(HvDisk *d, int *state) {
     uint64_t wd0;
     *state = HV_FLUSH_OK;
     if (d->readonly) { *state = HV_FLUSH_SKIPPED; return 0; }
+    if (d->cow && hv_knob[HV_K_FLUSH] != 1) { wd0 = hv_wd_begin(HV_WD_DISK_FSYNC); rc = hv_cow_flush(d->cow); hv_wd_end(HV_WD_DISK_FSYNC, wd0); if (rc != 0) *state = HV_FLUSH_FAILED; return rc; }
     switch (hv_knob[HV_K_FLUSH]) {
     case 1: *state = HV_FLUSH_SKIPPED; return 0;
     case 2: wd0 = hv_wd_begin(HV_WD_DISK_FSYNC); rc = HV_FD_BARRIER_FSYNC(d->fd) == -1 ? -1 : 0; hv_wd_end(HV_WD_DISK_FSYNC, wd0); break;

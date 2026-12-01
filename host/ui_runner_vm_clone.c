@@ -36,6 +36,7 @@
 #include "vk_turnip.h"
 #endif
 #include "clone_dir.h"
+#include "cow_clone.h"
 #include "frame_shm.h"
 #include "g7_frame_file.h"
 #include "frame_auto.h"
@@ -395,7 +396,7 @@ static void screen_history_final(void) {
 
 int main(int argc, char **argv) {
     g_boot_t0 = now();
-    const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL; HvClone cl;
+    const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL, *cow_dir = NULL; HvClone cl; HvCowClone cc; int is_cow = 0;
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
     long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0, shm_frame_ms = 100; unsigned sh_ms = 0, sh_max = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
@@ -405,6 +406,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--shm") && more) shm_path = argv[++i];
         else if (!strcmp(argv[i], "--rom") && more) rom = argv[++i];
         else if (!strcmp(argv[i], "--clone-dir") && more) clone_dir = argv[++i];
+        else if (!strcmp(argv[i], "--cow-clone-dir") && more) cow_dir = argv[++i];   /* a copy-on-write clone (host/cow_clone.h): its disk is a verified base clone read-only plus its own overlay; see ledger 182 */
         else if (!strcmp(argv[i], "--ecid-dir") && more) ecid_dir = argv[++i];
         else if (!strcmp(argv[i], "--direct")) direct = 1;
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
@@ -441,7 +443,12 @@ int main(int argc, char **argv) {
         printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not allowed with --direct; not started\n");
         return 2;
     }
-    if (direct ? clone_dir != NULL : !clone_dir) { fprintf(stderr, "ui_runner_vm_clone: give exactly one of --clone-dir (a verified copy) or --direct (the restored original pair)\n"); return 2; }
+    if (cow_dir) {
+        if (clone_dir || direct) { fprintf(stderr, "ui_runner_vm_clone: --cow-clone-dir excludes --clone-dir and --direct\n"); return 2; }
+        if (g_boot_env_export) { fprintf(stderr, "ui_runner_vm_clone: --boot-env-export reads the files themselves and does not support a copy-on-write clone yet\n"); printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not supported with --cow-clone-dir yet; not started\n"); return 2; }
+        is_cow = 1;
+    } else
+    if (direct ? clone_dir != NULL : !clone_dir) { fprintf(stderr, "ui_runner_vm_clone: give exactly one of --clone-dir (a verified copy), --cow-clone-dir (a copy-on-write clone) or --direct (the restored original pair)\n"); return 2; }
     if (!shm_path || !rom || !ecid_dir || seconds < 0 || stop_wait_ms < 0 || stop_wait_ms > 600000) {
         fprintf(stderr, "ui_runner_vm_clone: --shm --rom --clone-dir --ecid-dir are required and the numbers must be sensible\n");
         return 2;
@@ -467,11 +474,23 @@ int main(int argc, char **argv) {
     char cwhy[200] = "";
     uint64_t ecid = hv_clone_read_ecid(ecid_dir);
     /* checked AND opened in one step: the machine below is given /proc/self/fd paths of the very files that passed, so a swap after this point changes nothing */
+    if (is_cow) {
+        if (hv_cowclone_open(cow_dir, ecid_dir, ecid, &cc, cwhy, sizeof cwhy) != 0) {
+            fprintf(stderr, "ui_runner_vm_clone: the copy-on-write clone was refused: %s\n", cwhy);
+            printf("ui_runner_vm_clone RESULT: FAILED, the copy-on-write clone was refused (%s)\n", cwhy);
+            return 1;
+        }
+        /* the rest of this binary reads the same HvClone fields: the base disk (read-only descriptor), the clone's own AUX, the clone's folder name; closing is done through cc, not cl */
+        memset(&cl, 0, sizeof cl); cl.dirfd = -1; cl.disk_fd = cc.base.disk_fd; cl.aux_fd = cc.aux_fd;
+        snprintf(cl.disk, sizeof cl.disk, "%s", cc.base.disk); snprintf(cl.aux, sizeof cl.aux, "%s", cc.aux); snprintf(cl.real, sizeof cl.real, "%s", cc.real);
+    } else
     if ((direct ? hv_direct_open(ecid_dir, ecid, &cl, cwhy, sizeof cwhy) : hv_clone_open(clone_dir, ecid_dir, ecid, &cl, cwhy, sizeof cwhy)) != 0) {
         fprintf(stderr, "ui_runner_vm_clone: the %s was refused: %s\n", direct ? "original pair" : "clone", cwhy);
         printf("ui_runner_vm_clone RESULT: FAILED, the %s was refused (%s)\n", direct ? "original pair" : "clone", cwhy);
         return 1;
     }
+    if (is_cow) printf("ui_runner_vm_clone: COPY-ON-WRITE clone %s verified (base %s verified and locked read-only, own AUX and overlay opened and locked, ECID tag equal); the base disk is never written, the guest's disk writes go to the overlay\n", cc.real, cc.base_name);
+    else
     if (direct) printf("ui_runner_vm_clone: DIRECT BOOT of the original install pair in %s verified (state=done, ECID tag equal, plain single-link files opened and locked); the original disk and AUX are written by this run\n", cl.real);
     else printf("ui_runner_vm_clone: clone folder %s verified (same vm folder, ECID tag equal, marker complete, files opened and locked)\n", cl.real);
     if (g_boot_env_export) {
@@ -491,6 +510,7 @@ int main(int argc, char **argv) {
     /* [this binary's whole point, reviewed and explicitly approved] hv_runner_make_config leaves these at 0/0
        (host/runner_vm_core.c is unchanged); this binary alone sets them, after every other guarantee that
        function makes (readonly storage, no network, installer=0 -- all untouched above) is already built. */
+    if (is_cow) { cfg.overlay_fds_valid = 1; cfg.overlay_base_fd = cc.base.disk_fd; cfg.overlay_fd = cc.ovl_fd; cfg.overlay_lock_fd = cc.lock_fd; }   /* vm.c opens the disk as base + overlay from these, not from cfg.disk */
     cfg.readonly_storage = 0;   /* the disk and AUX are writable, and only because hv_clone_open (a verified copy) or hv_direct_open (the restored original, state=done, explicit consent in the launcher) passed above */
     cfg.ecid = ecid;
     cfg.seed = 0;
@@ -810,6 +830,6 @@ int main(int argc, char **argv) {
     fflush(stdout);
     /* Only a machine whose threads and disk workers all ended is torn down here. When quiesce failed a thread or a disk worker may still use the runner, the shared state and the clone's
        descriptors: they are left as they are and the process end (immediately below) releases them, so nothing is freed or unlocked under a live user. */
-    if (confirmed && qok == 1) { hv_runner_destroy(g_run); hv_shm_close(g_shm); hv_clone_close(&cl); }
+    if (confirmed && qok == 1) { hv_runner_destroy(g_run); hv_shm_close(g_shm); if (is_cow) hv_cowclone_close(&cc); else hv_clone_close(&cl); }
     return confirmed ? (engine_fatal ? 4 : 0) : 3;   /* 4: the engine stopped the VM (integ7b); 3: the stop was not confirmed */
 }

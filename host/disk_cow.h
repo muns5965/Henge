@@ -23,6 +23,9 @@ typedef struct HvCow HvCow;
 int hv_cow_create(const char *base, const char *overlay, uint64_t offset, int force);
 /* Open base (read-only) and an existing overlay (read-write). Returns 0 and fills *out, or -1. */
 int hv_cow_open(HvCow **out, const char *base, const char *overlay, uint64_t offset);
+/* The same from descriptors the caller already checked (host/clone_dir.h keeps verified files open and hands out descriptors, not paths): base read-only, overlay read-write, lock file read-write.
+   Ownership of all three passes to this call (closed on failure; hv_cow_close closes them). The lock file is flocked here; the same errno values as hv_cow_open. */
+int hv_cow_open_fds(HvCow **out, int base_fd, int overlay_fd, int lock_fd, uint64_t offset);
 void hv_cow_close(HvCow *c);
 
 uint64_t hv_cow_size(const HvCow *c);              /* bytes visible to the guest */

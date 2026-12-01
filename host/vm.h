@@ -41,6 +41,7 @@ typedef struct HvVmConfig {
        libirecovery/usbmuxd/idevicerestore passthrough), which stays absent from this binary either way. */
     int usb_probe_on_normal_boot;
     const char *disk_overlay; /* NULL (the default; every runner memsets the config) = the disk image is used as a plain raw file. Set: disk is a READ-ONLY copy-on-write base and this existing overlay (host/disk_cow.h) takes the guest's writes; needs writable storage. No runner sets it yet. */
+    int overlay_fds_valid, overlay_base_fd, overlay_fd, overlay_lock_fd;   /* the same, from descriptors a runner already checked (host/cow_clone.h): base read-only, overlay read-write, lock file. vm.c dup()s them (the caller keeps its own). Needs disk_overlay == NULL. */
     int readonly_storage;     /* open the disk and the auxiliary storage read-only (the G0 test: any write the guest asks for is refused and counted) */
     /* JIT memory the host already has (iOS: granted by a debugger), or NULL to map it here. */
     void *jit_rx, *jit_rw;

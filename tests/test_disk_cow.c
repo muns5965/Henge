@@ -233,6 +233,14 @@ static void round3(const char *dir) {
     hv_disk_close(&d);
     CHECK(hv_disk_open(&w, base, 0, 0) == 0, "after the overlay closes, the writable open works again"); hv_disk_close(&w);
     CHECK(hv_cow_create(base, ov, 0, 1) == 0, "and the reset now succeeds");
+    { HvDisk wr; HvCow *cx = NULL;   /* the other order: the base is open for writing FIRST, then a cow disk is asked for */
+      CHECK(hv_disk_open(&wr, base, 0, 0) == 0, "base open for writing (raw runs first)");
+      CHECK(hv_disk_open_cow(&d, base, ov, 0) == -1 && errno == EWOULDBLOCK, "a cow disk on a base that is open for writing is refused (EWOULDBLOCK)");
+      (void)cx; hv_disk_close(&wr);
+      CHECK(hv_disk_open_cow(&d, base, ov, 0) == 0, "after the raw writer closes the cow disk opens");
+      char ov2[220]; snprintf(ov2, sizeof ov2, "%s.b", ov); HvDisk d2;
+      CHECK(hv_cow_create(base, ov2, 0, 0) == 0 && hv_disk_open_cow(&d2, base, ov2, 0) == 0, "a second overlay on the same base runs next to the first (shared lock)");
+      hv_disk_close(&d2); hv_disk_close(&d); }
 
     /* flush re-reads the content samples: a base edited in place that kept size and mtime is caught */
     struct stat bst; stat(base, &bst);

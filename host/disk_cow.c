@@ -184,19 +184,16 @@ static int cow_create_locked(const char *base, const char *overlay, uint64_t off
     return fsync_dir_of(overlay) == 0 ? 0 : 1;   /* 1: in place, but the directory entry is not confirmed durable */
 }
 
-int hv_cow_open(HvCow **out, const char *base, const char *overlay, uint64_t offset) {
+/* The core of both opens. Takes OWNERSHIP of the three descriptors (closed on failure, closed by hv_cow_close on success): base read-only, overlay read-write, lock file read-write.
+   The lock file is flocked here (exclusive, non-blocking): EWOULDBLOCK = the overlay is in use. */
+int hv_cow_open_fds(HvCow **out, int base_fd, int overlay_fd, int lock_fd, uint64_t offset) {
     *out = NULL;
-    int e = 0, lfd = -1, ofd = -1, bfd = -1;
+    int e = 0, lfd = lock_fd, ofd = overlay_fd, bfd = base_fd;
     HvCow *c = NULL;
     uint8_t h[HDR_BYTES];
     struct stat bs;
-    lfd = life_lock(overlay);              /* before the overlay is looked at: no create can be replacing it now */
-    if (lfd < 0) return -1;
-    ofd = open(overlay, O_RDWR);
-    if (ofd < 0) { e = errno; goto fail; }
+    if (flock(lfd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) { e = EWOULDBLOCK; goto fail; }
     if (full_pread(ofd, h, sizeof h, 0) != 0 || memcmp(h, HDR_MAGIC, 8) != 0 || get32(h + HDR_CRC_AT) != crc32_of(h, HDR_CRC_AT) || get32(h + 8) != HV_COW_BLOCK) { e = EINVAL; goto fail; }
-    bfd = open(base, O_RDONLY);
-    if (bfd < 0) { e = errno; goto fail; }
     if (fstat(bfd, &bs) != 0) { e = errno; goto fail; }
     uint64_t size = get64(h + 16), nblocks, bbytes, doff, fp;
     layout(size, &nblocks, &bbytes, &doff);
@@ -323,4 +320,16 @@ void hv_cow_info(HvCow *c, HvCowInfo *i) {
     i->block_size = HV_COW_BLOCK; i->blocks_total = c->nblocks;
     pthread_mutex_lock(&c->lock); i->blocks_written = c->written; pthread_mutex_unlock(&c->lock);
     struct stat st; i->overlay_bytes_allocated = fstat(c->ofd, &st) == 0 ? (uint64_t)st.st_blocks * 512u : 0;
+}
+
+/* By path: the overlay is "<overlay>.lock"-locked before it is looked at, so no create can be replacing it. */
+int hv_cow_open(HvCow **out, const char *base, const char *overlay, uint64_t offset) {
+    *out = NULL;
+    int lfd = life_lock(overlay);
+    if (lfd < 0) return -1;
+    int ofd = open(overlay, O_RDWR);
+    if (ofd < 0) { int e = errno; close(lfd); errno = e; return -1; }
+    int bfd = open(base, O_RDONLY);
+    if (bfd < 0) { int e = errno; close(ofd); close(lfd); errno = e; return -1; }
+    return hv_cow_open_fds(out, bfd, ofd, lfd, offset);
 }

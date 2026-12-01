@@ -40,10 +40,10 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
         d->fd = -1;   /* as the original: a failed open leaves no descriptor number behind that a later close could hit */
         return -1;
     }
-    /* A writable open is refused while a copy-on-write disk holds this file as its BASE (hv_cow_open takes a shared flock on it). The probe takes the exclusive lock and drops it at once, so it
-       changes nothing for opens that are not in conflict (including two opens of one file in the same process). A file system without flock just skips the check. */
+    /* A writable open keeps an exclusive flock on the file for as long as the disk is open; hv_cow_open keeps a SHARED flock on its base. So the two conflict in BOTH orders: a copy-on-write disk cannot be opened
+       on a base that is open for writing, and a base cannot be opened for writing while a copy-on-write disk uses it (several overlays may share one base). Closing the disk releases it. Cooperative, our own
+       code paths only. A file system without flock just skips the check; two read-only opens never lock. */
     if (!readonly && flock(d->fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) { close(d->fd); d->fd = -1; errno = EWOULDBLOCK; return -1; }
-    if (!readonly) (void)flock(d->fd, LOCK_UN);
     d->offset = offset;
     d->size = (uint64_t)st.st_size - offset;
     d->readonly = readonly;
@@ -65,10 +65,7 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
     return 0;
 }
 
-int hv_disk_open_cow(HvDisk *d, const char *base, const char *overlay, uint64_t offset) {
-    d->wfd = -1; d->fd = -1; d->trace = NULL; d->trace_ctx = NULL; d->cow = NULL;
-    HvCow *c;
-    if (hv_cow_open(&c, base, overlay, offset) != 0) return -1;
+static void cow_disk_fill(HvDisk *d, HvCow *c) {
     d->cow = c;
     d->fd = hv_cow_base_fd(c);   /* owned by the cow object: hv_disk_close must not close it twice */
     d->offset = 0;               /* the cow layer applies the hidden offset itself */
@@ -77,6 +74,19 @@ int hv_disk_open_cow(HvDisk *d, const char *base, const char *overlay, uint64_t 
     d->write_calls = d->write_refused = d->write_failed = d->write_bytes = 0;
     d->flush_calls = d->flush_failed = 0;
     d->flush_last = HV_FLUSH_NEVER;
+}
+int hv_disk_open_cow(HvDisk *d, const char *base, const char *overlay, uint64_t offset) {
+    d->wfd = -1; d->fd = -1; d->trace = NULL; d->trace_ctx = NULL; d->cow = NULL;
+    HvCow *c;
+    if (hv_cow_open(&c, base, overlay, offset) != 0) return -1;
+    cow_disk_fill(d, c);
+    return 0;
+}
+int hv_disk_open_cow_fds(HvDisk *d, int base_fd, int overlay_fd, int lock_fd, uint64_t offset) {
+    d->wfd = -1; d->fd = -1; d->trace = NULL; d->trace_ctx = NULL; d->cow = NULL;
+    HvCow *c;
+    if (hv_cow_open_fds(&c, base_fd, overlay_fd, lock_fd, offset) != 0) return -1;
+    cow_disk_fill(d, c);
     return 0;
 }
 

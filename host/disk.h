@@ -33,6 +33,8 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly);
 /* A copy-on-write disk: `base` is only ever read, every guest write goes to the existing `overlay` (made by hv_cow_create). Same read/write/flush/stats calls as any other HvDisk.
    Refuses (-1, errno ESTALE) an overlay whose base changed since it was made. The plain hv_disk_open path is untouched by this. */
 int hv_disk_open_cow(HvDisk *d, const char *base, const char *overlay, uint64_t offset);
+/* The same from descriptors (ownership passes; see hv_cow_open_fds). */
+int hv_disk_open_cow_fds(HvDisk *d, int base_fd, int overlay_fd, int lock_fd, uint64_t offset);
 void hv_disk_close(HvDisk *d);
 /* Return 0, or -1 on an I/O error or an access past the end. */
 int hv_disk_read(HvDisk *d, uint64_t off, void *buf, uint64_t len);

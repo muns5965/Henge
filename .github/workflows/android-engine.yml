@@ -35,6 +35,11 @@ on:
       - tools/g7-input-test.sh
       - tools/disk-cow-test.sh
       - tools/disk-cow-enospc-test.sh
+      - tools/cow-clone-test.sh
+      - tests/test_cow_clone.c
+      - host/cow_clone.h
+      - host/clone_dir.h
+      - host/ui_runner_vm_clone.c
       - host/vm.c
       - host/vm.h
       - host/disk.c
@@ -279,6 +284,9 @@ jobs:
           # real out-of-space: overlay on a 1 MiB tmpfs (needs mount; a missing mount permission FAILS here, it is not skipped)
           bash -n tools/disk-cow-enospc-test.sh
           ENOSPC_REQUIRED=1 tools/disk-cow-enospc-test.sh build-disk-cow-enospc
+          # verification of a copy-on-write clone folder, descriptor-based cow disk, lock ownership of the base
+          bash -n tools/cow-clone-test.sh
+          tools/cow-clone-test.sh build-cow-clone
           tools/apk-version-test.sh build-apkversion
           tools/g7-ipsw-check-test.sh build-g7-ipswchk
           # GPU census classification (fence_unfinished != success) + staged success-rate summary on synthetic logs

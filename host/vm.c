@@ -773,7 +773,13 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     sigaction(SIGSEGV, &ill, &prior_segv);
 #endif
     signal(SIGPIPE, SIG_IGN); /* a guest connection closing at the far end must not end the machine */
-    if (c->disk_overlay) {
+    if (c->overlay_fds_valid) {
+        if (c->readonly_storage || c->disk_overlay) return fail(err, errlen, "A copy-on-write disk needs writable storage and one way of naming the overlay.");
+        int bf = dup(c->overlay_base_fd), of = dup(c->overlay_fd), lf = dup(c->overlay_lock_fd);
+        if (bf < 0 || of < 0 || lf < 0) { if (bf >= 0) close(bf); if (of >= 0) close(of); if (lf >= 0) close(lf); return fail(err, errlen, "Cannot duplicate the copy-on-write descriptors."); }
+        if (hv_disk_open_cow_fds(&disk, bf, of, lf, 0) != 0)   /* takes the three descriptors, also on failure */
+            return fail(err, errlen, errno == ESTALE ? "The copy-on-write base changed since the overlay was made." : errno == EWOULDBLOCK ? "The copy-on-write overlay or its base is already in use." : "Cannot open the copy-on-write disk.");
+    } else if (c->disk_overlay) {
         if (c->readonly_storage) return fail(err, errlen, "A copy-on-write disk needs writable storage.");
         if (hv_disk_open_cow(&disk, c->disk, c->disk_overlay, 0) != 0)
             return fail(err, errlen, errno == ESTALE ? "The copy-on-write base changed since the overlay was made." : errno == EWOULDBLOCK ? "The copy-on-write overlay is already in use." : "Cannot open the copy-on-write disk.");

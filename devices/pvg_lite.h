@@ -42,6 +42,16 @@ HvPvgMetal *hv_pvg_metal_create(HvPvgLite *lite);
 void hv_pvg_metal_submit(HvPvgMetal *m, HvPvgLite *lite, uint32_t channel, uint32_t *command, uint32_t length);
 int hv_pvg_metal_snapshot(HvPvgMetal *m, uint8_t *bgra, uint32_t width, uint32_t height);
 int hv_pvg_lite_snapshot(HvPvgLite *p, uint8_t *bgra, uint32_t width, uint32_t height);
+/* [diagnostic, default OFF: only the staged frame capture calls it] One read of the guest's last swapped surface together with the identity of THAT read: the swap number and mapping
+   id the surface was decoded from, its fourcc, size, guest row pitch (bytes), page count and a hash of its page list (so two captures of the same mapping with a re-mapped page list
+   differ), and the bytes before (raw, tight rows, w*bpp each; bpp 8 for 'RGhA' = RGBA16Float, 4 for 'BGRA') and after the conversion to BGRA8. Read-only, bounded like the live copy.
+   *raw is a caller-owned malloc buffer (grown here, *raw_cap its size); bgra must hold w*h*4 (bgra_cap). 0 = filled, -1 = no surface / unsupported / unreadable, *need_out set when bgra_cap
+   was too small. Does NOT touch the live-copy counters or the live scratch buffer. */
+typedef struct HvPvgCapMeta {
+    uint64_t swap_id, mapping_id, row_bytes, first_off, npages, page_hash;
+    uint32_t fourcc, width, height, raw_bpp, page0, page_last;
+} HvPvgCapMeta;
+int hv_pvg_lite_capture(HvPvgLite *p, uint8_t **raw, size_t *raw_cap, uint8_t *bgra, size_t bgra_cap, HvPvgCapMeta *m, size_t *need_out);
 int hv_pvg_metal_frame(HvPvgMetal *m, const uint8_t **pixels, uint32_t *width, uint32_t *height);
 int hv_pvg_lite_task_read(HvPvgLite *p, uint32_t task, uint64_t offset, void *to, uint32_t length);
 uint32_t hv_pvg_lite_task_page(HvPvgLite *p, uint32_t task, uint64_t offset);

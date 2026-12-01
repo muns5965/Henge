@@ -78,6 +78,14 @@ typedef struct HvBootDisplay {
     int source;
 } HvBootDisplay;
 int hv_vm_boot_display(HvBootDisplay *d);
+/* Staged frame capture (host/frame_capture.h; the runner calls these only when --frame-capture-dir is given; read-only, no effect on the guest). Stage C: the guest's last swapped PVG surface,
+   raw and converted, with the identity of that read (devices/pvg_lite.c hv_pvg_lite_capture). 0 = filled, -1 = no display / no surface / unsupported. */
+struct HvPvgCapMeta;
+int hv_vm_capture_stage_c(uint8_t **raw, size_t *raw_cap, uint8_t *bgra, size_t bgra_cap, struct HvPvgCapMeta *m, size_t *need);
+/* The boot_args framebuffer on its own (the same bounded RAM scan as the display fallback), regardless of which source is on screen. 0 = found; pixels point INTO guest RAM, so copy at once. */
+int hv_vm_capture_boot_args(HvBootDisplay *d);
+/* Id of the display source the pump named last (0 GPU frame, 2 PVG surface shown, 3 surface all black, 5 boot_args framebuffer shown, -1 none yet): a cheap "which path is on screen" for the capture triggers. */
+int hv_vm_last_display_src(void);
 /* Returns the HvBootDisplay's own `source` field (HV_SCREEN_PVG, HV_SCREEN_PVG_SURFACE, or
    HV_SCREEN_BOOT_ARGS), or HV_SCREEN_NONE if d itself looks empty (zero size or a NULL pixels pointer).
    Does not call hv_vm_boot_display again or change anything; it only reads back what the HvBootDisplay the

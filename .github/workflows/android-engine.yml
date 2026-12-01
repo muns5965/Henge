@@ -32,6 +32,9 @@ on:
       - tools/g7exec-apk-check-test.sh
       - tools/screen-history-test.sh
       - host/screen_history.h
+      - tools/frame-capture-test.sh
+      - host/frame_capture.h
+      - tests/test_frame_capture.c
       - tools/g7-input-test.sh
       - tools/disk-cow-test.sh
       - tools/disk-cow-enospc-test.sh
@@ -281,6 +284,7 @@ jobs:
           tools/check-android-jni-c.sh
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/screen-history-test.sh build-screen-history
+          tools/frame-capture-test.sh   # staged frame capture: SHA-256 vectors, triggers, caps, set writing
           tools/g7-input-test.sh build-g7-input
           # copy-on-write disk layer (base protection, partial blocks, zero vs unwritten, flush ordering, concurrency): plain, ASan+UBSan, TSan
           bash -n tools/disk-cow-test.sh

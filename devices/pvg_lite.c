@@ -629,6 +629,51 @@ void hv_pvg_lite_live_paths(HvPvgLite *p, uint64_t *staged, uint64_t *in_lock) {
     if (in_lock) *in_lock = p ? atomic_load(&p->live_inlock) : 0;
 }
 
+/* Staged frame capture, stage C (see host/frame_capture.h): the raw surface bytes, the same bytes converted, and the identity of this read, all taken inside ONE hold of the device lock so
+   they belong to one swap. The conversion runs after the unlock, as in the live copy. A page list that changes later cannot make the meta wrong: it is hashed inside the lock. */
+int hv_pvg_lite_capture(HvPvgLite *p, uint8_t **raw, size_t *raw_cap, uint8_t *bgra, size_t bgra_cap, HvPvgCapMeta *m, size_t *need_out) {
+    if (need_out) *need_out = 0;
+    if (!p || !raw || !raw_cap || !bgra || !m) return -1;
+    memset(m, 0, sizeof *m);
+    int rc = -1, convert = 0;
+    uint64_t sw = 0, sh = 0;
+    hv_dev_lock(p->m);
+    if (p->swaps) {
+        uint32_t fourcc, first;
+        uint64_t row, npages;
+        const uint32_t *pages;
+        if (decode_surface(p, p->last_mapping, &fourcc, &sw, &sh, &row, &first, &pages, &npages, "capture") == 0 && fourcc_supported(fourcc)) {
+            uint32_t bpp = fourcc == HV_FOURCC_RGHA ? 8 : 4;
+            size_t need = (size_t)(sw * sh * bpp);
+            if (sw * sh * 4 > bgra_cap) { if (need_out) *need_out = (size_t)(sw * sh * 4); }
+            else {
+                if (*raw_cap < need) { uint8_t *n = realloc(*raw, need); if (n) *raw = n, *raw_cap = need; }
+                if (*raw && *raw_cap >= need) {
+                    int ok = 1;
+                    for (uint64_t y = 0; y < sh && ok; y++)
+                        if (surface_read(p, pages, npages, first + y * row, *raw + y * sw * bpp, sw * bpp)) ok = 0;
+                    if (ok) {
+                        uint64_t hh = 1469598103934665603ull;
+                        for (uint64_t i = 0; i < npages; i++) { hh ^= pages[i]; hh *= 1099511628211ull; }
+                        m->swap_id = p->swaps; m->mapping_id = p->last_mapping; m->fourcc = fourcc; m->width = (uint32_t)sw; m->height = (uint32_t)sh;
+                        m->raw_bpp = bpp; m->row_bytes = row; m->first_off = first; m->npages = npages; m->page_hash = hh;
+                        m->page0 = npages ? pages[0] : 0; m->page_last = npages ? pages[npages - 1] : 0;
+                        convert = 1;
+                    }
+                }
+            }
+        }
+    }
+    hv_dev_unlock(p->m);
+    if (!convert) return rc;
+    if (m->fourcc == HV_FOURCC_RGHA) {
+        const uint8_t *lut = hv_half_to_byte_table();
+        if (!lut) return -1;
+        for (uint64_t y = 0; y < sh; y++) hv_half_row_to_bgra((const uint16_t *)(*raw + y * sw * 8), bgra + y * sw * 4, sw, lut);
+    } else memcpy(bgra, *raw, (size_t)(sw * sh * 4));
+    return 0;
+}
+
 /* [2026-11-26 diagnostic, default OFF] The display-path test pattern: when hv_pvg_lite_set_test_pattern(1) was called (the clone runner does so only
    if the marker file <ecid-dir>/pvg_test_pattern exists), every display_swap() whose mapping decodes to a 'BGRA' surface of at least 320x200 gets a
    recognisable picture written INTO the surface's guest pages: 8 colour bars over the top 80% and, below, a 16-cell binary counter of the swap number

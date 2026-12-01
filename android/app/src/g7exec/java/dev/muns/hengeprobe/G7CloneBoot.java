@@ -148,6 +148,8 @@ public final class G7CloneBoot {
     static volatile int shmFrameMs = 0;
     /** Diagnostic screen history (--screen-history-dir): a 480x270 picture whenever the screen changed (at most 1/s, 60 files / 32 MiB), saved in a folder of the app's files and put into the log export. Off by default; not remembered. */
     static volatile boolean screenHistory = false;
+    /** Staged frame capture (--frame-capture-dir, host/frame_capture.h): on a trigger (first PVG output, path/resolution change, large content change) or the capture button, the runner saves the PVG surface raw + BGRA8, the shared frame and the boot_args framebuffer with swap/mapping ids and SHA-256 into a folder of the app's files (at most 8 sets / 400 MiB) that the log export puts into the ZIP. Stages A and B come from libapplegfx-vulkan and are marked not collected. Off by default; not remembered. */
+    static volatile boolean frameCapture = false;
     static volatile boolean bootEnvExport = false;   // --boot-env-export (default OFF, not remembered): the runner opens the clone's disk and AUX READ-ONLY, writes 'g7-bootenv:' lines (GPT, APFS volumes, Preboot/Recovery names, NVRAM variable names, LocalPolicy sha256; never the ECID) to the run log and exits WITHOUT creating a machine. Clone only (refused for the direct boot). docs/research/boot-env-export.md
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
@@ -449,6 +451,12 @@ public final class G7CloneBoot {
             injectNote("app: sent to the runner's input: '" + line + "' (written to its stdin only, NOT a delivery claim; the runner answers with INJECT-CMD queued/REJECTED/refused, then INJECT lines)");
             return null;
         }
+        /** The capture button: writes the word "capture" to the runner's stdin. The runner answers with a FRAME-CAPTURE line (accepted / ignored because the option was off / refused at the caps). Returns null when written, else why not. */
+        public String requestCapture() {
+            if (finished) return "실행이 끝났습니다";
+            try { OutputStream o = proc.getOutputStream(); o.write("capture\n".getBytes(StandardCharsets.US_ASCII)); o.flush(); } catch (IOException e) { return "러너에 쓰지 못했습니다"; }
+            return null;
+        }
         public void requestFrame() {
             if (finished) return;
             try { OutputStream o = proc.getOutputStream(); o.write("frame\n".getBytes(StandardCharsets.US_ASCII)); o.flush(); } catch (IOException ignored) { }
@@ -594,6 +602,7 @@ public final class G7CloneBoot {
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (screenHistory) { cmd.add("--screen-history-dir"); cmd.add(new File(filesDir, "g7_screen_history_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }
+            if (frameCapture) { cmd.add("--frame-capture-dir"); cmd.add(new File(filesDir, "g7_frame_capture_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }
             if (shmFrameMs >= 16 && shmFrameMs <= 1000) { cmd.add("--shm-frame-ms"); cmd.add(Integer.toString(shmFrameMs)); }
             if (frameFileAutoMs > 0) { cmd.add("--frame-file-auto-ms"); cmd.add(Integer.toString(frameFileAutoMs)); }
             if (pointerOverlay) cmd.add("--pointer-overlay");

@@ -127,6 +127,34 @@ final class G7ExecDumpExport {
         return out;
     }
 
+    /** The frame-capture folder THIS run wrote: the one its own VM log names ("FRAME-CAPTURE: ON, folder X,"), only when it is a g7_frame_capture* folder directly under the app's files folder. null = none. */
+    static File frameCaptureDir(File filesDir, File cboot) {
+        String p = logScan(cboot, "FRAME-CAPTURE: ON, folder ([^,\\n]+),");
+        if (p == null || filesDir == null) return null;
+        try {
+            File d = new File(p).getCanonicalFile(), root = filesDir.getCanonicalFile();
+            if (!d.isDirectory() || !root.equals(d.getParentFile()) || !d.getName().startsWith("g7_frame_capture")) return null;
+            return d;
+        } catch (IOException | RuntimeException e) { return null; }
+    }
+    /** Files of the capture sets, "set-NNN/name" relative, at most 8 sets and 64 files; only regular files one level below a set-NNN folder (a set without meta.txt is an unfinished set and is skipped). */
+    static java.util.List<String> frameCaptureFiles(File d) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        File[] sets = d == null ? null : d.listFiles();
+        if (sets == null) return out;
+        java.util.Arrays.sort(sets, (x, y) -> x.getName().compareTo(y.getName()));
+        int n = 0;
+        for (File s : sets) {
+            if (!s.isDirectory() || !s.getName().matches("set-\\d{3}") || n >= 8 || !new File(s, "meta.txt").isFile()) continue;
+            n++;
+            File[] fs = s.listFiles();
+            if (fs == null) continue;
+            java.util.Arrays.sort(fs, (x, y) -> x.getName().compareTo(y.getName()));
+            for (File f : fs) if (f.isFile() && f.getName().matches("[a-z0-9_]+\\.(raw|png|txt)") && out.size() < 64) out.add(s.getName() + "/" + f.getName());
+        }
+        return out;
+    }
+
     private static String first(String a, String b) { return a != null ? a : b; }
 
     private static String opt(String v, String why) { return v == null ? "UNKNOWN (" + why + ")" : v; }
@@ -346,6 +374,8 @@ final class G7ExecDumpExport {
         m.append("frame_files=").append(nfr).append(run.noDump() ? " (none: " + NO_DUMP_TEXT + ")" : nfr == 0 ? " (none: the dump folder was off, or no frame was seen)" : " (boot_args_* = the framebuffer XNU's boot_args points at; pvg_surface_* = the guest's PVG surface, n = time series, _last_ = newest at stop):" + fr).append('\n');
         File shDir = screenHistoryDir(filesDir, cboot); java.util.List<File> shFiles = screenHistoryFiles(shDir);
         m.append("screen_history=").append(shDir == null ? "none (the option was off for this run, or the VM log names no folder)" : shDir.getName() + " " + shFiles.size() + " pictures (screen_history/*.png in this ZIP; names = number, ms since the runner started, hash; the log's SCREEN-HISTORY / SCREEN-FIRST / FRAME-STAMP lines carry the same times)").append('\n');
+        File fcDir = frameCaptureDir(filesDir, cboot); java.util.List<String> fcFiles = frameCaptureFiles(fcDir);
+        m.append("frame_capture=").append(fcDir == null ? "none (the option was off for this run, or the VM log names no folder)" : fcDir.getName() + " " + fcFiles.size() + " files (frame_capture/set-NNN/: meta.txt = run_id, frame_id, swap_id, mapping_id, surface generation, size, fourcc, pixel format, stride, page map, trigger, SHA-256 of every file; pvg_raw.raw / pvg_bgra.raw = stage C, android_frame.raw = stage D, boot_args_fb.raw; gpu_render.raw / guest_surface.raw = stages A / B, written by libapplegfx-vulkan, 'not collected' in meta.txt when the library did not write them)").append('\n');
         m.append("aircapture_folder=").append(run.air == null ? "NONE (no g7_aircapture folder belongs to this run; an older run's folder is never substituted)" : run.air.getName()).append('\n');
         m.append("pipefail_bundles=").append(airCnt[0] + dumpCnt[0]).append(" (aircapture ").append(airCnt[0]).append(", dump ").append(dumpCnt[0]).append(") segdump_files=").append(airCnt[1] + dumpCnt[1]).append(" (aircapture ").append(airCnt[1]).append(", dump ").append(dumpCnt[1]).append(") aircapture_total_files=").append(airFiles.size()).append('\n');
         m.append("note=originals are not deleted or changed; the app keeps its own copies\n");
@@ -359,6 +389,7 @@ final class G7ExecDumpExport {
                 for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f, tally); }
             }
             for (File f : shFiles) putFile(z, "screen_history/" + f.getName(), f, tally);
+            if (fcDir != null) for (String rel : fcFiles) putFile(z, "frame_capture/" + rel, new File(fcDir, rel), tally);
             String base = run.noDump() ? null : run.dir.getCanonicalPath() + File.separator;
             for (File f : files) {
                 String p = f.getCanonicalPath();

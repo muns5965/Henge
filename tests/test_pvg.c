@@ -1024,6 +1024,23 @@ static void s_live(void) {
     ((uint32_t *)pgp(listp))[200] |= 1u;
     rc = hv_pvg_lite_live_surface_bgra(dev, g_big, sizeof g_big, &w, &h, &need);
     EXPECT(rc == 0 && !memcmp(g_big, g_ref, sizeof g_ref), "live RGhA: after the failed frame the next one works (the busy flag was released)");
+    {   /* staged frame capture, stage C (hv_pvg_lite_capture): raw bytes + converted frame + the identity of the read, from one lock hold */
+        static uint8_t *craw; static size_t ccap; HvPvgCapMeta cm, cm2; size_t cneed = 0;
+        int crc = hv_pvg_lite_capture(dev, &craw, &ccap, g_big, sizeof g_big, &cm, &cneed);
+        int raw_ok = crc == 0 && craw != NULL;
+        for (int y = 0; raw_ok && y < LH; y++) if (memcmp(craw + (size_t)y * LW * 8, live_data((uint64_t)y * LW * 8), (size_t)LW * 8)) raw_ok = 0;
+        EXPECT(crc == 0 && cm.width == LW && cm.height == LH && cm.fourcc == 0x52476841u && cm.raw_bpp == 8 && cm.row_bytes == (uint64_t)LW * 8 && cm.swap_id >= 1 && cm.mapping_id != 0 && cm.npages == live_npg,
+               "capture C: the identity of the read is filled (swap %llu mapping %llu pages %llu)", (unsigned long long)cm.swap_id, (unsigned long long)cm.mapping_id, (unsigned long long)cm.npages);
+        EXPECT(raw_ok, "capture C: the raw bytes are the guest's RGBA16Float rows, tight");
+        EXPECT(crc == 0 && !memcmp(g_big, g_ref, sizeof g_ref), "capture C: the converted frame equals the live path's conversion byte for byte");
+        EXPECT(hv_pvg_lite_capture(dev, &craw, &ccap, g_big, sizeof g_big, &cm2, &cneed) == 0 && cm2.page_hash == cm.page_hash && cm2.swap_id == cm.swap_id, "capture C: the same surface twice has the same swap and page-list hash");
+        ((uint32_t *)pgp(listp))[200] &= ~1u;
+        EXPECT(hv_pvg_lite_capture(dev, &craw, &ccap, g_big, sizeof g_big, &cm2, &cneed) == -1, "capture C: a missing page fails the capture (never a partial set)");
+        ((uint32_t *)pgp(listp))[200] |= 1u;
+        uint8_t tiny2[16]; cneed = 0;
+        EXPECT(hv_pvg_lite_capture(dev, &craw, &ccap, tiny2, sizeof tiny2, &cm2, &cneed) == -1 && cneed == (size_t)LW * LH * 4, "capture C: a too small BGRA buffer reports the size (%zu)", cneed);
+        free(craw);
+    }
     /* a buffer that is too small reports the size and releases the flag too */
     uint8_t tiny[16]; need = 0;
     EXPECT(hv_pvg_lite_live_surface_bgra(dev, tiny, sizeof tiny, &w, &h, &need) == -1 && need == (size_t)LW * LH * 4, "live RGhA: too small a buffer reports %zu bytes", need);

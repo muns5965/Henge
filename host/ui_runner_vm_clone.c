@@ -41,6 +41,7 @@
 #include "g7_frame_file.h"
 #include "frame_auto.h"
 #include "screen_history.h"
+#include "frame_capture.h"
 #include "panic_latch.h"
 #include "input_inject.h"
 #include "pointer_overlay.h"
@@ -394,6 +395,76 @@ static void screen_history_final(void) {
     fflush(stdout);
 }
 
+/* Staged frame capture (--frame-capture-dir, host/frame_capture.h): every 250 ms the picture the app gets (the shared file's frame = stage D) is looked at for a trigger (first PVG output, path or
+   resolution change, large content change) or a manual request (stdin word "capture"). On a trigger the guest's surface is read AGAIN as stage C (raw RGBA16Float + BGRA8, one hold of the device lock),
+   together with the boot_args framebuffer, and one set-NNN folder is written. D is the same picture as C only if their BGRA pixels are equal (checked, not assumed: up to 4 tries 40 ms apart, because
+   the guest may swap in between). Default OFF: no buffers, no reads, no files. */
+static HvFc g_fc; static int g_fc_on;
+static uint8_t *fc_d, *fc_raw, *fc_c, *fc_b; static size_t fc_dcap, fc_rawcap, fc_ccap, fc_bcap;
+static int fc_grow(uint8_t **p, size_t *cap, size_t need) { if (*cap >= need) return 1; uint8_t *n = realloc(*p, need); if (!n) return 0; *p = n; *cap = need; return 1; }
+static int fc_read_d(uint64_t *seen, uint32_t *w, uint32_t *h) {
+    if (!fc_d) { fc_dcap = (size_t)1920 * 1080 * 4; fc_d = malloc(fc_dcap); if (!fc_d) { fc_dcap = 0; return 0; } }
+    uint8_t *b = fc_d; size_t cap = fc_dcap; int r = hv_shm_read_frame_grow(g_shm, seen, &b, &cap, w, h); fc_d = b; fc_dcap = cap;
+    return r == 1 && *w && *h && (size_t)*w * *h * 4 <= cap;
+}
+static void frame_capture_do(uint64_t t, HvFcWhy why, int src, uint64_t dseq, uint32_t dw, uint32_t dh) {
+    double c0 = now(); HvPvgCapMeta pm; size_t need = 0; int got = -1, same = -1;
+    for (int tries = 0; tries < 4; tries++) {
+        if (!fc_grow(&fc_c, &fc_ccap, (size_t)(dw > 8192 ? 8192 : dw) * (dh > 8192 ? 8192 : dh) * 4)) break;
+        if (!fc_raw) { fc_rawcap = (size_t)1920 * 1080 * 8; fc_raw = malloc(fc_rawcap); if (!fc_raw) { fc_rawcap = 0; break; } }
+        got = hv_vm_capture_stage_c(&fc_raw, &fc_rawcap, fc_c, fc_ccap, &pm, &need);
+        if (got != 0 && need > fc_ccap && fc_grow(&fc_c, &fc_ccap, need)) got = hv_vm_capture_stage_c(&fc_raw, &fc_rawcap, fc_c, fc_ccap, &pm, &need);
+        if (got != 0) break;
+        same = (pm.width == dw && pm.height == dh && memcmp(fc_c, fc_d, (size_t)dw * dh * 4) == 0) ? 1 : 0;
+        if (same) break;
+        struct timespec ts = { 0, 40 * 1000000L }; nanosleep(&ts, NULL);
+        uint64_t s2 = 0; uint32_t w2 = 0, h2 = 0; if (!fc_read_d(&s2, &w2, &h2)) break; dseq = s2; dw = w2; dh = h2;   /* a newer D to compare with the next C */
+    }
+    HvBootDisplay bd; memset(&bd, 0, sizeof bd); int have_b = hv_vm_capture_boot_args(&bd) == 0 && bd.pixels && bd.width && bd.height && bd.stride >= bd.width * 4;
+    size_t bn = have_b ? (size_t)bd.width * bd.height * 4 : 0;
+    if (have_b && fc_grow(&fc_b, &fc_bcap, bn)) { for (uint32_t y = 0; y < bd.height; y++) memcpy(fc_b + (size_t)y * bd.width * 4, bd.pixels + (size_t)y * bd.stride, (size_t)bd.width * 4); } else have_b = 0;
+    HvFcMeta m; memset(&m, 0, sizeof m); m.t_ms = t; m.why = hv_fc_why_name(why); m.src = src; m.d_seq = dseq; m.d_w = dw; m.d_h = dh; m.d_same_frame = got == 0 ? same : -1;
+    HvFcFile fl[7]; size_t nf = 0;
+    fl[nf++] = (HvFcFile){ "gpu_render.raw", NULL, 0 };           /* A: libapplegfx-vulkan (not collected by Henge) */
+    fl[nf++] = (HvFcFile){ "guest_surface.raw", NULL, 0 };        /* B: libapplegfx-vulkan (not collected by Henge) */
+    if (got == 0) {
+        m.swap_id = pm.swap_id; m.mapping_id = pm.mapping_id; m.page_hash = pm.page_hash; m.row_bytes = pm.row_bytes; m.first_off = pm.first_off; m.npages = pm.npages; m.w = pm.width; m.h = pm.height;
+        m.fourcc = pm.fourcc; m.raw_bpp = pm.raw_bpp; m.page0 = pm.page0; m.page_last = pm.page_last; m.pixel_format = pm.raw_bpp == 8 ? "RGBA16Float (RGhA), tight rows" : "BGRA8, tight rows";
+        fl[nf++] = (HvFcFile){ "pvg_raw.raw", fc_raw, (size_t)pm.width * pm.height * pm.raw_bpp };
+        fl[nf++] = (HvFcFile){ "pvg_bgra.raw", fc_c, (size_t)pm.width * pm.height * 4 };
+    } else m.pixel_format = "none (no PVG surface could be read)";
+    fl[nf++] = (HvFcFile){ "android_frame.raw", fc_d, (size_t)dw * dh * 4 };   /* D: BGRA8 of the shared frame (stage D) */
+    if (have_b) { m.boot_w = bd.width; m.boot_h = bd.height; m.boot_stride = bd.stride; fl[nf++] = (HvFcFile){ "boot_args_fb.raw", fc_b, bn }; }
+    m.cost_ms = (now() - c0) * 1000.0;
+    uint64_t est = 0; for (size_t i = 0; i < nf; i++) est += fl[i].len;
+    if (!hv_fc_room(&g_fc, est + 8192, why == HV_FC_MANUAL)) { printf("ui_runner_vm_clone FRAME-CAPTURE refused (%s): sets %u/%u bytes %llu/%llu, this set would need %llu\n", m.why, g_fc.sets, HV_FC_MAX_SETS, (unsigned long long)g_fc.bytes, (unsigned long long)HV_FC_MAX_BYTES, (unsigned long long)est); g_fc.manual_pending = 0; fflush(stdout); return; }
+    double w0 = now(); uint64_t wrote = hv_fc_write_set(&g_fc, &m, fl, nf); double wms = (now() - w0) * 1000.0;
+    g_fc.cost_ms += m.cost_ms + wms; g_fc.cost_n++; if (m.cost_ms + wms > g_fc.cost_max_ms) g_fc.cost_max_ms = m.cost_ms + wms;
+    if (!wrote) { g_fc.manual_pending = 0; printf("ui_runner_vm_clone FRAME-CAPTURE write failed errno=%d (%s) failures=%u\n", errno, strerror(errno), g_fc.failed); fflush(stdout); return; }
+    printf("ui_runner_vm_clone FRAME-CAPTURE set=%u trigger=%s t_ms=%llu swap_id=%llu mapping_id=%llu C=%s D=%ux%u seq=%llu same_frame_C_vs_D=%s boot_args=%s bytes=%llu total_bytes=%llu A,B=not-collected(libapplegfx-vulkan) read_ms=%.1f write_ms=%.1f (the frame pump is not held: the surface read takes the device lock only for the copy)\n",
+           g_fc.sets, m.why, (unsigned long long)t, (unsigned long long)m.swap_id, (unsigned long long)m.mapping_id, got == 0 ? "ok" : "none", dw, dh, (unsigned long long)dseq, same < 0 ? "unknown" : same ? "yes" : "NO", have_b ? "ok" : "none",
+           (unsigned long long)wrote, (unsigned long long)g_fc.bytes, m.cost_ms, wms);
+    fflush(stdout);
+}
+static void frame_capture_look(void) {
+    static uint64_t next_ms;
+    uint64_t t = boot_ms();
+    if (t < next_ms) return;
+    next_ms = t + 250;
+    uint64_t seen = 0; uint32_t w = 0, h = 0;
+    if (!fc_read_d(&seen, &w, &h)) { if (g_fc.manual_pending && g_fc.sets < HV_FC_MAX_SETS) { /* nothing to compare with yet: a manual request still captures what stage C can read */ w = h = 0; } else return; }
+    int src = hv_vm_last_display_src(), is_pvg = src == 0 || src == 2;
+    HvFcWhy why = w && h ? hv_fc_decide(&g_fc, t, src, is_pvg, fc_d, w, h) : (g_fc.manual_pending ? HV_FC_MANUAL : HV_FC_NONE);
+    if (why == HV_FC_NONE) return;
+    if (!w || !h) { printf("ui_runner_vm_clone FRAME-CAPTURE manual request: no picture has been published yet, nothing to capture\n"); g_fc.manual_pending = 0; fflush(stdout); return; }
+    frame_capture_do(t, why, src, seen, w, h);
+}
+static void frame_capture_final(void) {
+    if (!g_fc_on) return;
+    printf("ui_runner_vm_clone FRAME-CAPTURE-COST sets=%u failed=%u bytes=%llu captures=%u avg_ms=%.1f max_ms=%.1f (read + convert + file write on the runner thread; the guest is held only for the surface copy)\n", g_fc.sets, g_fc.failed, (unsigned long long)g_fc.bytes, g_fc.cost_n, g_fc.cost_n ? g_fc.cost_ms / g_fc.cost_n : 0.0, g_fc.cost_max_ms);
+    fflush(stdout);
+}
+
 int main(int argc, char **argv) {
     g_boot_t0 = now();
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL, *cow_dir = NULL; HvClone cl; HvCowClone cc; int is_cow = 0;
@@ -412,6 +483,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--hold-last-surface")) hv_vm_set_hold_last_surface(1);   /* keep the last non-black PVG surface (the boot logo) instead of the bar-only boot framebuffer; host/surface_hold.h */
         else if (!strcmp(argv[i], "--frame-file-auto-ms") && more) { frame_auto_ms = atol(argv[++i]); if (hv_frame_auto_init(&g_fauto, frame_auto_ms) != 0) { fprintf(stderr, "ui_runner_vm_clone: --frame-file-auto-ms must be 0 (off) or %u..%u\n", HV_FRAME_AUTO_MIN_MS, HV_FRAME_AUTO_MAX_MS); return 2; } }   /* default OFF: publish g7_frame.bin by itself when the picture changed (host/frame_auto.h) */
         else if (!strcmp(argv[i], "--shm-frame-ms") && more) { shm_frame_ms = atol(argv[++i]); if (shm_frame_ms < 16 || shm_frame_ms > 1000) { fprintf(stderr, "ui_runner_vm_clone: --shm-frame-ms must be 16..1000 (default 100): how often the runner looks for a new picture and publishes it to the shared file\n"); return 2; } }
+        else if (!strcmp(argv[i], "--frame-capture-dir") && more) { const char *d = argv[++i]; const char *bn = strrchr(d, '/'); if (hv_fc_init(&g_fc, d, bn ? bn + 1 : d) != 0) { fprintf(stderr, "ui_runner_vm_clone: --frame-capture-dir needs a folder name\n"); return 2; } g_fc_on = 1; }
         else if (!strcmp(argv[i], "--screen-history-dir") && more) { const char *d = argv[++i]; if (hv_sh_init(&g_sh, d, g_sh.interval_ms ? g_sh.interval_ms : HV_SH_DEFAULT_INTERVAL_MS, g_sh.max_files ? g_sh.max_files : HV_SH_DEFAULT_MAX_FILES, 0) != 0) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-dir needs a folder name\n"); return 2; } g_sh_on = 1; }
         else if (!strcmp(argv[i], "--screen-history-ms") && more) { long v = atol(argv[++i]); if (v < 250 || v > 600000) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-ms must be 250..600000 (default 1000)\n"); return 2; } sh_ms = (unsigned)v; }
         else if (!strcmp(argv[i], "--screen-history-max") && more) { long v = atol(argv[++i]); if (v < 1 || v > 500) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-max must be 1..500 (default 60)\n"); return 2; } sh_max = (unsigned)v; }
@@ -428,7 +500,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir)\n", argv[i]);
             return 2;
         }
     }
@@ -462,6 +534,11 @@ int main(int argc, char **argv) {
         char sd[900]; snprintf(sd, sizeof sd, "%s", g_sh.dir);
         if (hv_sh_init(&g_sh, sd, sh_ms ? sh_ms : HV_SH_DEFAULT_INTERVAL_MS, sh_max ? sh_max : HV_SH_DEFAULT_MAX_FILES, 0) != 0 || hv_sh_mkdir(&g_sh) != 0) { printf("ui_runner_vm_clone SCREEN-HISTORY OFF: the folder '%s' cannot be used (errno=%d)\n", sd, errno); g_sh_on = 0; }
         else printf("ui_runner_vm_clone SCREEN-HISTORY: ON, folder %s, a 480x270 PNG when the picture changed, at most every %u ms, at most %u files / %llu bytes (diagnostic; reads the shared picture only)\n", sd, g_sh.interval_ms, g_sh.max_files, (unsigned long long)g_sh.max_bytes);
+        fflush(stdout);
+    }
+    if (g_fc_on) {
+        if (hv_fc_mkdir(&g_fc) != 0) { printf("ui_runner_vm_clone FRAME-CAPTURE OFF: the folder '%s' cannot be used (errno=%d)\n", g_fc.dir, errno); g_fc_on = 0; }
+        else printf("ui_runner_vm_clone FRAME-CAPTURE: ON, folder %s, stages C (PVG surface raw + BGRA8), D (shared frame), boot_args framebuffer; A and B come from libapplegfx-vulkan and are marked not collected; at most %u sets (%u automatic) / %llu bytes; triggers: first PVG output, path/resolution change, large content change, stdin word \"capture\" (diagnostic; default OFF)\n", g_fc.dir, HV_FC_MAX_SETS, HV_FC_AUTO_SETS, (unsigned long long)HV_FC_MAX_BYTES);
         fflush(stdout);
     }
     if (frame_auto_ms) printf("ui_runner_vm_clone FRAME-AUTO: ON, %ld ms (--frame-file-auto-ms): g7_frame.bin is written by the runner when the picture changed, not only on a \"frame\" request\n", frame_auto_ms);
@@ -739,6 +816,7 @@ int main(int argc, char **argv) {
                 if (!strcmp(inl, "quit")) { why_stop = "quit"; break; }
                 else if (!strcmp(inl, "status")) status_line("status");
                 else if (!strcmp(inl, "frame")) frame_line();
+                else if (!strcmp(inl, "capture")) { if (g_fc_on) { g_fc.manual_pending = 1; printf("ui_runner_vm_clone FRAME-CAPTURE manual request accepted (taken at the next 250 ms look)\n"); } else printf("ui_runner_vm_clone FRAME-CAPTURE manual request ignored: --frame-capture-dir was not given for this run\n"); fflush(stdout); }
                 else if (!strncmp(inl, "inject ", 7)) {
                     char im[120] = "";
                     int ir = g_inj_on ? hv_inject_command(&g_inj, inl + 7, (int64_t)(now() * 1000), im, sizeof im) : -1;
@@ -757,6 +835,7 @@ int main(int argc, char **argv) {
         if (t >= next_frame) { double iv = (double)shm_frame_ms / 1000.0; hv_runner_pump_frame(g_run); next_frame += iv; if (next_frame < t) next_frame = t + iv; }   /* fixed rhythm (no drift); after a long stall it restarts from now instead of firing a burst */
         if (frame_auto_ms) frame_auto_look((uint64_t)(t * 1000.0));
         if (g_sh_on) screen_history_look();
+        if (g_fc_on) frame_capture_look();
         hv_shm_heartbeat(g_shm);
         if (t >= next_mem) {   /* one memory line every 10 s (read-only procfs), the slower PSS on the first and every 10th */
             HvG7Mem m; hv_g7m_sample(&m); char ml[HV_G7M_LINE_MAX]; hv_g7m_line(ml, sizeof ml, (uint64_t)(t - tstart), &m); fputs(ml, stdout);
@@ -794,7 +873,8 @@ int main(int argc, char **argv) {
     hv_runner_close_display(g_run);
     hv_vm_save_last_frame();   /* the newest PVG surface, as a file next to the GPU dump (a worker thread writes it; nothing happens without LAGFX_ARM64_DUMP_DIR) */
     hv_vm_frames_flush();
-    screen_history_final();   /* the picture of the last moment, before the machine is stopped */
+    screen_history_final();
+    frame_capture_final();   /* the picture of the last moment, before the machine is stopped */
     if (!atomic_load(&g_exited)) hv_vm_stop();
     double ts = now();
     while (!atomic_load(&g_exited) && (now() - ts) * 1000 < (double)stop_wait_ms) usleep(2000);

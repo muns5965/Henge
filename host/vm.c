@@ -352,8 +352,11 @@ void hv_vm_save_last_frame(void) {
    Line formats and caps: host/g7_fbprobe.h. It has its OWN relaxed scan of guest RAM (header + virtBase/physBase/memSize only, no Video checks) so that boot_args whose Video fields are zero or odd are still
    reported (the display path's boot_args_display() would skip them silently). Only reads guest RAM, from the display pump thread, at most once per 2 s (the scan: the first GiB at 16 KiB steps, as the display scan). */
 static void g7_fbp_say(const char *line) { fprintf(stderr, "%s\n", line); }
+static _Atomic int g_last_display_src = -1;   /* the id of the last source g7_fbp_src named (0 pvg_frame, 1 surface read, 2 surface non-black = shown, 3 surface black, 4 none, 5 boot_args shown); one relaxed store, read by the staged frame capture */
+int hv_vm_last_display_src(void) { return atomic_load_explicit(&g_last_display_src, memory_order_relaxed); }
 static void g7_fbp_src(unsigned id, const char *word, uint32_t w, uint32_t h) {
     char line[160];
+    atomic_store_explicit(&g_last_display_src, (int)id, memory_order_relaxed);
     if (hv_fbp_src(&fbp, frame_mono(), id, word, w, h, line, sizeof line)) g7_fbp_say(line);
 }
 static void g7_boot_fb_tick(void) {
@@ -487,6 +490,15 @@ static void g7_fb0_maybe_start(void) {
     pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&th, &at, g7_fb0_thread, NULL) != 0) fprintf(stderr, "g7-fb0: sampler thread did not start (diagnostic only; the VM is unaffected)\n");
     pthread_attr_destroy(&at);
+}
+
+int hv_vm_capture_stage_c(uint8_t **raw, size_t *raw_cap, uint8_t *bgra, size_t bgra_cap, struct HvPvgCapMeta *m, size_t *need) {
+    HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
+    return pvg ? hv_pvg_lite_capture(pvg, raw, raw_cap, bgra, bgra_cap, m, need) : -1;
+}
+int hv_vm_capture_boot_args(HvBootDisplay *d) {
+    if (!atomic_load_explicit(&display_pvg, memory_order_acquire)) return -1;
+    return boot_args_display(d) == 0 ? 0 : -1;
 }
 
 int hv_vm_boot_display(HvBootDisplay *d) {

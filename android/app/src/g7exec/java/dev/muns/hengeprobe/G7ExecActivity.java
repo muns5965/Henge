@@ -33,7 +33,7 @@ public class G7ExecActivity extends Activity {
     private TextView status, log, summary;
     private CheckBox consent, isoConsent, netConsent;
     private android.widget.ProgressBar cloneBar;
-    private Button start, cancel, refresh, share, copy, isolate, netStart, netStop, netShare, delSel, delAll, delCur, delClone, cloneBtn, cloneFromBtn, cbtn, directBtn, cbStop, cbShare, cbLagfx, cbFrame, auxBtn, cbCopy, cbDump;
+    private Button start, cancel, refresh, share, copy, isolate, netStart, netStop, netShare, delSel, delAll, delCur, delClone, cloneBtn, cloneFromBtn, cbtn, directBtn, cbStop, cbShare, cbLagfx, cbFrame, cbCapture, auxBtn, cbCopy, cbDump;
     private File pendingExport;   // the ZIP the user is about to save with the system file picker
     private static final int REQ_SAVE_ZIP = 77;
     private TextView cbMon; private ScrollView cbScroll;
@@ -200,6 +200,8 @@ public class G7ExecActivity extends Activity {
         cbScroll.setOnTouchListener((v, e) -> { v.getParent().requestDisallowInterceptTouchEvent(true); return false; });
         root.addView(cbScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().density * 360)));
         cbFrame = new Button(this); cbFrame.setText("지금 화면 확인(러너에 요청)"); root.addView(cbFrame);
+        cbCapture = new Button(this); cbCapture.setText("지금 단계별 프레임 캡처(옵션을 켠 실행만)"); root.addView(cbCapture);
+        cbCapture.setOnClickListener(v -> { G7CloneBoot.Run r = G7CloneBoot.current(); if (r == null || r.finished()) status.setText("실행 중인 복제본 부팅이 없습니다."); else { String why = r.requestCapture(); status.setText(why != null ? "캡처 요청을 보내지 못했습니다: " + why : "캡처를 요청했습니다. 이 실행을 '단계별 프레임 캡처'를 켜고 시작했을 때만 저장됩니다. 결과는 러너 로그의 FRAME-CAPTURE 줄에 나옵니다(최대 8세트 / 400 MiB)."); } });
         cbFrame.setOnClickListener(v -> { G7CloneBoot.Run r = G7CloneBoot.current(); if (r == null || r.finished()) status.setText("실행 중인 복제본 부팅이 없습니다."); else { r.requestFrame(); status.setText("화면을 요청했습니다. 러너 응답이 아래(이미지 자리)에 표시됩니다. 화면이 아직 없으면 그 이유가 나옵니다."); } });
         cbAuto = shortBox("화면 자동 갱신 (기본 꺼짐, 기억 안 함; 켜면 약 5초마다 러너에 화면을 요청해 버튼 없이 갱신. 전체 해상도 사본을 읽으므로 4K에서는 요청마다 약 33 MB를 읽음)"); cbAuto.setChecked(false);
         cbAuto.setOnCheckedChangeListener((v, on) -> cbAutoPolicy.setOn(on)); root.addView(cbAuto);
@@ -962,6 +964,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox utc = shortBox("USB 태블릿 포인터 (--usb-tablet, 기본 꺼짐, 기억 안 함; xHCI 두 번째 포트에 절대 좌표 USB 태블릿(QEMU usb-tablet 형식)을 추가하고, 켜면 포인터 입력을 virtio 마우스 대신 이 태블릿으로 보냄. 끄면 지금까지와 같음. 효과는 미검증)"); utc.setChecked(false);   // default OFF, not remembered
         final CheckBox ffc = shortBox("빠른 화면 게시 (--shm-frame-ms 33 + --frame-file-auto-ms 250, 기본 꺼짐=100/1000ms, 기억 안 함; 실시간 전체 화면용: 공유 메모리로 약 30 FPS를 시도하고 안 되면 파일로 되돌아갑니다. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
         final CheckBox shc = shortBox("화면 이력 저장(진단) (--screen-history-dir, 기본 꺼짐, 기억 안 함: 화면이 바뀔 때 480x270 그림을 1초에 한 장 이하·60장·32 MiB까지 저장하고 로그 내보내기 ZIP에 넣습니다. 어떤 화면인지는 사람이 그림으로 판단합니다)");
+        final CheckBox fcc = shortBox("단계별 프레임 캡처(진단) (--frame-capture-dir, 기본 꺼짐, 기억 안 함: 같은 순간의 PVG 표면 원본(RGBA16Float)과 BGRA8 변환본, 앱이 받는 공유 프레임, boot_args 프레임버퍼를 swap/mapping 번호·해상도·stride·SHA-256과 함께 저장합니다. 처음 PVG 출력, 경로·해상도 전환, 화면 내용이 크게 바뀔 때 자동으로, 또는 아래 \"지금 캡처\" 버튼으로 최대 8세트/400 MiB까지. Vulkan 렌더 직후 이미지(A)와 게스트 write-back(B)은 libapplegfx-vulkan 쪽이라 이 빌드에서는 \"미수집\"으로 표시됩니다. 로그 내보내기 ZIP의 frame_capture/ 폴더에 들어갑니다.)"); fcc.setChecked(false);
         final CheckBox suc = shortBox("Uber 건너뛰기 (임시 호환 경로, LAGFX_SKIP_UBER=1, 기본 꺼짐, 기억 안 함; VfxXgh/A2Xghfc 파이프라인을 만들지 않고 해당 draw를 건너뜀. 정식 해결이 아님; 건너뛴 draw 수는 g7-uber-skip 줄에 기록; Qualcomm 시동 디스크 화면과 비교용)"); suc.setChecked(false);
         final CheckBox dmc = shortBox("Dispatch 루프 상한 256 진단 (LAGFX_DISPATCH_MAX_ITERS=256, 기본 꺼짐, 기억 안 함; 번역된 Uber의 dispatch 루프 종료 조건을 65536에서 256으로 낮춤; 렌더 결과가 달라질 수 있는 진단 전용)"); dmc.setChecked(false);
         final CheckBox pcc = shortBox("파이프라인 캐시 파일 실험 (LAGFX_PIPELINE_CACHE=<앱 외부 파일 폴더>/g7_pipeline_cache.bin, 기본 꺼짐, 기억 안 함; 17~54초 컴파일의 결과를 파일에 저장해 다음 실행에서 드라이버가 재사용할 수 있게 함. 첫 컴파일은 줄이지 않고 DEVICE_LOST와 무관하며, Turnip이 실제로 재사용하는지는 기기 검증 안 됨)"); pcc.setChecked(false);
@@ -983,7 +986,7 @@ public class G7ExecActivity extends Activity {
         box.addView(labelRow("복제본", cloneSp)); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
-        box.addView(shc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
+        box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
         box.addView(jrc);
         final Runnable cdcShow = () -> {
             boolean want = cdc.isChecked(), active = want && gx.isChecked() && gd.isChecked();
@@ -996,7 +999,7 @@ public class G7ExecActivity extends Activity {
                 new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic},
                 new CheckBox[]{rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, nrc},
                 new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
-                new CheckBox[]{shc, nvc, nvp, dd},
+                new CheckBox[]{shc, nvc, nvp, dd, fcc},
                 new CheckBox[]{bec});
         box.addView(sectionLabel("동의")); box.addView(ok);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);   // the dialog's own buttons stay at the bottom; only the options scroll
@@ -1013,7 +1016,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? (G7ShmFrame.LOADED ? 500 : 250) : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.screenHistory = shc.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
+                    G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = ffc.isChecked() ? (G7ShmFrame.LOADED ? 500 : 250) : 1000; G7CloneBoot.shmFrameMs = ffc.isChecked() ? 33 : 0; G7CloneBoot.screenHistory = shc.isChecked(); G7CloneBoot.frameCapture = fcc.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
                     G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
                     G7CloneBoot.statsExact = jex.isChecked();
                     G7CloneBoot.jitRelease = jrc.isChecked();

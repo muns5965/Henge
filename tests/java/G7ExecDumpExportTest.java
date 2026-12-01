@@ -97,6 +97,23 @@ public class G7ExecDumpExportTest {
         try (ZipFile z = new ZipFile(G7ExecDumpExport.export(fd2, new G7ExecDumpExport.DumpRun(null, G7ExecDumpExport.newId(tC + 6000), tC + 6000, 0, 0, bothLog), "v", "h", "l", "d").zip)) { String ib = new String(z.getInputStream(z.getEntry("export-info.txt")).readAllBytes(), "UTF-8");
             check("g7-run-config is preferred over the old runner lines", ib.contains("run_clone=clone-009") && ib.contains("run_usb_mode=2")); }
         check("no clone-boot log at all: the old listing (newest dump first) is returned", G7ExecDumpExport.choices(Files.createTempDirectory("exp3").toFile(), root2).size() == 2);
+        {   // staged frame capture folder: the folder the run's own log names goes into frame_capture/, finished sets only; a folder elsewhere or an unfinished set is never packed
+            File fd3 = Files.createTempDirectory("fcexp").toFile(); long tF = 1_800_000_000_000L;
+            File cap = new File(fd3, "g7_frame_capture_20261201-223000"); File s1 = new File(cap, "set-001"), s2 = new File(cap, "set-002"); s1.mkdirs(); s2.mkdirs();
+            Files.write(new File(s1, "meta.txt").toPath(), "swap_id=7\n".getBytes("UTF-8")); Files.write(new File(s1, "pvg_bgra.raw").toPath(), new byte[]{1, 2, 3, 4}); Files.write(new File(s1, "evil name.sh").toPath(), new byte[]{1});
+            Files.write(new File(s2, "pvg_bgra.raw").toPath(), new byte[]{9});   // no meta.txt: unfinished
+            File other = new File(fd3, "elsewhere"); other.mkdirs();
+            File lg = new File(fd3, String.format("g7_cboot_%013d.txt", tF));
+            Files.write(lg.toPath(), ("g7-run-config: clone=clone-004; usb_mode=0\nui_runner_vm_clone FRAME-CAPTURE: ON, folder " + cap.getPath() + ", stages C\n").getBytes("UTF-8"));
+            check("frame capture: the folder named by the run's log is found", cap.getCanonicalFile().equals(G7ExecDumpExport.frameCaptureDir(fd3, lg)));
+            check("frame capture: only finished sets, only plain names", G7ExecDumpExport.frameCaptureFiles(cap).equals(java.util.Arrays.asList("set-001/meta.txt", "set-001/pvg_bgra.raw")));
+            File lg2 = new File(fd3, String.format("g7_cboot_%013d.txt", tF + 1000));
+            Files.write(lg2.toPath(), ("FRAME-CAPTURE: ON, folder " + other.getPath() + ", x\n").getBytes("UTF-8"));
+            check("frame capture: a folder that is not g7_frame_capture* is refused", G7ExecDumpExport.frameCaptureDir(fd3, lg2) == null);
+            try (ZipFile z = new ZipFile(G7ExecDumpExport.export(fd3, new G7ExecDumpExport.DumpRun(null, G7ExecDumpExport.newId(tF), tF, 0, 0, lg), "v", "h", "l", "d").zip)) {
+                check("frame capture: the ZIP carries frame_capture/set-001/meta.txt and the raw file, not the unfinished set", z.getEntry("frame_capture/set-001/meta.txt") != null && z.getEntry("frame_capture/set-001/pvg_bgra.raw") != null && z.getEntry("frame_capture/set-002/pvg_bgra.raw") == null);
+                String ei = new String(z.getInputStream(z.getEntry("export-info.txt")).readAllBytes(), "UTF-8"); check("frame capture: export-info names the folder", ei.contains("frame_capture=g7_frame_capture_20261201-223000 2 files")); }
+        }
         System.out.println(failed == 0 ? "G7DUMPEXPORT OK" : "G7DUMPEXPORT FAILED " + failed);
         System.exit(failed == 0 ? 0 : 1);
     }

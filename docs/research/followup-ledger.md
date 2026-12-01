@@ -1485,7 +1485,14 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 시작 시 적용 요약에 USB 모드·화면 되쓰기 추가. RAM은 이 대화상자에 선택 항목이 없어 요약에 넣지 않음(요청 대 실제 적용 비교는 미구현).
 - 선택 배경색은 optionRow로 만든 행에만 적용(GPU 실제 실행 등 행 밖 체크박스가 넓은 레이아웃을 칠하지 않음). 실기기 확인 대기.
 - 화면 이력: 원본 종횡비 유지(검정 여백), SCREEN-HISTORY/FIRST 줄에 `nonblack_ppm`(백만분율) 추가(FRAME 줄은 앱 정규식 때문에 변경 없음). 60장 제한 개선은 0b849fb에서 이미 반영(간격 확대 + 최종 그림 보존).
-- ZIP 시험: 맨 "004" 검색 대신 clone-004·MARK4·004의 13자리 실행 시각 식별자로 검사.
+- ZIP 시험: 맨 "004" 검색 대신 clone-004·MARK4로 검사(13자리 시각·로그 파일명은 오래된 실행 ZIP의 export-info가 최신 실행 이름을 언급하므로 증거에서 제외).
 - 우선순위: #18 Compute, #20 Mapped Texture, #36 Apple 로고를 P0로.
 - 정정: rootvp 패닉은 "APK 회귀가 아니다"가 아니라 "004는 같은 APK에서 패닉이 없었다; APK와 003 상태의 상호작용은 배제하지 못함".
 - 하지 않은 것: pvpanic MMIO→VERDICT 통합 시험(실제 VM 필요), 004 로고 깨짐 원인 분석, Compute 204·Mapped Texture 160·-13 분석 착수.
+
+## 175. 두 번째 검토 반영 + #18/#20 기존 로그 분석(12/1 clone-004, 코드 구현 전)
+- 반영: 화면 이력 `nonblack_ppm`을 `canvas_nonblack_ppm`(검정 여백 포함 480x270 기준)과 `content_nonblack_ppm`(실제 그림 영역 기준)으로 분리(host/screen_history.h `hv_sh_content_px`, 시험 추가). 프리셋은 인덱스 숫자 대신 상수·값(USB_PORT_PROBE, 300초 값 검색)으로 선택. 적용 요약에 RAM 2048 MiB·CPU 2 표시(G7CloneBoot.RAM_MB/CPUS를 러너 인자와 같은 상수로 사용). ledger 174의 시각 식별자 설명을 코드와 일치시킴.
+- **#18 Compute 204건**: 전부 `by_type[1(compute)=204]`, 각 segment 260 또는 240 바이트(aircapture segdump_t1_*.bin이 ZIP에 있음). 이 실행의 옵션은 `compute=OFF (unset)`이고, arm64_compute.h 설명대로 LAGFX_ARM64_COMPUTE=1이 없으면 type 1 segment는 실행하지 않고 seg_unsupported로만 센다 → **204건은 "미지원"이 아니라 "실험 기능을 켜지 않아 집계된 것"**. 켠 실행 결과가 없어 진짜 미지원 건수는 알 수 없음.
+- **#20 Mapped Texture 160건**: 전부 `by_site[0=160]`. 로그 `g7-mapdesc-undecoded`: fourcc 0x34323266('422f'), mtl_format 541, plane 0. `ms_plane_for()`가 1·10(휘도)·30(색차)만 알고 541은 0을 돌려줘 site 0에서 거부됨. 3840x2160 'format 123' 로그 156건과 규모가 맞음. **541이 무엇인지는 근거가 없어 구현하지 않음**(추측 구현 금지); 필요한 것은 541을 쓰는 draw의 AIR/텍스처 사용 방식.
+- 다음 기기 시험 요청(한 번): "Compute 실행 실험"만 추가로 켠 실행 1회(보고된 가정 레이아웃이라 게스트 버퍼에 쓰는 실험임).
+- 하지 않은 것: 541의 의미 확정, Compute 켠 실행, -13 분석, 004 로고 깨짐 분석.

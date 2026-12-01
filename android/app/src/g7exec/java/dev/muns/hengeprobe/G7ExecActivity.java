@@ -1100,7 +1100,7 @@ public class G7ExecActivity extends Activity {
             for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
             G7BootDialogUi.paint(gx);
             sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
-            sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · JIT " + jitSp.getSelectedItem()
+            sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + G7CloneBoot.RAM_MB + " MiB · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
                     + " · Vulkan " + tub.getSelectedItem() + "\nGPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
                     + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
         };
@@ -1113,7 +1113,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
         final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
         presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { reset.run(); refresh.run(); }));
-        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { reset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(2); limSp.setSelection(Math.min(1, limSp.getCount() - 1)); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { reset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
         presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { reset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
         final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
         final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });

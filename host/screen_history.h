@@ -69,6 +69,15 @@ static inline int hv_sh_want_final(HvScreenHist *s, uint64_t hash) {
 }
 
 /* BGRA (tightly packed w*h*4) -> RGB ow*oh by box sampling at the cell centre (cheap, no filtering). Returns the number of non-black pixels (any channel > 24) for the statistics. */
+/* Pixels of the drawn picture inside the ow x oh canvas (the canvas minus the black bars); never 0. */
+static inline unsigned long hv_sh_content_px(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
+    if (!w || !h) return 1;
+    uint32_t dw, dh;
+    if ((uint64_t)w * oh > (uint64_t)h * ow) { dw = ow; dh = (uint32_t)((uint64_t)h * ow / w); } else { dh = oh; dw = (uint32_t)((uint64_t)w * oh / h); }
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    return (unsigned long)dw * dh;
+}
 /* Fits the picture into ow x oh KEEPING its aspect ratio (black bars around it); the count is of non-black pixels inside the drawn picture only. */
 static inline unsigned long hv_sh_downscale(const uint8_t *bgra, uint32_t w, uint32_t h, uint8_t *rgb, uint32_t ow, uint32_t oh) {
     unsigned long nb = 0;

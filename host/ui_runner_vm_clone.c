@@ -353,7 +353,7 @@ static int sh_write(const char *tag, uint64_t t, uint64_t seen, uint32_t w, uint
         printf("ui_runner_vm_clone SCREEN-HISTORY write failed errno=%d (%s) failures=%u%s path=%s\n", errno, strerror(errno), g_sh.failed, g_sh.gave_up ? " GIVEN UP (5 in a row): no more pictures are saved" : "", path); fflush(stdout); return -1;
     }
     if (tag) { g_sh.bytes += fb; } else hv_sh_saved(&g_sh, t, hash, fb);
-    printf("ui_runner_vm_clone SCREEN-HISTORY %s%s%u t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu nonblack_ppm=%lu hash=%016llx bytes=%llu total_bytes=%llu next_interval_ms=%u file=%s\n", tag ? tag : "n=", tag ? " n=" : "", g_sh.saved, (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash, (unsigned long long)fb, (unsigned long long)g_sh.bytes, hv_sh_interval(&g_sh), strrchr(path, '/') + 1);
+    printf("ui_runner_vm_clone SCREEN-HISTORY %s%s%u t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu canvas_nonblack_ppm=%lu content_nonblack_ppm=%lu hash=%016llx bytes=%llu total_bytes=%llu next_interval_ms=%u file=%s\n", tag ? tag : "n=", tag ? " n=" : "", g_sh.saved, (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / hv_sh_content_px(w, h, HV_SH_W, HV_SH_H), (unsigned long long)hash, (unsigned long long)fb, (unsigned long long)g_sh.bytes, hv_sh_interval(&g_sh), strrchr(path, '/') + 1);
     fflush(stdout); return 0;
 }
 static void screen_history_look(void) {
@@ -372,7 +372,7 @@ static void screen_history_look(void) {
     } else {
         unsigned long nb = hv_sh_downscale(s_hbuf, w, h, s_hrgb, HV_SH_W, HV_SH_H);
         if (nb > 0 && first_nb == (uint64_t)-1) {
-            first_nb = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-nonblack t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu nonblack_ppm=%lu hash=%016llx estimate=pixel-statistics-only\n", (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / ((unsigned long)HV_SH_W * HV_SH_H), (unsigned long long)hash); fflush(stdout);
+            first_nb = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-nonblack t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu canvas_nonblack_ppm=%lu content_nonblack_ppm=%lu hash=%016llx estimate=pixel-statistics-only\n", (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / hv_sh_content_px(w, h, HV_SH_W, HV_SH_H), (unsigned long long)hash); fflush(stdout);
             if (!due && !g_sh.full && !g_sh.gave_up) due = 1;   /* the first non-black picture is always kept, whatever the interval says */
         }
         if (due && hv_sh_decide(&g_sh, t, hash) == 1) sh_write(NULL, t, seen, w, h, nb, hash);

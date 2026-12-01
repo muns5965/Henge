@@ -35,6 +35,8 @@ public final class G7CloneBoot {
     static String vkDriverName(int v) { return v == 1 ? "turnip" : v == 2 ? "turnip-a8xx" : "system"; }
     static final int RUN_SECONDS = 900;
     /** The run times a person may choose (seconds; 0 = no limit, the run then ends by the stop button, a guest end, a fatal engine error or the app closing). Anything else is refused. The stop, quiesce and flush path is the same for all of them. */
+    /** What every clone boot passes to the runner (not a dialog choice). */
+    public static final int RAM_MB = 2048, CPUS = 2;
     public static final int[] RUN_SECONDS_CHOICES = {180, 300, 600, 900, 1800, 3600, 0};
     static boolean validSeconds(int seconds) { for (int c : RUN_SECONDS_CHOICES) if (c == seconds) return true; return false; }
     /** JIT code region sizes (MiB) a person may choose for the runner's --jit-mb (the runner itself accepts 16..768). The default 64 is what every earlier build passed; anything outside this set is refused here and never reaches the command line. */
@@ -574,7 +576,7 @@ public final class G7CloneBoot {
             if (direct) cmd.add("--direct"); else { cmd.add("--clone-dir"); cmd.add(cdir.getPath()); }
             cmd.add("--ecid-dir"); cmd.add(pdir.getPath());   // plain canonical paths: the runner refuses anything else
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
-            cmd.add("--ram-mb"); cmd.add("2048"); cmd.add("--cpus"); cmd.add("2"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
+            cmd.add("--ram-mb"); cmd.add(String.valueOf(RAM_MB)); cmd.add("--cpus"); cmd.add(String.valueOf(CPUS)); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (screenHistory) { cmd.add("--screen-history-dir"); cmd.add(new File(filesDir, "g7_screen_history_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }

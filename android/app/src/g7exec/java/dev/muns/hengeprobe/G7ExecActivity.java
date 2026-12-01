@@ -988,6 +988,12 @@ public class G7ExecActivity extends Activity {
             cdcState.setTextColor(active ? 0xFFB00020 : want ? 0xFF9A6700 : 0xFF555555);
         };
         cdc.setOnCheckedChangeListener((b, c) -> cdcShow.run()); gx.setOnCheckedChangeListener((b, c) -> { gxShow.run(); cdcShow.run(); }); gd.setOnCheckedChangeListener((b, c) -> cdcShow.run()); cdcShow.run();
+        regroupBootDialog(box, cloneSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd,
+                new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic},
+                new CheckBox[]{rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, nrc},
+                new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
+                new CheckBox[]{shc, nvc, nvp, dd},
+                new CheckBox[]{bec});
         box.addView(sectionLabel("동의")); box.addView(ok);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);   // the dialog's own buttons stay at the bottom; only the options scroll
         final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("복제본 부팅").setView(sv)
@@ -1035,6 +1041,96 @@ public class G7ExecActivity extends Activity {
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
     static int peakIndexFor(int mib) { for (int i = 0; i < G7CloneBoot.STATS_EXACT_PEAK_CHOICES.length; i++) if (G7CloneBoot.STATS_EXACT_PEAK_CHOICES[i] == mib) return i; return 0; }
+    /**
+     * Re-arranges the already built boot-dialog views (see G7BootDialogUi): short option names with the detail behind an info mark,
+     * groups (basic and screen/input open, the advanced ones folded), presets, reset, developer-mode switch and a live summary of what
+     * the start button will apply. Every option keeps its own view object and default; nothing is added or removed here.
+     */
+    private void regroupBootDialog(final LinearLayout box, final android.widget.Spinner cloneSp, final android.widget.Spinner bmSp, final android.widget.Spinner limSp,
+                                   final android.widget.Spinner jitSp, final android.widget.Spinner tub, final android.widget.Spinner vblSp, final android.widget.Spinner jpkSp,
+                                   final android.widget.RadioGroup gw, final CheckBox gx, final CheckBox dd,
+                                   CheckBox[] screen, CheckBox[] gpu, CheckBox[] perf, CheckBox[] log, CheckBox[] export) {
+        final G7BootDialogUi.Group gScreen = new G7BootDialogUi.Group(this, "화면·입력", true, false);
+        final G7BootDialogUi.Group gGpu = new G7BootDialogUi.Group(this, "GPU 고급", false, true);
+        final G7BootDialogUi.Group gPerf = new G7BootDialogUi.Group(this, "성능 실험", false, true);
+        final G7BootDialogUi.Group gLog = new G7BootDialogUi.Group(this, "로그·진단", false, true);
+        final G7BootDialogUi.Group gExp = new G7BootDialogUi.Group(this, "부팅 환경 내보내기", false, false);
+        final java.util.IdentityHashMap<View, G7BootDialogUi.Group> gm = new java.util.IdentityHashMap<>();
+        final G7BootDialogUi.Group[] gs = {gScreen, gGpu, gPerf, gLog, gExp};
+        final CheckBox[][] sets = {screen, gpu, perf, log, export};
+        final java.util.ArrayList<CheckBox> all = new java.util.ArrayList<>();
+        for (int i = 0; i < gs.length; i++) for (CheckBox c : sets[i]) { if (gm.containsKey(c)) continue; gm.put(c, gs[i]); gs[i].boxes.add(c); all.add(c); }
+        final java.util.ArrayList<View> kids = new java.util.ArrayList<>();
+        for (int i = 0; i < box.getChildCount(); i++) kids.add(box.getChildAt(i));
+        box.removeAllViews();
+        final LinearLayout top = new LinearLayout(this); top.setOrientation(LinearLayout.VERTICAL);
+        final LinearLayout vk = new LinearLayout(this); vk.setOrientation(LinearLayout.VERTICAL);
+        G7BootDialogUi.Group last = null; boolean seenGrouped = false;
+        for (View v : kids) {
+            if (v instanceof CheckBox && gm.containsKey(v)) {
+                seenGrouped = true; last = gm.get(v);
+                last.body.addView(G7BootDialogUi.optionRow(this, (CheckBox) v));
+            } else if (!seenGrouped) {
+                top.addView(v);
+            } else if (v instanceof TextView && "Vulkan 드라이버".contentEquals(((TextView) v).getText())) {
+                vk.addView(v); last = null;
+            } else if (v instanceof LinearLayout && ((LinearLayout) v).getChildCount() == 2 && ((LinearLayout) v).getChildAt(1) == tub) {
+                vk.addView(v); last = null;
+            } else if (v instanceof TextView && "실험 및 진단".contentEquals(((TextView) v).getText())) {
+                // replaced by the group headers
+            } else if (last != null) {
+                last.body.addView(v);
+            } else {
+                top.addView(v);
+            }
+        }
+        final TextView sumTop = new TextView(this); sumTop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); sumTop.setTypeface(null, android.graphics.Typeface.BOLD);
+        final TextView sumApplied = new TextView(this); sumApplied.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); sumApplied.setBackgroundColor(0x14000000);
+        final int pd = (int) (8 * getResources().getDisplayMetrics().density); sumApplied.setPadding(pd, pd, pd, pd);
+        final CheckBox dev = shortBox("개발자 고급 모드");
+        boolean devInit = false;
+        for (CheckBox c : all) if (c.isChecked() && c != dd && gm.get(c).advanced) devInit = true;
+        dev.setChecked(devInit);
+        final Runnable refresh = () -> {
+            boolean d = dev.isChecked();
+            gGpu.header.setVisibility(d ? View.VISIBLE : View.GONE); gPerf.header.setVisibility(d ? View.VISIBLE : View.GONE); gLog.header.setVisibility(d ? View.VISIBLE : View.GONE);
+            for (G7BootDialogUi.Group g : new G7BootDialogUi.Group[]{gGpu, gPerf, gLog}) { if (!d) g.body.setVisibility(View.GONE); else g.refreshHeader(); }
+            gScreen.refreshHeader(); gExp.refreshHeader();
+            int n = gx.isChecked() ? 1 : 0, hidden = 0; StringBuilder names = new StringBuilder(gx.isChecked() ? "GPU 실제 실행" : "");
+            for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
+            G7BootDialogUi.paint(gx);
+            sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
+            sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · JIT " + jitSp.getSelectedItem()
+                    + " · Vulkan " + tub.getSelectedItem() + "\nGPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
+                    + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
+        };
+        final Runnable reset = () -> {
+            for (CheckBox c : all) c.setChecked(false);
+            dd.setChecked(true); gx.setChecked(true); limSp.setSelection(0); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
+            tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0);
+        };
+        final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.HORIZONTAL);
+        final CheckBox[] scrIn = {screen[3], screen[4], screen[5], log[0]};   // ffc, utc, poc, shc
+        final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
+        presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { reset.run(); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { reset.run(); for (CheckBox c : scrIn) c.setChecked(true); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { reset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
+        final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
+        final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });
+        dev.setOnClickListener(v -> refresh.run());
+        box.addView(sumTop); box.addView(ps); box.addView(resetBtn); box.addView(dev);
+        box.addView(sectionLabel("기본 실행 설정")); box.addView(top);
+        box.addView(gScreen.header); box.addView(gScreen.body);
+        box.addView(vk);
+        box.addView(gGpu.header); box.addView(gGpu.body); box.addView(gPerf.header); box.addView(gPerf.body); box.addView(gLog.header); box.addView(gLog.body);
+        box.addView(gExp.header); box.addView(gExp.body);
+        box.addView(sumApplied);
+        refresh.run();
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> { refresh.run(); if (box.isAttachedToWindow()) box.postDelayed(tick[0], 400); };
+        box.post(tick[0]);
+    }
+
     private CheckBox shortBox(String text) { CheckBox c = new CheckBox(this); c.setText(text); c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); return c; }
     private TextView sectionLabel(String text) { TextView t = new TextView(this); t.setText(text); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); t.setTypeface(null, android.graphics.Typeface.BOLD); t.setPadding(0, (int) (10 * getResources().getDisplayMetrics().density), 0, 0); return t; }
     private LinearLayout labelRow(String label, View field) {

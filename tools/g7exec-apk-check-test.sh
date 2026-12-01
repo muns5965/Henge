@@ -26,13 +26,14 @@ cb_old = elf(183, b"ui_runner_vm_clone")   # a runner without the frame-file wri
 cb = elf(183, b"ui_runner_vm_clone g7_frame_%s_%ux%u.png")
 CB = "lib/arm64-v8a/libg7cloneboot.so"
 PR = "lib/arm64-v8a/libg7pipelinerepro.so"; pr = elf(183, b"pipeline-repro")
+CW = "lib/arm64-v8a/libg7cowtool.so"; cw = elf(183, b"cow_tool RESULT: OK")
 apk("general", {"classes.dex": b"dex\nMainActivity G7ProbeLauncher", "lib/arm64-v8a/libg7probe.so": elf(183)})
 apk("general_lib", {"classes.dex": b"dex", "lib/arm64-v8a/libg7runner.so": good})
 apk("general_cls", {"classes.dex": b"dex G7ExecLauncher"})
 OFF = b" G7-BUILD-KIND:EXEC-OFF"; ON = b" G7-BUILD-KIND:START-ON"
-apk("exec", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, **SETUP})
-apk("start", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + ON, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, **SETUP})
-S0 = {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + ON, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr}
+apk("exec", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, CW: cw, **SETUP})
+apk("start", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + ON, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, CW: cw, **SETUP})
+S0 = {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + ON, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, CW: cw}
 apk("start_no_ipswdl", {**S0, RX: rx, VM: vm})
 apk("start_no_romextract", {**S0, DL: dl, VM: vm})
 apk("start_no_g7shm", {**S0, RX: rx, DL: dl, VM: vm})
@@ -50,6 +51,11 @@ apk("exec_nomarker", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity", "lib/
 apk("start_with_off", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb})
 apk("start_both", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF + ON, "lib/arm64-v8a/libg7runner.so": good, CB: cb})
 apk("general_cb", {"classes.dex": b"dex", CB: cb})
+apk("general_cw", {"classes.dex": b"dex", CW: cw})
+apk("exec_nocw", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, **SETUP})
+apk("exec_cw_x86", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, CW: elf(62, b"cow_tool RESULT: OK"), **SETUP})
+apk("exec_cw_wrong", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, CW: elf(183, b"hello"), **SETUP})
+apk("exec_cw_is_runner", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: cb, PR: pr, CW: elf(183, b"cow_tool RESULT ui_runner_vm_clone"), **SETUP})
 apk("exec_nocb", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good})
 apk("exec_cb_x86", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: elf(62, b"ui_runner_vm_clone")})
 apk("exec_cb_wrong", {"classes.dex": b"dex G7ExecLauncher G7ExecActivity" + OFF, "lib/arm64-v8a/libg7runner.so": good, CB: elf(183, b"hello")})
@@ -64,6 +70,11 @@ P
 t() { local want=$1 mode=$2 f=$3; bash tools/check-g7exec-apk.sh "$mode" "$OUT/$f.apk" > "$OUT/$f.out" 2>&1; local rc=$?; if { [ "$want" = ok ] && [ $rc = 0 ]; } || { [ "$want" = bad ] && [ $rc != 0 ]; }; then echo "PASS $mode $f -> $want"; else echo "FAIL $mode $f expected $want, rc=$rc"; cat "$OUT/$f.out"; fail=1; fi; }
 t ok general general
 t bad general general_lib
+t bad general general_cw
+t bad exec exec_nocw
+t bad exec exec_cw_x86
+t bad exec exec_cw_wrong
+t bad exec exec_cw_is_runner
 t bad general general_cls
 t ok exec exec
 t ok start start

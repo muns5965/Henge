@@ -1693,3 +1693,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **검토 지적 수용(할당 실패)**: `spv_lower_int64.c`는 `klo_id/klo_val/khi_val/kok` 4개를 할당하고 사용처는 `kok`만 검사했다. `kok`만 성공하고 다른 배열이 NULL이면 역참조가 가능했다(실제 기기 충돌은 관측되지 않음, 소스상 결함). 수정: 하나라도 실패하면 4개를 모두 해제하고 NULL로 두어 접기를 끈다(가드는 기존대로 생성). 실패 경로는 `LAGFX_TEST_NO_CONST_FOLD=1`로 강제해 시험한다.
 - **경계 시험 14케이스**(`tests/spv-lower-int64-guard-memo-unit.c`): OpConstantNull(UberShader의 `%108`), 0x00000000FFFFFFFF, 0xFFFFFFFFFFFFFFFF(−1), 0xFFFFFFFF80000000(부호 확장), 상위 워드가 0이 아닌 상수 2종(0x100000002, 0xFFFFFFFF00000001은 일반 경로), OpVectorInsertDynamic·OpAccessChain의 상수/로드 인덱스, 서로 다른 인덱스 비병합, 접기 비활성 경로. 접힌 케이스는 가드 수뿐 아니라 **첫 인덱스 피연산자가 기대한 32비트 OpConstant 값**임을 검사한다(구조만이 아니라 값). 모든 케이스 spirv-val 통과. 단, 실행 결과 비교(렌더/수치)는 아직 아니다.
 - **568ddf2 APK 빌드 실패(검토 보고 확인)**: `turnip` 성공, `turnip-a8xx` 실패, `apk` 건너뜀. 실패 로그: Mesa(`gitlab.freedesktop.org/mesa/mesa.git`) clone 중 `RPC failed; curl 56 Recv failure: Connection reset by peer` / `early EOF`. 셰이더·lagfx 코드와 무관한 외부 저장소 네트워크 오류. 따라서 상수 접기가 적용된 APK는 568ddf2에서 생성되지 않았고, 065dfb1 APK(블록별 재사용만 적용, UberShader 337 KB 수준)가 마지막 성공 빌드다.
+
+## 198. 36fcce1 APK 빌드 결과(재실행 포함), 서명·덮어쓰기 조건
+
+- **568ddf2 APK 실패 = 외부 네트워크 오류**(원장 197): `turnip-a8xx`의 Mesa clone 연결 끊김. 36fcce1 재빌드에서 `turnip-a8xx`는 성공했다.
+- **36fcce1 첫 `apk` 작업 실패 = Maven Central HTTP 429**(`jsr305-3.0.2.pom` 등 192회 `Too Many Requests`). `gh run rerun --failed`로 실패 작업만 재실행해 **성공**(run 46825131818: apk/turnip/turnip-a8xx 모두 success). 코드 변경 없음.
+- **APK(36fcce1)**: `app-g7start.apk` 20,241,854 B, SHA-256 `79cd790db448d3b859221413b34150b3e5e69d8a0fdd1058e45ed34f2c47c47c`, package `dev.muns.hengeprobe`, versionName `0.2+36fcce1`, versionCode 28967405, libapplegfx-vulkan `bb26504`(Int64 상수 접기 + 할당 실패 처리 + 경계 시험 포함). artifact `henge-g7-lagfx-test-apk`(17 MB).
+- **서명·덮어쓰기**: 서명 인증서 SHA-256 `eb9cad5e…0141fec`은 065dfb1 빌드·Y700 시험에 쓰인 02ee934 빌드(versionCode 28722843)와 **동일**하고 패키지명이 같으며 versionCode가 증가했다. 같은 키로 서명된 앱 위에는 덮어쓰기 설치가 가능한 조건이다. 단, 기기에 실제로 설치된 앱이 그 키로 서명됐는지는 기기에서 확인되지 않았다(이 환경에서는 artifact 다운로드가 프록시에 막혀 APK 파일 자체의 검사는 못 했고, 위 값은 CI 로그의 `apksigner`/`aapt2` 출력이다).
+- **참고**: 이 원장 커밋(문서만)도 새 CI를 시작한다. 시험에 쓸 APK는 run 46825131818(36fcce1)이다.

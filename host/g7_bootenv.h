@@ -44,10 +44,10 @@
 typedef struct { int fd; uint64_t base, size; } G7BeDev;   /* base = hidden bytes at the start of the file (aux: 16384); size = bytes the guest sees */
 typedef struct {
     FILE *out; unsigned lines; int line_cap_hit; uint64_t io_bytes; int io_cap_hit; uint64_t raw_emitted; uint64_t ecid;
-    unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail;
+    unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail; int no_raw;   /* no_raw: do not print the raw NVRAM bytes (the automatic before/after capture) */
 } G7BeCtx;
 typedef struct {
-    FILE *out; int disk_fd, aux_fd; uint64_t aux_hidden; const char *clone_name; const char *rom_path; uint64_t ecid; const char *ecid_tag; int ecid_tag_ok;
+    FILE *out; int disk_fd, aux_fd; uint64_t aux_hidden; const char *clone_name; const char *rom_path; uint64_t ecid; const char *ecid_tag; int ecid_tag_ok; int no_raw;
 } G7BeIn;
 
 static inline uint16_t g7be_u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -493,7 +493,7 @@ static void g7be_nvram(G7BeCtx *c, const G7BeDev *aux) {
             size_t used16 = (used + 15) & ~(size_t)15; if (used16 > sl[s]) used16 = sl[s];
             char ssha[65]; g7be_sha_hex(sb, used16, ssha);
             g7be_emit(c, "nvram-sect bank=%d section=%s aux_off=0x%llx bytes=%zu used=%zu vars=%zu sha256_used=%s", banks, sn[s], (unsigned long long)(goff + (sp[s] - i)), sl[s], used, nv, ssha);
-            if (!strcmp(sn[s], "system")) {   /* RAW bytes of header + used part, 128 per line, within the 1 MiB budget */
+            if (!strcmp(sn[s], "system") && !c->no_raw) {   /* RAW bytes of header + used part, 128 per line, within the 1 MiB budget */
                 size_t done = 0;
                 while (done < used16) {
                     size_t n = used16 - done < 128 ? used16 - done : 128;
@@ -513,7 +513,7 @@ static void g7be_nvram(G7BeCtx *c, const G7BeDev *aux) {
 
 /* ------------------------------------------------------------------ top level */
 static int g7be_export(const G7BeIn *in) {
-    G7BeCtx c; memset(&c, 0, sizeof c); c.out = in->out; c.ecid = in->ecid;
+    G7BeCtx c; memset(&c, 0, sizeof c); c.out = in->out; c.ecid = in->ecid; c.no_raw = in->no_raw;
     struct stat sd, sa;
     if (fstat(in->disk_fd, &sd) || fstat(in->aux_fd, &sa) || (uint64_t)sa.st_size <= in->aux_hidden) { fprintf(in->out, "g7-bootenv: begin FAILED(cannot-stat-the-disk-or-aux)\n"); return 1; }
     G7BeDev disk = {in->disk_fd, 0, (uint64_t)sd.st_size}, aux = {in->aux_fd, in->aux_hidden, (uint64_t)sa.st_size - in->aux_hidden};

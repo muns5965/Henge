@@ -150,6 +150,8 @@ public final class G7CloneBoot {
     static volatile boolean screenHistory = false;
     /** Staged frame capture (--frame-capture-dir, host/frame_capture.h): on a trigger (first PVG output, path/resolution change, large content change) or the capture button, the runner saves the PVG surface raw + BGRA8, the shared frame and the boot_args framebuffer with swap/mapping ids and SHA-256 into a folder of the app's files (at most 8 sets / 400 MiB) that the log export puts into the ZIP. Stages A and B come from libapplegfx-vulkan and are marked not collected. Off by default; not remembered. */
     static volatile boolean frameCapture = false;
+    /** --boot-env-auto (default OFF; the dialog checks it): the runner prints the same read-only boot-environment export once BEFORE the machine exists and once AFTER it stopped and flushed; plain clones only (a direct or copy-on-write boot just logs that it was skipped). */
+    static volatile boolean bootEnvAuto = false;
     static volatile boolean bootEnvExport = false;   // --boot-env-export (default OFF, not remembered): the runner opens the clone's disk and AUX READ-ONLY, writes 'g7-bootenv:' lines (GPT, APFS volumes, Preboot/Recovery names, NVRAM variable names, LocalPolicy sha256; never the ECID) to the run log and exits WITHOUT creating a machine. Clone only (refused for the direct boot). docs/research/boot-env-export.md
     static volatile boolean pointerOverlay = false;  // --pointer-overlay (default OFF, not remembered): the runner paints the HOST's tracked pointer into the frame file copy the preview shows. Host-drawn marker labelled HOST; NOT evidence that the guest moved its own cursor
     static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
@@ -422,6 +424,7 @@ public final class G7CloneBoot {
         private final StringBuilder tail = new StringBuilder();
         private volatile boolean finished; private volatile int exitCode = Integer.MIN_VALUE; private volatile boolean cancelled;
         private final long t0 = System.currentTimeMillis();
+        volatile G7BootEnvAuto bootEnv;   // non-null only when --boot-env-auto was passed: sorts the runner's before/after export lines into files
         OutputStream log; private int written;   // log: package-visible only so the test can plug in a blocking stream
         Run(Process p, String logName) { this.proc = p; this.logName = logName; }
         public boolean finished() { return finished; }
@@ -562,6 +565,7 @@ public final class G7CloneBoot {
         if (exportNow && direct) return new Start(false, "부팅 환경 내보내기는 복제본 전용입니다(원본 직접 부팅에서는 허용되지 않음). 시작하지 않았습니다.", null);
         final boolean cow = !direct && cloneDir != null && G7Storage.isCowDir(cloneDir);   // a copy-on-write clone: its disk is a finished base clone (read-only) plus its own overlay (host/cow_clone.h)
         if (exportNow && cow) return new Start(false, "COW 복제본은 아직 부팅 환경 내보내기를 지원하지 않습니다(논리 디스크 읽기 미구현). 시작하지 않았습니다.", null);
+        final boolean autoNow = bootEnvAuto && !direct && !cow && !exportNow;   // one read; skipped (not refused) for the original, a COW clone and the export-only run
         final int bm = bootMode;   // one read: the check, the command line and the log use this value
         { String bmWhy = G7BootMode.refuse(bm, direct, cloneDir, priv, filesDir); if (bmWhy != null) return new Start(false, bmWhy, null); }
         synchronized (G7ExecLauncher.START_LOCK) {
@@ -608,16 +612,18 @@ public final class G7CloneBoot {
             if (pointerOverlay) cmd.add("--pointer-overlay");
             if (nvramCapture) cmd.add("--nvram-capture");
             if (exportNow) cmd.add("--boot-env-export");
+            if (autoNow) cmd.add("--boot-env-auto");
             if (xhciIntrZero) cmd.add("--xhci-intr-zero");
             if (usbTablet) cmd.add("--usb-tablet");
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well
-            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; xhci_intr_zero=" + (xhciIntrZero ? "on" : "off") + "; usb_tablet=" + (usbTablet ? "on" : "off") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
+            lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; boot_env_auto=" + (autoNow ? "ON(read-only record before and after the run)" : bootEnvAuto ? "skipped(" + (direct ? "original boot" : cow ? "COW clone" : "export-only run") + ")" : "OFF") + "; xhci_intr_zero=" + (xhciIntrZero ? "on" : "off") + "; usb_tablet=" + (usbTablet ? "on" : "off") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;
             spawningRun = rid;
             try { p = sp.spawn(cmd); }
             catch (IOException e) { try { logOut.close(); } catch (IOException ignored) { } return new Start(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
             finally { spawningRun = null; }
             final Run run = new Run(p, log.getName());
+            if (autoNow) { String ln = log.getName(); run.bootEnv = new G7BootEnvAuto(new File(filesDir, G7BootEnvAuto.PREFIX + ln.substring("g7_cboot_".length(), ln.length() - ".txt".length()))); }
             synchronized (run.logLock) { run.log = logOut; }
             run.put(rid.headerLine(), true);   // FIRST line of the VM log: the run id, the clone and where the clone came from at the start
             G7ExecLauncher.OTHER_LIVE = G7CloneBoot::hasLive;
@@ -646,6 +652,7 @@ public final class G7CloneBoot {
                 String line;
                 while ((line = r.readLine()) != null) {
                     line = G7ExecLauncher.mask(line, ecid);
+                    { G7BootEnvAuto be = run.bootEnv; if (be != null && be.feed(line)) continue; }   // the record's own lines go to its files, not into the VM log
                     G7BootStage.Stage s = run.stages.feed(line, System.currentTimeMillis() - run.t0);
                     if (line.startsWith("ui_runner_vm_clone FRAMEFILE ")) {   // integ7b T9: the full-resolution picture is a FILE in the app's files folder (host/g7_frame_file.h); this short line only says it is there. Not the hex path.
                         G7FrameFile.Info fi = G7FrameFile.parseLine(line);
@@ -685,6 +692,7 @@ public final class G7CloneBoot {
             try { code = p.waitFor(); } catch (InterruptedException e) { code = -1; }
             try { reader.join(5000); } catch (InterruptedException ignored) { }
             run.exitCode = code;
+            { G7BootEnvAuto be = run.bootEnv; if (be != null) { be.finish(code, run.cancelled); run.put("g7-bootenv-record: folder=" + be.dir().getName() + " (before.txt, after.txt, diff.txt, info.txt; read-only, no raw NVRAM bytes)\n", true); } }
             run.put("g7-cboot-exit: " + code + (run.cancelled ? " (cancelled)" : "") + "\n" + run.stages.summary() + "\ng7-cboot-verdict: " + run.verdict() + "\n", true);
             synchronized (run.logLock) { try { if (run.log != null) run.log.close(); } catch (IOException ignored) { } run.log = null; }
             run.finished = true;

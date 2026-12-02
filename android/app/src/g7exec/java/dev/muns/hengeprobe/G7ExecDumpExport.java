@@ -369,6 +369,8 @@ final class G7ExecDumpExport {
         m.append("dump_files=").append(files.size()).append(" dump_bytes=").append(run.bytes).append('\n');
         m.append("lagfx_log=").append(lagfx == null ? "NONE FOUND" : lagfx.getName()).append(" (matched by ").append(how).append(")\n");
         m.append("vm_log=").append(cboot == null ? "NONE FOUND" : cboot.getName()).append(" (matched by ").append(vmHow).append(cboot != null && "time".equals(vmHow) && !run.noDump() ? ": g7_cboot_ log closest to the run folder, up to 2 min before it" : "").append(")\n");
+        File beDir = G7BootEnvAuto.dirFor(filesDir, cboot); java.util.List<File> beFiles = G7BootEnvAuto.files(beDir);   // the automatic before/after boot-environment record of THIS run's VM log (same stamp), if the option was on
+        m.append("bootenv_record=").append(beDir == null ? "none (--boot-env-auto was off for this run, or it was a direct/COW boot)" : beDir.getName() + " " + beFiles.size() + " files (bootenv/before.txt, after.txt, diff.txt, info.txt; read-only export, no raw NVRAM bytes)").append('\n');
         StringBuilder fr = new StringBuilder(); int nfr = 0;
         for (File f : files) if (f.getName().startsWith("g7_frame_") && f.getName().endsWith(".png")) { nfr++; fr.append(' ').append(f.getName()).append('(').append(f.length()).append(" B)"); }
         m.append("frame_files=").append(nfr).append(run.noDump() ? " (none: " + NO_DUMP_TEXT + ")" : nfr == 0 ? " (none: the dump folder was off, or no frame was seen)" : " (boot_args_* = the framebuffer XNU's boot_args points at; pvg_surface_* = the guest's PVG surface, n = time series, _last_ = newest at stop):" + fr).append('\n');
@@ -388,6 +390,7 @@ final class G7ExecDumpExport {
                 String ab = run.air.getCanonicalPath() + File.separator;
                 for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f, tally); }
             }
+            for (File f : beFiles) putFile(z, "bootenv/" + f.getName(), f, tally);
             for (File f : shFiles) putFile(z, "screen_history/" + f.getName(), f, tally);
             if (fcDir != null) for (String rel : fcFiles) putFile(z, "frame_capture/" + rel, new File(fcDir, rel), tally);
             String base = run.noDump() ? null : run.dir.getCanonicalPath() + File.separator;

@@ -97,6 +97,8 @@ final class G7AirCaptureExport {
             }
             if (lagfx != null) G7ExecDumpExport.putFile(z, "logs/" + lagfx.getName(), lagfx);
             if (cboot != null) G7ExecDumpExport.putFile(z, "logs/" + cboot.getName(), cboot);
+            File beDir = G7BootEnvAuto.dirFor(filesDir, cboot);
+            for (File f : G7BootEnvAuto.files(beDir)) G7ExecDumpExport.putFile(z, "bootenv/" + f.getName(), f);
             m.append("unreadable_files=").append(failed).append('\n');
             G7ExecDumpExport.put(z, "export-info.txt", m.toString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException e) {

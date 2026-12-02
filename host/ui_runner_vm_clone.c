@@ -185,9 +185,21 @@ static void input_path_line(void) {
            b && b->usb && hv_xhci_tablet_present(b->usb) ? "usb-tablet" : "virtio-mouse", b && b->usb ? (unsigned long long)__atomic_load_n(&b->usb->tab_delivered, __ATOMIC_RELAXED) : 0ULL);
     fflush(stdout);
 }
+/* Automatic boot-environment record around a boot (--boot-env-auto): the same read-only export as --boot-env-export (pread on the verified clone's descriptors, no write, no new file), printed between
+   "g7-bootenv-phase: <phase> begin" and "... end rc=N" so the launcher can split the VM log into before/after. Raw NVRAM bytes are left out (no_raw). */
+static void boot_env_auto_phase(const char *phase, int disk_fd, int aux_fd, const char *clone_real, const char *rom, uint64_t ecid) {
+    char etag[17]; hv_clone_ecid_tag(ecid, etag);
+    const char *bn = strrchr(clone_real, '/'); bn = bn ? bn + 1 : clone_real;
+    printf("g7-bootenv-phase: %s begin\n", phase); fflush(stdout);
+    G7BeIn bin = {.out = stdout, .disk_fd = disk_fd, .aux_fd = aux_fd, .aux_hidden = 16384, .clone_name = bn, .rom_path = rom, .ecid = ecid, .ecid_tag = etag, .ecid_tag_ok = 1, .no_raw = 1};
+    int xr = g7be_export(&bin);
+    fflush(stdout);
+    printf("g7-bootenv-phase: %s end rc=%d\n", phase, xr); fflush(stdout);
+}
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
 static int g_xhci_intr0;   /* --xhci-intr-zero: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
 static int g_boot_env_export;   /* --boot-env-export: read-only export of the clone's disk/AUX boot environment (host/g7_bootenv.h), then exit; no machine is created (default OFF) */
+static int g_boot_env_auto;   /* --boot-env-auto: the SAME read-only export (host/g7_bootenv.h), but around a normal boot: once before the machine is created and once after it has stopped and flushed; raw NVRAM bytes are not printed (default OFF) */
 static int g_usb_tablet;   /* --usb-tablet: a USB HID tablet (absolute pointer, QEMU usb-tablet shape) on the xHCI's second port; the pointer then goes to it INSTEAD of the virtio-input mouse. Default OFF, UNVERIFIED on this guest */
 static int g_nvram_capture;   /* --nvram-capture: log variable NAME + LENGTH of the CHRP 'nvram' partitions in aux requests (read-only, default OFF) */
 static int cursor_wake_fd = -1;           /* read end of the pointer-moved doorbell pipe (hv_vm_cursor_wake_open), -1 = none */
@@ -492,6 +504,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
         else if (!strcmp(argv[i], "--xhci-intr-zero")) g_xhci_intr0 = 1;
         else if (!strcmp(argv[i], "--boot-env-export")) g_boot_env_export = 1;   /* default OFF: print GPT/APFS/NVRAM/LocalPolicy facts of the clone as g7-bootenv lines and exit; changes nothing */
+        else if (!strcmp(argv[i], "--boot-env-auto")) g_boot_env_auto = 1;   /* default OFF: read-only boot-environment record before the machine is created and after it stopped (verified non-COW clone only) */
         else if (!strcmp(argv[i], "--usb-tablet")) g_usb_tablet = 1;
         else if (!strcmp(argv[i], "--nvram-capture")) g_nvram_capture = 1;   /* default OFF: one-shot capture of NVRAM variable names+lengths seen in aux requests (host/g7_nvram.h g7nv_chrp_scan); changes nothing */
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
@@ -513,6 +526,11 @@ int main(int argc, char **argv) {
     if (g_boot_env_export && direct) {
         fprintf(stderr, "ui_runner_vm_clone: --boot-env-export works on a verified clone only, not with --direct\n");
         printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-export is not allowed with --direct; not started\n");
+        return 2;
+    }
+    if (g_boot_env_auto && (direct || cow_dir || g_boot_env_export)) {
+        fprintf(stderr, "ui_runner_vm_clone: --boot-env-auto works on a verified plain clone only (not --direct, not --cow-clone-dir, not together with --boot-env-export)\n");
+        printf("ui_runner_vm_clone RESULT: FAILED, --boot-env-auto is not allowed here; not started\n");
         return 2;
     }
     if (g_boot_env_export && cow_dir) {
@@ -586,6 +604,7 @@ int main(int argc, char **argv) {
         printf("ui_runner_vm_clone RESULT: %s\n", xr ? "FAILED, the boot environment could not be exported" : "OK, boot environment exported (no machine was started)");
         return xr ? 1 : 0;
     }
+    if (g_boot_env_auto) boot_env_auto_phase("before", cl.disk_fd, cl.aux_fd, cl.real, rom, ecid);   /* read-only; the machine does not exist yet */
     HvVmConfig cfg;
     hv_runner_make_config(&cfg, rom, cl.disk, cl.aux, (uint64_t)(ram_mb < 0 ? 0 : ram_mb), (int)cpus, (size_t)(jit_mb < 0 ? 0 : jit_mb));
     /* [this binary's whole point, reviewed and explicitly approved] hv_runner_make_config leaves these at 0/0
@@ -914,6 +933,11 @@ int main(int argc, char **argv) {
     fflush(stdout);
     /* Only a machine whose threads and disk workers all ended is torn down here. When quiesce failed a thread or a disk worker may still use the runner, the shared state and the clone's
        descriptors: they are left as they are and the process end (immediately below) releases them, so nothing is freed or unlocked under a live user. */
+    if (g_boot_env_auto) {   /* after the stop and the final flush, before the descriptors are closed; only when every thread and disk worker ended (otherwise a read would race a writer and prove nothing) */
+        if (confirmed && qok == 1) boot_env_auto_phase("after", cl.disk_fd, cl.aux_fd, cl.real, rom, ecid);
+        else printf("g7-bootenv-phase: after skipped (stop confirmed=%d quiesced=%d)\n", confirmed, qok);
+        fflush(stdout);
+    }
     if (confirmed && qok == 1) { hv_runner_destroy(g_run); hv_shm_close(g_shm); if (is_cow) hv_cowclone_close(&cc); else hv_clone_close(&cl); }
     return confirmed ? (engine_fatal ? 4 : 0) : 3;   /* 4: the engine stopped the VM (integ7b); 3: the stop was not confirmed */
 }

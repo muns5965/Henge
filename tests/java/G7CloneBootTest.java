@@ -250,6 +250,20 @@ public class G7CloneBootTest {
             check("nvram capture ON: --nvram-capture appears exactly once, boot mode stays normal, usb mode and installer/ecid flags unchanged", ns.started && nc.split("--nvram-capture", -1).length == 2 && nc.contains("--boot-mode normal") && nc.contains("--usb-mode 0") && !nc.contains("--installer") && !nc.contains("--ecid "));
             waitDone(ns.run);
         }
+        {   // automatic before/after record: default OFF; when set it is one plain flag; the runner's phase lines go to files in g7_bootenv_<stamp>, not into the VM log
+            check("--boot-env-auto is OFF by default", !G7CloneBoot.bootEnvAuto);
+            G7CloneBoot.bootEnvAuto = true;
+            Fake af = new Fake("g7-bootenv-phase: before begin\ng7-bootenv: run clone=clone-003\ng7-bootenv-phase: before end rc=0\nui_runner_vm_clone RESULT: stopped, confirmed (x), ignored input lines 0\ng7-bootenv-phase: after begin\ng7-bootenv: run clone=clone-003\ng7-bootenv-phase: after end rc=0\n", 0, false);
+            G7CloneBoot.Start as = G7CloneBoot.startWith(sp(af), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+            String ac = String.join(" ", lastCmd);
+            G7CloneBoot.bootEnvAuto = false;
+            check("boot-env auto ON: --boot-env-auto appears exactly once, normal boot, no export flag", as.started && ac.split("--boot-env-auto", -1).length == 2 && ac.contains("--boot-mode normal") && !ac.contains("--boot-env-export"));
+            waitDone(as.run);
+            String alog = new String(Files.readAllBytes(new File(files, as.run.logName()).toPath()), StandardCharsets.UTF_8);
+            check("boot-env auto: record lines are NOT in the VM log, the record folder is named", !alog.contains("g7-bootenv: run clone") && !alog.contains("g7-bootenv-phase") && alog.contains("g7-bootenv-record: folder=g7_bootenv_") && alog.contains("boot_env_auto=ON"));
+            File[] beDirs = files.listFiles((d, n) -> n.startsWith("g7_bootenv_"));
+            check("boot-env auto: before/after/diff/info files exist", beDirs != null && beDirs.length == 1 && new File(beDirs[0], "before.txt").isFile() && new File(beDirs[0], "after.txt").isFile() && new File(beDirs[0], "diff.txt").isFile() && new File(beDirs[0], "info.txt").isFile());
+        }
         {   // boot-environment export: default OFF, when set it is one plain flag and nothing else changes; never for the direct boot
             G7CloneBoot.bootEnvExport = true;
             Fake ef = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 0, false);

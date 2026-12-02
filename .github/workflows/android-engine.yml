@@ -33,6 +33,10 @@ on:
       - tools/screen-history-test.sh
       - host/screen_history.h
       - tools/frame-capture-test.sh
+      - tools/surface-hold-test.sh
+      - host/display_policy.h
+      - host/surface_hold.h
+      - tests/test_display_policy.c
       - host/frame_capture.h
       - tests/test_frame_capture.c
       - tools/g7-input-test.sh
@@ -285,6 +289,7 @@ jobs:
           tools/g7exec-apk-check-test.sh build-g7exec-apkcheck
           tools/screen-history-test.sh build-screen-history
           tools/frame-capture-test.sh   # staged frame capture: SHA-256 vectors, triggers, caps, set writing
+          tools/surface-hold-test.sh build-surface-hold   # display source policy (black PVG frame is not replaced by the boot framebuffer) + hold-last-surface
           tools/g7-input-test.sh build-g7-input
           # copy-on-write disk layer (base protection, partial blocks, zero vs unwritten, flush ordering, concurrency): plain, ASan+UBSan, TSan
           bash -n tools/disk-cow-test.sh

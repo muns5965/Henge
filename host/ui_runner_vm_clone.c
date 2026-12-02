@@ -253,6 +253,8 @@ static void status_line(const char *tag) {
                ib && ib->mouse ? (unsigned long long)ib->mouse->config_queries : 0ULL, kd);
         { int hon = 0; unsigned long hf = 0, hs = 0; hv_vm_hold_stats(&hon, &hf, &hs);
           printf("ui_runner_vm_clone %s hold-last-surface: %s held_frames %lu stored %lu (held_frames = displayed frames that were the kept old picture, not a fresh render)\n", tag, hon ? "ON" : "OFF", hf, hs); }
+        { int ds = 0, dv = 0; unsigned long dn[6] = {0}, dt = 0; hv_vm_display_policy_stats(&ds, &dv, dn, &dt);
+          printf("ui_runner_vm_clone %s display-policy: state=%s valid_pvg_seen=%d transitions=%lu frames boot_framebuffer=%lu pvg_new=%lu pvg_black=%lu pvg_black_gpu_lost=%lu held_old_picture=%lu pvg_read_failed=%lu\n", tag, hv_vm_display_policy_state_name(ds), dv, dt, dn[0], dn[1], dn[2], dn[3], dn[4], dn[5]); }
         if (ib && ib->usb) { char st[1024]; hv_xhci_input_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
         if (ib && ib->usb && hv_xhci_tablet_present(ib->usb)) { char st[1024]; hv_xhci_tablet_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
         for (int k = 0; k < 2; k++) { HvVirtioInput *vi = ib ? (k ? ib->keyboard : ib->mouse) : NULL; if (vi) { char st[768]; hv_virtio_input_status(vi, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); } }
@@ -466,7 +468,7 @@ static void frame_capture_look(void) {
     next_ms = t + 250;
     uint64_t seen = 0; uint32_t w = 0, h = 0;
     if (!fc_read_d(&seen, &w, &h)) { if (g_fc.manual_pending && g_fc.sets < HV_FC_MAX_SETS) { /* nothing to compare with yet: a manual request still captures what stage C can read */ w = h = 0; } else return; }
-    int src = hv_vm_last_display_src(), is_pvg = src == 0 || src == 2;
+    int src = hv_vm_last_display_src(), is_pvg = src == 0 || src == 2 || src == 6;   /* 6 = a black PVG frame shown (host/display_policy.h) */
     HvFcWhy why = w && h ? hv_fc_decide(&g_fc, t, src, is_pvg, fc_d, w, h) : (g_fc.manual_pending ? HV_FC_MANUAL : HV_FC_NONE);
     if (why == HV_FC_NONE) return;
     if (!w || !h) { printf("ui_runner_vm_clone FRAME-CAPTURE manual request: no picture has been published yet, nothing to capture\n"); g_fc.manual_pending = 0; fflush(stdout); return; }

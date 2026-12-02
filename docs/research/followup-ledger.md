@@ -1718,3 +1718,4 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **호스트 시험**: JVM `G7BootEnvAutoTest`(불완전 4종·truncated·end 없음·저장 실패 2종·flush·중단·skipped 등) 통과; 두 ZIP 종류(`G7ExecDumpExport`, `G7AirCaptureExport`)에 `bootenv/` 4파일 바이트 일치·다른 실행 폴더 미포함·export-members 목록·info 줄 시험 추가·통과; C `no_raw`(raw 줄 0, 변수·구역·GPT·APFS 줄 동일)와 `val=` 화이트리스트(boot-args 등엔 없음) 시험 통과; 소스 검사·러너 `-fsyntax-only` 통과.
 - **검증 못한 것**: 러너 링크·실행(CI/기기), 실제 macOS 이미지에서의 `val=` 해석, 저장 실패의 실제 기기 재현(호스트에서는 폴더 자리에 파일을 둔 모의), CI 결과(7cfb732 및 이번 커밋).
 - 기존 003/004/001은 부팅 전에 수동 `--boot-env-export`로 현재 상태를 먼저 보존하는 순서를 사용자 시험 1순위로 둔다(부팅하지 않음).
+- **CI(7cfb732)**: Android G7 lagfx APK 성공, IPA 2종 성공, **Android engine build 실패** — 원인은 이번 변경이 아니라 원장 198이 g7 start 빌드 이름을 적은 것을 `tools/check-no-test-flags.sh`(허용 목록에 원장이 없음)가 막은 것(로컬 재현 후 허용 목록에 원장 추가, 통과 확인).

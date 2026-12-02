@@ -187,14 +187,15 @@ static void input_path_line(void) {
 }
 /* Automatic boot-environment record around a boot (--boot-env-auto): the same read-only export as --boot-env-export (pread on the verified clone's descriptors, no write, no new file), printed between
    "g7-bootenv-phase: <phase> begin" and "... end rc=N" so the launcher can split the VM log into before/after. Raw NVRAM bytes are left out (no_raw). */
-static void boot_env_auto_phase(const char *phase, int disk_fd, int aux_fd, const char *clone_real, const char *rom, uint64_t ecid) {
+static void boot_env_auto_phase(const char *phase, const char *extra, int disk_fd, int aux_fd, const char *clone_real, const char *rom, uint64_t ecid) {
     char etag[17]; hv_clone_ecid_tag(ecid, etag);
     const char *bn = strrchr(clone_real, '/'); bn = bn ? bn + 1 : clone_real;
-    printf("g7-bootenv-phase: %s begin\n", phase); fflush(stdout);
+    double t0 = now();
+    printf("g7-bootenv-phase: %s begin%s\n", phase, extra); fflush(stdout);
     G7BeIn bin = {.out = stdout, .disk_fd = disk_fd, .aux_fd = aux_fd, .aux_hidden = 16384, .clone_name = bn, .rom_path = rom, .ecid = ecid, .ecid_tag = etag, .ecid_tag_ok = 1, .no_raw = 1};
     int xr = g7be_export(&bin);
     fflush(stdout);
-    printf("g7-bootenv-phase: %s end rc=%d\n", phase, xr); fflush(stdout);
+    printf("g7-bootenv-phase: %s end rc=%d ms=%lld\n", phase, xr, (long long)((now() - t0) * 1000.0)); fflush(stdout);
 }
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
 static int g_xhci_intr0;   /* --xhci-intr-zero: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
@@ -604,7 +605,7 @@ int main(int argc, char **argv) {
         printf("ui_runner_vm_clone RESULT: %s\n", xr ? "FAILED, the boot environment could not be exported" : "OK, boot environment exported (no machine was started)");
         return xr ? 1 : 0;
     }
-    if (g_boot_env_auto) boot_env_auto_phase("before", cl.disk_fd, cl.aux_fd, cl.real, rom, ecid);   /* read-only; the machine does not exist yet */
+    if (g_boot_env_auto) boot_env_auto_phase("before", "", cl.disk_fd, cl.aux_fd, cl.real, rom, ecid);   /* read-only; the machine does not exist yet */
     HvVmConfig cfg;
     hv_runner_make_config(&cfg, rom, cl.disk, cl.aux, (uint64_t)(ram_mb < 0 ? 0 : ram_mb), (int)cpus, (size_t)(jit_mb < 0 ? 0 : jit_mb));
     /* [this binary's whole point, reviewed and explicitly approved] hv_runner_make_config leaves these at 0/0
@@ -934,8 +935,9 @@ int main(int argc, char **argv) {
     /* Only a machine whose threads and disk workers all ended is torn down here. When quiesce failed a thread or a disk worker may still use the runner, the shared state and the clone's
        descriptors: they are left as they are and the process end (immediately below) releases them, so nothing is freed or unlocked under a live user. */
     if (g_boot_env_auto) {   /* after the stop and the final flush, before the descriptors are closed; only when every thread and disk worker ended (otherwise a read would race a writer and prove nothing) */
-        if (confirmed && qok == 1) boot_env_auto_phase("after", cl.disk_fd, cl.aux_fd, cl.real, rom, ecid);
-        else printf("g7-bootenv-phase: after skipped (stop confirmed=%d quiesced=%d)\n", confirmed, qok);
+        const char *fl = flush_rc == 0 ? "ok" : flush_rc == -2 ? "not-attempted" : "FAILED";   /* the disks having stopped is not the same as the final flush having succeeded: the after record says which */
+        if (confirmed && qok == 1) { char ex[48]; snprintf(ex, sizeof ex, " flush=%s", fl); boot_env_auto_phase("after", ex, cl.disk_fd, cl.aux_fd, cl.real, rom, ecid); }
+        else printf("g7-bootenv-phase: after skipped (stop confirmed=%d quiesced=%d) flush=%s\n", confirmed, qok, fl);
         fflush(stdout);
     }
     if (confirmed && qok == 1) { hv_runner_destroy(g_run); hv_shm_close(g_shm); if (is_cow) hv_cowclone_close(&cc); else hv_clone_close(&cl); }

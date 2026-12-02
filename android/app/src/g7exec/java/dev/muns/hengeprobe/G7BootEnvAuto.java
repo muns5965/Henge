@@ -26,6 +26,9 @@ public final class G7BootEnvAuto {
     private String phase;                       // null outside a phase
     private final List<String> before = new ArrayList<>(), after = new ArrayList<>();
     private boolean beforeDone, afterDone, beforeFailed, afterFailed, afterSkipped, truncated;
+    private boolean beforeSaved, afterSaved;      // the FILE was written (separate from the runner's rc=0)
+    private final List<String> beforeWhy = new ArrayList<>(), afterWhy = new ArrayList<>();   // why a phase's record is not complete (caps, bad checksums, read failures, truncated walks, no end line)
+    private String beforeMs = "?", afterMs = "?", flush = "?";   // timings of the two exports (runner clock) and the final-flush state of the stop
     private String skipNote = "";
     private String error = "";
 
@@ -60,10 +63,10 @@ public final class G7BootEnvAuto {
         if (l.startsWith(PHASE)) {
             String rest = l.substring(PHASE.length()).trim();
             if (rest.equals("before begin")) { phase = "before"; return true; }
-            if (rest.equals("after begin")) { phase = "after"; return true; }
-            if (rest.startsWith("before end")) { phase = null; beforeDone = true; beforeFailed = !rest.endsWith("rc=0"); writeLines(BEFORE, before); return true; }
-            if (rest.startsWith("after end")) { phase = null; afterDone = true; afterFailed = !rest.endsWith("rc=0"); writeLines(AFTER, after); return true; }
-            if (rest.startsWith("after skipped")) { afterSkipped = true; skipNote = rest; return true; }
+            if (rest.startsWith("after begin")) { phase = "after"; flush = field(rest, "flush"); return true; }
+            if (rest.startsWith("before end")) { phase = null; beforeDone = true; beforeFailed = !"0".equals(field(rest, "rc")); beforeMs = field(rest, "ms"); beforeSaved = writeLines(BEFORE, before); why(before, beforeWhy); return true; }
+            if (rest.startsWith("after end")) { phase = null; afterDone = true; afterFailed = !"0".equals(field(rest, "rc")); afterMs = field(rest, "ms"); afterSaved = writeLines(AFTER, after); why(after, afterWhy); return true; }
+            if (rest.startsWith("after skipped")) { afterSkipped = true; skipNote = rest; flush = field(rest, "flush"); return true; }
             return true;
         }
         if (phase != null && l.startsWith(LINE)) {
@@ -78,22 +81,29 @@ public final class G7BootEnvAuto {
     public void finish(int exitCode, boolean cancelled) {
         try {
             if (phase != null) { // the process ended inside a phase: keep what arrived, say so
-                if (phase.equals("before")) { writeLines(BEFORE, before); beforeDone = true; beforeFailed = true; } else { writeLines(AFTER, after); afterDone = true; afterFailed = true; }
+                if (phase.equals("before")) { beforeSaved = writeLines(BEFORE, before); beforeDone = true; beforeFailed = true; } else { afterSaved = writeLines(AFTER, after); afterDone = true; afterFailed = true; }
                 phase = null;
             }
+            List<String> notComparable = new ArrayList<>();
+            if (!beforeDone) notComparable.add("before phase missing"); else { if (beforeFailed) notComparable.add("before: runner export failed"); if (!beforeSaved) notComparable.add("before: file not saved"); for (String w : beforeWhy) notComparable.add("before: " + w); }
+            if (!afterDone) notComparable.add(afterSkipped ? "after phase skipped (" + skipNote + ")" : "after phase missing"); else { if (afterFailed) notComparable.add("after: runner export failed"); if (!afterSaved) notComparable.add("after: file not saved"); for (String w : afterWhy) notComparable.add("after: " + w); }
+            if (truncated) notComparable.add("a phase hit the Java line cap of " + MAX_LINES);
+            boolean comparable = notComparable.isEmpty();
             StringBuilder info = new StringBuilder();
             info.append("boot environment record (automatic, read-only; the runner printed it, nothing here opened the clone)\n");
-            info.append("before=").append(beforeDone ? (beforeFailed ? "FAILED" : "ok") : "missing").append(" lines=").append(before.size()).append('\n');
-            info.append("after=").append(afterDone ? (afterFailed ? "FAILED" : "ok") : afterSkipped ? "skipped" : "missing").append(" lines=").append(after.size()).append('\n');
+            info.append("before=").append(beforeDone ? (beforeFailed ? "FAILED" : "ok") : "missing").append(" saved=").append(beforeSaved ? "yes" : "no").append(" complete=").append(beforeDone && beforeWhy.isEmpty() ? "yes" : "no").append(" lines=").append(before.size()).append(" export_ms=").append(beforeMs).append('\n');
+            info.append("after=").append(afterDone ? (afterFailed ? "FAILED" : "ok") : afterSkipped ? "skipped" : "missing").append(" saved=").append(afterSaved ? "yes" : "no").append(" complete=").append(afterDone && afterWhy.isEmpty() ? "yes" : "no").append(" lines=").append(after.size()).append(" export_ms=").append(afterMs).append('\n');
+            info.append("stop_final_flush=").append(flush).append("   (ok = the disks were flushed and the flush call succeeded; FAILED/not-attempted = the after record may not show everything the guest wrote)\n");
             if (afterSkipped) info.append("after_note=").append(skipNote).append('\n');
             if (!afterDone && !afterSkipped) info.append("after_note=the runner ended before the after phase (crash, kill, or the stop was not confirmed); the before record is still valid\n");
             info.append("exit_code=").append(exitCode).append(cancelled ? " (cancelled)" : "").append('\n');
             info.append("raw_nvram_bytes=not included (the detailed --boot-env-export prints them)\n");
-            if (truncated) info.append("note=a phase hit the line cap of ").append(MAX_LINES).append("; the rest was dropped\n");
+            info.append("comparison=").append(comparable ? "possible" : "NOT POSSIBLE").append('\n');
+            for (String w : notComparable) info.append("not_comparable_because=").append(w).append('\n');
             if (!error.isEmpty()) info.append("write_error=").append(error).append('\n');
             write(INFO, info.toString());
-            if (beforeDone && afterDone && !beforeFailed && !afterFailed) write(DIFF, diff(before, after));
-            else write(DIFF, "no diff: both phases must finish ok (see " + INFO + ")\n");
+            if (comparable) write(DIFF, diff(before, after));
+            else { StringBuilder d = new StringBuilder("COMPARISON NOT POSSIBLE (this file says nothing about whether the two environments differ):\n"); for (String w : notComparable) d.append("- ").append(w).append('\n'); write(DIFF, d.toString()); }
         } catch (RuntimeException e) { error = e.getClass().getSimpleName(); }
     }
 
@@ -116,15 +126,38 @@ public final class G7BootEnvAuto {
     private static Map<String, Integer> count(List<String> l) { Map<String, Integer> m = new LinkedHashMap<>(); for (String s : l) m.merge(s, 1, Integer::sum); return m; }
     static String kind(String l) { String r = l.startsWith(LINE) ? l.substring(LINE.length()).trim() : l; int sp = r.indexOf(' '); return sp < 0 ? r : r.substring(0, sp); }
 
-    private void writeLines(String name, List<String> lines) { StringBuilder s = new StringBuilder(); for (String l : lines) s.append(l).append('\n'); write(name, s.toString()); }
+    /** value of key=value in a marker text, "?" when absent */
+    static String field(String rest, String key) { for (String t : rest.split("[ ]+")) if (t.startsWith(key + "=")) return t.substring(key.length() + 1); return "?"; }
+
+    /** Reasons a phase's lines cannot stand for the whole environment: no end line, a cap hit, bad checksums, read failures, a truncated walk, an unresolved or mismatching part. */
+    static void why(List<String> lines, List<String> out) {
+        boolean end = false;
+        for (String l : lines) {
+            String k = kind(l);
+            if (k.equals("end")) { end = true;
+                if ("yes".equals(field(l, "io_cap_hit"))) out.add("I/O byte cap hit");
+                if ("yes".equals(field(l, "line_cap_hit"))) out.add("runner line cap hit");
+                String bc = field(l, "bad_checksums"), rf = field(l, "read_failures");
+                if (!"0".equals(bc)) out.add("bad_checksums=" + bc);
+                if (!"0".equals(rf)) out.add("read_failures=" + rf);
+            }
+            if (!k.equals("nvram-raw") && l.contains(" truncated=yes") && !out.contains("a walk was truncated")) out.add("a walk was truncated");
+            if (l.contains("status=unresolved") && !out.contains("a part is unresolved")) out.add("a part is unresolved");
+            if (l.contains("adler=MISMATCH") && !out.contains("an NVRAM checksum mismatches")) out.add("an NVRAM checksum mismatches");
+        }
+        if (!end) out.add("no end line");
+    }
+
+    private boolean writeLines(String name, List<String> lines) { StringBuilder s = new StringBuilder(); for (String l : lines) s.append(l).append('\n'); return write(name, s.toString()); }
 
     /** Creates the folder and the file (CREATE_NEW; a file of the same name in this run's own folder is replaced only through delete of OUR earlier partial, never another run's). */
-    private void write(String name, String text) {
+    private boolean write(String name, String text) {
         try {
             Files.createDirectories(dir.toPath());
             File f = new File(dir, name);
-            if (f.exists() && !f.delete()) { error = "cannot replace " + name; return; }
+            if (f.exists() && !f.delete()) { error = "cannot replace " + name; return false; }
             Files.write(f.toPath(), text.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        } catch (IOException e) { error = e.getClass().getSimpleName() + " " + name; }
+            return true;
+        } catch (IOException e) { error = e.getClass().getSimpleName() + " " + name; return false; }
     }
 }

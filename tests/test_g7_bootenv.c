@@ -21,11 +21,12 @@ static void filehash(const char *p, char out[65], long *mt) {
     size_t n; char *b = slurp(p, &n); struct stat st; stat(p, &st); *mt = (long)st.st_mtime;
     g7be_sha_hex((uint8_t *)b, n, out); free(b);
 }
+static int g_no_raw;   /* 1 = the automatic before/after mode: no raw NVRAM bytes */
 static int run_export(const char *disk, const char *aux, const char *out, const char *clone, uint64_t ecid, const char *rom) {
     int dfd = open(disk, O_RDONLY), afd = open(aux, O_RDONLY);
     if (dfd < 0 || afd < 0) return -1;
     FILE *o = out ? fopen(out, "w") : fopen("/dev/null", "w");
-    G7BeIn in = {.out = o, .disk_fd = dfd, .aux_fd = afd, .aux_hidden = 16384, .clone_name = clone, .rom_path = rom, .ecid = ecid, .ecid_tag = "0123456789abcdef", .ecid_tag_ok = 1};
+    G7BeIn in = {.out = o, .disk_fd = dfd, .aux_fd = afd, .aux_hidden = 16384, .clone_name = clone, .rom_path = rom, .ecid = ecid, .ecid_tag = "0123456789abcdef", .ecid_tag_ok = 1, .no_raw = g_no_raw};
     int rc = g7be_export(&in);
     fclose(o); close(dfd); close(afd);
     return rc;
@@ -69,6 +70,20 @@ int main(int argc, char **argv) {
     CHECK(strstr(A, "generation=17") && strstr(A, "generation=16"), "A: generations 17 (0x11) and 16 (0x10)");
     CHECK(strstr(A, "name=\"auto-boot\"") && strstr(A, "name=\"x-escaped\" len=3 raw=2"), "A: auto-boot and the escaped variable (decoded length 3, raw 2)");
     CHECK(count(A, "g7-bootenv: nvram-raw bank=0 section=system off=") >= 1, "A: raw system bytes of bank 0 are printed");
+    CHECK(strstr(A, "name=\"auto-boot\" len=4 raw=4") && strstr(A, "val=\"true\""), "A: a boot-selection variable (auto-boot) prints its value");
+    CHECK(strstr(A, "name=\"boot-volume\"") && strstr(A, "name=\"boot-volume\" len=") && count(A, "val=") >= 2, "A: boot-volume prints its value too (%d val= fields)", count(A, "val="));
+    { const char *bargs = strstr(A, "name=\"boot-args\""); const char *eol = bargs ? strchr(bargs, '\n') : NULL; CHECK(bargs && eol && !memmem(bargs, (size_t)(eol - bargs), "val=", 4), "A: boot-args and other non-listed variables print NO value"); }
+    {   /* no_raw (the automatic record): the same export without a single raw NVRAM line, everything else (variables, hashes, end line) still there, same input untouched */
+        char oN[600]; snprintf(oN, sizeof oN, "%s/outN.txt", argv[2]);
+        g_no_raw = 1; int rcN = run_export(dA, aA, oN, "clone-A", ecid, rom); g_no_raw = 0;
+        size_t nn; char *N = slurp(oN, &nn);
+        CHECK(rcN == 0, "no_raw export returns 0");
+        CHECK(count(N, "g7-bootenv: nvram-raw") == 0, "no_raw: no nvram-raw / nvram-raw-end line at all (%d)", count(N, "g7-bootenv: nvram-raw"));
+        CHECK(count(N, "g7-bootenv: nvram-var ") == count(A, "g7-bootenv: nvram-var ") && count(N, "g7-bootenv: nvram-sect ") == count(A, "g7-bootenv: nvram-sect "), "no_raw: every NVRAM variable and section line is still printed");
+        CHECK(strstr(N, "raw_bytes=0") && strstr(N, "g7-bootenv: end lines="), "no_raw: end line present, raw_bytes=0");
+        CHECK(count(N, "g7-bootenv: apfs-volume ") == 5 && count(N, "g7-bootenv: gpt-part ") == 3, "no_raw: GPT and APFS lines are unchanged");
+        free(N);
+    }
     CHECK(strstr(B, "g7-bootenv: apfs-container part=auxnx@0x200000") && strstr(B, "name=\"xART\""), "B: the container inside the aux was found by the probe");
     CHECK(strstr(A, "aux-probe gpt=none nxsb_found=0"), "A: aux probe finds no container");
     CHECK(strstr(A, "source=checkpoint"), "A: the newest checkpoint superblock was used");

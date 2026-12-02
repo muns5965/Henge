@@ -253,9 +253,6 @@ x=$(grep -nE 'g7be_emit\([^;]*(ecid|ECID)[^;]*%' $BE | grep -v 'ecid_tag\|ecid_b
 [ "$(grep -c 'boot_env_auto_phase(' $R)" = 3 ] || bad "$R: boot_env_auto_phase must be defined once and called twice (before the machine, after the confirmed stop)"
 grep -q 'cmd.add("--boot-env-auto")' "$CB" || bad "G7CloneBoot: --boot-env-auto must be passed only from the validated field"
 grep -q 'static volatile boolean bootEnvAuto = false;' "$CB" || bad "G7CloneBoot: bootEnvAuto must default to OFF"
-[ "$(grep -c 'boot_env_auto_phase(' $R)" = 3 ] || bad "$R: boot_env_auto_phase must be defined once and called twice (before the machine, after the confirmed stop)"
-grep -q 'cmd.add("--boot-env-auto")' "$CB" || bad "G7CloneBoot: --boot-env-auto must be passed only from the validated field"
-grep -q 'static volatile boolean bootEnvAuto = false;' "$CB" || bad "G7CloneBoot: bootEnvAuto must default to OFF"
 l1=$(grep -n 'if (g_boot_env_export) {' $R | head -1 | cut -d: -f1); l2=$(grep -n 'hv_runner_make_config(&cfg' $R | head -1 | cut -d: -f1); l0=$(grep -n 'hv_clone_open(clone_dir' $R | head -1 | cut -d: -f1)
 { [ -n "$l0" ] && [ -n "$l1" ] && [ -n "$l2" ] && [ "$l0" -lt "$l1" ] && [ "$l1" -lt "$l2" ]; } || bad "$R: the export branch must come after the clone check (hv_clone_open) and before hv_runner_make_config / hv_vm_create"
 grep -q 'g_boot_env_export && direct' $R || bad "$R: --boot-env-export must be refused together with --direct"

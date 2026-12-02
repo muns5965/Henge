@@ -487,7 +487,14 @@ static void g7be_nvram(G7BeCtx *c, const G7BeDev *aux) {
                 size_t el = (size_t)(z - (sb + j)); const uint8_t *eq = memchr(sb + j, '=', el);
                 if (!eq || eq == sb + j) break;
                 size_t nl = (size_t)(eq - (sb + j)), rawl = el - nl - 1; char q[300]; g7be_q(q, sizeof q, sb + j, nl);
-                g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl));
+                {   /* the VALUE (as stored, escaped for printing) of a few boot-selection variables only; every other variable stays name+length+hash. These values hold no secret: a boot command, a GPT/volume-group UUID triple, a flag. */
+                    static const char *const vv[] = {"auto-boot", "boot-volume", "boot-command", "one-time-boot-command", "update-volume", "upgrade-boot-volume", "recovery-boot-mode", "base-system-path", "root-live-fs", "boot-image", NULL};
+                    int want = 0; for (int w = 0; vv[w]; w++) if (nl == strlen(vv[w]) && !memcmp(sb + j, vv[w], nl)) want = 1;
+                    char vq[400] = "";
+                    if (want && rawl <= 160) g7be_q(vq, sizeof vq, (const uint8_t *)eq + 1, rawl);
+                    if (vq[0]) g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x val=%s", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl), vq);
+                    else g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl));
+                }
                 j += el + 1; used = j; nv++;
             }
             size_t used16 = (used + 15) & ~(size_t)15; if (used16 > sl[s]) used16 = sl[s];

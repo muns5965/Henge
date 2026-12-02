@@ -253,7 +253,7 @@ public class G7CloneBootTest {
         {   // automatic before/after record: default OFF; when set it is one plain flag; the runner's phase lines go to files in g7_bootenv_<stamp>, not into the VM log
             check("--boot-env-auto is OFF by default", !G7CloneBoot.bootEnvAuto);
             G7CloneBoot.bootEnvAuto = true;
-            Fake af = new Fake("g7-bootenv-phase: before begin\ng7-bootenv: run clone=clone-003\ng7-bootenv-phase: before end rc=0\nui_runner_vm_clone RESULT: stopped, confirmed (x), ignored input lines 0\ng7-bootenv-phase: after begin\ng7-bootenv: run clone=clone-003\ng7-bootenv-phase: after end rc=0\n", 0, false);
+            Fake af = new Fake("g7-bootenv-phase: before begin\ng7-bootenv: run clone=clone-003\ng7-bootenv: end lines=2 io_bytes=1 io_cap_hit=no line_cap_hit=no bad_checksums=0 read_failures=0 raw_bytes=0\ng7-bootenv-phase: before end rc=0 ms=5\nui_runner_vm_clone RESULT: stopped, confirmed (x), ignored input lines 0\ng7-bootenv-phase: after begin flush=ok\ng7-bootenv: run clone=clone-003\ng7-bootenv: end lines=2 io_bytes=1 io_cap_hit=no line_cap_hit=no bad_checksums=0 read_failures=0 raw_bytes=0\ng7-bootenv-phase: after end rc=0 ms=5\n", 0, false);
             G7CloneBoot.Start as = G7CloneBoot.startWith(sp(af), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
             String ac = String.join(" ", lastCmd);
             G7CloneBoot.bootEnvAuto = false;

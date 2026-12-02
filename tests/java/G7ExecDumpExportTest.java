@@ -28,6 +28,21 @@ public class G7ExecDumpExportTest {
         check("zip: dump files, both logs of THIS run (not the other run's), manifest", n.equals(new TreeSet<>(Arrays.asList("dump/sub/a.bin", "dump/x.spv", "export-info.txt", "export-members.txt", String.format("logs/g7_cboot_%013d.txt", ms - 800), String.format("logs/g7_lagfx_%013d.txt", ms + 120)))));
         check("manifest names run id and both commits", info.contains("run_id=" + id) && info.contains("exporter_henge_commit=henge-sha") && info.contains("exporter_libapplegfx_vulkan_commit=lagfx-sha") && info.contains("run_henge_commit=UNKNOWN") && info.contains("run_libapplegfx_vulkan_commit=UNKNOWN"));   // no run-info: the run's builds are UNKNOWN, never the exporter's
         check("originals untouched", new File(run, "x.spv").length() == 1 && new File(fd, String.format("g7_lagfx_%013d.txt", ms + 120)).isFile());
+        {   // the automatic boot-environment record of THIS run's VM log (same stamp) goes into bootenv/ byte-exact and is listed in export-members.txt; another run's folder does not
+            File beD = new File(fd, String.format("g7_bootenv_%013d", ms - 800)); beD.mkdirs();
+            for (String bn : new String[] {"before.txt", "after.txt", "diff.txt", "info.txt"}) Files.write(new File(beD, bn).toPath(), ("rec-" + bn).getBytes());
+            File ob = new File(fd, String.format("g7_bootenv_%013d", ms + 7777)); ob.mkdirs(); Files.write(new File(ob, "before.txt").toPath(), "OTHER".getBytes());
+            G7ExecDumpExport.Result rb = G7ExecDumpExport.export(fd, rs.get(0), "v", "h", "l", "d");
+            try (ZipFile z = new ZipFile(rb.zip)) {
+                boolean ok = true; int cnt = 0;
+                for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) if (e.nextElement().getName().startsWith("bootenv/")) cnt++;
+                for (String bn : new String[] {"before.txt", "after.txt", "diff.txt", "info.txt"}) { ZipEntry be = z.getEntry("bootenv/" + bn); ok &= be != null && new String(z.getInputStream(be).readAllBytes(), "UTF-8").equals("rec-" + bn); }
+                String mem = new String(z.getInputStream(z.getEntry("export-members.txt")).readAllBytes(), "UTF-8"), inf = new String(z.getInputStream(z.getEntry("export-info.txt")).readAllBytes(), "UTF-8");
+                check("dump ZIP: bootenv/ has this run's four record files byte-exact (none of another run's), listed in export-members.txt, named in export-info.txt", ok && cnt == 4 && mem.contains("name=bootenv/before.txt") && mem.contains("name=bootenv/info.txt") && inf.contains("bootenv_record=g7_bootenv_") && !mem.contains("OTHER"));
+            }
+            rb.zip.delete();   // the next check expects the second export to be "-2"
+            for (File f : beD.listFiles()) f.delete(); beD.delete(); for (File f : ob.listFiles()) f.delete(); ob.delete();   // the later parts of this test count files
+        }
         G7ExecDumpExport.Result r2 = G7ExecDumpExport.export(fd, rs.get(0), "v", "h", "l", "d");
         check("a second export never replaces the first", !r2.zip.equals(r.zip) && r.zip.isFile() && r2.zip.getName().endsWith("-2.zip") && G7ExecLauncher.logFile(fd, r2.zip.getName()) != null);
         check("manifest without frame files says so", info.contains("frame_files=0"));

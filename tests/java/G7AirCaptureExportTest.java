@@ -21,6 +21,9 @@ public class G7AirCaptureExportTest {
         Files.write(new File(fd, String.format("g7_lagfx_%013d.txt", ms)).toPath(), "L".getBytes());              // this run's lagfx log
         Files.write(new File(fd, String.format("g7_cboot_%013d.txt", ms - 1)).toPath(), "C".getBytes());          // its VM log (opened just before)
         Files.write(new File(fd, String.format("g7_lagfx_%013d.txt", ms + 900000)).toPath(), "other".getBytes()); // another run's log
+        File beD = new File(fd, String.format("g7_bootenv_%013d", ms - 1)); beD.mkdirs();                          // this run's automatic boot-environment record (same stamp as its VM log)
+        for (String bn : new String[] {"before.txt", "after.txt", "diff.txt", "info.txt"}) Files.write(new File(beD, bn).toPath(), ("rec-" + bn).getBytes());
+        File otherBe = new File(fd, String.format("g7_bootenv_%013d", ms + 5555)); otherBe.mkdirs(); Files.write(new File(otherBe, "before.txt").toPath(), "OTHER".getBytes());
         new File(root, "run-20260101-000000-000").mkdirs();
         List<G7ExecDumpExport.DumpRun> rs = G7AirCaptureExport.listRuns(root);
         check("two runs listed, newest first", rs.size() == 2 && rs.get(0).id.equals(id));
@@ -33,12 +36,14 @@ public class G7AirCaptureExportTest {
             for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements();) n.add(e.nextElement().getName());
             info = new String(z.getInputStream(z.getEntry("export-info.txt")).readAllBytes(), "UTF-8");
             byte[] vs = z.getInputStream(z.getEntry("aircapture/pipefail_97616db90c97964c/vs.spv")).readAllBytes();
+            boolean beOk = true; for (String bn : new String[] {"before.txt", "after.txt", "diff.txt", "info.txt"}) { ZipEntry be = z.getEntry("bootenv/" + bn); beOk &= be != null && new String(z.getInputStream(be).readAllBytes(), "UTF-8").equals("rec-" + bn); }
+            check("air-capture ZIP: bootenv/ holds THIS run's four record files byte-exact, nothing from another run's folder", beOk && n.stream().filter(x -> x.startsWith("bootenv/")).count() == 4);
             check("a bundle file is byte-exact", Arrays.equals(vs, new byte[] {1, 2, 3, 4}));
         }
         String lg = String.format("logs/g7_lagfx_%013d.txt", ms), cb = String.format("logs/g7_cboot_%013d.txt", ms - 1);
         check("zip holds the whole run folder, THIS run's two logs (not the other run's) and the manifest",
               n.equals(new TreeSet<>(Arrays.asList("aircapture/pipefail_97616db90c97964c/vs.spv", "aircapture/pipefail_97616db90c97964c/state.txt", "aircapture/pipefail_5c94ee185eb48f9c/vs.spv",
-                  "aircapture/segdump_0001.bin", "aircapture/segdump_0002.bin", "aircapture/rejected.air", lg, cb, "export-info.txt"))));
+                  "aircapture/segdump_0001.bin", "aircapture/segdump_0002.bin", "aircapture/rejected.air", lg, cb, "export-info.txt", "bootenv/before.txt", "bootenv/after.txt", "bootenv/diff.txt", "bootenv/info.txt"))));
         check("manifest: run id, counts, log names, commits", info.contains("run_id=" + id) && info.contains("pipefail_bundles=2 segdump_files=2") && info.contains("lagfx_log=g7_lagfx_")
               && info.contains("exporter_henge_commit=henge-sha") && info.contains("exporter_libapplegfx_vulkan_commit=lagfx-sha") && info.contains("unreadable_files=0"));
         check("zip name is served by the log provider's name rule", r.zip.getName().equals("g7_aircap_" + id + ".zip") && G7ExecLauncher.logFile(fd, r.zip.getName()) != null);

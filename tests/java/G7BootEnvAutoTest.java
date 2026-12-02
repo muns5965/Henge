@@ -107,6 +107,39 @@ public class G7BootEnvAutoTest {
         check("skipped after is reported with the flush state", i3.contains("after=skipped") && i3.contains("stop confirmed=0") && i3.contains("stop_final_flush=not-attempted") && i3.contains("comparison=NOT POSSIBLE"));
         check("raw NVRAM is stated as not included", i3.contains("raw_nvram_bytes=not included"));
 
+        // complete is never "yes" for a failed / cut-short phase
+        check("cut-short after: complete=no (never FAILED + complete=yes)", rd(new File(d2, "info.txt")).contains("after=FAILED saved=yes complete=no"));
+        // flush failed: still comparable as READ data, but the final saved state is declared uncertain
+        { File dd = new File(root, "g7_bootenv_flush2"); G7BootEnvAuto c = new G7BootEnvAuto(dd);
+          phase(c, "before", "", "rc=0 ms=1", "g7-bootenv: run a", END_OK);
+          phase(c, "after", " flush=FAILED", "rc=0 ms=1", "g7-bootenv: run a", END_OK);
+          c.finish(0, false);
+          String i = rd(new File(dd, "info.txt")), df = rd(new File(dd, "diff.txt"));
+          check("flush FAILED: comparison=possible (as read) but guest_changes_saved=UNCERTAIN and the diff says it is not proof", i.contains("comparison=possible") && i.contains("guest_changes_saved=UNCERTAIN") && df.startsWith("NOTE: final flush was FAILED") && df.contains("identical")); }
+        { File dd = new File(root, "g7_bootenv_flush3"); G7BootEnvAuto c = new G7BootEnvAuto(dd);
+          phase(c, "before", "", "rc=0 ms=1", "g7-bootenv: run a", END_OK); phase(c, "after", " flush=ok", "rc=0 ms=1", "g7-bootenv: run a", END_OK); c.finish(0, false);
+          check("flush ok: guest_changes_saved=confirmed", rd(new File(dd, "info.txt")).contains("guest_changes_saved=confirmed")); }
+        // info.txt / diff.txt save failures
+        { File dd = new File(root, "g7_bootenv_diffblock"); dd.mkdirs(); File blk = new File(dd, "diff.txt"); blk.mkdirs(); new File(blk, "x").createNewFile();
+          G7BootEnvAuto c = new G7BootEnvAuto(dd);
+          phase(c, "before", "", "rc=0 ms=1", "g7-bootenv: run a", END_OK); phase(c, "after", " flush=ok", "rc=0 ms=1", "g7-bootenv: run a", END_OK); c.finish(0, false);
+          check("diff.txt cannot be written: info says diff_saved=NO and carries the write_error", rd(new File(dd, "info.txt")).contains("diff_saved=NO") && rd(new File(dd, "info.txt")).contains("write_error=") && c.infoSaved()); }
+        { File dd = new File(root, "g7_bootenv_infoblock"); dd.mkdirs(); File blk = new File(dd, "info.txt"); blk.mkdirs(); new File(blk, "x").createNewFile();
+          G7BootEnvAuto c = new G7BootEnvAuto(dd);
+          phase(c, "before", "", "rc=0 ms=1", "g7-bootenv: run a", END_OK); phase(c, "after", " flush=ok", "rc=0 ms=1", "g7-bootenv: run a", END_OK); c.finish(0, false);
+          check("info.txt cannot be written: infoSaved() is false (the launcher logs it)", !c.infoSaved()); }
+        // limited evidence: not comparable as a whole (truncated walk), but the NVRAM lines of both phases are intact -> limited diff, never 'identical' as a whole claim
+        { File dd = new File(root, "g7_bootenv_limited"); G7BootEnvAuto c = new G7BootEnvAuto(dd);
+          phase(c, "before", "", "rc=0 ms=1", "g7-bootenv: run clone=x rom_sha256=aa", "g7-bootenv: nvram-bank part=0 generation=1 adler=ok", "g7-bootenv: nvram-var bank=0 section=system name=boot-volume len=3 raw=3 fnv=00000001", "g7-bootenv: apfs-dir vol=1 truncated=yes", END_OK);
+          phase(c, "after", " flush=ok", "rc=0 ms=1", "g7-bootenv: run clone=x rom_sha256=aa", "g7-bootenv: nvram-bank part=0 generation=2 adler=ok", "g7-bootenv: nvram-var bank=0 section=system name=boot-volume len=3 raw=3 fnv=00000009", "g7-bootenv: apfs-dir vol=1 truncated=yes", END_OK);
+          c.finish(0, false);
+          String df = rd(new File(dd, "diff.txt"));
+          check("limited evidence: header says NOT POSSIBLE, then a LIMITED ROM+NVRAM diff that shows the boot-volume change", df.startsWith("COMPARISON NOT POSSIBLE") && df.contains("LIMITED EVIDENCE") && df.contains("+ g7-bootenv: nvram-var bank=0 section=system name=boot-volume len=3 raw=3 fnv=00000009") && !df.contains("apfs-dir vol=1 truncated=yes\n+")); }
+        { File dd = new File(root, "g7_bootenv_nolimited"); G7BootEnvAuto c = new G7BootEnvAuto(dd);
+          String capEnd = "g7-bootenv: end lines=5 io_bytes=1 io_cap_hit=yes line_cap_hit=no bad_checksums=0 read_failures=0 raw_bytes=0";
+          phase(c, "before", "", "rc=0 ms=1", "g7-bootenv: nvram-bank part=0 generation=1 adler=ok", capEnd);
+          phase(c, "after", " flush=ok", "rc=0 ms=1", "g7-bootenv: nvram-bank part=0 generation=2 adler=ok", END_OK); c.finish(0, false);
+          check("an I/O cap hit gives NO limited evidence (the NVRAM lines may be cut)", !rd(new File(dd, "diff.txt")).contains("LIMITED EVIDENCE")); }
         File log = new File(root, "g7_cboot_20261202-181400.txt");
         check("dirFor finds the folder of this VM log", d.equals(G7BootEnvAuto.dirFor(root, log)));
         check("dirFor: another run has none", G7BootEnvAuto.dirFor(root, new File(root, "g7_cboot_20261202-190000.txt")) == null);

@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
     CHECK(strstr(A, "generation=17") && strstr(A, "generation=16"), "A: generations 17 (0x11) and 16 (0x10)");
     CHECK(strstr(A, "name=\"auto-boot\"") && strstr(A, "name=\"x-escaped\" len=3 raw=2"), "A: auto-boot and the escaped variable (decoded length 3, raw 2)");
     CHECK(count(A, "g7-bootenv: nvram-raw bank=0 section=system off=") >= 1, "A: raw system bytes of bank 0 are printed");
-    CHECK(strstr(A, "name=\"auto-boot\" len=4 raw=4") && strstr(A, "val=\"true\""), "A: a boot-selection variable (auto-boot) prints its value");
+    CHECK(strstr(A, "name=\"auto-boot\" len=4 raw=4") && strstr(A, "val_status=escaped_raw val=\"true\""), "A: a boot-selection variable (auto-boot) prints its value");
     CHECK(strstr(A, "name=\"boot-volume\"") && strstr(A, "name=\"boot-volume\" len=") && count(A, "val=") >= 2, "A: boot-volume prints its value too (%d val= fields)", count(A, "val="));
     { const char *bargs = strstr(A, "name=\"boot-args\""); const char *eol = bargs ? strchr(bargs, '\n') : NULL; CHECK(bargs && eol && !memmem(bargs, (size_t)(eol - bargs), "val=", 4), "A: boot-args and other non-listed variables print NO value"); }
     {   /* no_raw (the automatic record): the same export without a single raw NVRAM line, everything else (variables, hashes, end line) still there, same input untouched */

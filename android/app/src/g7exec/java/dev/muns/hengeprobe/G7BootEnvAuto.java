@@ -26,7 +26,7 @@ public final class G7BootEnvAuto {
     private String phase;                       // null outside a phase
     private final List<String> before = new ArrayList<>(), after = new ArrayList<>();
     private boolean beforeDone, afterDone, beforeFailed, afterFailed, afterSkipped, truncated;
-    private boolean beforeSaved, afterSaved;      // the FILE was written (separate from the runner's rc=0)
+    private boolean beforeSaved, afterSaved, infoSaved = true, diffSaved;      // the FILE was written (separate from the runner's rc=0)
     private final List<String> beforeWhy = new ArrayList<>(), afterWhy = new ArrayList<>();   // why a phase's record is not complete (caps, bad checksums, read failures, truncated walks, no end line)
     private String beforeMs = "?", afterMs = "?", flush = "?";   // timings of the two exports (runner clock) and the final-flush state of the stop
     private String skipNote = "";
@@ -81,7 +81,7 @@ public final class G7BootEnvAuto {
     public void finish(int exitCode, boolean cancelled) {
         try {
             if (phase != null) { // the process ended inside a phase: keep what arrived, say so
-                if (phase.equals("before")) { beforeSaved = writeLines(BEFORE, before); beforeDone = true; beforeFailed = true; } else { afterSaved = writeLines(AFTER, after); afterDone = true; afterFailed = true; }
+                if (phase.equals("before")) { beforeSaved = writeLines(BEFORE, before); beforeDone = true; beforeFailed = true; why(before, beforeWhy); } else { afterSaved = writeLines(AFTER, after); afterDone = true; afterFailed = true; why(after, afterWhy); }
                 phase = null;
             }
             List<String> notComparable = new ArrayList<>();
@@ -91,8 +91,8 @@ public final class G7BootEnvAuto {
             boolean comparable = notComparable.isEmpty();
             StringBuilder info = new StringBuilder();
             info.append("boot environment record (automatic, read-only; the runner printed it, nothing here opened the clone)\n");
-            info.append("before=").append(beforeDone ? (beforeFailed ? "FAILED" : "ok") : "missing").append(" saved=").append(beforeSaved ? "yes" : "no").append(" complete=").append(beforeDone && beforeWhy.isEmpty() ? "yes" : "no").append(" lines=").append(before.size()).append(" export_ms=").append(beforeMs).append('\n');
-            info.append("after=").append(afterDone ? (afterFailed ? "FAILED" : "ok") : afterSkipped ? "skipped" : "missing").append(" saved=").append(afterSaved ? "yes" : "no").append(" complete=").append(afterDone && afterWhy.isEmpty() ? "yes" : "no").append(" lines=").append(after.size()).append(" export_ms=").append(afterMs).append('\n');
+            info.append("before=").append(beforeDone ? (beforeFailed ? "FAILED" : "ok") : "missing").append(" saved=").append(beforeSaved ? "yes" : "no").append(" complete=").append(beforeComplete() ? "yes" : "no").append(" lines=").append(before.size()).append(" export_ms=").append(beforeMs).append('\n');
+            info.append("after=").append(afterDone ? (afterFailed ? "FAILED" : "ok") : afterSkipped ? "skipped" : "missing").append(" saved=").append(afterSaved ? "yes" : "no").append(" complete=").append(afterComplete() ? "yes" : "no").append(" lines=").append(after.size()).append(" export_ms=").append(afterMs).append('\n');
             info.append("stop_final_flush=").append(flush).append("   (ok = the disks were flushed and the flush call succeeded; FAILED/not-attempted = the after record may not show everything the guest wrote)\n");
             if (afterSkipped) info.append("after_note=").append(skipNote).append('\n');
             if (!afterDone && !afterSkipped) info.append("after_note=the runner ended before the after phase (crash, kill, or the stop was not confirmed); the before record is still valid\n");
@@ -100,12 +100,37 @@ public final class G7BootEnvAuto {
             info.append("raw_nvram_bytes=not included (the detailed --boot-env-export prints them)\n");
             info.append("comparison=").append(comparable ? "possible" : "NOT POSSIBLE").append('\n');
             for (String w : notComparable) info.append("not_comparable_because=").append(w).append('\n');
+            boolean flushOk = "ok".equals(flush);
+            info.append("guest_changes_saved=").append(afterDone && !afterFailed ? (flushOk ? "confirmed (final flush ok)" : "UNCERTAIN (final flush " + flush + "): the files below compare what was READ from the disks, not necessarily what the guest finished writing") : "n/a").append('\n');
+            StringBuilder dtxt = new StringBuilder();
+            if (comparable) {
+                if (!flushOk) dtxt.append("NOTE: final flush was ").append(flush).append(" - this compares the disk data as read; it is NOT proof of the guest's final saved state.\n");
+                dtxt.append(diff(before, after));
+            } else {
+                dtxt.append("COMPARISON NOT POSSIBLE (this file says nothing about whether the two environments differ as a whole):\n"); for (String w : notComparable) dtxt.append("- ").append(w).append('\n');
+                String lim = limited(before, after, beforeDone && afterDone && !beforeFailed && !afterFailed && benign(beforeWhy) && benign(afterWhy));
+                if (lim != null) dtxt.append(lim);
+            }
+            diffSaved = write(DIFF, dtxt.toString());
+            info.append("diff_saved=").append(diffSaved ? "yes" : "NO").append('\n');
             if (!error.isEmpty()) info.append("write_error=").append(error).append('\n');
-            write(INFO, info.toString());
-            if (comparable) write(DIFF, diff(before, after));
-            else { StringBuilder d = new StringBuilder("COMPARISON NOT POSSIBLE (this file says nothing about whether the two environments differ):\n"); for (String w : notComparable) d.append("- ").append(w).append('\n'); write(DIFF, d.toString()); }
+            infoSaved = write(INFO, info.toString());
         } catch (RuntimeException e) { error = e.getClass().getSimpleName(); }
     }
+
+    /** LIMITED evidence when the whole record cannot be compared: the ROM line and the NVRAM lines of the two phases, only if BOTH phases ended normally and each has an NVRAM bank line and no NVRAM checksum problem. null otherwise. Never says "identical". */
+    static String limited(List<String> a, List<String> b, boolean bothRan) {
+        if (!bothRan) return null;
+        List<String> la = pick(a), lb = pick(b);
+        if (!has(la, "nvram-bank") || !has(lb, "nvram-bank")) return null;
+        for (String l : la) if (l.contains("adler=MISMATCH")) return null;
+        for (String l : lb) if (l.contains("adler=MISMATCH")) return null;
+        return "LIMITED EVIDENCE (ROM and NVRAM lines only; the rest of the environment was not comparable; absence of a difference here proves nothing about the rest):\n" + diff(la, lb);
+    }
+    /** only reasons that leave the NVRAM/ROM lines trustworthy (a cut APFS walk, an unresolved part); caps, bad checksums, read failures or a missing end line do not */
+    private static boolean benign(List<String> why) { for (String w : why) if (!w.equals("a walk was truncated") && !w.equals("a part is unresolved")) return false; return true; }
+    private static List<String> pick(List<String> l) { List<String> o = new ArrayList<>(); for (String s : l) { String k = kind(s); if (k.equals("run") || k.startsWith("nvram-")) o.add(s); } return o; }
+    private static boolean has(List<String> l, String kind) { for (String s : l) if (kind(s).equals(kind)) return true; return false; }
 
     /** Line diff of two exports: lines only in BEFORE ("-") and only in AFTER ("+"), grouped by the record kind (first word after "g7-bootenv: "). Order = first appearance. */
     public static String diff(List<String> a, List<String> b) {
@@ -125,6 +150,12 @@ public final class G7BootEnvAuto {
 
     private static Map<String, Integer> count(List<String> l) { Map<String, Integer> m = new LinkedHashMap<>(); for (String s : l) m.merge(s, 1, Integer::sum); return m; }
     static String kind(String l) { String r = l.startsWith(LINE) ? l.substring(LINE.length()).trim() : l; int sp = r.indexOf(' '); return sp < 0 ? r : r.substring(0, sp); }
+
+    /** complete = the phase ended by itself, the runner export succeeded, nothing was cut (caps, bad checksums, read failures, truncated walks, missing end line, Java cap) and the file was saved. */
+    private boolean beforeComplete() { return beforeDone && !beforeFailed && beforeWhy.isEmpty() && beforeSaved && !truncated; }
+    private boolean afterComplete() { return afterDone && !afterFailed && afterWhy.isEmpty() && afterSaved && !truncated; }
+    /** false when info.txt itself could not be written (then the rest of the record is the only evidence; the launcher logs this) */
+    public boolean infoSaved() { return infoSaved; }
 
     /** value of key=value in a marker text, "?" when absent */
     static String field(String rest, String key) { for (String t : rest.split("[ ]+")) if (t.startsWith(key + "=")) return t.substring(key.length() + 1); return "?"; }

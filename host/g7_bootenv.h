@@ -487,12 +487,14 @@ static void g7be_nvram(G7BeCtx *c, const G7BeDev *aux) {
                 size_t el = (size_t)(z - (sb + j)); const uint8_t *eq = memchr(sb + j, '=', el);
                 if (!eq || eq == sb + j) break;
                 size_t nl = (size_t)(eq - (sb + j)), rawl = el - nl - 1; char q[300]; g7be_q(q, sizeof q, sb + j, nl);
-                {   /* the VALUE (as stored, escaped for printing) of a few boot-selection variables only; every other variable stays name+length+hash. These values hold no secret: a boot command, a GPT/volume-group UUID triple, a flag. */
+                {   /* the VALUE of a few boot-selection variables only, as STORED and escaped for printing (val_status=escaped_raw): this is NOT an interpretation of what the bytes mean. A value longer than 160 bytes is not printed
+                       (val_status=omitted_length_limit). Every other variable stays name+length+hash. Boot commands and paths may carry machine-specific identifiers, so the list is short and the ZIP must be treated as a diagnostic file. */
                     static const char *const vv[] = {"auto-boot", "boot-volume", "boot-command", "one-time-boot-command", "update-volume", "upgrade-boot-volume", "recovery-boot-mode", "base-system-path", "root-live-fs", "boot-image", NULL};
                     int want = 0; for (int w = 0; vv[w]; w++) if (nl == strlen(vv[w]) && !memcmp(sb + j, vv[w], nl)) want = 1;
                     char vq[400] = "";
                     if (want && rawl <= 160) g7be_q(vq, sizeof vq, (const uint8_t *)eq + 1, rawl);
-                    if (vq[0]) g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x val=%s", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl), vq);
+                    if (vq[0]) g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x val_status=escaped_raw val=%s", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl), vq);
+                    else if (want) g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x val_status=omitted_length_limit", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl));
                     else g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl));
                 }
                 j += el + 1; used = j; nv++;

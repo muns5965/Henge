@@ -1648,3 +1648,17 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **미확인/검증 불가**: Mesa `nir_lower_int64.c`는 검토 문서가 제시한 것이며 이번에 직접 열어 보지 못했다. ANGLE의 시험 제외 목록(expectations)·`ParseQualcommVulkanDriverVersion` 본문, reims-os-vgpu·Asahi 실험·Windows 파생 저장소, metal2vulkan `METAL-COVERAGE.md` 본문·검증 crate는 아직 읽지 않았다. FAST-PATHS.md는 내가 읽을 때는 조회됐으나 검토 측은 master 404로 보고 → 어느 쪽이 맞는지 확인하지 않았고 인용은 보류.
 - **UberShader 확보**: 이 환경에 남은 자료(Y700 로그 2건)에는 대형 fs 전체 덤프가 없다. 이전 세션의 S26/S8/Y700 AIR 캡처·ZIP은 현재 환경에서 찾지 못했다(탐색: /tmp, 파일시스템 전체의 .spv/aircapture/pipefail_* 검색). 사용자가 보유한 이전 실행 ZIP에 `g7_aircapture`가 있으면 그것으로 시도 가능하며, 없으면 pipefail 번들을 ZIP에 자동 포함하는 수정이 먼저 필요하다.
 - **시험 강화**: `tests/spv-real-modules-unit.c`가 이제 `MANIFEST.sha256`로 7개 파일명·SHA-256을 고정(정확히 7개), 각 변환 단계마다 spirv-val, Output 변수 (id, 포인터 타입, Location/BuiltIn) 서명 불변, EntryPoint 수 불변, 크기 비증가를 검사한다. 여전히 **의미 동일성 검증이 아니다**(lavapipe 렌더 비교는 미구현).
+
+## 194. 대형 UberShader 오프라인 확보·재현, 1.3 조합 행 M23, Y700 ZIP에 번들이 없던 원인 (libapplegfx-vulkan 9fb9250)
+
+- **정정(원장 193)**: "이전 세션의 S26/S8/Y700 AIR 캡처·ZIP은 찾지 못했다"는 틀렸다. `/tmp` 아래 `g7_aircap_*`·`g7_export_*` ZIP과 풀린 `aircapture/pipefail_*`가 있었고, 검색 범위가 좁았을 뿐이다. 대형 FS(`fs.spv` 255 KB급)·`fs.bc`(75,600 B)가 166개 파일로 존재하며 **해시로는 5종**(AIR 1, SPIR-V 4개 빌드: 255288/255412/255496/255588 B)이다.
+- **OpCopyLogical**: 최신 255588 B 모듈(`spirv-dis`)에서 0건. 검토문의 검사와 일치. ANGLE #343218484의 결함 명령은 이 모듈에 없다.
+- **같은 셰이더 계열(구조 일치)**: Y700 로그의 FS a1354671b7dbcd8b(412,340 B)와 255 KB 모듈은 blocks 723, br 625, br_cond 14, image sample 72가 같다. 해시가 같다는 뜻은 아니다.
+- **Int64**: 255 KB 모듈은 Int64·Int8·Int16·Float16·InputAttachment·VariablePointers를 선언한다. Y700은 `shaderInt64=0`이고 실패 로그의 `caps_mask=0x113f89e`는 bit0(INT64)=0이다. 즉 Y700용은 Int64가 좁혀진 번역이다.
+- **오프라인 재현**: `fs.bc`를 현재 소스로 번역: 좁힘 끔 → 255,496 B(기존 `bnew`와 SHA-256 동일), 좁힘 켬 → **412,424 B / 103,106 words**(Y700 a1354: 412,340 B / 103,085 words). 약 0.02% 차이는 빌드 시점·VS 키 연결(여기선 NULL) 때문으로 추정하며 확정은 아니다. 좁힌 모듈은 Int64 타입·capability가 없고 `spirv-val` 통과.
+- **M17–M21 체인 효과(UberShader)**: 255,588 B → 252,268 B(−1.3%), 좁힌 모듈 103,106 → 102,129 words(−0.9%). `spirv-opt` DCE는 0% 감소. capability는 Int8·Int16·Float16(·Int64)이 모두 실제 사용 중이라 제거되지 않는다. **결론: M17–M21은 UberShader 축소 변형(#10)이 될 수 없다.** 축소하려면 함수 상수/분기 특수화 등 다른 방법이 필요하다(미설계).
+- **M23(신규 행)**: SPIR-V 1.3(`downgrade13`) + M17–M22 조합. `downgrade13`은 헤더만 바꾸지 않고 OpEntryPoint 인터페이스의 비 Input/Output id 25개 제거, 스칼라 조건 벡터 OpSelect 29개를 bool 벡터 조건으로 재작성한다(UberShader 기준). 실제 모듈 7종 전부와 UberShader 두 형태가 `spirv-val --target-env vulkan1.1`을 통과(`tests/spv-real-modules-unit.c` 확장).
+- **`tests/uber-offline-unit.c`**: `LAGFX_UBER_AIR`로 받은 AIR를 좁힘 유무로 번역해 Int64 유무, 두 형태의 구조 수 일치, 1.4·1.3 체인의 단계별 spirv-val을 검사. Apple 유래 AIR는 저장소에 넣지 않고 없으면 meson skip(77).
+- **Y700 ZIP에 번들이 없던 원인**: 08:15 실행은 `pipefail_*` 8개를 `g7_aircapture/run-20261202-081504-684/`에 기록했다(로그 확인). 그러나 그 ZIP을 만든 APK는 Henge `02ee934`(현재 HEAD보다 223커밋 앞선 빌드)이고, `aircapture/`를 ZIP에 넣는 내보내기(`ebb2f51`, 원장 109)가 그 빌드에는 없었다. 현재 HEAD의 내보내기는 실행 목록에서 "분석 번들"이 있는 실행의 `aircapture/`를 포함한다. 새 APK를 같은 앱 위에 설치하면 기기에 남은 번들로 다시 내보낼 수 있을 것으로 예상되나 **기기에서는 미확인**.
+- **호스트 시험**: meson 244 OK / 0 FAIL / 3 skip. 제품 그래픽 경로 변경은 없다(진단 행 M23과 시험만 추가).
+- **미완료**: lavapipe 렌더 비교, `pin32=no`↔Cluster32 대조, Mesa int64 lowering·reims-os-vgpu 조사.

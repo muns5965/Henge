@@ -1622,3 +1622,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **분리 행 추가**: M17v/f, M18v/f, M19v/f, M21v/f(VS만·FS만), M18b(FConvert 변환만, Float16 타입·capability는 유지) → 성공 행이 나오면 VS/FS, FConvert/capability가 분리된다.
 - **시험**: 실제 FS 87ecc059(1272 B)는 이 환경에 파일이 없다(export에는 해시·로그만, pipefail 번들 미포함) → 같은 특징(미사용 8비트 SSBO + Float16 왕복 + Int8/8·16비트 저장 capability, SPIR-V 1.4 인터페이스)을 spirv-as로 만든 합성 FS로 대체. 실제 파일 시험은 번들 확보 후 필요. ASan/UBSan 통과, meson 243 OK/0 FAIL/2 skip. CI(ci.yml)에 LAGFX_REQUIRE_SPIRV_VAL=1을 추가해 spirv-val 부재 시 실패.
 - **미수행**: lavapipe 렌더 비교(좌표·색), pipefail 번들 ZIP 포함. M18은 반올림·비정규수 차이 가능성 때문에 계속 진단 전용.
+
+191. **실제 FS 복원 + SPIRV-Tools 비교 + M22(libapplegfx-vulkan e55a869, pin 갱신)** — 리뷰 두 건("로그에서 FS 복원 가능", "SPIRV-Tools 재사용")을 확인하고 반영했다(호스트 시험만, 기기 미검증).
+- **실제 FS 복원**: 지난 보고에서 "FS 파일 없음"이라 한 것은 export에 pipefail 번들이 없다는 뜻이었으나, 로그의 `pipeline-build-fail-spv` 줄(fs 10줄, vs 13줄)이 모듈 전체를 담고 있어 복원 가능했다(정정). 복원 FS 1272 B, SHA-256 3f3bb551…503d9f(리뷰 값과 일치), VS는 기존 bff4와 바이트 동일, 둘 다 spirv-val(vulkan1.1spv1.4) 통과. 합성 FS 대신 실제 FS를 단위 시험 고정 데이터로 사용(합성 FS는 경계 시험용으로 유지).
+- **실제 FS 결과**: FS는 SSBO(Binding 16, 8/16비트 멤버)가 entry-point 인터페이스에만 이름이 있을 뿐 함수에서 쓰이지 않는다. M17–M21 체인 적용 결과 318 → 106워드, capability 5 → 1(Shader만), 구조체 3 → 0, SSBO 제거, FConvert 쌍 → OpQuantizeToF16 1, spirv-val 통과. 같은 모듈에 spirv-opt(simplify + aggressive DCE + dead const/variables/members)와 -O를 적용하면 318 → 301워드이고 capability 5·SSBO가 그대로다(인터페이스 목록 참조를 사용으로 취급, FConvert 쌍도 유지). 즉 이 모듈에서는 spirv-opt가 대체재가 되지 못한다. (VS bff4: 원본 407 → 체인 349워드·capability 2→1·FConvert 0·구조체 1; spirv-opt 373워드.)
+- **SPIRV-Tools 재사용 판단**: 호스트에서는 교차 검증용 기준값으로 사용(tools/spv-compare.sh). 기기 안 in-process 경로는 SPIRV-Tools를 링크하지 않는다(Android 빌드에 spirv-opt가 없고, 위 결과처럼 FP16 왕복·인터페이스-전용 SSBO를 처리하지 못함). 기기에서 어떤 변형이 -13을 바꾸는지 확인된 뒤에 필요한 패스만 정책으로 승격한다. 변형 의미(FP16 보존)가 필요한 부분은 직접 구현 유지.
+- **M22(신규)**: 리뷰 지적대로 VS는 Location 1·2 입력을 선언하고 읽지 않는다(Location 0·3만 사용). 읽히지 않는 Location Input 변수를 셰이더·entry-point 인터페이스에서 제거하는 행 M22, 거기에 디코딩된 vertex attribute 제거(M15 방식)를 더한 M22n. 파이프라인 쪽 attribute는 셰이더가 쓰지 않아도 합법이라 그대로 둔다.
+- **분류 정정 반영**: 636d180b는 필수 GPU 기능 부재가 아니라 변환 코드/파이프라인 구성과 Qualcomm 컴파일러 호환성 문제로 분류(모듈은 accepted, 실패는 vkCreateGraphicsPipelines -13). Compute 204건·541 mapped texture 160건은 셰이더 변형으로 해결되지 않는 별도 구현 항목(#18·#20)으로 유지.
+- 미수행: lavapipe 렌더 비교, 드라이버 id/버전 기반 정책 구조(vkd3d-proton식 quirk) — 기기에서 성공 변형이 나온 뒤에 설계.

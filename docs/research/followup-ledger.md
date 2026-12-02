@@ -1614,3 +1614,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - 각 행은 패턴이 없으면 n/a(가짜 BUILT 없음). VS·FS 각각 적용 여부가 note에 분리 표시. 이미 실패한 변형(SPIR-V 1.3, stage flag, Undef→Null, Half4→Float4, 실 VS+stub FS)은 반복하지 않았고 기존 행 그대로. GPU 이름 분기 없음(진단 행은 LAGFX_PIPELINE_MATRIX 켰을 때만).
 - 호스트: bff4 MVP vs 픽스처로 단위 시험 `spv-body-variants-unit`(spirv-val vulkan1.1spv1.4 통과, 체인 적용 후 구조체·half·Float16 capability 없음, 재적용 0건), matrix 시험에 M17–M21 보고 확인, meson 전체 243 OK / 0 FAIL / 2 skip. 미확인: 의미 동일성(좌표·색·반올림)은 lavapipe 렌더 비교가 아직 없어 **검증 안 됨**(M18 한정 반올림 차이 가능).
 - 기기 시험 필요: Y700 시스템 드라이버, clone-001, LAGFX_PIPELINE_MATRIX 켜고 M15/M16/M17–M21 결과(특히 M17 단독 vs M18 vs M16)를 받아야 -13 원인이 구조체/half/SSBO/상태 중 무엇인지 갈린다.
+
+190. **M17–M21 검토 반영(libapplegfx-vulkan b2f111b, pin 갱신)** — 소스 검토 지적을 코드로 확인해 수정했다(구현·호스트 시험만, 기기 미검증).
+- **M18**: 지적대로 "원래 타입으로 복귀"만 검사했다. 이제 결과 float 폭 32 → 중간 폭 16 → 같은 레인 수일 때만 QuantizeToF16으로 바꾼다. 음성 시험(f32→f64→f32, 역방향 f16→f32→f16)이 건드려지지 않음을 확인.
+- **M20**: 지적대로 항상 첫 벡터에서 추출했다. 이제 인덱스 ≥ 첫 벡터 레인 수면 두 번째 벡터에서 (c−n1)을 추출하고 범위·성분 타입을 검사한다. 시험: 4+4의 5→두번째[1], 첫번째[2], 2+4의 3→두번째[1].
+- **M19**: 지적 일부는 사실이었다. 리터럴을 ID로 센 결과가 실제 시험에서 나타났다(OpTypeVector의 레인 수 4가 %4를 살려 둠 → SSBO가 안 지워짐). 주요 opcode의 리터럴 위치를 구분하도록 고쳤고, 목록에 없는 opcode는 계속 보수적(과대 계수=코드 유지)이다. EntryPoint 인터페이스 1024 초과는 조용한 절단 대신 실패로 처리. Decoration ID형(332/5632/5633) 대상 정리 추가, 데코레이션 그룹이 있으면 전역 제거를 하지 않는다. DCE 반복 32회 제한은 유지(고정점 도달 못 하면 남을 뿐 잘못 지우지 않음).
+- **분리 행 추가**: M17v/f, M18v/f, M19v/f, M21v/f(VS만·FS만), M18b(FConvert 변환만, Float16 타입·capability는 유지) → 성공 행이 나오면 VS/FS, FConvert/capability가 분리된다.
+- **시험**: 실제 FS 87ecc059(1272 B)는 이 환경에 파일이 없다(export에는 해시·로그만, pipefail 번들 미포함) → 같은 특징(미사용 8비트 SSBO + Float16 왕복 + Int8/8·16비트 저장 capability, SPIR-V 1.4 인터페이스)을 spirv-as로 만든 합성 FS로 대체. 실제 파일 시험은 번들 확보 후 필요. ASan/UBSan 통과, meson 243 OK/0 FAIL/2 skip. CI(ci.yml)에 LAGFX_REQUIRE_SPIRV_VAL=1을 추가해 spirv-val 부재 시 실패.
+- **미수행**: lavapipe 렌더 비교(좌표·색), pipefail 번들 ZIP 포함. M18은 반올림·비정규수 차이 가능성 때문에 계속 진단 전용.

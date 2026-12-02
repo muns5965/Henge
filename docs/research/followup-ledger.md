@@ -1687,3 +1687,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **블록 간 가드 재사용(자체 구현)은 보류**: 남은 이유가 없다(상수 접기 후 증가 +1.7%).
 - **적용 범위**: 이 변경은 Int64 lowering을 쓰는 기기(`shaderInt64=0`, 예: Y700)에만 영향을 준다. S26처럼 `shaderInt64=1`이면 lowering이 실행되지 않아 영향이 없다(경로 선택 로직은 변경하지 않음).
 - **미검증**: Y700 실기에서 -13이 바뀌는지, 렌더 출력 동일성(lavapipe 변환 전후 비교).
+
+## 197. 상수 접기 보완(할당 실패·경계 시험)과 568ddf2 APK 빌드 실패 원인
+
+- **검토 지적 수용(할당 실패)**: `spv_lower_int64.c`는 `klo_id/klo_val/khi_val/kok` 4개를 할당하고 사용처는 `kok`만 검사했다. `kok`만 성공하고 다른 배열이 NULL이면 역참조가 가능했다(실제 기기 충돌은 관측되지 않음, 소스상 결함). 수정: 하나라도 실패하면 4개를 모두 해제하고 NULL로 두어 접기를 끈다(가드는 기존대로 생성). 실패 경로는 `LAGFX_TEST_NO_CONST_FOLD=1`로 강제해 시험한다.
+- **경계 시험 14케이스**(`tests/spv-lower-int64-guard-memo-unit.c`): OpConstantNull(UberShader의 `%108`), 0x00000000FFFFFFFF, 0xFFFFFFFFFFFFFFFF(−1), 0xFFFFFFFF80000000(부호 확장), 상위 워드가 0이 아닌 상수 2종(0x100000002, 0xFFFFFFFF00000001은 일반 경로), OpVectorInsertDynamic·OpAccessChain의 상수/로드 인덱스, 서로 다른 인덱스 비병합, 접기 비활성 경로. 접힌 케이스는 가드 수뿐 아니라 **첫 인덱스 피연산자가 기대한 32비트 OpConstant 값**임을 검사한다(구조만이 아니라 값). 모든 케이스 spirv-val 통과. 단, 실행 결과 비교(렌더/수치)는 아직 아니다.
+- **568ddf2 APK 빌드 실패(검토 보고 확인)**: `turnip` 성공, `turnip-a8xx` 실패, `apk` 건너뜀. 실패 로그: Mesa(`gitlab.freedesktop.org/mesa/mesa.git`) clone 중 `RPC failed; curl 56 Recv failure: Connection reset by peer` / `early EOF`. 셰이더·lagfx 코드와 무관한 외부 저장소 네트워크 오류. 따라서 상수 접기가 적용된 APK는 568ddf2에서 생성되지 않았고, 065dfb1 APK(블록별 재사용만 적용, UberShader 337 KB 수준)가 마지막 성공 빌드다.

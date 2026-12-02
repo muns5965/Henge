@@ -1729,3 +1729,14 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **조사(웹)**: Apple 포럼(`startUpFromMacOSRecovery`, 방식 설명 없음), UTM issue 3904 comment(macOS 12 우회법: 부팅 불가 디스크→강제 종료→Startup Disk→Recovery, NVRAM·boot-args·시작 옵션 미언급), steven-michaud gist(방식 없이 위 코멘트 링크만), Asahi 부팅 모드 표, Apple Platform Security. **vma2 Recovery 선택자를 확정한 자료 없음.**
 - **후보 정리**: `recovery-boot-selection.md` §7 표(A NVRAM boot-command, B iBoot 프롬프트+USB, C 부팅 실패 후 Startup Disk 경유, D Virtualization.framework 비공개 옵션, E 하드웨어 신호, F boot-volume/Preboot, G Intel식 변수). 구현 가능성 높은 순: B(기존 코드, 새 복제본, 읽기 먼저) → A(값 확인 후 한 변수) → F.
 - **하지 않은 것**: 쓰기 기반 선택자, G7BootMode 변경(normal만). 기기 시험 요청은 기존 001→003→004 읽기 전용 `--boot-env-export`뿐.
+
+## 203. 12/3 검토 2건 반영: 화면 출처 정책 수정 + 검증 대기 12건 전수 재검증
+- **화면 출처(구현, 88627b3)**: `host/display_policy.h`(순수 함수) + `host/vm.c`. 유효(비검정) PVG 화면을 한 번 본 뒤에는 검정 프레임을 그대로 표시하고 boot_args framebuffer로 돌아가지 않는다. 첫 swap이 검정이면 유효 화면이 아니다(부팅 framebuffer 유지). 상태 6종(boot_framebuffer / pvg_new / pvg_black / pvg_black_gpu_lost / held_old_picture / pvg_read_failed)을 전환 시 로그(`display-policy:`), 종료 요약에 상태별 프레임 수. hold-last-surface는 기본 OFF 유지, 켰을 때만 이전 화면(HELD로 따로 집계). 머신 생성 시 상태·보관 화면 초기화. macOS/iOS/Linux 경로는 `pvg_surface_fallback` 꺼짐이라 이 코드에 닿지 않음(변경 없음). 단계별 캡처의 `is_pvg`에 검정 PVG 표시(6)를 포함.
+- **미연결**: `gpu_lost` 입력은 `hv_vm_set_gpu_lost_probe`로 받게 했으나 설정하는 러너가 없다(lagfx 공개 API에 장치 손실 조회가 없음). 따라서 지금은 DEVICE_LOST 뒤의 검정도 `pvg_black`으로 기록된다. 읽기 실패 뒤에는 표시할 PVG 그림이 없어 부팅 framebuffer를 쓴다(상태는 `pvg_read_failed`로 구분).
+- **호스트 시험**: `tests/test_display_policy.c` 15건(일반·ASan+UBSan), `tools/surface-hold-test.sh`가 FAIL에도 rc 0을 내던 결함 수정 후 CI(android-engine) 편입. vm.c·러너 구문 검사, c1vm·fbprobe·frame-capture·소스 검사 통과. 기기 미검증.
+- **VBL(분석만)**: `tick_bits = en & 9u` 확인. 검토문의 "bit3=Offline" 우려와 달리 업스트림 Henge(`oss-display-events.md` F1·F2)는 0x8을 refresh/VBL로 쓰고 마스크 0x8로 게이트하며, 이 게스트는 0xC를 건다. 공개 자료 두 곳이 bit3의 의미를 다르게 적는다 → 어느 쪽인지 기기 자료 없이는 확정 불가. 코드 변경 없음. 무명령 구간의 원인이 VBL이라는 것은 가설이다.
+- **422f(소스 확인, 지난 보고 정정)**: "매핑 경로와 연결되지 않았다"는 부정확했다. 평면별 텍스처(Metal 포맷 10·1=Y, 30=CbCr)는 `ms_plane_for`로 연결되어 있다. 거부되는 것은 2평면 결합 포맷 541 하나다(plane 0 → site 0).
+- **검증 대기 12건 재검증(lagfx bb26504 + 시험 수정 b3dcb8f, 호스트)**: meson 전체 245 OK / 0 FAIL / 3 skip(데이터 필요). ASan·TSan 빌드에서 completion·hold·progress·async 계열 8개 실행. 결과: ASan에서 async-bound의 RSS 상한 단언이 병렬 부하 중 1회 실패(ASan quarantine 탓, 단독 재실행은 통과) → ASan에서는 그 단언을 건너뛰게 수정. LeakSanitizer 보고는 시험 하니스(mk()가 프로토콜 미해제)이며 제품 경로 아님. TSan 보고 6건은 모두 lavapipe 내부 스레드 간(lagfx 프레임 없음).
+- **완료 처리 7건**: #3 #4 #5 #12 #16 #27 #30(기준·증거는 관리 목록 표). #16은 대형 FS 이어하기를 이번에 처음 확인(200 s SIGKILL → 258/308행 저널 재사용). #30은 CI 시험 스텝 5회 연속 성공 + 로컬 10회(한 번은 내가 실행 중 폴더를 지워 무효, 다시 실행해 채움).
+- **검증 대기 유지 5건**: #9·#11·#32(실제 기기 GPU 필요, VM 부팅 불필요 — 한 번의 독립 GPU 시험으로 묶음), #13(001·003·004 읽기 전용 내보내기), #38(부팅 구간 비교 필요).
+- lagfx 포크에는 GitHub Actions 실행 기록이 조회되지 않는다. lagfx의 CI 근거는 Henge "Android G7 lagfx APK" 빌드(컴파일·링크)뿐이고 단위시험은 로컬 실행이다.

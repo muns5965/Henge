@@ -1662,3 +1662,14 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **Y700 ZIP에 번들이 없던 원인**: 08:15 실행은 `pipefail_*` 8개를 `g7_aircapture/run-20261202-081504-684/`에 기록했다(로그 확인). 그러나 그 ZIP을 만든 APK는 Henge `02ee934`(현재 HEAD보다 223커밋 앞선 빌드)이고, `aircapture/`를 ZIP에 넣는 내보내기(`ebb2f51`, 원장 109)가 그 빌드에는 없었다. 현재 HEAD의 내보내기는 실행 목록에서 "분석 번들"이 있는 실행의 `aircapture/`를 포함한다. 새 APK를 같은 앱 위에 설치하면 기기에 남은 번들로 다시 내보낼 수 있을 것으로 예상되나 **기기에서는 미확인**.
 - **호스트 시험**: meson 244 OK / 0 FAIL / 3 skip. 제품 그래픽 경로 변경은 없다(진단 행 M23과 시험만 추가).
 - **미완료**: lavapipe 렌더 비교, `pin32=no`↔Cluster32 대조, Mesa int64 lowering·reims-os-vgpu 조사.
+
+## 195. Int64 lowering의 +61% 원인 분해와 수정 (libapplegfx-vulkan, 제품 셰이더 출력 변경)
+
+- **원인(명령어 단위, 오프라인 재현 FS)**: 좁힘 끔 63,874 words → 켬 103,106 words. 증가분은 **같은 9개 명령어 패턴 782회**(ShiftRightLogical, Not, LogicalOr/And, IEqual 2, INotEqual, CompositeExtract 2, Select) = `spv_lower_int64.c`의 `guard_index64`가 64비트 동적 인덱스(`OpVectorExtractDynamic/InsertDynamic`, access chain)마다 새로 만든 범위 가드(hi==0 또는 음수 확장이면 lo, 아니면 0xFFFFFFFF)다. 서로 다른 64비트 원본은 **25개**뿐(`%108` 356회, `%156` 212회, `%110` 117회).
+- **정정**: `spv_lower_int64.c`는 단순 narrowing이 아니라 v2uint(lo/hi) 표현의 lowering이고, 지원하지 않는 64비트 연산은 오변환하지 않고 "unsupported 64-bit integer operation"으로 실패한다. 다만 Mesa NIR와의 연산별 대조(carry, 64비트 곱, 주소 계산)는 아직 하지 않았다.
+- **참고 측정**: `spirv-opt`의 블록 로컬 중복 제거+단순화만으로 103,106 → 62,203 words(−39.7%), Int64 유지본(61,828)과 거의 같다. 즉 증가분은 의미 있는 연산이 아니라 중복이다.
+- **수정**: 가드 결과를 (64비트 원본 id, 기본 블록)별로 기억해 같은 블록 안에서는 재사용(OpLabel에서 초기화, 전체 all-ones 상수도 블록당 1개). SSA라 정의가 바뀌지 않고 블록 안에서는 앞 명령이 뒤 명령을 지배하므로 의미가 같다. 결과: 같은 FS **412,424 → 337,072 B**(103,106 → 84,268 words), Int64 유지본 대비 증가 +61.4% → +31.9%, 가드 782 → 421. `spirv-val` 통과, 기존 244건 + 신규 1건 모두 통과.
+- **남은 증가분**: 421개 가드는 블록이 달라 재생성된 것이다. 블록을 넘는 재사용은 정의 지점에 가드를 두는 방식(지배 관계 필요)이 필요하며 미구현.
+- **시험**: `tests/spv-lower-int64-guard-memo-unit.c`(합성: 한 블록 3회·다음 블록 2회 사용 → 가드 정확히 2개, spirv-val), `tests/uber-offline-unit.c`에 증가율 상한 40%.
+- **검증 범위**: 호스트 구조 검증과 lavapipe 기존 Int64 시험까지. Y700 실기에서 이 변경이 -13을 바꾸는지는 **미검증**. 렌더 출력 동일성 비교도 아직 없다.
+- **#10 분류 정정**: M17–M21 방식은 UberShader 축소에 효과가 없음이 확인됐으므로(−1.3%, spirv-opt DCE 0%) #10을 "구현 완료·검증 대기"에서 **부분 구현**으로 내린다. 이번 Int64 가드 중복 제거가 실질적 축소 경로이며 특수화 설계는 미착수.

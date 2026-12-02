@@ -77,3 +77,21 @@
 2. 후보 변수가 나오면 새 복제본을 하나 만든다(부팅하지 않음). 그 복제본의 aux 영역 덤프를 기준으로 저장한다.
 3. 호스트에서 003과 같은 값으로 바꾼 사본을 `g7-nvram-edit.py`로 만들고(원본 복제본 파일은 건드리지 않음), 그 사본을 새 복제본 폴더에 넣어 부팅하는 단계는 변수 확정 후 별도 판단이다. 이 빌드에서는 앱이 쓰기를 하지 않는다.
 4. 대화상자에서 "Recovery 부팅"을 골라 시작하면 "확인된 변수·옵션이 없어 시작하지 않았습니다"가 나오고 아무것도 시작되지 않는 것을 확인한다(거부 동작 확인).
+
+## 7. 독립 출처 분석 (#15 P0, 원장 202) — 구현 후보와 장애물
+
+조사 결과 vma2 게스트의 Recovery 선택자를 확정한 공개 자료는 **없다**. 아래는 후보이며 모두 미검증이다.
+
+| # | 후보 | 근거(출처·한계) | 구현 방식(새 복제본 전용) | 필요한 증거 |
+|---|---|---|---|---|
+| A | NVRAM `boot-command` / `one-time-boot-command` 값 | 복원 로그 체크포인트 `set_one_time_boot_command`, `set_boot_command`, `cleanup_boot_command`(원장 199)는 복원기가 이 단계를 쓴다는 사실뿐, 값은 로그에 없음. vma2 iBoot 로그에는 "aborting autoboot due to remote boot/tethered restore" 후 명령 프롬프트가 보임(원장 176 이후 자료). orchard-ios의 `recover`/`0x65` 주장은 미검증 | 값 확인 후 `G7NvramWrite`(복사본 전용)로 한 변수만 변경 | 001·003·004 `val=` 출력, 복원 직후 새 복제본 before/after |
+| B | iBoot 프롬프트 + USB getenv/setenv/saveenv (`autoboot_fix`, usb_host.c) | 이미 코드에 있음(clone-001 한정). 게스트가 형식을 알아서 쓰므로 `3VVN`/CHRP 형식 불일치 문제가 없음 | 새 복제본에서 읽기(getenv) 먼저, 쓰기는 한 변수씩 | 프롬프트가 일반 부팅에서 도달 가능한지 기기 시험 |
+| C | 부팅 실패 후 Startup Disk(부팅 선택기) 경유 | UTM issue 3904의 우회법: 부팅 불가 디스크를 첫 순서로 두고 재시작→강제 종료→원래 순서로 재시작→인증 취소→"Startup Disk"→종료하면 Recovery 도구에 도달. NVRAM·boot-args·시작 옵션 언급 없음, 작성자도 이유 미설명(macOS 12, Virtualization.framework) | 호스트 구현 없음(게스트 상태 의존). 003의 rootvp 패닉 후 상태와 연관 여부는 가설 | 003 export와 정상 복제본 비교 |
+| D | Virtualization.framework `startUpFromMacOSRecovery` | 존재는 Apple 포럼 등에서 확인, 내부 방식 공개 자료 없음. QEMU vmapple 쪽 구현 근거도 못 찾음 | 불가(비공개) | 없음 — 역공학 필요, 현재 범위 밖 |
+| E | 가상 전원 버튼/부팅 모드 하드웨어 신호 | Apple 문서의 Recovery 진입은 전원 버튼 길게/두 번 누르기(실기). vma2 가상 하드웨어에 해당 신호가 있다는 근거 없음 | 불가(근거 없음) | PVG/AppleVirtIO 쪽 신호 탐색(별도) |
+| F | Preboot/LocalPolicy/`boot-volume` 대상 변경 | Asahi 문서: boot-volume이 부팅 볼륨을 고르고 boot mode ID(0 macOS, 1 1TR, 2 recoveryOS …)가 있으나 vma2 적용 미확인 | A와 같은 쓰기 경로 + 정책 해시 문제 가능 | export의 boot-volume 값과 Recovery 볼륨 UUID 대조 |
+| G | Intel식 `recovery-boot-mode=unused` | Intel/EFI 시기 글만. Big Sur+ 이후 불가 보고도 있음 | 연결하지 않음 | — |
+
+`G7BootModePlan`과의 비교: 계획의 Recovery 단계(오프라인 실험용)는 A·F와 같은 변수군을 가정하며, 실제 확인된 것은 없다. G7BootMode는 normal만 유지한다.
+
+남은 기술 장애물: (1) 이 게스트의 NVRAM이 CHRP `nvram` 형식이라 `g7nv_preseed`(`3VVN`)가 안 맞음 — 쓰기는 `G7NvramWrite`/게스트 경유만 가능, 실제 이미지로 미검증; (2) 값은 기기 export 전에는 알 수 없음; (3) 003의 복제본 출처가 in_progress라 비교 기준이 불확실; (4) 쓰기 후 복구는 새 복제본 폐기로만 보장; (5) D·E는 근거 없음.

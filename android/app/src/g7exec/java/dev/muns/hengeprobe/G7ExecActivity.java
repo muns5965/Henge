@@ -194,6 +194,10 @@ public class G7ExecActivity extends Activity {
         });
         cbDump = new Button(this); cbDump.setText("실행 자료 내보내기(VM·GPU 로그 + GPU 덤프 + 분석 번들, 최신 실행 기본)"); root.addView(cbDump);
         cbDump.setOnClickListener(v -> chooseDumpExport());
+        Button cbCrash = new Button(this); cbCrash.setText("앱 오류·종료 기록 내보내기 (부팅을 시작하지 못해도 가능, 한 ZIP)"); root.addView(cbCrash);
+        cbCrash.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("앱 오류·종료 기록 ZIP")
+                .setMessage("Java 오류 기록, 부팅 단계 기록, 시스템 종료 기록(네이티브 충돌 포함), 최근 VM 로그 3개, APK 빌드 정보를 한 ZIP으로 묶습니다. 아무것도 삭제하거나 바꾸지 않습니다.")
+                .setNegativeButton("취소", null).setNeutralButton("파일로 저장", (d, w) -> buildCrashExport(true)).setPositiveButton("공유", (d, w) -> buildCrashExport(false)).show());
         Button pipeRepro = new Button(this); pipeRepro.setText("Pipeline repro (VM 없이)"); root.addView(pipeRepro);
         pipeRepro.setOnClickListener(v -> choosePipeRepro());
         Button extDrv = new Button(this); extDrv.setAllCaps(false); extDrv.setText("외부 GPU 드라이버 추가 (Vulkan 드라이버 .so 파일 · 검사 후 앱 안에 보관)"); root.addView(extDrv);
@@ -1904,6 +1908,41 @@ public class G7ExecActivity extends Activity {
                 .setPositiveButton("공유", (d, w) -> buildExport(runs.get(pick[0]), false)).show();
     }
 
+
+    /** The system's process-exit records as text (API 30+; reading only; keeps native tombstones as before). Call on a worker thread. */
+    private String exitInfoText() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            java.util.List<android.app.ApplicationExitInfo> in = am.getHistoricalProcessExitReasons(getPackageName(), 0, 10);
+            java.util.List<G7ExitInfo.Record> out = new java.util.ArrayList<>();
+            for (android.app.ApplicationExitInfo e : in) out.add(new G7ExitInfo.Record(e.getPid(), e.getProcessName(), e.getTimestamp(), e.getReason(), e.getStatus(), e.getDescription(), e.getPss(), e.getRss(), sdkReasonName(e.getReason()), traceNote(e)));
+            return G7ExitInfo.format(out, android.os.Process.myPid(), 10);
+        } catch (Throwable t) { return "시스템 종료 기록을 읽지 못했습니다: " + t.getClass().getSimpleName() + "\n"; }
+    }
+
+    /** Crash/step/exit-info/VM-log/build-info ZIP; needs no finished run and no boot, and is allowed even while one runs (it only reads). */
+    private void buildCrashExport(final boolean save) {
+        status.setText("오류·종료 기록 ZIP을 만드는 중…");
+        final String ver = getPackageName() + " " + BuildConfig.G7_BUILD_KIND + " " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")";
+        final String dev = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", SDK " + android.os.Build.VERSION.SDK_INT + ", device " + android.os.Build.DEVICE;
+        new Thread(() -> {
+            String msg; File zip = null;
+            try {
+                G7CrashExport.Result r = G7CrashExport.export(getFilesDir(), exitInfoText(), ver, G7ExecLauncher.HENGE_SHA, G7ExecLauncher.LAGFX_SHA, dev, System.currentTimeMillis());
+                zip = r.zip; msg = "오류·종료 기록 ZIP 완료: " + r.message;
+            } catch (IOException | RuntimeException e) { msg = "오류·종료 기록 내보내기 실패: " + e.getClass().getSimpleName() + " " + e.getMessage(); }
+            final String m = msg; final File z = zip;
+            runOnUiThread(() -> {
+                status.setText(m);
+                if (z == null) return;
+                if (!save) { try { shareZip(z); } catch (RuntimeException e) { status.setText(m + " / 공유 실패: " + e.getClass().getSimpleName()); } return; }
+                pendingExport = z;
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("application/zip"); i.putExtra(Intent.EXTRA_TITLE, z.getName());
+                try { startActivityForResult(i, REQ_SAVE_ZIP); } catch (RuntimeException e) { status.setText(m + " / 저장 창을 열 수 없습니다: " + e.getClass().getSimpleName()); }
+            });
+        }, "g7-crash-export").start();
+    }
 
     private void buildExport(final G7ExecDumpExport.DumpRun dr, final boolean save) {
         // the dialog may have stayed open while a boot started: a run in progress is still writing its logs and dump, so re-check right now, not only when the dialog opened

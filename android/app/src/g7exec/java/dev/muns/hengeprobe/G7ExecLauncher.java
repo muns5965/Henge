@@ -395,7 +395,7 @@ public final class G7ExecLauncher {
 
     /** The only files the log provider may hand out: run logs of this app, by plain name. Returns null for anything else. */
     static File logFile(File filesDir, String name) {
-        if (name == null || !(name.matches("g7_run_[0-9]{13}\\.txt") || name.matches("g7_net_[0-9]{13}\\.txt") || name.matches("g7_cboot_[0-9]{13}\\.txt") || name.matches("g7_lagfx_[0-9]{13}\\.txt") || name.matches("g7_export_[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]{1,2})?\\.zip") || name.matches("g7_aircap_[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]{1,2})?\\.zip"))) return null;   // run logs, network-probe logs, clone-boot logs and the lagfx log
+        if (name == null || !(name.matches("g7_run_[0-9]{13}\\.txt") || name.matches("g7_net_[0-9]{13}\\.txt") || name.matches("g7_cboot_[0-9]{13}\\.txt") || name.matches("g7_lagfx_[0-9]{13}\\.txt") || name.matches("g7_export_[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]{1,2})?\\.zip") || name.matches("g7_aircap_[0-9]{8}-[0-9]{6}-[0-9]{3}(-[0-9]{1,2})?\\.zip") || name.matches("g7_crash_export_[0-9]{13}(-[0-9]{1,2})?\\.zip"))) return null;   // run logs, network-probe logs, clone-boot logs and the lagfx log
         File f = new File(filesDir, name);
         return f.isFile() ? f : null;
     }

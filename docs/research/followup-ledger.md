@@ -1954,3 +1954,11 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - **호스트 시험**: `G7IpswReplaceTest` 9건(없는 파일·크기 불일치·이름 불일치·같은 경로·폴더 자리 거부 시 기존 파일 보존, 정상 교체, 임시 폴더 정리, 기존 파일 없는 설치). STUB 컴파일·소스 규칙 통과. **실제 Android UI 동작, 다시 받기의 실제 다운로드·교체, 무결성 검사 실행은 기기 미검증.**
 - **APK**: 75c1815 CI 3종 성공(APK 빌드는 Maven 429로 한 번 실패해 실패한 작업만 재실행 후 성공). Actions 실행 47092550530, 산출물 `henge-g7-lagfx-test-apk`(17,252,488 B), APK sha256 `e7d0be26…d7f2`(전체는 실행 요약), 서명 인증서 SHA-256 `eb9cad5e…1fec`(6b881d7과 같음 → 업데이트 설치 가능, versionCode 29070341). 이 APK에는 크래시 기록·단계 기록(a51d4c1)과 IPSW 상시 표시(75c1815)가 들어 있고, 이번 IPSW 관리 완성은 들어 있지 않다.
 - **하지 않은 것**: 위 기능의 기기 확인, 앱·서비스·러너 로그의 같은 실행 ID 연결(리뷰 지적, 미구현), 일반 부팅·GPU·UI 개발.
+
+## 228 — 앱 오류·종료 기록을 한 ZIP으로 내보내기 (부팅 시작 전에도 가능)
+
+- **요청**: 복제본 "부팅 시작"에서 앱이 종료되는 현상이 계속된다. 이미 저장되는 기록(g7_app_crash.txt, g7_boot_steps.txt, 시스템 종료 기록, VM 로그)을 재실행 후 한 ZIP으로 저장·공유할 수 있게 하고, 정상 부팅을 시작하지 못한 경우에도 되게 할 것. 계측을 더 늘리지 말 것.
+- **구현(새 계측 없음, 기존 기록 연결만)**: 새 `G7CrashExport`(Android 클래스 없음)가 `g7_crash_export_<ms>.zip`을 만든다. 담는 것: `crash-export-info.txt`(앱 버전·빌드 종류·Henge/lagfx 커밋·기기·시각, 각 기록의 있음/없음), `g7_app_crash.txt`, `g7_boot_steps.txt`, `exit-info.txt`(ApplicationExitInfo 10건 텍스트), `g7exitinfo/tombstone_*.pb`(앱이 이미 보존한 것만), 최신 `g7_cboot_*` 3개(각 8 MiB 초과 시 끝부분만), `export-members.txt`. 없는 기록은 "MISSING"으로 적고 만들어 내지 않는다. 원본은 읽기만 하며 지우거나 바꾸지 않는다(새 ZIP만 CREATE_NEW, 쓰기 실패 시 그 반쯤 쓴 새 파일만 제거).
+- **화면**: 기존 "실행 자료 내보내기" 바로 아래 "앱 오류·종료 기록 내보내기" 버튼. 기존 저장 창(REQ_SAVE_ZIP)·공유 시트·`G7LogProvider`를 그대로 쓴다(허용 파일명에 `g7_crash_export_<13자리>.zip`만 추가). 실행 기록이 하나도 없어도, 부팅이 진행 중이어도 동작한다(읽기만 하므로).
+- **호스트 시험**: `G7CrashExportTest` 17건(빈 설치에서도 ZIP 생성·전부 MISSING 표기, 모든 기록 포함·바이트 동일, tombstone만 포함, VM 로그 최신 3개, lagfx 로그 제외, 같은 ms 재내보내기 이름 충돌 없음, 원본 불변, 제공자 허용 이름, 거대 로그 끝부분 보존). 소스 규칙·STUB 컴파일 통과.
+- **하지 않은 것**: 충돌 원인 수정(아직 기록을 받지 못해 원인 미확정), 앱·서비스·러너 공통 실행 ID, 기기에서의 내보내기 확인.

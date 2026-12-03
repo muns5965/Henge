@@ -114,6 +114,8 @@ javac -encoding UTF-8 -d "$O9" $X/G7CrashLog.java tests/java/G7CrashLogTest.java
 jrun -cp "$O9" dev.muns.hengeprobe.G7CrashLogTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7IpswReplace.java tests/java/G7IpswReplaceTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (ipswreplace)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7IpswReplaceTest || R10=1
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7CrashExport.java $X/G7ExecLauncher.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7CrashExportTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (crashexport)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7CrashExportTest || R10=1
 # the PASS/ALL PASS lines of a test can be printed although a check failed: a FAIL line anywhere is a failure
 NF=$(grep -c '^FAIL' "$LOG"); [ "$NF" = 0 ] || echo "g7-exec-launcher-test: $NF FAIL line(s) in $LOG"
 mkdir -p "$OUT" 2>/dev/null; cp "$LOG" "$OUT/test-output.log" 2>/dev/null

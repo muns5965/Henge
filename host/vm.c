@@ -568,8 +568,8 @@ int hv_vm_boot_display(HvBootDisplay *d) {
     HvDsPic pic;
     int rc2 = hv_display_select(&in, &pic);
     if (pic.changed && display_policy.transitions <= 64)
-        fprintf(stderr, "hengevm: display-policy: mono=%.1fs state=%s valid_pvg_seen=%d surface=%s shown=%s hold=%s gpu_lost=%d swap=%llu [%ux%u]\n", frame_mono(), hv_dp_state_name(display_policy.state), display_policy.valid_seen,
-                surf_ok ? (pic.kind == HV_DS_PVG ? "nonblack" : "black_or_other") : "none", ds_kind_name[pic.kind], in.hold_on ? (pvg_hold.valid ? "on" : "on(empty)") : "off", in.gpu_lost, (unsigned long long)surf_gen, (unsigned)surf_w, (unsigned)surf_h);
+        fprintf(stderr, "hengevm: display-policy: mono=%.1fs state=%s valid_pvg_seen=%d surface=%s shown=%s hold=%s gpu_lost=%d swap=%llu [%ux%u] epoch=%llu announces=%llu\n", frame_mono(), hv_dp_state_name(display_policy.state), display_policy.valid_seen,
+                surf_ok ? (pic.kind == HV_DS_PVG ? "nonblack" : "black_or_other") : "none", ds_kind_name[pic.kind], in.hold_on ? (pvg_hold.valid ? "on" : "on(empty)") : "off", in.gpu_lost, (unsigned long long)surf_gen, (unsigned)surf_w, (unsigned)surf_h, in.epoch, hv_pvg_lite_display_announces(pvg));
     switch (pic.kind) {
         case HV_DS_PVG: g7_fbp_src(2, "pvg_surface_nonblack", surf_w, surf_h); break;
         case HV_DS_PVG_BLACK: g7_fbp_src(3, "pvg_surface_black", surf_w, surf_h); g7_fbp_src(6, "pvg_black_shown", surf_w, surf_h); break;

@@ -164,6 +164,7 @@ int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, ui
 unsigned long long hv_pvg_lite_swaps(HvPvgLite *p);
 /* How many times the guest's display driver has announced its display page (first start, a driver / guest restart, a new mode). Read under the device lock; 0 for NULL. */
 unsigned long long hv_pvg_lite_display_epoch(HvPvgLite *p);
+unsigned long long hv_pvg_lite_display_announces(HvPvgLite *p);   /* every display page announcement, same page included (log only) */
 void hv_pvg_lite_live_paths(HvPvgLite *p, uint64_t *staged, uint64_t *in_lock); /* successful live copies: RGhA staged (lock held for the byte copy only) / done entirely under the lock */
 
 #endif

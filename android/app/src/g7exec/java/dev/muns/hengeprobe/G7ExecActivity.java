@@ -2207,8 +2207,10 @@ public class G7ExecActivity extends Activity {
             b.append("전체 경과 ").append(r.progress.elapsed(now)).append("\n※ 퍼센트는 현재 단계 기준입니다(전체 진행률은 제공되지 않음).");
         }
         boolean missing = !(pf.ipsw && pf.rom && pf.ecid);
-        int pv = missing && !prepRunning && !live ? View.VISIBLE : View.GONE;
+        int pv = !prepRunning && !live ? View.VISIBLE : View.GONE;   // always shown (state and connection choice); only hidden while a preparation or a run is going
         if (prepBtn.getVisibility() != pv) prepBtn.setVisibility(pv);
+        String pt = missing ? "설치 파일 준비 (IPSW · ROM · ECID)" : "설치 파일 상태 · IPSW 다운로드 설정 (모두 준비됨)";
+        if (!pt.contentEquals(prepBtn.getText())) prepBtn.setText(pt);
         int bv = !live && !prepRunning && pairCache == G7UiPolicy.PairAction.KEEP_DONE ? View.VISIBLE : View.GONE;   // step 4 only for a finished install pair
         if (autoBootBtn.getVisibility() != bv) autoBootBtn.setVisibility(bv);
         String t = b.toString();
@@ -2224,20 +2226,33 @@ public class G7ExecActivity extends Activity {
     }
 
     /** The preparation of what a new device lacks (ECID, ROM, IPSW) from this screen: the same code as the developer app (VmEcid, RomPrep, IpswDownload); nothing that exists is replaced or re-downloaded. */
+    private static final int[] IPSW_CONN = {1, 2, 4, 8};
+    private int ipswParallel() { int v = getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).getInt("ipsw_parallel", 4); for (int c : IPSW_CONN) if (c == v) return v; return 4; }
+
     private void confirmPrep() {
         if (prepRunning) return;
         final G7ExecLauncher.Preflight pf = pfCache;   // the last background check (never computed on the screen thread)
         if (pf == null) { status.setText("파일 상태를 아직 확인하는 중입니다. 잠시 뒤 다시 누르세요."); refreshSteps(); return; }
-        StringBuilder m = new StringBuilder("지금 없는 항목만 준비합니다. 이미 있는 파일은 다시 받거나 바꾸지 않습니다.\n\n");
+        final boolean missing = !(pf.ipsw && pf.rom && pf.ecid);
+        File ipf = new File(privDir, G7ExecLauncher.IPSW_NAME);
+        StringBuilder m = new StringBuilder(missing ? "지금 없는 항목만 준비합니다. 이미 있는 파일은 다시 받거나 바꾸지 않습니다.\n\n" : "필요한 설치 파일이 모두 준비돼 있습니다. 이 창에서는 아무것도 받거나 바꾸지 않습니다. 복원 완료 디스크와 AUX도 건드리지 않습니다.\n\n");
         m.append(pf.ecid ? "• ECID: 이미 있음\n" : "• ECID: 이 기기에서 무작위로 만들어 vm_ecid.txt에 저장합니다(네트워크 없음, DFU 시험 불필요).\n");
         m.append(pf.rom ? "• ROM: 이미 있음\n" : "• ROM: Apple 서버(updates.cdn-apple.com)에서 859,848바이트 조각을 받아 풀고 크기·SHA-256을 확인합니다.\n");
-        m.append(pf.ipsw ? "• IPSW: 이미 있음\n" : "• IPSW: Apple 서버에서 약 15.7 GiB를 받습니다(이어받기 지원, 받은 뒤 SHA-256 확인). 와이파이를 권장하며, 앱을 앞에 두고 화면을 켜 두세요.\n");
+        m.append(pf.ipsw ? "• IPSW: 이미 있음 (" + G7ExecLauncher.IPSW_NAME + (ipf.isFile() ? ", " + G7Storage.fmt(ipf.length()) : "") + ")\n" : "• IPSW: Apple 서버에서 약 15.7 GiB를 받습니다(이어받기 지원, 받은 뒤 SHA-256 확인). 와이파이를 권장하며, 앱을 앞에 두고 화면을 켜 두세요.\n");
         m.append("\n이 앱 저장소의 여유 공간: ").append(String.format(java.util.Locale.US, "%.1f GiB", privDir.getUsableSpace() / 1073741824.0));
+        final android.widget.Spinner connSp = new android.widget.Spinner(this);
+        final String[] cl = new String[IPSW_CONN.length]; for (int i = 0; i < cl.length; i++) cl[i] = IPSW_CONN[i] + "개 연결" + (IPSW_CONN[i] == 4 ? " (기본)" : "");
+        connSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, cl));
+        { int cur = ipswParallel(); for (int i = 0; i < IPSW_CONN.length; i++) if (IPSW_CONN[i] == cur) connSp.setSelection(i); }
         final CheckBox ok = new CheckBox(this); ok.setText("위 내용(Apple 서버에서 받기 포함)에 동의합니다."); ok.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); int pd = (int) (16 * getResources().getDisplayMetrics().density); box.setPadding(pd, pd, pd, 0);
-        TextView mt = new TextView(this); mt.setText(m.toString()); mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); box.addView(mt); box.addView(ok);
-        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("설치 파일 준비").setView(box).setNegativeButton("취소", null).setPositiveButton("준비 시작", null).create();
+        TextView mt = new TextView(this); mt.setText(m.toString()); mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); box.addView(mt);
+        box.addView(labelRow("IPSW 다운로드 연결 수(다음 다운로드부터 적용, 저장됨)", connSp));
+        if (missing) box.addView(ok);
+        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle(missing ? "설치 파일 준비" : "설치 파일 상태").setView(box).setNegativeButton(missing ? "취소" : "닫기", null).setPositiveButton(missing ? "준비 시작" : "확인", null).create();
+        dlg.setOnDismissListener(x -> getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).edit().putInt("ipsw_parallel", IPSW_CONN[Math.max(0, Math.min(IPSW_CONN.length - 1, connSp.getSelectedItemPosition()))]).apply());
         dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!missing) { dlg.dismiss(); return; }   // nothing to prepare: information only
             if (!ok.isChecked()) { Toast.makeText(this, "동의에 체크해야 시작합니다.", Toast.LENGTH_SHORT).show(); return; }
             dlg.dismiss(); runPrep(!pf.ecid, !pf.rom, !pf.ipsw);
         }));
@@ -2275,7 +2290,7 @@ public class G7ExecActivity extends Activity {
                 if (!exe.exists()) { done.append("✖ IPSW: libipswdl.so가 이 APK에 없습니다.\n"); fail = true; }
                 else {
                     runOnUiThread(() -> prepStop.setEnabled(true));
-                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(4); prepDl = d;
+                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(ipswParallel()); prepDl = d;
                     final String base = done.toString(); final long[] lastUi = {0};
                     IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
                         @Override public void onProgress(long dn, long total) {

@@ -1756,3 +1756,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
   - **화면 정책 v2**: 5초 읽기 실패를 제거로 보지 않음. 부트 프레임버퍼 복귀는 디스플레이 epoch 변경(게스트의 디스플레이 페이지 재공지) 또는 머신 리셋일 때만. 31개 시험.
   - **Henge pin**: LAGFX_SHA / G7_LAGFX_SHA → 7fe2405.
   - **하지 않은 것**: 제품 측 누수 2건 분류, -13 자동 재시도, Compute 204, 541 의미 검증, #15 Recovery, VBL 판정, 기기 검증 전부.
+- **206 (12/3 12:10, 검토문 4b4167ab 처리)**
+  - **#9/#11/#32 독립 GPU 시험 일괄 실행**: 기존 "GPU 호환 검사" 창의 "전체 일괄 + ZIP" 버튼(`G7GpuCompatBatch`). APK에 있는 드라이버(system, turnip, turnip-a8xx)를 차례로 한 번씩 실행, 드라이버별 요약(`summary.txt`) + 보고서를 ZIP 하나로 공유. 없는 드라이버는 "APK에 없음"으로 기재. JVM 시험 4건. 기기 실행 없음.
+  - **#18 Compute 204건의 정체(에이전트 조사, ledger 1495·1037 인용)**: opcode 204개가 아니라 compute 세그먼트(type 1) 204개이며, `LAGFX_ARM64_COMPUTE`를 켜지 않아 `seg_unsupported`로만 센 값. 즉 "미지원 204건"이 아니었음. 태그 200/203/204/206/208/219는 디코더가 이미 처리, 201·230은 미지원, 205·207·209·210·217·218은 TAINT. 이 태그들이 실제 204건에 있는지는 로그 없음 → 레이아웃을 추측해 구현하지 않음. 대신 미적용 레코드를 태그별(unsup/taint/bad)로 세는 `g7-gpu-compute-unsup:` 줄 추가. 다음 기기 실행(Compute 실행 실험 켬) 1회로 최빈 태그가 나옴.
+  - **#2 Qualcomm -13 자동 재시도(lagfx bb585d4, 기본 OFF)**: `LAGFX_PIPE_RETRY=1`일 때 원본·기존 변형이 -13으로 실패한 뒤에만 사다리 실행. 의미 보존 rung S1-sink·S2-dce·S3-idx32·S4-spv13, 근사 rung A1-undef0·A2-nanmax·A3-fetch0는 `LAGFX_PIPE_RETRY_APPROX=1`을 따로 켜야 하며 로그에 APPROX. 한도 rung 8·60 s, 키별 첫 성공 rung 캐시, DEVICE_LOST·다른 VkResult는 즉시 중단(sticky 래치 유지). 시험 7개(lavapipe 주입). **Adreno에서 어떤 rung이 성공하는지는 모름, 의미 보존 rung도 렌더 동일성은 미확인.** 앱: 체크박스 2개(기본 꺼짐).
+  - **격리 키 일치 확인**: 동기 skip·비동기 컴파일 기록·exec 기록 모두 값 기반 같은 descriptor 해시(핸들 없음), 비동기 worker 일치는 기존 시험(arm64-quarantine-unit)이 검증. 수정 없음.
+  - **디스플레이 epoch**: 다른 페이지 공지일 때만 증가, 같은 페이지 재공지는 `announces`로 따로 계수, vm.c 로그에 `epoch=`·`announces=`.
+  - **통합**: lagfx de87c09 meson 253 OK / 0 FAIL / skip 3. Henge pin 갱신.
+  - **하지 않은 것**: #15 Recovery(기기 내보내기 대기), Apple 로고 비교, 541 GPU 변환, 누수 2건 분류, 장치 재생성, COW 논리 읽기, 기기 검증 전부.

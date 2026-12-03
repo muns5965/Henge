@@ -50,6 +50,24 @@ public final class G7CrashLog {
         } catch (IOException | RuntimeException ignored) { }
     }
 
+    static final String STEPS = "g7_boot_steps.txt";
+    /** Boot-start breadcrumb that survives the process: one line per step, written and synced BEFORE the step runs, so after a crash the last line is the last step entered. BOOT-STEP-01 starts a new file. Never throws. */
+    public static void step(String id, String what) {
+        mark(id + " " + what);
+        try {
+            File d = dir; if (d == null) return;
+            File f = new File(d, STEPS);
+            String line = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date()) + " " + id + " " + what + "\n";
+            try (FileOutputStream o = new FileOutputStream(f, !id.endsWith("-01"))) { o.write(line.getBytes(StandardCharsets.UTF_8)); o.getFD().sync(); }
+        } catch (IOException | RuntimeException ignored) { }
+    }
+
+    /** The step file's text for the screen, or "". */
+    public static String steps(File filesDir) {
+        try { File f = new File(filesDir, STEPS); return f.isFile() ? new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8) : ""; }
+        catch (IOException | RuntimeException e) { return ""; }
+    }
+
     /** The newest entry's first lines for the screen, or "" when there is none. */
     public static String lastEntry(File filesDir, int maxChars) {
         try {

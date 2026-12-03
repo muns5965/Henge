@@ -110,6 +110,8 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7BootEnvAutoTest || R10=1
 # the external GPU driver file check (ELF shape, SHA-256 name, import into a private folder); synthetic files only
 javac -encoding UTF-8 -d "$O9" $X/G7ExternalDriver.java tests/java/G7ExternalDriverTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (externaldriver)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7ExternalDriverTest || R10=1
+javac -encoding UTF-8 -d "$O9" $X/G7CrashLog.java tests/java/G7CrashLogTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (crashlog)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7CrashLogTest || R10=1
 # the PASS/ALL PASS lines of a test can be printed although a check failed: a FAIL line anywhere is a failure
 NF=$(grep -c '^FAIL' "$LOG"); [ "$NF" = 0 ] || echo "g7-exec-launcher-test: $NF FAIL line(s) in $LOG"
 mkdir -p "$OUT" 2>/dev/null; cp "$LOG" "$OUT/test-output.log" 2>/dev/null

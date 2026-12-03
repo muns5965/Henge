@@ -607,6 +607,7 @@ public final class G7CloneBoot {
             File cdir = null, pdir;
             try { cdir = direct ? null : cloneDir.getCanonicalFile(); pdir = priv.getCanonicalFile(); } catch (IOException e) { return new Start(false, "경로를 확인하지 못해 시작하지 않았습니다.", null); }
             String bad = direct ? G7Clone.validateOriginal(pdir, ecid) : cow ? G7CowClone.validate(cdir, pdir, ecid) : G7Clone.validate(cdir, pdir, ecid);
+            G7CrashLog.step("BOOT-STEP-03", "disk/AUX/COW validation " + (bad == null ? "passed" : "refused"));
             if (bad != null) return new Start(false, (direct ? "원본 설치 쌍으로 부팅하지 않았습니다: " : "이 복제본으로 부팅하지 않았습니다: ") + bad, null);
             if (direct && !exportNow) {   // the same protection for the ORIGINAL pair: COW clones that use it as their base need it unchanged
                 List<String> odeps = G7Storage.cowDependents(new File(pdir, "clones"), G7Storage.ORIGINAL_BASE);
@@ -646,9 +647,11 @@ public final class G7CloneBoot {
             lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; boot_env_auto=" + (autoNow ? "ON(read-only record before and after the run)" : bootEnvAuto ? "skipped(" + (direct ? "original boot" : cow ? "COW clone" : "export-only run") + ")" : "OFF") + "; xhci_intr_zero=" + (xhciIntrZero ? "on" : "off") + "; usb_tablet=" + (usbTablet ? "on" : "off") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;
             spawningRun = rid;
+            G7CrashLog.step("BOOT-STEP-04", "command and environment built, spawning the runner");
             try { p = sp.spawn(cmd); }
-            catch (IOException e) { try { logOut.close(); } catch (IOException ignored) { } return new Start(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
+            catch (IOException | RuntimeException e) { try { logOut.close(); } catch (IOException ignored) { } G7CrashLog.record(Thread.currentThread().getName(), e); return new Start(false, "실행 파일을 시작하지 못했습니다: " + G7ExecLauncher.mask(String.valueOf(e.getMessage()), ecid), null); }
             finally { spawningRun = null; }
+            G7CrashLog.step("BOOT-STEP-06", "runner process created (VM, Vulkan and iBoot steps are in the run log)");
             final Run run = new Run(p, log.getName());
             if (autoNow) { String ln = log.getName(); run.bootEnv = new G7BootEnvAuto(new File(filesDir, G7BootEnvAuto.PREFIX + ln.substring("g7_cboot_".length(), ln.length() - ".txt".length()))); }
             synchronized (run.logLock) { run.log = logOut; }

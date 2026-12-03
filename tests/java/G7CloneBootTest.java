@@ -189,6 +189,13 @@ public class G7CloneBootTest {
         StringBuilder px = new StringBuilder(); for (int i = 0; i < 4 * 2; i++) px.append(i == 0 ? "ffffff" : "000000");
         String frameLine = "ui_runner_vm_clone FRAME src=1920x1080 out=4x2 class=mostly-black-small-content nonblack_pct=12 colors=2 estimate=pixel-statistics-only data=" + px;
         Fake ok = new Fake("hengevm: cpu 0 pc sample #1 pc=0x100 el=3\nui_runner_vm_clone frames published 4\nleak " + hex + "\n" + frameLine + "\nui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\nui_runner_vm_clone VERDICT: vm_stop_confirmed=1 stop_kind=time-limit disk_flush=ok macos_boot=not-determined (x)\n", 0, false);
+        {   // a start that fails INSIDE the spawn (a RuntimeException, not only an IOException) must not leak the log or leave a half-started run, and a retry must work
+            int spawnedBefore = spawned;
+            G7CloneBoot.Start bad = G7CloneBoot.startWith(c -> { spawned++; throw new IllegalStateException("fake spawn failure"); }, ROMS, true, () -> false, lib, ext, priv, files, clone, true, none);
+            check("a RuntimeException in the spawn is a refused start, not an escaping exception", !bad.started && bad.run == null && spawned == spawnedBefore + 1);
+            check("no live run after the failed start", !G7CloneBoot.hasLive());
+            spawned = spawnedBefore;   // the fake counted its own call; the checks below count real starts
+        }
         G7CloneBoot.deviceTag = "samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450";
         G7CloneBoot.Start s = G7CloneBoot.startWith(sp(ok), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none);
         check("a valid clone starts: " + s.message, s.started && spawned == 1 && s.run != null);

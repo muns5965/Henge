@@ -74,7 +74,7 @@ public class G7ExecActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         G7CrashLog.install(getFilesDir());   // an uncaught Java exception is written to g7_app_crash.txt before the process dies
-        final String prevCrash = G7CrashLog.lastEntry(getFilesDir(), 1500);   // shown once the layout exists (below)
+        final String prevCrash = G7CrashLog.lastEntry(getFilesDir(), 1500) + (G7CrashLog.steps(getFilesDir()).isEmpty() ? "" : "\n마지막 부팅 시작 단계:\n" + G7CrashLog.steps(getFilesDir()));   // shown once the layout exists (below)
         super.onCreate(b);
         // every boot start of this Activity writes the Android model / SoC into the VM log's g7-run-config ("device="): a raw g7_cboot log alone then says which tablet ran it
         G7CloneBoot.deviceTag = G7GpuIdentity.deviceTag(android.os.Build.MANUFACTURER, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT, android.os.Build.DEVICE, android.os.Build.HARDWARE,
@@ -1038,6 +1038,7 @@ public class G7ExecActivity extends Activity {
                 .setNegativeButton("취소", null)
                 .setNeutralButton("도움말", null)
                 .setPositiveButton(recFlow ? "Recovery 부팅 시작" : "부팅 시작", (d, w) -> {
+                    G7CrashLog.step("BOOT-STEP-01", "boot start button pressed");
                     int mode = Math.max(0, Math.min(4, usbSp.getSelectedItemPosition()));
                     int limIdx = Math.max(0, Math.min(G7CloneBoot.RUN_SECONDS_CHOICES.length - 1, limSp.getSelectedItemPosition()));
                     final int seconds = G7CloneBoot.RUN_SECONDS_CHOICES[limIdx];
@@ -1067,6 +1068,7 @@ public class G7ExecActivity extends Activity {
                     File xd = getExternalFilesDir(null);
                     G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
                     G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
+                    G7CrashLog.step("BOOT-STEP-02", "dialog settings read");
                     G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
                     try {
                     G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), clones.get(pick[0]), ok.isChecked() || recFlow, runnerSt(), mode, seconds);
@@ -1211,6 +1213,7 @@ public class G7ExecActivity extends Activity {
 
     /** The restore run gets the same protection as a clone boot (foreground service + partial wake lock); the outcome of the request goes into the restore log. */
     private void startRestoreService() {
+        G7CrashLog.step("BOOT-STEP-05", "foreground service start requested");
         boolean ok = G7RunService.start(this);
         G7ExecLauncher.Run r = G7ExecLauncher.current();
         if (r != null) r.note("g7-service: restore service start requested, accepted by the system=" + ok);

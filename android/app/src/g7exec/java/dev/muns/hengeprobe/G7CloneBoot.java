@@ -608,6 +608,10 @@ public final class G7CloneBoot {
             try { cdir = direct ? null : cloneDir.getCanonicalFile(); pdir = priv.getCanonicalFile(); } catch (IOException e) { return new Start(false, "경로를 확인하지 못해 시작하지 않았습니다.", null); }
             String bad = direct ? G7Clone.validateOriginal(pdir, ecid) : cow ? G7CowClone.validate(cdir, pdir, ecid) : G7Clone.validate(cdir, pdir, ecid);
             if (bad != null) return new Start(false, (direct ? "원본 설치 쌍으로 부팅하지 않았습니다: " : "이 복제본으로 부팅하지 않았습니다: ") + bad, null);
+            if (direct && !exportNow) {   // the same protection for the ORIGINAL pair: COW clones that use it as their base need it unchanged
+                List<String> odeps = G7Storage.cowDependents(new File(pdir, "clones"), G7Storage.ORIGINAL_BASE);
+                if (!odeps.isEmpty() && !(odeps.size() == 1 && odeps.get(0).equals("?") && !new File(pdir, "clones").exists())) return new Start(false, "복원 완료 원본은 COW 복제본 " + odeps + "의 기준이라 원본 직접 부팅하지 않았습니다(원본이 바뀌면 그 COW 복제본이 깨집니다). COW 복제본으로 부팅하세요.", null);
+            }
             if (!direct && !cow && !exportNow) {   // (the read-only boot-environment export opens nothing for writing and creates no machine, so it is allowed) a base that COW clones depend on is read-only for as long as one exists: a normal (writing) boot would change the disk under them
                 List<String> deps = G7Storage.cowDependents(new File(pdir, "clones"), cdir.getName());
                 if (!deps.isEmpty()) return new Start(false, cdir.getName() + "은(는) COW 복제본 " + deps + "의 기준이라 일반 부팅하지 않았습니다(디스크가 바뀌면 그 COW 복제본이 깨집니다). COW 복제본으로 부팅하거나, 그 COW 복제본을 먼저 삭제하세요.", null);

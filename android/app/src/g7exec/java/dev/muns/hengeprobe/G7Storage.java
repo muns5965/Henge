@@ -348,6 +348,8 @@ public final class G7Storage {
     private static int rank(String n) { return n.equals("clone_state.txt") || n.equals("cow_state.txt") ? 0 : n.startsWith("macos_disk") ? 1 : n.startsWith("macos_") ? 2 : 3; }
 
     public static final String COW_MARKER = "cow_state.txt";
+    /** The base name of a COW clone whose disk is the restored ORIGINAL install pair itself (no intermediate full copy). */
+    public static final String ORIGINAL_BASE = "original";
 
     /** A COW clone folder has the marker cow_state.txt or an overlay (an unfinished one may have only the overlay). */
     public static boolean isCowDir(File d) { return new File(d, COW_MARKER).exists() || new File(d, "macos_disk.cow").exists() || new File(d, "macos_disk.cow.new").exists(); }
@@ -358,7 +360,7 @@ public final class G7Storage {
             File m = new File(d, COW_MARKER);
             if (!regular(m.toPath()) || m.length() > 4096) return null;
             for (String l : new String(Files.readAllBytes(m.toPath()), java.nio.charset.StandardCharsets.US_ASCII).split("\n"))
-                if (l.startsWith("base=") && CLONE_NAME.matcher(l.substring(5).trim()).matches()) return l.substring(5).trim();
+                if (l.startsWith("base=") && (CLONE_NAME.matcher(l.substring(5).trim()).matches() || l.substring(5).trim().equals(ORIGINAL_BASE))) return l.substring(5).trim();
         } catch (IOException | RuntimeException e) { /* null */ }
         return null;
     }

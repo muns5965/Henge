@@ -141,6 +141,44 @@ int main(void) {
         CHECK(hv_cowclone_make(root, ECID, "clone-001", NULL, 1, why, sizeof why) != 0, "reset: a plain clone is not a cow clone: %s", why);
     }
 
+
+    /* ---- the ORIGINAL install pair as the base ("base=original"): no intermediate full copy ---- */
+    {
+        char r2[PATH_MAX], cl2[PATH_MAX], n1[PATH_MAX], f[PATH_MAX], t[400]; HvCowClone oc; char ow[300];
+        snprintf(r2, sizeof r2, "/tmp/cowclone-orig-%d", (int)getpid()); mkdir(r2, 0700);
+        snprintf(cl2, sizeof cl2, "%s/clones", r2); mkdir(cl2, 0700);
+        wr(r2, "macos_disk.img", "ORIGINAL-0123456789", 1 << 20); wr(r2, "macos_aux.img", "orig-aux", 0); wr(r2, "vm_ecid.txt", "ecid=0x12345678901\n", 0);
+        snprintf(n1, sizeof n1, "%s/clone-001", cl2);
+        CHECK(hv_cowclone_make(r2, ECID, "clone-001", "original", 0, ow, sizeof ow) != 0 && strstr(ow, "original install pair"), "original base: an unfinished install pair (no g7_state.txt) is refused: %s", ow);
+        snprintf(f, sizeof f, "%s/clone-001", cl2); struct stat st0; CHECK(stat(f, &st0) != 0, "original base: the refused creation leaves no folder");
+        snprintf(t, sizeof t, "state=in_progress\necid_tag=%s\n", tag); wr(r2, "g7_state.txt", t, 0);
+        CHECK(hv_cowclone_make(r2, ECID, "clone-001", "original", 0, ow, sizeof ow) != 0, "original base: state=in_progress is refused: %s", ow);
+        snprintf(t, sizeof t, "state=done\necid_tag=0000000000000000\n"); wr(r2, "g7_state.txt", t, 0);
+        CHECK(hv_cowclone_make(r2, ECID, "clone-001", "original", 0, ow, sizeof ow) != 0 && strstr(ow, "identity"), "original base: another machine identity is refused: %s", ow);
+        snprintf(t, sizeof t, "state=done\necid_tag=%s\n", tag); wr(r2, "g7_state.txt", t, 0);
+        uint32_t od = fhash(r2, "macos_disk.img"), oa = fhash(r2, "macos_aux.img");
+        CHECK(hv_cowclone_make(r2, ECID, "clone-001", "original", 0, ow, sizeof ow) == 0, "original base: a done pair becomes the base of a new cow clone: %s", ow);
+        snprintf(f, sizeof f, "%s/macos_disk.img", n1); struct stat st1; CHECK(stat(f, &st1) != 0, "original base: NO disk image was copied into the new folder");
+        CHECK(hv_cowclone_open(n1, r2, ECID, &oc, ow, sizeof ow) == 0 && !strcmp(oc.base_name, "original"), "original base: the cow clone opens with base original: %s", ow);
+        HvClone dd2; CHECK(hv_direct_open(r2, ECID, &dd2, ow, sizeof ow) != 0 && strstr(ow, "in use"), "original base: while it runs the original cannot be opened directly: %s", ow);
+        HvCowClone oc2; CHECK(hv_cowclone_make(r2, ECID, "clone-002", "original", 0, ow, sizeof ow) != 0, "original base: a second cow clone cannot be made while the first runs (one runner per base): %s", ow);
+        HvDisk d; int bf = dup(oc.base.disk_fd), of = dup(oc.ovl_fd), lf = dup(oc.lock_fd); uint8_t buf[32], w[4] = {'Z','Z','Z','Z'};
+        CHECK(hv_disk_open_cow_fds(&d, bf, of, lf, 0) == 0 && hv_disk_read(&d, 0, buf, 8) == 0 && !memcmp(buf, "ORIGINAL", 8), "original base: the disk reads the original's content");
+        CHECK(hv_disk_write(&d, 0, w, 4) == 0 && hv_disk_flush(&d) == 0 && hv_disk_read(&d, 0, buf, 8) == 0 && !memcmp(buf, "ZZZZINAL", 8), "original base: a guest write lands in the overlay");
+        hv_disk_close(&d); hv_cowclone_close(&oc); (void)oc2;
+        CHECK(fhash(r2, "macos_disk.img") == od && fhash(r2, "macos_aux.img") == oa, "original base: the original disk and AUX are byte-identical after the write");
+        wr(n1, "macos_aux.img", "dirtied-aux", 0);
+        CHECK(hv_cowclone_make(r2, ECID, "clone-001", NULL, 1, ow, sizeof ow) == 0 && hv_cowclone_open(n1, r2, ECID, &oc, ow, sizeof ow) == 0, "original base: reset restores AUX and overlay from the original: %s", ow);
+        bf = dup(oc.base.disk_fd); of = dup(oc.ovl_fd); lf = dup(oc.lock_fd);
+        CHECK(hv_disk_open_cow_fds(&d, bf, of, lf, 0) == 0 && hv_disk_read(&d, 0, buf, 8) == 0 && !memcmp(buf, "ORIGINAL", 8), "original base: after the reset the disk reads as the original again");
+        hv_disk_close(&d); hv_cowclone_close(&oc);
+        snprintf(t, sizeof t, "state=cow_clone_complete\nbase=original\nbase_disk_bytes=1\naux_bytes=1\necid_tag=%s\n", tag);
+        char cx[PATH_MAX]; snprintf(cx, sizeof cx, "%s/clone-005", cl2); mkdir(cx, 0700); wr(cx, "macos_aux.img", "a", 0); wr(cx, "cow_state.txt", t, 0);
+        CHECK(hv_cowclone_open(cx, r2, ECID, &oc, ow, sizeof ow) != 0, "original base: a marker with a wrong disk size / missing overlay is refused: %s", ow);
+        snprintf(t, sizeof t, "state=done\necid_tag=%s\n", tag); wr(r2, "g7_state.txt", t, 0); wr(r2, "g7_state.txt", "state=done\necid_tag=bad\n", 0);
+        CHECK(hv_cowclone_make(r2, ECID, "clone-006", "orig", 0, ow, sizeof ow) != 0 && hv_cowclone_make(r2, ECID, "clone-006", "../original", 0, ow, sizeof ow) != 0, "original base: only the exact word original is accepted as a non-clone base");
+    }
+
     /* ---- the real cow_tool program (COW_TOOL): the same work through its command line, and its refusals ---- */
     {
         const char *tool = getenv("COW_TOOL");

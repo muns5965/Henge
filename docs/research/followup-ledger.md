@@ -1891,3 +1891,14 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
   - 강제 Legacy 시험이 이미 여럿 있다: arm64 exec render(legacy forced), arm64 render compat(legacy forced), msaa guest path(legacy VkRenderPass, 프레임버퍼 캐시 6칸 포함), depth/stencil resolve(Vulkan 1.1 시뮬레이션) 등. 기존 빌드로 3건을 다시 돌려 모두 OK(lavapipe + validation; 빌드 디렉터리가 소스 최신인지는 확인하지 않았다).
   - 따라서 "S8 Legacy 경로 전환"이라는 구현 과제는 코드 기준으로는 대부분 끝나 있고, **남은 것은 S8 실기기에서의 실행 확인**(프레임버퍼 캐시 가득 참 수정 후 Draw 누락 749건의 재확인)이다. 이전 보고에서 이 항목을 "미구현"으로 쓴 것은 잘못이며 정정한다. 아직 남은 Legacy 제한은 `render_pass.h` 머리말의 "NOT here yet"(다중 서브패스 등)뿐이다.
   - 내가 잘못 전제한 것: ledger 215~218의 해당 문장. 같은 이유로 "다음 작업 3. S8 Legacy 전환"도 철회한다.
+
+## 220. COW 기준을 복원 완료 원본 설치 쌍으로 직접 지정 (중간 전체 복제 불필요)
+
+검토 02673be4·최신 검토: 이미 복원된 Y700·S8·S26의 설치 쌍을 전체 복제 없이 COW 기준으로 쓴다.
+  - **구현(C 엔진)**: `host/cow_clone.h`·`host/cow_make.h`가 기준 이름 `original`을 받는다. 기준은 `hv_direct_open`(g7_state `state=done`, ECID 태그 일치, 일반 파일, flock)로만 열고, 읽기 전용이다. 디스크는 복사하지 않고 독립 AUX와 빈 변경분 파일만 만든다.
+  - **구현(Java)**: `G7Storage.ORIGINAL_BASE`, `G7CowClone`(검증·생성·초기화), `G7Isolation`(COW가 남아 있으면 원본 이동 거부), `G7CloneBoot`(COW가 남아 있으면 원본 직접 부팅 거부).
+  - **구현(화면)**: COW 만들기 대화상자에 "복원 완료 설치 쌍을 기준으로 사용"(기본 켜짐, 설치 쌍이 `done`일 때). 단계 4 자동 흐름은 복제본이 없어도 전체 복제를 건너뛰고 원본 기준 COW를 만든 뒤 부팅 대화상자로 간다. Recovery 시험 경로도 기준이 `original`이면 설치 쌍 AUX와 비교한다. 전체 복제는 기존 버튼으로 남은 선택 기능이다.
+  - **호스트 시험**: `tools/cow-clone-test.sh` 72 통과(일반·ASan/UBSan), `G7CowCloneTest` original 블록 10건 통과, 전체 `g7-exec-launcher-test.sh` EXIT=0·PASS 1172·FAIL 0, 소스 규칙·STUB 컴파일 통과.
+  - **S8 Legacy 확인(리뷰 요구)**: lagfx de87c09를 새 빌드 디렉터리에서 처음부터 빌드(662 타깃)하고 강제 Legacy 시험 6건(arm64 exec render, render compat, exec depth/stencil+EDS1, MSAA 경로, 프레임버퍼 캐시 6칸, fallback 화소 동일) 통과. 실기기 S8 확인은 아직 아니다.
+  - **CI 기준 빌드**: 79c527e의 CI 3종 성공 → 기기 검증용 고정. 이후 커밋은 개발용.
+  - **하지 않은 것**: 기기 실행, 저장 화면에서 원본 항목의 의존 COW 표시, 복원 직후 자동 COW(복원 종료 이벤트 연결 — 현재는 단계 4 버튼에서 자동), S26·S8 기기 시험.

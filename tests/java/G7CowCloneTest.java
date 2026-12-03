@@ -32,6 +32,8 @@ public class G7CowCloneTest {
         Files.write(new File(d, "cow_state.txt").toPath(), ("state=" + state + "\nbase=" + base + "\nbase_disk_bytes=900\naux_bytes=40\necid_tag=0123456789abcdef\n").getBytes(StandardCharsets.US_ASCII));
     }
 
+    static boolean rewriteState(File priv, String state) throws Exception { Files.write(new File(priv, "g7_state.txt").toPath(), ("state=" + state + "\necid_tag=" + G7Clone.ecidTag(G7CloneTest.ECID) + "\n").getBytes()); return true; }
+
     public static void main(String[] x) throws Exception {
         File priv = G7CloneTest.pair("in_progress");
         File lib = Files.createTempDirectory("lib").toFile(), ext = Files.createTempDirectory("ext").toFile(), files = Files.createTempDirectory("files").toFile();
@@ -136,6 +138,31 @@ public class G7CowCloneTest {
         check("a boot is refused while it lives", !st.started);
         st2.dead = true;
         check("and allowed again once it is gone", !G7ExecLauncher.hasLiveRun());
+
+
+        // ---- the restored ORIGINAL install pair as the base of a COW clone (no intermediate full copy)
+        {
+            File priv2 = G7CloneTest.pair("done");
+            Files.write(new File(priv2, "vm_ecid.txt").toPath(), ("ecid=0x" + Long.toHexString(G7CloneTest.ECID) + "\n").getBytes());
+            File clones2 = new File(priv2.getCanonicalFile(), "clones"); clones2.mkdirs();
+            spawned = 0;
+            G7CowClone.Result ro = G7CowClone.run(sp("cow_tool COW-MAKE: OK clone-001\ncow_tool RESULT: OK, cow clone ready\n", 0), true, () -> false, () -> false, lib, priv2, "original", null, none, big);
+            check("original base: create runs --make with --base original (no clone needed first)", ro.ok && spawned == 1 && last.contains("--base") && last.contains("original") && last.contains("clone-001"));
+            check("original base: a bad spelling is refused", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv2, "Original", null, none, big).ok && !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv2, "../original", null, none, big).ok);
+            spawned = 0;
+            check("original base: an unfinished pair (state=in_progress) is refused, nothing spawned", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv, "original", null, none, big).ok && spawned == 0);
+            check("original base: too little free space is refused (AUX x2 + reserve)", !G7CowClone.run(sp(OK_MAKE, 0), true, () -> false, () -> false, lib, priv2, "original", null, none, () -> 1000).ok && spawned == 0);
+            cowFolder(clones2, "clone-001", "original", "cow_clone_complete");
+            check("original base: a finished COW folder with base=original validates", G7CowClone.validate(new File(clones2, "clone-001"), priv2, G7CloneTest.ECID) == null && G7CowClone.listValid(priv2).size() == 1);
+            check("original base: the same folder is refused once the pair is no longer done", rewriteState(priv2, "in_progress") && G7CowClone.validate(new File(clones2, "clone-001"), priv2, G7CloneTest.ECID) != null && rewriteState(priv2, "done"));
+            check("original base: cowBase reads 'original' and dependents of 'original' are listed", "original".equals(G7Storage.cowBase(new File(clones2, "clone-001"))) && G7Storage.cowDependents(clones2, "original").equals(java.util.Arrays.asList("clone-001")));
+            G7Isolation.Result iso = G7Isolation.isolateWith((a, b) -> { throw new java.io.IOException("must not move"); }, true, () -> false, priv2, 0);
+            check("original base: the original pair is NOT isolated while a COW clone depends on it, nothing moved", !iso.ok && iso.message.contains("COW"));
+            check("original base: the pair files are still there", new File(priv2, "macos_disk.img").isFile() && new File(priv2, "macos_aux.img").isFile());
+            G7CloneBootTest.spawned = 0;
+            G7CloneBoot.Start sd = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv2, files, null, true, none);
+            check("original base: a direct boot of the original is refused while a COW clone depends on it", !sd.started && G7CloneBootTest.spawned == 0);
+        }
 
         System.out.println(fails == 0 ? "G7 COW CLONE OK (0 failed)" : "G7 COW CLONE FAILED (" + fails + ")");
         if (fails != 0) System.exit(1);

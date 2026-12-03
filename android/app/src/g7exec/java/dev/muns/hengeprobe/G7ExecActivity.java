@@ -1308,30 +1308,37 @@ public class G7ExecActivity extends Activity {
     /** Step 4 of the install screen: boot macOS from the finished install pair. A clone is made when none exists, then a fresh COW clone of it (so the clone and clone-005 stay untouched), then the boot dialog opens on the new COW (15 minutes, normal boot mode; the start button there is the person's consent). Every step is the existing code. */
     private void autoBootFlow() {
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복제가 실행 중입니다. 끝난 뒤에 하세요."); return; }
-        if (G7CloneBoot.listValid(privDir).isEmpty()) {
-            if (!G7CloneProgress.current().running) { autoBootAfterClone = true; confirmClone(); }   // copies the install pair into clone-NNN (its own dialog and consent); when it ends well the flow continues
-            return;
-        }
+        final boolean origOk = G7Clone.validateOriginal(privDir, G7ProbeLauncher.readEcid(privDir)) == null;
+        if (!origOk && G7CloneBoot.listValid(privDir).isEmpty()) { status.setText("복원이 끝난 설치 쌍이 없어 COW 복제본을 만들 수 없습니다. 먼저 설치(복원)를 끝내세요."); return; }
+        // A finished install pair is the COW base itself: no intermediate full copy is made (the full copy stays an optional button).
         autoBootAfterCow = true; confirmCowMake();
     }
 
     private void confirmCowMake() {
         final List<File> bases = G7CloneBoot.listValid(privDir);
-        if (bases.isEmpty()) { status.setText("기준으로 쓸 검증된 복제본이 없습니다."); return; }
-        final G7ClonePicker.View2 pv = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, bases), -1, "선택된 기준 복제본", null);
+        final boolean origOk = G7Clone.validateOriginal(privDir, G7ProbeLauncher.readEcid(privDir)) == null;
+        if (bases.isEmpty() && !origOk) { status.setText("기준으로 쓸 복원 완료 설치 쌍도, 검증된 복제본도 없습니다."); autoBootAfterCow = false; return; }
+        final G7ClonePicker.View2 pv = bases.isEmpty() ? null : G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, bases), -1, "선택된 기준 복제본", null);
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(pv.root);
+        final android.widget.CheckBox useOrig = new android.widget.CheckBox(this);
+        useOrig.setText("복원 완료 설치 쌍을 기준으로 사용 (중간 전체 복제 없음, 권장)"); useOrig.setChecked(origOk); useOrig.setEnabled(origOk); useOrig.setPadding(24, 8, 24, 8);
+        if (origOk || bases.isEmpty()) box.addView(useOrig);
+        if (pv != null) box.addView(pv.root);
         final TextView note = new TextView(this); note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); note.setPadding(36, 8, 36, 8);
-        note.setText("디스크는 복사하지 않습니다. 새 폴더에는 독립 AUX(약 32 MiB)와 빈 변경분 파일만 만들어지고, 게스트가 쓴 부분만 거기에 쌓입니다. 기준 복제본은 읽기 전용이 되며, COW 복제본이 남아 있는 동안 기준은 삭제할 수 없고 실행 중에는 기준을 일반 부팅할 수 없습니다. 같은 기준의 COW 복제본은 한 번에 하나만 실행할 수 있고, 부팅·복제가 진행 중이면 만들지 않습니다.");
+        note.setText("디스크는 복사하지 않습니다. 새 폴더에는 독립 AUX(약 32 MiB)와 빈 변경분 파일만 만들어지고, 게스트가 쓴 부분만 거기에 쌓입니다. 기준(복원 완료 설치 쌍 또는 복제본)은 읽기 전용이 되며, COW 복제본이 남아 있는 동안 기준은 삭제·이동·직접 부팅할 수 없습니다. 같은 기준의 COW 복제본은 한 번에 하나만 실행할 수 있고, 부팅·복제가 진행 중이면 만들지 않습니다.");
         box.addView(note);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
-        new AlertDialog.Builder(this).setTitle("기준 복제본 고르기").setView(sv).setOnCancelListener(x -> autoBootAfterCow = false).setNegativeButton("취소", (x, y) -> autoBootAfterCow = false)
+        new AlertDialog.Builder(this).setTitle("COW 복제본 기준 고르기").setView(sv).setOnCancelListener(x -> autoBootAfterCow = false).setNegativeButton("취소", (x, y) -> autoBootAfterCow = false)
                 .setPositiveButton("COW 복제본 생성", (d, w) -> {
-                    final int at = pv.selection();
-                    if (at < 0) { status.setText("기준 복제본을 고르지 않아 만들지 않았습니다. 목록에서 하나를 눌러 선택하세요."); return; }
-                    final File base = bases.get(at);
-                    runCowJob("기준 " + base.getName() + "에서 COW 복제본을 만드는 중… (디스크 복사 없음)", () -> G7CowClone.create(nativeDirRef, privDir, base.getName(), runnerSt(),
-                            () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running), base.getName());
+                    final String baseName;
+                    if (origOk && useOrig.isChecked()) baseName = G7Storage.ORIGINAL_BASE;
+                    else {
+                        final int at = pv == null ? -1 : pv.selection();
+                        if (at < 0) { status.setText("기준을 고르지 않아 만들지 않았습니다. 설치 쌍 항목을 켜거나 목록에서 복제본을 선택하세요."); autoBootAfterCow = false; return; }
+                        baseName = bases.get(at).getName();
+                    }
+                    runCowJob("기준 " + (G7Storage.ORIGINAL_BASE.equals(baseName) ? "복원 완료 설치 쌍" : baseName) + "에서 COW 복제본을 만드는 중… (디스크 복사 없음)", () -> G7CowClone.create(nativeDirRef, privDir, baseName, runnerSt(),
+                            () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running), baseName);
                 }).show();
     }
 
@@ -1415,7 +1422,7 @@ public class G7ExecActivity extends Activity {
             final int at = pv.selection();
             if (at < 0) { status.setText("부팅 대상을 고르지 않았습니다."); return; }
             final File clone = cows.get(at); final String baseName = bases[at]; final int level = lsp.getSelectedItemPosition();
-            final File base = new File(clone.getParentFile(), baseName);
+            final File base = G7Storage.ORIGINAL_BASE.equals(baseName) ? privDir : new File(clone.getParentFile(), baseName);
             long ecid = G7ProbeLauncher.readEcid(privDir);
             String bad = G7CowClone.validate(clone, privDir, ecid);
             if (bad != null) { status.setText("이 복제본을 쓸 수 없습니다: " + bad); return; }

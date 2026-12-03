@@ -75,11 +75,12 @@ public final class G7CowClone {
             File clones = new File(priv, "clones");
             String name;
             if (make) {
-                if (base == null || !NAME.matcher(base).matches()) return new Result(false, "올바른 기준 복제본 이름이 아닙니다.", null);
-                String bad = G7Clone.validate(new File(clones, base), priv, ecid);
-                if (bad != null) return new Result(false, "기준으로 쓸 수 없는 복제본입니다(" + base + "): " + bad + ". 기준은 검증된 일반(희소) 복제본이어야 합니다.", null);
-                if (G7Storage.isCowDir(new File(clones, base))) return new Result(false, "COW 복제본은 기준이 될 수 없습니다.", null);
-                long auxLen = new File(new File(clones, base), "macos_aux.img").length();
+                final boolean orig = G7Storage.ORIGINAL_BASE.equals(base);
+                if (base == null || (!orig && !NAME.matcher(base).matches())) return new Result(false, "올바른 기준 복제본 이름이 아닙니다.", null);
+                String bad = orig ? G7Clone.validateOriginal(priv, ecid) : G7Clone.validate(new File(clones, base), priv, ecid);
+                if (bad != null) return new Result(false, orig ? "복원 완료 원본을 기준으로 쓸 수 없습니다: " + bad : "기준으로 쓸 수 없는 복제본입니다(" + base + "): " + bad + ". 기준은 검증된 일반(희소) 복제본이어야 합니다.", null);
+                if (!orig && G7Storage.isCowDir(new File(clones, base))) return new Result(false, "COW 복제본은 기준이 될 수 없습니다.", null);
+                long auxLen = (orig ? new File(priv, "macos_aux.img") : new File(new File(clones, base), "macos_aux.img")).length();
                 long need = Math.max(auxLen, 0) * 2 + RESERVE_BYTES;   // the AUX copy (+ its temporary .new while it is renamed) and room for the overlay to grow
                 if (free.getAsLong() < need) return new Result(false, "여유 공간이 필요한 " + G7Storage.fmt(need) + "(AUX 복사 " + G7Storage.fmt(auxLen) + " x2 + 여유 " + G7Storage.fmt(RESERVE_BYTES) + ") 미만이라 " + verb + " 않았습니다.", null);
                 name = nextName(clones);
@@ -89,7 +90,7 @@ public final class G7CowClone {
                 if (!G7Storage.isCowDir(new File(clones, resetName))) return new Result(false, resetName + "은(는) COW 복제본이 아닙니다. 아무것도 바꾸지 않았습니다.", null);
                 name = resetName;
                 String rb = G7Storage.cowBase(new File(clones, resetName));
-                long auxLen = rb == null ? 0 : new File(new File(clones, rb), "macos_aux.img").length();
+                long auxLen = rb == null ? 0 : (G7Storage.ORIGINAL_BASE.equals(rb) ? new File(priv, "macos_aux.img") : new File(new File(clones, rb), "macos_aux.img")).length();
                 long need = auxLen * 2 + RESERVE_BYTES;   // the restored AUX is written next to the old one before it replaces it
                 if (free.getAsLong() < need) return new Result(false, "여유 공간이 필요한 " + G7Storage.fmt(need) + " 미만이라 " + verb + " 않았습니다.", null);
             }
@@ -157,9 +158,11 @@ public final class G7CowClone {
             String[] ln = st.split("\n", -1);
             if (ln.length != 6 || !ln[5].isEmpty()) return "cow_state.txt가 다섯 줄이 아닙니다";
             if (!ln[0].equals("state=cow_clone_complete")) return ln[0].equals("state=cow_reset_in_progress") ? "초기화가 끝나지 않았습니다(다시 초기화하세요)" : "cow_state.txt가 완성 상태가 아닙니다";
-            if (!ln[1].startsWith("base=") || !NAME.matcher(ln[1].substring(5)).matches() || ln[1].substring(5).equals(dir.getName())) return "기준 복제본 이름이 올바르지 않습니다";
-            String bad = G7Clone.validate(new File(new File(priv.getCanonicalFile(), "clones"), ln[1].substring(5)), priv.getCanonicalFile(), ecid);
-            if (bad != null) return "기준 " + ln[1].substring(5) + " 을(를) 쓸 수 없습니다: " + bad;
+            final String bn = ln[1].startsWith("base=") ? ln[1].substring(5) : "";
+            final boolean orig = G7Storage.ORIGINAL_BASE.equals(bn);
+            if (!ln[1].startsWith("base=") || (!orig && !NAME.matcher(bn).matches()) || bn.equals(dir.getName())) return "기준 복제본 이름이 올바르지 않습니다";
+            String bad = orig ? G7Clone.validateOriginal(priv.getCanonicalFile(), ecid) : G7Clone.validate(new File(new File(priv.getCanonicalFile(), "clones"), bn), priv.getCanonicalFile(), ecid);
+            if (bad != null) return "기준 " + (orig ? "복원 완료 원본" : bn) + " 을(를) 쓸 수 없습니다: " + bad;
             return null;
         } catch (IOException | RuntimeException e) { return "COW 복제본을 확인하지 못했습니다"; }
     }

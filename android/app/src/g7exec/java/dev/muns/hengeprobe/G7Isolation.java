@@ -116,6 +116,8 @@ public final class G7Isolation {
             String g = gate(enabled, live, runnerStatus);
             if (g != null) return new Result(false, g);
             if (pending(priv)) return new Result(false, "이전 격리가 끝나지 않았습니다. 먼저 복구(마저 옮기기)를 실행하세요. 새로 격리하지 않았습니다.");
+            { java.util.List<String> deps = G7Storage.cowDependents(new File(priv, "clones"), G7Storage.ORIGINAL_BASE); boolean onlyUnreadable = deps.size() == 1 && deps.get(0).equals("?") && !new File(priv, "clones").exists();
+              if (!deps.isEmpty() && !onlyUnreadable) return new Result(false, "복원 완료 원본을 기준으로 쓰는 COW 복제본 " + deps + "이(가) 있어 격리하지 않았습니다(원본이 옮겨지면 그 COW 복제본이 깨집니다). 아무것도 옮기지 않았습니다."); }
             // every member that exists is put aside; one that exists but is not a plain file (a link, a folder) stops everything
             long[] size = new long[NAMES.length];
             int[] idx = new int[NAMES.length]; int count = 0;

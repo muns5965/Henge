@@ -29,6 +29,11 @@ static inline int hv_cc_clone_name_ok(const char *n) {   /* "clone-NNN" */
     return strlen(n) == 9 && !strncmp(n, "clone-", 6) && isdigit((unsigned char)n[6]) && isdigit((unsigned char)n[7]) && isdigit((unsigned char)n[8]);
 }
 
+/* The base of a COW clone: another finished clone ("clone-NNN"), or the restored ORIGINAL install pair of the VM folder itself ("original": macos_disk.img / macos_aux.img, opened through
+   hv_direct_open: g7_state.txt must say state=done with this ECID's tag, both files plain single-link files, both locked while the COW clone runs, the disk opened read-only). With the
+   original as base no intermediate full copy exists; the cost is that the original must stay unchanged while any COW clone depends on it (the app refuses to boot or isolate it then). */
+static inline int hv_cc_base_name_ok(const char *n) { return hv_cc_clone_name_ok(n) || !strcmp(n, "original"); }
+
 /* 0 and a filled HvCowClone (every descriptor open; hv_cowclone_close), or -1 with a reason (nothing left open). */
 static inline int hv_cowclone_open(const char *dir, const char *ecid_dir, uint64_t ecid, HvCowClone *c, char *why, size_t wcap) {
 #define BAD(...) do { snprintf(why, wcap, __VA_ARGS__); hv_cowclone_close(c); return -1; } while (0)
@@ -80,7 +85,7 @@ static inline int hv_cowclone_open(const char *dir, const char *ecid_dir, uint64
         if (strncmp(p, keys[i], kl) || p[kl] != '=' || ll - kl - 1 >= sizeof val) BAD("cow_state.txt line %d is not %s=", i + 1, keys[i]);
         memcpy(val, p + kl + 1, ll - kl - 1); val[ll - kl - 1] = 0;
         if (i == 0 && strcmp(val, "cow_clone_complete")) BAD("cow_state.txt does not say cow_clone_complete");
-        if (i == 1) { if (!hv_cc_clone_name_ok(val)) BAD("cow_state.txt names a base that is not clone-NNN"); snprintf(c->base_name, sizeof c->base_name, "%s", val); if (!strcmp(real + el + 8, val)) BAD("a clone cannot be its own base"); }
+        if (i == 1) { if (!hv_cc_base_name_ok(val)) BAD("cow_state.txt names a base that is not clone-NNN or original"); snprintf(c->base_name, sizeof c->base_name, "%s", val); if (!strcmp(real + el + 8, val)) BAD("a clone cannot be its own base"); }
         if (i == 2) { if (!hv_cd_u64(val, &base_bytes)) BAD("cow_state.txt base_disk_bytes is not a number"); }
         if (i == 3 && (!hv_cd_u64(val, &num) || num != (unsigned long long)sa.st_size)) BAD("cow_state.txt aux_bytes does not match macos_aux.img");
         if (i == 4 && strcmp(val, tag)) BAD("the clone belongs to another machine identity (ECID tag differs)");
@@ -89,7 +94,8 @@ static inline int hv_cowclone_open(const char *dir, const char *ecid_dir, uint64
     /* the base: a finished, verified clone of the same folder and ECID, opened and locked exactly like a normal clone boot */
     char bdir[PATH_MAX + 32], bwhy[200];
     snprintf(bdir, sizeof bdir, "%s/clones/%s", ereal, c->base_name);
-    if (hv_clone_open(bdir, ereal, ecid, &c->base, bwhy, sizeof bwhy) != 0) BAD("the base %s was refused: %s", c->base_name, bwhy);
+    if (!strcmp(c->base_name, "original")) { if (hv_direct_open(ereal, ecid, &c->base, bwhy, sizeof bwhy) != 0) BAD("the original install pair was refused as base: %s", bwhy); }
+    else if (hv_clone_open(bdir, ereal, ecid, &c->base, bwhy, sizeof bwhy) != 0) BAD("the base %s was refused: %s", c->base_name, bwhy);
     if (fstat(c->base.disk_fd, &sv) || (unsigned long long)sv.st_size != base_bytes) BAD("the base disk size does not match cow_state.txt (%llu vs %llu)", (unsigned long long)sv.st_size, base_bytes);
     snprintf(c->aux, sizeof c->aux, "/proc/self/fd/%d", c->aux_fd);
     return 0;

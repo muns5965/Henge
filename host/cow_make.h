@@ -51,7 +51,7 @@ static inline int hv_cowclone_make(const char *ecid_dir, uint64_t ecid, const ch
     if (!name || !hv_cc_clone_name_ok(name)) BAD("the clone name is not clone-NNN");
     snprintf(nd, sizeof nd, "%s/clones/%s", ereal, name);
     if (!reset) {
-        if (!base || !hv_cc_clone_name_ok(base) || !strcmp(base, name)) BAD("the base is not a different clone-NNN");
+        if (!base || !hv_cc_base_name_ok(base) || !strcmp(base, name)) BAD("the base is neither a different clone-NNN nor original");
         snprintf(bname, sizeof bname, "%s", base);
         if (mkdir(nd, 0700) != 0) BAD("cannot create %s: %s", name, strerror(errno));
         made = 1;
@@ -66,12 +66,13 @@ static inline int hv_cowclone_make(const char *ecid_dir, uint64_t ecid, const ch
         close(mf);
         char st[64], et[32];
         if (!hv_cd_line(mst, "state", st, sizeof st) || (strcmp(st, "cow_clone_complete") && strcmp(st, "cow_reset_in_progress"))) BAD("%s is not a COW clone (or an unfinished creation)", name);
-        if (!hv_cd_line(mst, "base", bname, sizeof bname) || !hv_cc_clone_name_ok(bname) || !strcmp(bname, name)) BAD("cow_state.txt names no valid base");
+        if (!hv_cd_line(mst, "base", bname, sizeof bname) || !hv_cc_base_name_ok(bname) || !strcmp(bname, name)) BAD("cow_state.txt names no valid base");
         if (!hv_cd_line(mst, "ecid_tag", et, sizeof et) || strcmp(et, tag)) BAD("%s belongs to another machine identity", name);
     }
     snprintf(bdir, sizeof bdir, "%s/clones/%s", ereal, bname);
     char bwhy[200];
-    if (hv_clone_open(bdir, ereal, ecid, &b, bwhy, sizeof bwhy) != 0) BAD("the base %s was refused: %s", bname, bwhy);
+    if (!strcmp(bname, "original")) { if (hv_direct_open(ereal, ecid, &b, bwhy, sizeof bwhy) != 0) BAD("the original install pair was refused as base: %s", bwhy); }
+    else if (hv_clone_open(bdir, ereal, ecid, &b, bwhy, sizeof bwhy) != 0) BAD("the base %s was refused: %s", bname, bwhy);
     struct stat sb; if (fstat(b.disk_fd, &sb) || !S_ISREG(sb.st_mode) || sb.st_size <= 0) BAD("the base disk is not usable");
     base_bytes = (uint64_t)sb.st_size;
     if (reset && hv_cc_write_marker(dfd, "cow_reset_in_progress", bname, base_bytes, 0, tag) != 0) BAD("cannot write the in-progress marker");

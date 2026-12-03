@@ -337,8 +337,8 @@ public class G7ExecActivity extends Activity {
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
             prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
             prepBtn.setOnClickListener(v -> confirmPrep());
-            autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 부팅 (복제본·COW 자동 준비)"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
-            autoBootBtn.setOnClickListener(v -> autoBootFlow());
+            autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 부팅"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
+            autoBootBtn.setOnClickListener(v -> chooseBootMode());
             prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); prepStop.setEnabled(false); });
             adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
             java.util.List<View> keep = java.util.Arrays.asList(titleV, status, cloneBar, consent, start, cancel);
@@ -1305,6 +1305,38 @@ public class G7ExecActivity extends Activity {
     /** COW clone: pick a verified sparse clone as the BASE; the runner makes clone-NNN with only an independent AUX (~32 MiB) and an empty overlay. The base is only read. */
     private volatile boolean autoBootAfterClone, autoBootAfterCow;   // step 4 chain: pair -> clone (if none) -> new COW -> boot dialog
 
+    private volatile int recLevelPre = -1;   // preselected NVRAM level of the next Recovery dialog (6 = V1 verbose normal boot); consumed once
+
+    /** Step 4: the boot kind and the disk use are two separate choices. Default = normal boot on the restored original (the original Henge way, nothing is made or copied). A COW clone is only made when the person picks "COW 안전 시험"; NVRAM edits (Recovery, V1) only ever touch a COW clone, never the original. */
+    private void chooseBootMode() {
+        if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복제가 실행 중입니다. 끝난 뒤에 하세요."); return; }
+        final boolean origOk = G7Clone.validateOriginal(privDir, G7ProbeLauncher.readEcid(privDir)) == null;
+        final android.widget.RadioGroup kind = new android.widget.RadioGroup(this), disk = new android.widget.RadioGroup(this);
+        final String[] kn = {"일반 부팅 (설치된 macOS 실행)", "일반 부팅 진단 (Verbose · V1 상세 로그)", "Recovery 부팅 (복구 환경)"};
+        final String[] dn = {"원본 직접 사용 (기본)", "COW 안전 시험 (원본은 읽기 전용, 변경분은 별도 파일)"};
+        for (int i = 0; i < kn.length; i++) { android.widget.RadioButton b = new android.widget.RadioButton(this); b.setText(kn[i]); b.setId(100 + i); kind.addView(b); }
+        for (int i = 0; i < dn.length; i++) { android.widget.RadioButton b = new android.widget.RadioButton(this); b.setText(dn[i]); b.setId(200 + i); disk.addView(b); }
+        kind.check(100); disk.check(origOk ? 200 : 201);
+        if (!origOk) disk.getChildAt(0).setEnabled(false);
+        final TextView note = new TextView(this); note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); note.setPadding(24, 12, 24, 4);
+        note.setText("진단(V1)과 Recovery는 NVRAM을 고치므로 원본에는 쓰지 않고 COW 복제본에서만 합니다. 이미 COW 복제본이 딸린 원본은 직접 부팅할 수 없습니다(쓰기 보호). 실행 시간은 다음 부팅 창에서 고릅니다(15분·30분·1시간·제한 없음).");
+        final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 8);
+        TextView t1 = new TextView(this); t1.setText("부팅 방식"); box.addView(t1); box.addView(kind);
+        TextView t2 = new TextView(this); t2.setText("디스크 사용 방식"); t2.setPadding(0, 16, 0, 0); box.addView(t2); box.addView(disk); box.addView(note);
+        final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
+        new AlertDialog.Builder(this).setTitle("macOS 부팅").setView(sv).setNegativeButton("취소", null).setPositiveButton("다음", (d, w) -> {
+            final int k = kind.getCheckedRadioButtonId() - 100; final boolean cow = disk.getCheckedRadioButtonId() == 201;
+            if (!cow) {
+                if (k != 0) { status.setText("진단·Recovery는 COW 안전 시험에서만 할 수 있습니다(NVRAM을 원본에 쓰지 않기 위해). 디스크 사용 방식을 바꾸세요."); return; }
+                confirmDirectBoot(); return;
+            }
+            if (k == 0) { autoBootFlow(); return; }   // COW + normal boot: make a COW (original or clone as base), then the boot dialog
+            recLevelPre = k == 1 ? 6 : 3;
+            if (G7CowClone.listValid(privDir).isEmpty()) { status.setText("먼저 COW 복제본을 만드세요. 만든 뒤 같은 메뉴에서 다시 고르면 됩니다."); confirmCowMake(); return; }
+            chooseRecoveryExp();
+        }).show();
+    }
+
     /** Step 4 of the install screen: boot macOS from the finished install pair. A clone is made when none exists, then a fresh COW clone of it (so the clone and clone-005 stay untouched), then the boot dialog opens on the new COW (15 minutes, normal boot mode; the start button there is the person's consent). Every step is the existing code. */
     private void autoBootFlow() {
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복제가 실행 중입니다. 끝난 뒤에 하세요."); return; }
@@ -1406,7 +1438,7 @@ public class G7ExecActivity extends Activity {
         }
         final G7ClonePicker.View2 pv = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, cows), pre, "부팅 대상", null);
         final android.widget.Spinner lsp = new android.widget.Spinner(this); lsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, RECOVERY_LEVEL_UI));
-        lsp.setSelection(3);   // R3 first: it reproduces the 001 state in one step and, on clone-005, led to the RecoveryOS screen; the single-variable levels are only for developers
+        lsp.setSelection(recLevelPre >= 0 ? recLevelPre : 3); recLevelPre = -1;   // R3 first: it reproduces the 001 state in one step and, on clone-005, led to the RecoveryOS screen; the single-variable levels are only for developers
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 8);
         box.addView(pv.root);
         TextView msg = new TextView(this); msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);

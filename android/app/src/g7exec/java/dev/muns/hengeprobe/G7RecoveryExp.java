@@ -23,7 +23,7 @@ import java.util.List;
 public final class G7RecoveryExp {
     private G7RecoveryExp() { }
 
-    public static final String[] LEVELS = {"R0 기준(변경 없음)", "R1 boot-command=recover", "R2 recovery-boot-mode=iboot", "R3 R1+R2", "R4 R3 + boot-volume 제거", "R5 R4 + iboot-failure-reason=0x65"};
+    public static final String[] LEVELS = {"R0 기준(변경 없음)", "R1 boot-command=recover", "R2 recovery-boot-mode=iboot", "R3 R1+R2", "R4 R3 + boot-volume 제거", "R5 R4 + iboot-failure-reason=0x65", "V1 일반 부팅 진단: boot-args=-v serial=3 (Recovery 아님)"};
     /** op: set / del. Levels are cumulative only where the name says so (R3 = R1+R2, R4 = R3+del, R5 = R4+set); R2 does NOT include R1. */
     static String[][] ops(int level) {
         switch (level) {
@@ -33,6 +33,7 @@ public final class G7RecoveryExp {
             case 3: return new String[][] {{"set", "boot-command", "recover"}, {"set", "recovery-boot-mode", "iboot"}};
             case 4: return new String[][] {{"set", "boot-command", "recover"}, {"set", "recovery-boot-mode", "iboot"}, {"del", "boot-volume", null}};
             case 5: return new String[][] {{"set", "boot-command", "recover"}, {"set", "recovery-boot-mode", "iboot"}, {"del", "boot-volume", null}, {"set", "iboot-failure-reason", "0x65"}};
+            case 6: return new String[][] {{"set", "boot-args", "-v serial=3"}};   // NORMAL boot diagnostics, not Recovery: verbose kernel/boot text and the serial console. Whether the guest firmware honours it (Apple Silicon may filter boot-args by boot policy) is shown by the kernel command line in the run log, not assumed.
             default: throw new IllegalArgumentException("level " + level);
         }
     }

@@ -6,7 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
-/** Synthetic fixtures only: the Recovery selection EXPERIMENT (levels R0..R5) on a fake COW clone + base. Never a real clone. */
+/** Synthetic fixtures only: the Recovery selection EXPERIMENT (levels R0..R5 and V1 (boot-args)) on a fake COW clone + base. Never a real clone. */
 public class G7RecoveryExpTest {
     static int failed = 0;
     static void check(String n, boolean ok) { System.out.println((ok ? "PASS " : "FAIL ") + n); if (!ok) failed++; }
@@ -30,7 +30,8 @@ public class G7RecoveryExpTest {
             byte[] aux = G7BootEnvCompareTest.aux(p5, p6);
             String sha0 = G7BootEnvCompareTest.sha(aux);
 
-            check("levels: 6 labels, ops count 0/1/1/2/3/4", G7RecoveryExp.LEVELS.length == 6 && G7RecoveryExp.ops(0).length == 0 && G7RecoveryExp.ops(1).length == 1 && G7RecoveryExp.ops(2).length == 1 && G7RecoveryExp.ops(3).length == 2 && G7RecoveryExp.ops(4).length == 3 && G7RecoveryExp.ops(5).length == 4);
+            check("levels: 7 labels, ops count 0/1/1/2/3/4", G7RecoveryExp.LEVELS.length == 7 && G7RecoveryExp.ops(0).length == 0 && G7RecoveryExp.ops(1).length == 1 && G7RecoveryExp.ops(2).length == 1 && G7RecoveryExp.ops(3).length == 2 && G7RecoveryExp.ops(4).length == 3 && G7RecoveryExp.ops(5).length == 4 && G7RecoveryExp.ops(6).length == 1 && G7RecoveryExp.ops(6)[0][1].equals("boot-args") && G7RecoveryExp.ops(6)[0][2].equals("-v serial=3"));
+            { byte[] reg = java.util.Arrays.copyOf(aux, aux.length); G7RecoveryExp.Plan v1 = G7RecoveryExp.plan(reg, 6); check("V1 plans one set of boot-args and no boot-command/recovery variable", v1.names.length == 1 && v1.names[0].equals("boot-args") && new String(v1.values[0]).equals("-v serial=3")); }
             check("R2 does not contain boot-command", G7RecoveryExp.ops(2)[0][1].equals("recovery-boot-mode"));
 
             // R0: baseline changes nothing

@@ -1382,7 +1382,7 @@ public class G7ExecActivity extends Activity {
     private static final String[] FPS_LABELS = {"10 fps (기본)", "20 fps", "30 fps", "60 fps"};
     private static final int[] FPS_MS = {0, 50, 33, 16};
     private volatile boolean recoveryBootFlow;   // set for the one boot dialog that follows a successful Recovery setting
-    private static final String[] RECOVERY_LEVEL_UI = {"R0 기준(변경 없음)", "R1 — boot-command만", "R2 — recovery-boot-mode만", "R3 — Recovery 복합 설정(R1+R2)", "R4 — R3 + boot-volume 제거", "R5 — R4 + iboot-failure-reason"};
+    private static final String[] RECOVERY_LEVEL_UI = {"R0 기준(변경 없음)", "R1 — boot-command만", "R2 — recovery-boot-mode만", "R3 — Recovery 복합 설정(R1+R2)", "R4 — R3 + boot-volume 제거", "R5 — R4 + iboot-failure-reason", "V1 — 일반 부팅 진단(boot-args=-v serial=3, Recovery 아님)"};
 
     /** One dialog: pick the COW clone, pick the method (default R3), then "Recovery 부팅 시작" backs up the NVRAM region, applies the setting and opens the boot dialog on that clone. Nothing is booted before the person confirms the boot dialog. */
     private void chooseRecoveryExp() {
@@ -1430,7 +1430,7 @@ public class G7ExecActivity extends Activity {
                 runOnUiThread(() -> {
                     cloneBar.setIndeterminate(false); cloneBar.setVisibility(View.GONE);
                     status.setText((o.ok ? "" : "하지 않았습니다: ") + o.message + (bak != null ? "\n백업: " + bak.getName() + " (되돌리기 버튼으로 이 NVRAM만 복원)" : ""));
-                    if (o.ok) { recoveryBootFlow = true; confirmCloneBoot(); }   // the boot dialog opens on this clone; nothing starts until its button is pressed
+                    if (o.ok) { recoveryBootFlow = level != 6; confirmCloneBoot(); }   // level 6 = verbose NORMAL boot: the normal boot dialog   // the boot dialog opens on this clone; nothing starts until its button is pressed
                 });
             }, "g7-recovery-exp").start();
         }).show();

@@ -20,7 +20,7 @@
 기존 구현이 있는 항목은 "기존 구현 / 남은 세부 과제"를 구분한다. 완료 기준은 과제 성격별로 정한다(ledger 203): 호스트에서 증명되는 상한·진단·시험 과제는 호스트 시험+CI로 완료, GPU 출력 과제는 실제 기기 GPU, 부팅 기능은 VM 실행이 필요하다.
 | # | 과제 | 상태 | 기존 구현 / 남은 세부 | 기기 시험 | 우선 |
 |---|---|---|---|---|---|
-| 1 | Turnip 장시간 컴파일·DEVICE_LOST 원인 | 분석 중 | 증상 기록·가설 약화(ledger 123–134) / 원인 미확정 | 필요 | P0 |
+| 1 | Turnip 장시간 컴파일·DEVICE_LOST 원인 | 부분 구현(학습형 격리: 호스트 시험만, ledger 204; 원인은 미확정) | 증상 기록·가설 약화(ledger 123–134) / 원인 미확정 | 필요 | P0 |
 | 2 | Qualcomm -13 원인 | 분석 중 | 매트릭스·fbfetch 차이 분석; 1796011443753(A840 stock) 실패 3건 = Uber 2(fs A2Xghfc 255,588 B, raster_order ON) + attachment_clear_frag_lph 1(fs 444 B, raster_order OFF, color_write_masks 0 15 15 15, 포맷 97·97) — 별개 사례로 구분; 444 B 번들은 호스트 lavapipe에서 3회 모두 빌드 성공(재현 안 됨, 드라이버 특이) / 원인 미확정 | 필요 | P0 |
 | 3 | barrier pipe-hold 120 s 상한 | 완료(호스트 기준, ledger 203) | 완료 기준=끝나지 않는 빌드에서도 면제가 상한 뒤 끝남: arm64-completion-unit 4d 일반·ASan·TSan 통과(12/3 재실행) / DEVICE_LOST와의 관계는 #1에서 다룸 | 불필요 | P0 |
 | 4 | a64_pipe_wait_mask 해제 경로 시험 | 완료(호스트 기준, ledger 203) | 완료 기준=실패·취소·시간 초과·종료에서 대기 해제: async-bound·chan-hold·stall·async 단위시험 일반·ASan 통과, TSan 보고는 lavapipe 내부 스레드뿐(lagfx 프레임 없음) / 드라이버 내부 정체는 #1 | 불필요 | P0 |
@@ -63,7 +63,7 @@
 | 41 | 플랫폼 호환 회귀 관리(Apple·Linux 기존 경로 보호) | 부분 구현(Agent R) | 기존: 파일 분류 감사(Henge 784·lagfx 780파일)·공통 엔진 기본 동작 변경 D1~D20 목록·`tools/platform-compat-gate.sh`·엔진 CI의 핵심 장치 시험 continue-on-error 3곳 제거; 남음: macOS/iOS 실행·arm64 엔진 시험은 CI·기기에서만 확인 가능, D2/D3/D9/D16/D18 소유자 판단, lagfx descriptor ABI 결정 | Apple 실행 확인 필요 | P1 |
 | 42 | COW 차등 디스크(복제본 저장공간 절감·초기 상태 복귀) | 부분 구현(runner 생성·초기화 모드, Java 생성·초기화·삭제·부팅 목록·UI 연결, 기기 미검증) | `host/disk_cow.c`(포맷 v02, 수명주기 잠금, 지문, ENOSPC 시험) + **ledger 182: 쓰기 열기의 배타 flock 유지(raw 먼저/COW 먼저 양방향 보호), fd 기반 `hv_cow_open_fds`, `host/cow_clone.h`(COW 복제본 폴더 검증: aux·overlay·lock·cow_state.txt 5줄, 기준은 기존 `hv_clone_open`으로 검증·읽기 전용·폴더 잠금), runner `--cow-clone-dir`, `HvVmConfig.overlay_fds_valid`**. 호스트 시험: COW 91×3 + ENOSPC 8 + cow-clone 30×2. 미연결: Java(`G7Clone` COW 복제본 생성·초기화·AUX 복사, 기준 부팅·삭제 금지, UI), 부팅환경 내보내기 논리 읽기(현재 runner가 거부), 기기 측정 | 필요 | **P0** **ledger 183: runner `--cow-make/--cow-base/--cow-reset`(host/cow_clone.h `hv_cowclone_make`), `G7CowClone`(만들기·초기화·목록·검증), `G7Storage` 삭제의 COW 의존 확인(의존 COW가 있는 기준 삭제 거부, 표식 손상 시 fail-closed), 기준의 일반 부팅 차단, 부팅 목록에 COW 포함, UI 버튼. 부팅 환경 내보내기(COW)와 기기 실행은 미구현·미검증.** |
 
-기술 과제 집계(ledger 203에서 갱신): 42건 / 최종 완료 14(#3 #4 #5 #6 #7 #12 #16 #25 #26 #27 #28 #29 #30 #31) / 구현 완료·검증 대기 5(#9 #11 #13 #32 #38) / 부분 구현 13(#8 #10 #14 #17 #18 #20 #22 #23 #24 #33 #35 #41 #42) / 분석 중 10(#1 #2 #15 #19 #21 #34 #36 #37 #39 #40) / 남은 28. 완료 기준은 과제 성격별(V1 소스·V2 단위·V3 통합·V4 CI·V5 기기 독립 GPU·V6 VM 실행): 진단·상한·시험 과제는 V2~V4로 완료, GPU 출력은 V5, 부팅 기능은 V6.
+기술 과제 집계(ledger 204에서 갱신): 42건 / 최종 완료 14(#3 #4 #5 #6 #7 #12 #16 #25 #26 #27 #28 #29 #30 #31) / 구현 완료·검증 대기 5(#9 #11 #13 #32 #38) / 부분 구현 14(#1 #8 #10 #14 #17 #18 #20 #22 #23 #24 #33 #35 #41 #42) / 분석 중 9(#2 #15 #19 #21 #34 #36 #37 #39 #40) / 남은 28. 완료 기준은 과제 성격별(V1 소스·V2 단위·V3 통합·V4 CI·V5 기기 독립 GPU·V6 VM 실행): 진단·상한·시험 과제는 V2~V4로 완료, GPU 출력은 V5, 부팅 기능은 V6.
 
 완료 기준: 기기 시험 불필요 과제는 호스트 시험+CI 성공 및 정해진 산출물이 있으면 완료 처리. 기기 필요 과제는 기기 검증 전에는 "구현 완료·검증 대기"까지만.
 

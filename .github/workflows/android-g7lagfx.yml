@@ -40,7 +40,7 @@ on:
 env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
-  LAGFX_SHA: bb26504943b9390df43a5f9c20b0ff7395f44070
+  LAGFX_SHA: d7e8d31c4f1c0411f9f53e0dd2b256dda9192ad4
   ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
@@ -217,7 +217,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           G7_HENGE_SHA: ${{ github.sha }}
-          G7_LAGFX_SHA: bb26504943b9390df43a5f9c20b0ff7395f44070
+          G7_LAGFX_SHA: d7e8d31c4f1c0411f9f53e0dd2b256dda9192ad4
         run: gradle -p android assembleG7start --no-daemon --stacktrace
       - name: Check the APK (runner present as AArch64, launcher present)
         run: |

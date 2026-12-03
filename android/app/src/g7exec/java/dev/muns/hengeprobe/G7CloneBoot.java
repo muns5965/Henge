@@ -157,6 +157,7 @@ public final class G7CloneBoot {
     static volatile boolean jitRelease = false;     // HV_JIT_RELEASE=1 (audit D65, default OFF, never remembered): at each whole JIT flush the dead code region's pages are given back (MADV_REMOVE); the 256 MB limit is unchanged
     static volatile boolean xhciIntrZero = false;    // --xhci-intr-zero (default OFF, not remembered): every xHCI event goes to interrupter 0 (QEMU vmapple conditional-intr-mapping in pin mode). Experiment for the keyboard not reaching the guest; effect UNVERIFIED
     static volatile boolean usbTablet = false;      // --usb-tablet (default OFF, not remembered): a USB HID tablet (absolute pointer) on the xHCI's second port; the pointer input then goes to it instead of the virtio mouse. Effect UNVERIFIED
+    static volatile String quarantineFile = null;   // LAGFX_QUARANTINE_FILE (null = off = the library is unchanged): pipelines in use when the GPU device was lost are recorded per device+driver version+shader hashes and not built on the NEXT run (learned from a confirmed failure only; unverified on a device)
     static volatile boolean skipUber = false;       // LAGFX_SKIP_UBER=1 (TEMPORARY compatibility path, default OFF: the Uber pair VfxXgh/A2Xghfc is not built and its draws are skipped; NOT a fix)
     static volatile boolean dispatchCap256 = false; // LAGFX_DISPATCH_MAX_ITERS=256 (diagnostic, default OFF: shorter dispatch-loop guard in the translated Uber)
     static volatile File pipeCacheFile = null;   // LAGFX_PIPELINE_CACHE=<file> (experiment: a persistent VkPipelineCache so a repeat of the 17-54 s Turnip compile can be answered by the driver's cache; null = OFF, never remembered; the file lives in the app's external files folder, one per device/driver (the driver ignores a foreign blob))
@@ -220,6 +221,8 @@ public final class G7CloneBoot {
         if (pipeAsync) env.put("LAGFX_PIPE_ASYNC", "1");
         env.remove("LAGFX_PIPE_CHAN_HOLD");   // an inherited value must not switch the experiment on
         if (pipeAsync && pipeChanHold) env.put("LAGFX_PIPE_CHAN_HOLD", "1");   // meaningless without async: not set then
+        env.remove("LAGFX_QUARANTINE_FILE");   // an inherited value must not switch it on
+        { String qf = quarantineFile; if (qf != null && !qf.isEmpty()) env.put("LAGFX_QUARANTINE_FILE", qf); note.append("pipeline_quarantine=" + (qf != null && !qf.isEmpty() ? "ON (LAGFX_QUARANTINE_FILE; pipelines in use at a device loss are skipped on the next run, counted in g7-quarantine)" : "OFF") + "; "); }
         env.remove("LAGFX_SKIP_UBER"); env.remove("LAGFX_DISPATCH_MAX_ITERS");   // inherited values must not switch the experiments on
         if (skipUber) env.put("LAGFX_SKIP_UBER", "1");
         if (dispatchCap256) env.put("LAGFX_DISPATCH_MAX_ITERS", "256");

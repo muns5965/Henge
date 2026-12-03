@@ -102,18 +102,6 @@ static int g7be_guid_swap(const char *s, char o[37]) {
     snprintf(o, 37, "%.8s-%.4s-%.4s-%.4s-%.12s", t, t + 8, t + 12, t + 16, t + 20);
     return 0;
 }
-/* Parse "type:part:vg" (value as stored; GUIDs are plain ASCII) and emit one boot-volume-check line: both GUIDs converted to GPT notation, and whether the partition GUID / type GUID exist in the disk GPT. */
-static void g7be_boot_volume_check(G7BeCtx *c, const char *v, size_t n) {
-    char t[37] = "", p[37] = "", g[37] = "", tg[37] = "", pg[37] = "";
-    if (n >= 36 * 3 + 2 && v[36] == ':' && v[73] == ':' && !g7be_guid_swap(v, t) && !g7be_guid_swap(v + 37, p)) {
-        strcpy(tg, t); strcpy(pg, p);
-        { int ok = 1; for (int i = 0; i < 36; i++) { char ch = v[74 + i]; int isd = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'); if (i == 8 || i == 13 || i == 18 || i == 23 ? ch != '-' : !isd) ok = 0; }
-          if (ok && n >= 110) { for (int i = 0; i < 36; i++) g[i] = (char)toupper((unsigned char)v[74 + i]); g[36] = 0; } else strcpy(g, "(malformed)"); }   /* the volume-group UUID is NOT byte-swapped: the reviewer's 004 logs show it identical in GPT/APFS and NVRAM */
-        int pi = 0, ti = 0; for (int i = 0; i < c->npg; i++) { if (!strcmp(c->pguid[i], pg)) pi = i + 1; if (!strcmp(c->ptype[i], tg)) ti = i + 1; }
-        g7be_emit(c, "boot-volume-check format=type:partition:group type_gpt=%s part_gpt=%s group_uuid=%s part_in_gpt=%s type_in_gpt=%s", tg, pg, g, pi ? "yes" : "no", ti ? "yes" : "no");
-        if (pi) g7be_emit(c, "boot-volume-check part_gpt_index=%d", pi);
-    } else g7be_emit(c, "boot-volume-check format=unrecognised len=%zu", n);
-}
 static uint32_t g7be_crc32(const uint8_t *p, size_t n) {
     uint32_t c = 0xFFFFFFFFu;
     for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); }

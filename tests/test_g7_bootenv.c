@@ -121,14 +121,6 @@ static void test_boot_volume_guid(void) {
     CHECK(!g7be_guid_swap("FE866C76-BC81-E44B-A1B2-C3D4E5F60718", o) && !strcmp(o, "766C86FE-81BC-4BE4-A1B2-C3D4E5F60718"), "partition GUID: first three fields swapped, the rest unchanged");
     char o2[37]; g7be_guid_swap(o, o2); CHECK(!strcmp(o2, "FE866C76-BC81-E44B-A1B2-C3D4E5F60718"), "swap twice returns the original");
     CHECK(g7be_guid_swap("not-a-guid", o) == 1 && g7be_guid_swap("EF57347C-0000-AA11-AA11-00306543ECAG", o) == 1, "malformed GUIDs are refused");
-    G7BeCtx c; memset(&c, 0, sizeof c); char *buf = NULL; size_t bl = 0; c.out = open_memstream(&buf, &bl);
-    strcpy(c.ptype[0], "7C3457EF-0000-11AA-AA11-00306543ECAC"); strcpy(c.pguid[0], "766C86FE-81BC-4BE4-A1B2-C3D4E5F60718"); c.npg = 1;
-    const char *v = "EF57347C-0000-AA11-AA11-00306543ECAC:FE866C76-BC81-E44B-A1B2-C3D4E5F60718:67A17420-91D0-487B-8000-000000000001";
-    g7be_boot_volume_check(&c, v, strlen(v)); g7be_boot_volume_check(&c, "junk", 4); fflush(c.out);
-    CHECK(strstr(buf, "part_in_gpt=yes") && strstr(buf, "type_in_gpt=yes"), "boot-volume-check finds the partition and type in the GPT");
-    CHECK(strstr(buf, "group_uuid=67A17420-91D0-487B-8000-000000000001") && !strstr(buf, "group_uuid=2074A167"), "the volume-group UUID is NOT swapped (identical in APFS and NVRAM)");
-    CHECK(strstr(buf, "format=unrecognised len=4"), "an unrecognised boot-volume value is reported, not guessed");
-    fclose(c.out); free(buf);
 }
 
 int main(int argc, char **argv) {

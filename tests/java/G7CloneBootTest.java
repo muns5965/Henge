@@ -419,6 +419,12 @@ public class G7CloneBootTest {
         Fake crash = new Fake("hengevm: cpu 0 pc sample #1 pc=0x100 el=3\n", 137, false);
         G7CloneBoot.Start cs = G7CloneBoot.startWith(sp(crash), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(cs.run);
         check("a runner that ends without a result line is reported as an abnormal end with unknown cause (not as success)", cs.started && cs.run.exitCode() == 137 && cs.run.verdict().contains("결과 줄을 남기지 않고") && cs.run.verdict().contains("원인 미확인") && !cs.run.verdict().contains("VM 종료 확인: 예"));
+        Fake rok = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 0, false);
+        G7CloneBoot.Start rxo = G7CloneBoot.startWith(sp(rok), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rxo.run);
+        check("a read-only export that ends with RESULT: OK is a normal end, not an abnormal exit", rxo.started && rxo.run.verdict().contains("정상 종료") && !rxo.run.verdict().contains("비정상"));
+        Fake rbad = new Fake("ui_runner_vm_clone RESULT: FAILED, the boot environment could not be exported\n", 1, false);
+        G7CloneBoot.Start rb = G7CloneBoot.startWith(sp(rbad), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rb.run);
+        check("RESULT: FAILED is reported as failed, not as OK", rb.started && rb.run.verdict().contains("실패") && !rb.run.verdict().contains("정상 종료"));
         Thread.sleep(1100);
         Fake hang = new Fake("", 0, true);
         s = G7CloneBoot.startWith(sp(hang), ROMS, true, () -> G7ExecLauncher.hasLiveRun(), lib, ext, priv, files, clone, true, none);

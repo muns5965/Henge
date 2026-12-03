@@ -1770,3 +1770,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
   - **앱**: "Recovery 선택 시험 준비(COW 복제본의 AUX만 편집 · 실험)" 버튼. 편집 뒤에는 그 복제본을 **일반 부팅**으로 시작한다(G7BootMode의 Recovery·자동은 그대로 닫힘, 정식 기능으로 처리하지 않음). 소스 검사: G7NvramWrite 호출은 G7RecoveryExp만, G7RecoveryExp 호출은 활동만.
   - **모르는 것**: ① iboot-failure-reason 값의 형식(문자열 "0x65"인지 숫자인지) — 문자열로 가정, R5(마지막)에서만 사용 ② 새 변수가 어느 섹션에 있어야 iBoot가 읽는지 ③ 실제 기기에서 쓰기 결과를 iBoot가 받아들이는지(읽기 호환만 확인된 파서) ④ 004의 Recovery 이미지가 실제로 부팅 가능한지 ⑤ krn.zine의 역할(복사 금지).
   - **하지 않은 것**: 기기 부팅 시험 전부, 정식 Recovery 모드 개방, LocalPolicy·AVPBooter 분석.
+
+## 208. 읽기 전용 내보내기 판정 수정 · APFS 인ode/xattr 진단 (adf71f3d, c071604a)
+
+  - **원인(확인)**: 러너의 `--boot-env-export`는 `VERDICT:` 줄 없이 `ui_runner_vm_clone RESULT: OK, boot environment exported …`만 남긴다. 앱의 `G7CloneBoot.Run.verdict()`는 `VERDICT:` 줄만 보고 없으면 "결과 줄을 남기지 않고 끝남 · 비정상 종료 가능"으로 표시했다. 즉 정상 종료가 비정상으로 보인 앱 쪽 오판정.
+  - **수정**: `RESULT:` 줄도 저장. 내보내기 `RESULT: OK`는 "읽기 전용 내보내기 정상 종료(VM 미생성·쓰기 없음)", `RESULT: FAILED …`는 "시작 전 거부/실패(VM 시작 안 됨)"로 구분. 결과 줄이 둘 다 없으면 기존처럼 비정상 가능. JVM 시험 2건 추가(OK→정상, FAILED→실패, "비정상" 문구 없음). 전체 호스트 시험 PASS 1110, 실패 0.
+  - **APFS 진단(host/g7_bootenv.h)**: 크기 0·심볼릭 링크·decmpfs/ResourceFork 항목에 `inode_mode, inode_flags, dstream, uncompressed, xattrs, decmpfs, rsrcfork, symlink_xattr, target`을 출력. 호스트 시험 5건(tests/test_g7_bootenv.c test_inode_xattrs). 가설(미확인): arm64eBaseSystem.dmg 0 B는 심볼릭 링크 또는 dstream 없는 압축 파일이라 검사기가 크기를 0으로 읽은 것. 이 값은 다음 읽기 전용 내보내기에서야 확인된다.
+  - **하지 않은 것**: 기기 검증 전부, Recovery 진입 구현 완료 주장, 새 NVRAM 쓰기 경로. #15는 "분석 중" 유지. 사용자에게 001/004 재추출을 요청하지 않는다(새 APK가 CI를 통과한 뒤 004 복제본 1회 내보내기만 필요).

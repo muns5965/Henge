@@ -427,7 +427,7 @@ public final class G7CloneBoot {
     public static final class Run {
         volatile G7FrameFile.Info frameFile;   // newest FRAMEFILE answer (T9); a new object per answer
         public G7FrameFile.Info frameFile() { return frameFile; }
-        volatile Frame frame; volatile String verdictLine, frameNote = "아직 러너에 화면을 요청하지 않았습니다."; volatile long frameAnsweredMs;
+        volatile Frame frame; volatile String verdictLine, resultLine, frameNote = "아직 러너에 화면을 요청하지 않았습니다."; volatile long frameAnsweredMs;
         final G7CloneMonitor mon = new G7CloneMonitor();
         public G7CloneMonitor monitor() { return mon; }
         final Process proc; final String logName; final G7BootStage.Tracker stages = new G7BootStage.Tracker();
@@ -477,6 +477,8 @@ public final class G7CloneBoot {
         /** What the end of the run says, with the two things kept apart: whether the machine's stop was confirmed (and who ended it), and macOS booting (never decided here). */
         public String verdict() {
             String v = verdictLine;
+            if (v == null && resultLine != null && resultLine.startsWith("ui_runner_vm_clone RESULT: OK, boot environment exported")) return "읽기 전용 내보내기가 정상 종료했습니다(종료 코드 " + exitCode + "). 가상 머신을 만들지 않았고 아무것도 쓰지 않았습니다. macOS 부팅 여부는 해당 없음.";
+            if (v == null && resultLine != null && resultLine.startsWith("ui_runner_vm_clone RESULT: FAILED")) return "러너가 시작 전에 거부/실패로 끝났습니다(종료 코드 " + exitCode + "): " + (resultLine.length() > 200 ? resultLine.substring(0, 200) : resultLine) + ". 가상 머신은 시작되지 않았습니다.";
             if (v == null) return "러너가 결과 줄을 남기지 않고 끝났습니다(종료 코드 " + exitCode + "). VM 종료 확인 없음, 원인 미확인(비정상 종료 가능). macOS 부팅 성공 여부는 판정하지 않았습니다.";
             java.util.regex.Matcher m = VERDICT.matcher(v);
             if (!m.matches()) return "러너의 결과 줄을 해석하지 못했습니다. macOS 부팅 성공 여부는 판정하지 않았습니다.";
@@ -678,6 +680,7 @@ public final class G7CloneBoot {
                         continue;
                     }
                     if (line.startsWith("ui_runner_vm_clone VERDICT:")) run.verdictLine = line;
+                    if (line.startsWith("ui_runner_vm_clone RESULT:")) run.resultLine = line;
                     if (line.startsWith("ui_runner_vm_clone INJECT") || line.startsWith("ui_runner_vm_clone g7-input:")) run.injectNote(line.substring("ui_runner_vm_clone ".length()));
                     if (line.startsWith("ui_runner_vm_clone INJECT-CMD") && line.contains("-> REJECTED")) run.injectRejected = line.substring("ui_runner_vm_clone ".length());
                     run.mon.feed(line, System.currentTimeMillis());

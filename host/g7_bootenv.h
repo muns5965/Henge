@@ -277,7 +277,7 @@ static const char *g7be_role_name(uint16_t r) {
 
 /* ---- file-system tree index of one volume */
 typedef struct { uint64_t parent, child; uint32_t noff; uint16_t nlen; uint8_t dtype; } G7BeDrec;
-typedef struct { uint64_t id, size; } G7BeIno;
+typedef struct { uint64_t id, size, flags, uncompressed; uint32_t sym_off, sym_len; uint16_t mode; uint8_t has_dstream, xa_decmpfs, xa_rsrc, xa_symlink, n_xattr; } G7BeIno;   /* flags / mode / uncompressed: inode fields [I]; sym_*: symlink target (names pool) when the com.apple.fs.symlink xattr is embedded */
 typedef struct { uint64_t id, logical, phys, len, crypto; } G7BeExt;
 typedef struct {
     G7BeDrec *dr; size_t ndr, cdr; G7BeIno *ino; size_t nino, cino; G7BeExt *ex; size_t nex, cex; char *names; size_t nnames, cnames; int trunc;
@@ -309,8 +309,25 @@ static int g7be_fs_leaf(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v
                 off += (xs + 7) & ~7u;
             }
         }
+        int has_ds = 0;
+        if (vl >= 96) { unsigned ne = g7be_u16(v + 92), off = 96 + 4 * ne; for (unsigned i = 0; i < ne && 96 + 4 * (i + 1) <= vl; i++) { const uint8_t *xf = v + 96 + 4 * i; unsigned xs = g7be_u16(xf + 2); if (off + xs > vl) break; if (xf[0] == 8 && xs >= 8) has_ds = 1; off += (xs + 7) & ~7u; } }
         if (g7be_grow((void **)&f->ino, &f->cino, f->nino, sizeof *f->ino, G7BE_REC_CAP)) { f->trunc = 1; return 1; }
-        f->ino[f->nino].id = id; f->ino[f->nino++].size = size;
+        G7BeIno *ni = &f->ino[f->nino++]; memset(ni, 0, sizeof *ni);
+        ni->id = id; ni->size = size; ni->flags = g7be_u64(v + 48); ni->mode = g7be_u16(v + 80); ni->uncompressed = g7be_u64(v + 84); ni->has_dstream = (uint8_t)has_ds; ni->sym_off = 0xFFFFFFFFu;
+    } else if (ty == 4 && kl >= 10 && vl >= 4 && f->nino && f->ino[f->nino - 1].id == id) {   /* XATTR of the inode just seen (an inode record sorts before its xattrs): name only, plus the embedded symlink target */
+        G7BeIno *in = &f->ino[f->nino - 1]; unsigned nl = g7be_u16(k + 8); if (10 + nl > kl) return 0;
+        const char *nm = (const char *)(k + 10); if (nl && nm[nl - 1] == 0) nl--;
+        if (in->n_xattr < 255) in->n_xattr++;
+        if (nl == 17 && !memcmp(nm, "com.apple.decmpfs", 17)) in->xa_decmpfs = 1;
+        else if (nl == 22 && !memcmp(nm, "com.apple.ResourceFork", 22)) in->xa_rsrc = 1;
+        else if (nl == 20 && !memcmp(nm, "com.apple.fs.symlink", 20)) {
+            in->xa_symlink = 1;
+            unsigned fl = g7be_u16(v), dl = g7be_u16(v + 2);
+            if ((fl & 2u) && 4 + dl <= vl && dl && dl < 400 && f->nnames + dl + 1 <= G7BE_NAME_POOL) {   /* XATTR_DATA_EMBEDDED */
+                if (f->nnames + dl + 1 > f->cnames) { size_t nc = f->cnames ? f->cnames * 2 : 65536; while (nc < f->nnames + dl + 1) nc *= 2; char *q = realloc(f->names, nc); if (!q) { f->trunc = 1; return 1; } f->names = q; f->cnames = nc; }
+                memcpy(f->names + f->nnames, v + 4, dl); f->names[f->nnames + dl] = 0; in->sym_off = (uint32_t)f->nnames; in->sym_len = dl; f->nnames += dl + 1;
+            }
+        }
     } else if (ty == 8 && kl >= 16 && vl >= 24) {   /* FILE_EXTENT */
         if (g7be_grow((void **)&f->ex, &f->cex, f->nex, sizeof *f->ex, G7BE_REC_CAP)) { f->trunc = 1; return 1; }
         G7BeExt *e = &f->ex[f->nex++]; e->id = id; e->logical = g7be_u64(k + 8); e->len = g7be_u64(v) & 0x00FFFFFFFFFFFFFFull; e->phys = g7be_u64(v + 8); e->crypto = g7be_u64(v + 16);
@@ -324,7 +341,7 @@ static int g7be_cmp_drec(const void *a, const void *b) {
 static int g7be_cmp_ino(const void *a, const void *b) { const G7BeIno *x = a, *y = b; return x->id < y->id ? -1 : x->id > y->id; }
 static int g7be_cmp_ext(const void *a, const void *b) { const G7BeExt *x = a, *y = b; if (x->id != y->id) return x->id < y->id ? -1 : 1; return x->logical < y->logical ? -1 : x->logical > y->logical; }
 static void g7be_fs_free(G7BeFs *f) { free(f->dr); free(f->ino); free(f->ex); free(f->names); memset(f, 0, sizeof *f); }
-static const G7BeIno *g7be_ino(const G7BeFs *f, uint64_t id) { G7BeIno k = {id, 0}; if (!f->nino) return NULL; return bsearch(&k, f->ino, f->nino, sizeof *f->ino, g7be_cmp_ino); }
+static const G7BeIno *g7be_ino(const G7BeFs *f, uint64_t id) { G7BeIno k; memset(&k, 0, sizeof k); k.id = id; if (!f->nino) return NULL; return bsearch(&k, f->ino, f->nino, sizeof *f->ino, g7be_cmp_ino); }
 static size_t g7be_first_child(const G7BeFs *f, uint64_t parent) {   /* index of the first record of `parent`, or ndr */
     size_t lo = 0, hi = f->ndr;
     while (lo < hi) { size_t m = (lo + hi) / 2; if (f->dr[m].parent < parent) lo = m + 1; else hi = m; }
@@ -384,8 +401,13 @@ static void g7be_dfs(G7BeCtx *c, G7BeWalk *w, const G7BeFs *f, uint64_t dirid, c
             if (w->emitted < G7BE_DIR_LINES || force) {
                 const G7BeIno *in = g7be_ino(f, d->child); char q[1100], sz[40] = "";
                 g7be_q(q, sizeof q, (const uint8_t *)path, strlen(path));
+                char xi[520] = "";
                 if (d->dtype != 4 && in) snprintf(sz, sizeof sz, " size=%llu", (unsigned long long)in->size);
-                g7be_emit(c, "apfs-dir part=%s vol=%u depth=%u kind=%c%s path=%s", w->tag, w->vol, depth + 1, d->dtype == 4 ? 'd' : d->dtype == 10 ? 'l' : d->dtype == 8 ? 'f' : '?', sz, q);
+                if (d->dtype != 4 && in && (in->size == 0 || d->dtype == 10 || in->xa_decmpfs || in->xa_rsrc)) {   /* why a file shows 0 B / what a link points at: inode kind, flags, whether a data stream exists, xattr names [I] */
+                    char tq[220] = ""; if (in->sym_off != 0xFFFFFFFFu) g7be_q(tq, sizeof tq, (const uint8_t *)f->names + in->sym_off, in->sym_len > 200 ? 200 : in->sym_len);
+                    snprintf(xi, sizeof xi, " inode_mode=0%o inode_flags=0x%llx dstream=%s uncompressed=%llu xattrs=%u decmpfs=%d rsrcfork=%d symlink_xattr=%d%s%s", (unsigned)in->mode, (unsigned long long)in->flags, in->has_dstream ? "yes" : "no", (unsigned long long)in->uncompressed, (unsigned)in->n_xattr, in->xa_decmpfs, in->xa_rsrc, in->xa_symlink, tq[0] ? " target=" : "", tq);
+                }
+                g7be_emit(c, "apfs-dir part=%s vol=%u depth=%u kind=%c%s%s path=%s", w->tag, w->vol, depth + 1, d->dtype == 4 ? 'd' : d->dtype == 10 ? 'l' : d->dtype == 8 ? 'f' : '?', sz, xi, q);
                 w->emitted++;
             } else w->trunc_lines = 1;
         }

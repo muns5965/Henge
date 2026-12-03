@@ -39,7 +39,42 @@ static void copy_file(const char *from, const char *to) {
 static uint32_t rng = 0x12345678u;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
 
+
+/* inode / xattr fields that explain a 0 B file or a link (host/g7_bootenv.h g7be_fs_leaf), fed with hand-built records */
+static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void inode_rec(G7BeFs *f, uint64_t id, unsigned mode, uint64_t flags, uint64_t unc, int with_dstream, uint64_t dsize) {
+    uint8_t k[8], v[160]; memset(v, 0, sizeof v); put64(k, ((uint64_t)3 << 60) | id);
+    put64(v + 48, flags); put16(v + 80, mode); put64(v + 84, unc);
+    unsigned vl = 92;
+    if (with_dstream) { put16(v + 92, 1); put16(v + 94, 8); v[96] = 8; v[97] = 0; put16(v + 98, 8); put64(v + 100, dsize); vl = 108; }
+    g7be_fs_leaf(f, k, 8, v, vl);
+}
+static void xattr_rec(G7BeFs *f, uint64_t id, const char *name, const char *data) {
+    uint8_t k[80], v[260]; size_t nl = strlen(name) + 1; put64(k, ((uint64_t)4 << 60) | id); put16(k + 8, (unsigned)nl); memcpy(k + 10, name, nl);
+    size_t dl = data ? strlen(data) + 1 : 0; put16(v, data ? 2 : 0); put16(v + 2, (unsigned)dl); if (data) memcpy(v + 4, data, dl);
+    g7be_fs_leaf(f, k, (uint32_t)(10 + nl), v, (uint32_t)(4 + dl));
+}
+static void test_inode_xattrs(void) {
+    G7BeFs f; memset(&f, 0, sizeof f);
+    inode_rec(&f, 100, 0120755, 0, 0, 0, 0);                         /* symlink: no data stream, size 0 */
+    xattr_rec(&f, 100, "com.apple.fs.symlink", "../../Recovery/arm64eBaseSystem.dmg");
+    inode_rec(&f, 101, 0100644, 0x40000, 123456789, 0, 0);            /* compressed: no data stream, uncompressed size in the inode */
+    xattr_rec(&f, 101, "com.apple.decmpfs", NULL); xattr_rec(&f, 101, "com.apple.ResourceFork", NULL);
+    inode_rec(&f, 102, 0100644, 0, 0, 1, 4096);                       /* plain file with a data stream */
+    qsort(f.ino, f.nino, sizeof *f.ino, g7be_cmp_ino);
+    const G7BeIno *a = g7be_ino(&f, 100), *b = g7be_ino(&f, 101), *c = g7be_ino(&f, 102);
+    CHECK(a && a->size == 0 && !a->has_dstream && a->xa_symlink && a->mode == 0120755, "symlink inode: size 0, no dstream, symlink xattr, mode 0120755");
+    CHECK(a && a->sym_off != 0xFFFFFFFFu && a->sym_len == 36 && !strcmp(f.names + a->sym_off, "../../Recovery/arm64eBaseSystem.dmg"), "symlink target read from the embedded xattr");
+    CHECK(b && b->size == 0 && b->xa_decmpfs && b->xa_rsrc && (b->flags & 0x40000) && b->uncompressed == 123456789, "compressed file: decmpfs + resource fork seen, uncompressed size from the inode");
+    CHECK(c && c->size == 4096 && c->has_dstream && !c->xa_decmpfs && !c->xa_symlink, "plain file: data stream size, no xattr flags");
+    f.nino = 0; xattr_rec(&f, 5, "com.apple.decmpfs", NULL);
+    CHECK(f.nino == 0, "xattr without a preceding inode record is ignored");
+    g7be_fs_free(&f);
+}
+
 int main(int argc, char **argv) {
+    test_inode_xattrs();
     if (argc < 3) { fprintf(stderr, "usage: %s FIXTURE_DIR OUT_DIR\n", argv[0]); return 2; }
     char dA[600], aA[600], dB[600], aB[600], rom[600], oA[600], oB[600];
     snprintf(dA, sizeof dA, "%s/diskA.img", argv[1]); snprintf(aA, sizeof aA, "%s/auxA.img", argv[1]); snprintf(dB, sizeof dB, "%s/diskB.img", argv[1]);

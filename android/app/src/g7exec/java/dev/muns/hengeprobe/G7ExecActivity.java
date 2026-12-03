@@ -66,6 +66,7 @@ public class G7ExecActivity extends Activity {
     private File privDir, nativeDirRef, extDirRef;
     /** The space a file really occupies (allocated blocks), not its 128 GiB logical size. */
     private static final G7Storage.Sizer SIZER = f -> { try { return android.system.Os.stat(f.getPath()).st_blocks * 512L; } catch (android.system.ErrnoException e) { throw new IOException(e.getMessage()); } };
+    static { G7CloneHistory.sizer = SIZER; }
     // No run state lives in this Activity: G7ExecLauncher.current() is the one source, so a recreated screen (rotation, back and forth) sees and can cancel the same process.
 
     @Override
@@ -1501,8 +1502,8 @@ public class G7ExecActivity extends Activity {
                 G7CowClone.Result r = job.get(); m = r.message;
                 if (r.ok && baseName != null && r.name != null) {
                     cloneToBoot = r.name;
-                    long a = 0; File[] in = new File(new File(privDir, "clones"), r.name).listFiles(); if (in != null) for (File f : in) { long x = G7CloneHistory.allocatedOf(f); if (x > 0) a += x; }
-                    m = "COW 복제본을 만들었습니다.\n신규 복제본: " + r.name + "\n기준 복제본: " + baseName + "\n실제 사용 용량: " + G7Storage.fmt(a) + "\n(Recovery 부팅 화면에서 이 복제본이 자동으로 선택됩니다)\n" + r.message;
+                    long a = G7CloneHistory.allocatedDir(new File(new File(privDir, "clones"), r.name));
+                    m = "COW 복제본을 만들었습니다.\n신규 복제본: " + r.name + "\n기준 복제본: " + baseName + "\n실제 사용 용량: " + (a >= 0 ? G7Storage.fmt(a) : "측정 불가") + "\n(Recovery 부팅 화면에서 이 복제본이 자동으로 선택됩니다)\n" + r.message;
                 }
             } catch (RuntimeException e) { m = "COW 복제본 작업 중 예기치 못한 오류가 났습니다. 기준 복제본은 바뀌지 않았습니다."; }
             final String msg = m;

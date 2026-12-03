@@ -73,8 +73,8 @@ public final class G7CloneHistory {
         if (G7Storage.isCowDir(cloneDir)) {   // a COW clone has no disk image or clone_state.txt: its own marker and sizes
             File cm = new File(cloneDir, G7Storage.COW_MARKER);
             sb.append(" · COW(기준 ").append(G7Storage.cowBase(cloneDir)).append(")\n  ").append(cm.lastModified() > 0 ? fmtDate(cm.lastModified()) + " 기록" : "기록 시각 모름");
-            long a = 0; File[] in = cloneDir.listFiles(); if (in != null) for (File f : in) { long x = allocatedOf(f); if (x > 0) a += x; }
-            sb.append(", 실제 ").append(G7Storage.fmt(a)).append("\n  ").append(summary(bootsOf(filesDir, name)));
+            long a = allocatedDir(cloneDir);
+            sb.append(", 실제 ").append(a >= 0 ? G7Storage.fmt(a) : "측정 불가").append("\n  ").append(summary(bootsOf(filesDir, name)));
             return sb.toString();
         }
         File mk = new File(cloneDir, G7Clone.MARKER);
@@ -143,7 +143,29 @@ public final class G7CloneHistory {
         return sb.toString();
     }
 
+    /** A marker is a few lines of text. Callers also pass EVERY file of a COW clone folder (disk images of many GiB), so anything that is not a small regular file is "unknown" and never read:
+     *  reading it whole ran the app out of memory ("Required array size too large") when the clone list was opened. */
+    static final long MARKER_MAX = 64 * 1024;
+    /** Set once by the app (android.system.Os.stat(..).st_blocks * 512). Without it (plain JVM) a folder's size is "unknown", never 0. */
+    static volatile G7Storage.Sizer sizer;
+
+    /** Really allocated bytes of the regular files directly in a clone folder, from file-system metadata only: NO file content is read, whatever the size (a COW folder holds multi-GiB images).
+     *  -1 = could not be measured (no sizer, or one file failed): shown as "측정 불가", never as 0. */
+    static long allocatedDir(File dir) {
+        G7Storage.Sizer sz = sizer;
+        if (sz == null) return -1;
+        File[] in = dir.listFiles();
+        if (in == null) return -1;
+        long sum = 0;
+        for (File f : in) {
+            if (!f.isFile()) continue;
+            try { long x = sz.allocated(f); if (x < 0) return -1; sum += x; } catch (IOException | RuntimeException e) { return -1; }
+        }
+        return sum;
+    }
+
     static long allocatedOf(File marker) {
+        if (!marker.isFile() || marker.length() > MARKER_MAX) return -1;
         try {
             for (String l : new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).split("\n")) if (l.startsWith("allocated_bytes=")) return Long.parseLong(l.substring(16));
         } catch (IOException | RuntimeException e) { /* unknown */ }

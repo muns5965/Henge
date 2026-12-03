@@ -1962,3 +1962,11 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - **화면**: 기존 "실행 자료 내보내기" 바로 아래 "앱 오류·종료 기록 내보내기" 버튼. 기존 저장 창(REQ_SAVE_ZIP)·공유 시트·`G7LogProvider`를 그대로 쓴다(허용 파일명에 `g7_crash_export_<13자리>.zip`만 추가). 실행 기록이 하나도 없어도, 부팅이 진행 중이어도 동작한다(읽기만 하므로).
 - **호스트 시험**: `G7CrashExportTest` 17건(빈 설치에서도 ZIP 생성·전부 MISSING 표기, 모든 기록 포함·바이트 동일, tombstone만 포함, VM 로그 최신 3개, lagfx 로그 제외, 같은 ms 재내보내기 이름 충돌 없음, 원본 불변, 제공자 허용 이름, 거대 로그 끝부분 보존). 소스 규칙·STUB 컴파일 통과.
 - **하지 않은 것**: 충돌 원인 수정(아직 기록을 받지 못해 원인 미확정), 앱·서비스·러너 공통 실행 ID, 기기에서의 내보내기 확인.
+
+## 229 — 부팅 시작 직전 앱 종료의 실제 원인과 수정 (기록 ZIP으로 확인)
+
+- **받은 기록**: `g7_crash_export_1796302331717.zip`(APK 3a4b864, SM-S948N, SDK 37). `g7_app_crash.txt`에 2건(21:25:59, 21:51:08), 같은 예외: `java.lang.OutOfMemoryError: Required array size too large` ← `Files.readAllBytes` ← `G7CloneHistory.allocatedOf`(148행) ← `G7ClonePicker.of`(35행) ← `rowsOf` ← `G7ExecActivity.confirmCloneBoot`(929/933행, 복제본 선택 목록을 여는 버튼 클릭). 시스템 종료 기록도 CRASH(Java)이며 네이티브 충돌 아님(tombstone 0개). `g7_boot_steps.txt`가 없는 것도 일치: **충돌은 "부팅 시작" 단계(BOOT-STEP-01)에 닿기 전, 복제본 선택 목록을 만들 때** 일어났다.
+- **원인**: COW 복제본 폴더는 디스크 이미지(수 GiB)를 담는다. `G7ClonePicker.of`는 COW일 때 폴더의 **모든 파일**에 `allocatedOf`(마커 텍스트를 `readAllBytes`로 통째로 읽음)를 호출해, 큰 이미지를 메모리로 읽으려다 OOM. COW 기능(ledger 220대) 추가와 함께 들어온 회귀이며, 이전에 짐작한 시작 경로·서비스 쪽이 아니었다.
+- **수정(리뷰 지적 반영: OOM을 삼키지 않고 전체 읽기 자체를 제거)**: ① COW 폴더의 모든 파일에 `allocatedOf`를 부르던 3곳(`G7ClonePicker.of`, `G7CloneHistory.label`, COW 생성 직후 메시지)을 새 `G7CloneHistory.allocatedDir`로 교체. 이 함수는 파일 **내용을 읽지 않고** 기존 `G7Storage.Sizer`(앱이 `Os.stat().st_blocks*512`를 넣음)로 일반 파일의 실제 할당량만 합산한다. 측정 실패·Sizer 없음은 **-1 → "측정 불가"**(0으로 표시하지 않음; 일부만 실패해도 부분합을 정확한 값처럼 보이지 않음). ② `allocatedOf`는 일반 파일이고 64 KiB 이하일 때만 읽고, 나머지는 -1. OOM catch는 넣지 않았다. 복제본·디스크 파일은 건드리지 않는다.
+- **호스트 시험**: `G7CloneHistoryTest`에 회귀 추가(128 GiB·3 GiB 희소 파일이 있는 COW 폴더, 손상 파일, 하위 폴더, Sizer 없음/실패/정상, 정상 소형 상태 파일, 누락 파일). **JVM 힙을 48 MiB로 제한해도 통과**(파일 크기에 비례한 메모리 사용 없음). 전체 launcher 시험·소스 규칙 확인.
+- **하지 않은 것**: 기기 확인. 이 수정 뒤 "부팅 시작" 이후의 진짜 부팅 단계는 아직 한 번도 기록되지 않았다.

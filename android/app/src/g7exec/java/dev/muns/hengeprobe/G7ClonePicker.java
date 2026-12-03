@@ -32,7 +32,7 @@ final class G7ClonePicker {
         boolean cow = G7Storage.isCowDir(dir);
         long allocated, madeMs;
         if (cow) {
-            allocated = 0; File[] in = dir.listFiles(); if (in != null) for (File f : in) { long x = G7CloneHistory.allocatedOf(f); if (x > 0) allocated += x; }
+            allocated = G7CloneHistory.allocatedDir(dir);
             madeMs = new File(dir, G7Storage.COW_MARKER).lastModified();
         } else {
             File mk = new File(dir, G7Clone.MARKER);

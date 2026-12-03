@@ -76,6 +76,33 @@ public class G7CloneHistoryTest {
         check("label: name, made, origin, real size, boot summary", lab.startsWith("clone-001\n") && lab.contains("생성") && lab.contains("출처 설치 쌍") && lab.contains("실제") && lab.contains("저장된 부팅 로그 2회"));
         Files.delete(priv.resolve("clone_origins.txt"));
         check("label without an origin record says so", G7CloneHistory.label(files.toFile(), priv.toFile(), cd.toFile()).contains("출처 기록 없음"));
+        // regression (crash 21:25 / 21:51, OutOfMemoryError "Required array size too large"): a COW folder holds disk images; allocatedOf must never read them whole
+        File big = files.resolve("huge.img").toFile();
+        try (java.io.RandomAccessFile rf = new java.io.RandomAccessFile(big, "rw")) { rf.setLength(3L * 1024 * 1024 * 1024); }   // sparse 3 GiB (> int range for readAllBytes)
+        check("allocatedOf of a multi-GiB file is unknown, not an out-of-memory crash", G7CloneHistory.allocatedOf(big) == -1);
+        File small = files.resolve("m.txt").toFile(); Files.write(small.toPath(), "x=1\nallocated_bytes=12345\n".getBytes());
+        check("allocatedOf of a small marker still reads the value", G7CloneHistory.allocatedOf(small) == 12345);
+        check("allocatedOf of a folder or a missing file is unknown", G7CloneHistory.allocatedOf(files.toFile()) == -1 && G7CloneHistory.allocatedOf(new File(files.toFile(), "nope")) == -1);
+        // regression: a COW folder with huge sparse images, a small state file, a corrupt marker, next to a raw clone: listing reads no file content and allocates nothing in proportion to size
+        File cow = files.resolve("vm/clones/clone-cow").toFile(); cow.mkdirs();
+        for (String n : new String[] {"macos_disk.cow", "macos_disk.big"}) try (java.io.RandomAccessFile rf = new java.io.RandomAccessFile(new File(cow, n), "rw")) { rf.setLength(n.endsWith("cow") ? 128L * 1024 * 1024 * 1024 : 3L * 1024 * 1024 * 1024); }
+        Files.write(new File(cow, G7Storage.COW_MARKER).toPath(), "base=clone-001\n".getBytes());
+        Files.write(new File(cow, "corrupt.txt").toPath(), new byte[] {(byte) 0xff, (byte) 0xfe, 0, 1});
+        new File(cow, "subdir").mkdirs();
+        final int[] sized = {0};
+        G7CloneHistory.sizer = null;
+        check("no sizer: the folder size is unknown (-1), never 0", G7CloneHistory.allocatedDir(cow) == -1);
+        check("no sizer: the pick-list line says 측정 불가", G7CloneHistory.briefLine(true, "clone-001", null, null, G7CloneHistory.allocatedDir(cow)).contains("측정 불가") && G7CloneHistory.label(files.toFile(), priv.toFile(), cow).contains("측정 불가"));
+        G7CloneHistory.sizer = f -> { sized[0]++; return 4096L * (f.getName().endsWith(".cow") ? 1000 : 1); };
+        check("with a sizer: sum of the regular files' allocated bytes (sub-folders skipped), no content read", G7CloneHistory.allocatedDir(cow) == 4096L * 1000 + 4096L * 3 && sized[0] == 4);
+        String brief = G7CloneHistory.briefLine(true, "clone-001", null, null, G7CloneHistory.allocatedDir(cow));
+        check("COW row text shows the measured size", brief.contains("COW") && brief.contains("실제") && !brief.contains("측정 불가"));
+        check("COW label and raw label both build without reading images", G7CloneHistory.label(files.toFile(), priv.toFile(), cow).contains("COW") && G7CloneHistory.label(files.toFile(), priv.toFile(), cd.toFile()).startsWith("clone-001"));
+        G7CloneHistory.sizer = f -> { throw new java.io.IOException("stat failed"); };
+        check("a size query failure makes the whole folder 측정 불가 (not a partial number shown as exact)", G7CloneHistory.allocatedDir(cow) == -1);
+        G7CloneHistory.sizer = null;
+        File bad = files.resolve("bad.txt").toFile(); Files.write(bad.toPath(), new byte[] {(byte) 0xff, 0, 0x41});
+        check("a corrupt or missing state file is unknown", G7CloneHistory.allocatedOf(bad) == -1 && G7CloneHistory.allocatedOf(new File(cow, "none")) == -1);
         System.out.println(failed == 0 ? "G7CLONEHISTORY OK" : "G7CLONEHISTORY FAILED " + failed);
         System.exit(failed == 0 ? 0 : 1);
     }

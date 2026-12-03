@@ -82,8 +82,11 @@ public class G7RecoveryExpTest {
             G7RecoveryExp.Outcome o3 = G7RecoveryExp.apply(fb[1], fb[0], 3);
             byte[] a3 = Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath());
             check("R3 after the backup: boot-command=recover and recovery-boot-mode=iboot, boot-volume kept", o3.ok && "recover".equals(val(a3, "boot-command")) && "iboot".equals(val(a3, "recovery-boot-mode")) && "AAA:BBB:CCC".equals(val(a3, "boot-volume")));
+            check("already-applied: R3 is recognised on the edited clone; R1, R2 too (R3 contains them); R4 (needs boot-volume removed) and R0 are not", G7RecoveryExp.alreadyApplied(fb[1], 3) && G7RecoveryExp.alreadyApplied(fb[1], 1) && G7RecoveryExp.alreadyApplied(fb[1], 2) && !G7RecoveryExp.alreadyApplied(fb[1], 4) && !G7RecoveryExp.alreadyApplied(fb[1], 0));
+            check("already-applied: the untouched base is not, a missing/short AUX and a bad level are not", !G7RecoveryExp.alreadyApplied(fb[0], 3) && !G7RecoveryExp.alreadyApplied(new File(dir.toFile(), "nowhere"), 3) && !G7RecoveryExp.alreadyApplied(fb[1], 9));
             G7RecoveryExp.Outcome rs = G7RecoveryExp.restoreRegion(fb[1], bak);
             check("restore puts the AUX back byte for byte", rs.ok && G7BootEnvCompareTest.sha(Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath())).equals(sha0));
+            check("already-applied: false again after the restore", !G7RecoveryExp.alreadyApplied(fb[1], 3));
             File junk = new File(files, "junk.bin"); Files.write(junk.toPath(), new byte[0x100000]);
             byte[] keep = Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath());
             check("a backup without a valid NVRAM partition is refused, AUX untouched", !G7RecoveryExp.restoreRegion(fb[1], junk).ok && Arrays.equals(keep, Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath())));

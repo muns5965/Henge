@@ -97,6 +97,31 @@ public final class G7RecoveryExp {
      * Applies level to the AUX of the COW clone cloneDir whose base is baseDir. Both must already have been validated by the caller (G7CowClone.validate); this checks the start state itself.
      * Level 0 changes nothing (the baseline still passes the start-state check, so a baseline run is comparable). Returns what happened; the clone is unchanged unless ok.
      */
+    /** True when this clone's active NVRAM already holds exactly what `level` would write (every set value equal, every deleted variable absent) and level > 0. Read only; an unreadable region is "no". Used so a second press does not back up the edited state over the good backup or ask for a reset. */
+    public static boolean alreadyApplied(File cloneDir, int level) {
+        if (level <= 0 || level >= LEVELS.length) return false;
+        try {
+            File aux = new File(cloneDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return false;
+            return alreadyApplied(G7BootEnvCompare.readRegion(aux), level);
+        } catch (IOException | RuntimeException e) { return false; }
+    }
+
+    /** Pure form of the same check on a region image. */
+    public static boolean alreadyApplied(byte[] region, int level) {
+        if (level <= 0 || level >= LEVELS.length) return false;
+        try {
+            G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(region));
+            if (act == null || !act.adlerOk) return false;
+            for (String[] op : ops(level)) {
+                byte[] nm = op[1].getBytes(StandardCharsets.ISO_8859_1); String v = null;
+                for (G7BootEnvCompare.Section sec : act.sections) for (G7BootEnvCompare.Entry e : sec.entries) if (Arrays.equals(e.name, nm)) v = new String(e.value, StandardCharsets.ISO_8859_1);
+                if (op[0].equals("del") ? v != null : !op[2].equals(v)) return false;
+            }
+            return true;
+        } catch (RuntimeException e) { return false; }
+    }
+
     public static Outcome apply(File cloneDir, File baseDir, int level) {
         List<String> out = new ArrayList<>();
         try {

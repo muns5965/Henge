@@ -68,6 +68,23 @@ int main(void) {
     char pl[100]; hv_g7m_pss_line(pl, sizeof pl, 300, 3 * 1024 * 1024ull); CHECK(!strcmp(pl, "g7-mem-pss: t=300s pss=3072MiB\n"), "pss line: %s", pl);
     hv_g7m_pss_line(pl, sizeof pl, 300, HV_G7M_UNKNOWN); CHECK(!strcmp(pl, "g7-mem-pss: t=300s pss=?\n"), "an unreadable PSS is ?, not 0: %s", pl);
     uint64_t live = hv_g7m_pss_kb(); CHECK(live == HV_G7M_UNKNOWN || live > 0, "the live PSS is unknown or positive, never a fake 0");
+
+    /* per-mapping top: guest RAM / JIT / shared are told apart; names carry no path */
+    {
+        static const char *SM[] = {
+            "7a00000000-7a80000000 rw-s 00000000 00:01 12345 /memfd:guest_ram\n", "Size: 2097152 kB\n", "Rss: 524288 kB\n", "Swap: 1572864 kB\n",
+            "7b00000000-7b10000000 rwxp 00000000 00:00 0 \n", "Size: 262144 kB\n", "Rss: 196608 kB\n", "Swap: 8192 kB\n",
+            "7c00000000-7c00100000 r-xp 00000000 fd:01 7 /system/lib64/libc.so\n", "Size: 1024 kB\n", "Rss: 900 kB\n", "Swap: 0 kB\n",
+            "7d00000000-7d00004000 rw-p 00000000 00:00 0 [anon:scudo:primary]\n", "Size: 16 kB\n", "Rss: 16 kB\n", "Swap: 0 kB\n" };
+        HvG7MapTop tp; hv_g7m_maps_init(&tp); for (size_t i = 0; i < sizeof SM / sizeof *SM; i++) hv_g7m_maps_feed(&tp, SM[i]);
+        char out[1400]; hv_g7m_maps_render(&tp, out, sizeof out, 60);
+        CHECK(strstr(out, "mappings=4 rss_sum=") && strstr(out, "#1 size=2048MiB rss=512MiB swap=1536MiB perm=rw-s name=memfd:guest_ram"), "the largest mapping is first with size/rss/swap and a path-free name: %s", out);
+        CHECK(strstr(out, "#2 size=256MiB rss=192MiB swap=8MiB perm=rwxp name=[anon]") && strstr(out, "name=libc.so") && !strstr(out, "/system") && !strstr(out, "/memfd"), "anonymous is [anon], file mappings show only the last path part");
+        char one[1400]; HvG7MapTop z; hv_g7m_maps_init(&z); hv_g7m_maps_feed(&z, "garbage line\n"); hv_g7m_maps_render(&z, one, sizeof one, 1);
+        CHECK(strstr(one, "mappings=0") && !strstr(one, "#1"), "text that is not smaps gives no mapping lines");
+        char live[1400]; int ok = hv_g7m_maps_sample(live, sizeof live, 5);
+        CHECK(!ok || strstr(live, "g7-mem-map: t=5s mappings="), "the live smaps read works or is reported as unreadable");
+    }
     printf(g_fail ? "G7MEM FAILED (%d)\n" : "G7MEM OK\n", g_fail);
     return g_fail != 0;
 }

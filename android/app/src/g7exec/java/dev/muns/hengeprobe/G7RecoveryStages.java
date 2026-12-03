@@ -25,9 +25,11 @@ public final class G7RecoveryStages {
     static String progress(String log) {
         double firstRate = -1, maxRate = 0, lastRate = -1; int lastRateT = -1;
         int memPeakT = -1, memPeak = 0, rssLast = -1, swapMax = 0, availMin = Integer.MAX_VALUE, tLast = -1; long lastAge = -1; String stop = null, up = null;
+        java.util.List<String> mapRows = new java.util.ArrayList<>(); String mapT = null;
         for (String l : log.split("\n")) {
             Matcher m;
-            if ((m = STATS.matcher(l)).find()) { double r = Double.parseDouble(m.group(2)); if (firstRate < 0) firstRate = r; maxRate = Math.max(maxRate, r); lastRate = r; lastRateT = Integer.parseInt(m.group(1)); }
+            if (l.startsWith("g7-mem-map: t=") && l.contains(" #")) { String tt = l.substring(14, l.indexOf('s', 14) < 0 ? 14 : l.indexOf('s', 14)); if (!tt.equals(mapT)) { mapT = tt; mapRows.clear(); } mapRows.add(l.substring(l.indexOf(" #") + 1)); }
+            else if ((m = STATS.matcher(l)).find()) { double r = Double.parseDouble(m.group(2)); if (firstRate < 0) firstRate = r; maxRate = Math.max(maxRate, r); lastRate = r; lastRateT = Integer.parseInt(m.group(1)); }
             else if ((m = MEM.matcher(l)).find()) { int t = Integer.parseInt(m.group(1)), peak = Integer.parseInt(m.group(3)); if (peak > memPeak) { memPeak = peak; memPeakT = t; } rssLast = Integer.parseInt(m.group(2)); tLast = t; swapMax = Math.max(swapMax, Integer.parseInt(m.group(4))); availMin = Math.min(availMin, Integer.parseInt(m.group(5))); }
             else if (l.startsWith("gfx-ch:")) { Matcher a = CHAGE.matcher(l); long mn = -1; while (a.find()) { long v = Long.parseLong(a.group(1)); if (mn < 0 || v < mn) mn = v; } if (mn >= 0) lastAge = mn; }
             else if (l.contains("VERDICT:") && (m = STOPK.matcher(l)).find()) { stop = m.group(1); up = m.group(2); }
@@ -37,6 +39,7 @@ public final class G7RecoveryStages {
         if (maxRate > 0) b.append("  guest_blocks_per_s_M first=").append(firstRate).append(" max=").append(maxRate).append(" last=").append(lastRate).append(" (at ").append(lastRateT).append("s)\n");
         if (memPeak > 0) b.append("  process_rss_peak_MiB=").append(memPeak).append(" at ").append(memPeakT).append("s; rss_last_MiB=").append(rssLast).append(" at ").append(tLast).append("s; swap_max_MiB=").append(swapMax).append("; phone_available_min_MiB=").append(availMin).append('\n');
         if (lastAge >= 0) b.append("  gfx_channels_quiet_for_s_at_last_sample=").append(lastAge / 1000).append('\n');
+        if (!mapRows.isEmpty()) { b.append("  largest_mappings_at_t=").append(mapT).append("s (rank size rss swap perm name):\n"); for (String r : mapRows) b.append("    ").append(clip(r, 160)).append('\n'); }
         boolean slow = maxRate > 0 && lastRate >= 0 && lastRate < maxRate * 0.25, swapped = swapMax >= 500 && rssLast >= 0 && rssLast < memPeak * 0.6;
         b.append("  throughput_dropped=").append(slow ? "yes" : "no").append(" memory_pressure_pattern=").append(slow && swapped ? "yes(rss fell below 60% of its peak while swap >= 500 MiB, and the guest rate fell below 25% of its best)" : "no").append('\n');
         b.append("  reading: ").append("time-limit".equals(stop) ? "the host stopped the run at its time limit; the guest was not shown to be hung" : stop == null ? "no end verdict in the log" : "stopped by " + stop).append(slow && swapped ? "; a slow guest under memory pressure is a possible reason progress is slow (not proven the cause)" : "").append('\n');

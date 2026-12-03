@@ -44,7 +44,7 @@ public class G7ExecActivity extends Activity {
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
     private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
-    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button advToggle, prepBtn, prepStop; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
+    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
@@ -332,6 +332,8 @@ public class G7ExecActivity extends Activity {
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
             prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
             prepBtn.setOnClickListener(v -> confirmPrep());
+            autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 부팅 (복제본·COW 자동 준비)"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
+            autoBootBtn.setOnClickListener(v -> autoBootFlow());
             prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); prepStop.setEnabled(false); });
             adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
             java.util.List<View> keep = java.util.Arrays.asList(titleV, status, cloneBar, consent, start, cancel);
@@ -1130,13 +1132,14 @@ public class G7ExecActivity extends Activity {
         };
         final Runnable reset = () -> {
             for (CheckBox c : all) c.setChecked(false);
-            dd.setChecked(true); gx.setChecked(true); limSp.setSelection(0); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
+            dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
         };
         final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.HORIZONTAL);
         final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
         final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
         presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { reset.run(); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { reset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
         presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { reset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
         presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { reset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
         final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
@@ -1276,7 +1279,8 @@ public class G7ExecActivity extends Activity {
             catch (RuntimeException e) { m = "복제 중 예기치 못한 오류가 났습니다. 원본은 바뀌지 않았습니다."; }
             pg.finish(good, m);
             final String msg = m;
-            runOnUiThread(() -> { refreshStorage(); showSummary(); setDeleteButtons(true); cloneBtn.setEnabled(true); cloneFromBtn.setEnabled(true); cancel.setEnabled(false); status.setText(msg); });
+            final boolean cont = autoBootAfterClone && good; autoBootAfterClone = false;
+            runOnUiThread(() -> { refreshStorage(); showSummary(); setDeleteButtons(true); cloneBtn.setEnabled(true); cloneFromBtn.setEnabled(true); cancel.setEnabled(false); status.setText(msg); if (cont) autoBootFlow(); });
         }, "g7-clone").start();
     }
 
@@ -1284,6 +1288,18 @@ public class G7ExecActivity extends Activity {
     private Button cowMakeBtn, cowResetBtn;
 
     /** COW clone: pick a verified sparse clone as the BASE; the runner makes clone-NNN with only an independent AUX (~32 MiB) and an empty overlay. The base is only read. */
+    private volatile boolean autoBootAfterClone, autoBootAfterCow;   // step 4 chain: pair -> clone (if none) -> new COW -> boot dialog
+
+    /** Step 4 of the install screen: boot macOS from the finished install pair. A clone is made when none exists, then a fresh COW clone of it (so the clone and clone-005 stay untouched), then the boot dialog opens on the new COW (15 minutes, normal boot mode; the start button there is the person's consent). Every step is the existing code. */
+    private void autoBootFlow() {
+        if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복제가 실행 중입니다. 끝난 뒤에 하세요."); return; }
+        if (G7CloneBoot.listValid(privDir).isEmpty()) {
+            if (!G7CloneProgress.current().running) { autoBootAfterClone = true; confirmClone(); }   // copies the install pair into clone-NNN (its own dialog and consent); when it ends well the flow continues
+            return;
+        }
+        autoBootAfterCow = true; confirmCowMake();
+    }
+
     private void confirmCowMake() {
         final List<File> bases = G7CloneBoot.listValid(privDir);
         if (bases.isEmpty()) { status.setText("기준으로 쓸 검증된 복제본이 없습니다."); return; }
@@ -1294,7 +1310,7 @@ public class G7ExecActivity extends Activity {
         note.setText("디스크는 복사하지 않습니다. 새 폴더에는 독립 AUX(약 32 MiB)와 빈 변경분 파일만 만들어지고, 게스트가 쓴 부분만 거기에 쌓입니다. 기준 복제본은 읽기 전용이 되며, COW 복제본이 남아 있는 동안 기준은 삭제할 수 없고 실행 중에는 기준을 일반 부팅할 수 없습니다. 같은 기준의 COW 복제본은 한 번에 하나만 실행할 수 있고, 부팅·복제가 진행 중이면 만들지 않습니다.");
         box.addView(note);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
-        new AlertDialog.Builder(this).setTitle("기준 복제본 고르기").setView(sv).setNegativeButton("취소", null)
+        new AlertDialog.Builder(this).setTitle("기준 복제본 고르기").setView(sv).setOnCancelListener(x -> autoBootAfterCow = false).setNegativeButton("취소", (x, y) -> autoBootAfterCow = false)
                 .setPositiveButton("COW 복제본 생성", (d, w) -> {
                     final int at = pv.selection();
                     if (at < 0) { status.setText("기준 복제본을 고르지 않아 만들지 않았습니다. 목록에서 하나를 눌러 선택하세요."); return; }
@@ -1347,6 +1363,7 @@ public class G7ExecActivity extends Activity {
         }).setNegativeButton("취소", null).show();
     }
 
+    private static String LEVEL_ALREADY(int level) { return RECOVERY_LEVEL_UI[level] + ": 이 복제본에는 이미 이 설정이 적용돼 있어 다시 쓰지 않고 그대로 부팅합니다(기존 백업은 그대로 둠)."; }
     private volatile boolean recoveryBootFlow;   // set for the one boot dialog that follows a successful Recovery setting
     private static final String[] RECOVERY_LEVEL_UI = {"R0 기준(변경 없음)", "R1 — boot-command만", "R2 — recovery-boot-mode만", "R3 — Recovery 복합 설정(R1+R2)", "R4 — R3 + boot-volume 제거", "R5 — R4 + iboot-failure-reason"};
 
@@ -1388,8 +1405,9 @@ public class G7ExecActivity extends Activity {
             status.setText("NVRAM 백업 후 Recovery 설정 적용 중… (" + clone.getName() + ")"); cloneBar.setIndeterminate(true); cloneBar.setVisibility(View.VISIBLE);
             new Thread(() -> {
                 String[] berr = {""};
-                final File bak = level == 0 ? null : G7RecoveryExp.backupRegion(clone, getFilesDir(), berr);   // the 1 MiB NVRAM region only; the ~33 MB AUX file is not copied
-                final G7RecoveryExp.Outcome o = (level != 0 && bak == null) ? new G7RecoveryExp.Outcome(false, "NVRAM 백업을 만들지 못해 적용하지 않았습니다: " + berr[0], new java.util.ArrayList<String>()) : G7RecoveryExp.apply(clone, base, level);
+                final boolean already = G7RecoveryExp.alreadyApplied(clone, level);   // this clone already holds the setting (a second press): no new backup (it would hold the edited state), no reset, straight to the boot dialog
+                final File bak = (level == 0 || already) ? null : G7RecoveryExp.backupRegion(clone, getFilesDir(), berr);   // the 1 MiB NVRAM region only; the ~33 MB AUX file is not copied
+                final G7RecoveryExp.Outcome o = already ? new G7RecoveryExp.Outcome(true, LEVEL_ALREADY(level), new java.util.ArrayList<String>()) : (level != 0 && bak == null) ? new G7RecoveryExp.Outcome(false, "NVRAM 백업을 만들지 못해 적용하지 않았습니다: " + berr[0], new java.util.ArrayList<String>()) : G7RecoveryExp.apply(clone, base, level);
                 G7RecoveryExp.log(new File(getFilesDir(), "g7_recovery_exp.txt"), clone.getName(), baseName, level, o);
                 if (o.ok) cloneToBoot = clone.getName();
                 runOnUiThread(() -> {
@@ -1416,7 +1434,8 @@ public class G7ExecActivity extends Activity {
                 }
             } catch (RuntimeException e) { m = "COW 복제본 작업 중 예기치 못한 오류가 났습니다. 기준 복제본은 바뀌지 않았습니다."; }
             final String msg = m;
-            runOnUiThread(() -> { cloneBar.setIndeterminate(false); cloneBar.setVisibility(View.GONE); refreshStorage(); showSummary(); setDeleteButtons(true); cowMakeBtn.setEnabled(true); cowResetBtn.setEnabled(true); statusWithPreflight(msg); });
+            final boolean goBoot = autoBootAfterCow && baseName != null && cloneToBoot != null && msg.startsWith("COW 복제본을 만들었습니다"); autoBootAfterCow = false;
+            runOnUiThread(() -> { cloneBar.setIndeterminate(false); cloneBar.setVisibility(View.GONE); refreshStorage(); showSummary(); setDeleteButtons(true); cowMakeBtn.setEnabled(true); cowResetBtn.setEnabled(true); statusWithPreflight(msg); if (goBoot) confirmCloneBoot(); });
         }, "g7-cow").start();
     }
 
@@ -2101,6 +2120,8 @@ public class G7ExecActivity extends Activity {
         boolean missing = !(pf.ipsw && pf.rom && pf.ecid);
         int pv = missing && !prepRunning && !live ? View.VISIBLE : View.GONE;
         if (prepBtn.getVisibility() != pv) prepBtn.setVisibility(pv);
+        int bv = !live && !prepRunning && pairCache == G7UiPolicy.PairAction.KEEP_DONE ? View.VISIBLE : View.GONE;   // step 4 only for a finished install pair
+        if (autoBootBtn.getVisibility() != bv) autoBootBtn.setVisibility(bv);
         String t = b.toString();
         if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
         updateRunScreen();

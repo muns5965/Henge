@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -108,5 +109,74 @@ static inline uint64_t hv_g7m_pss_kb(void) {
 static inline void hv_g7m_pss_line(char *line, size_t cap, uint64_t t_s, uint64_t pss_kb) {
     char a[24]; hv_g7m_mib(a, sizeof a, pss_kb);
     snprintf(line, cap, "g7-mem-pss: t=%llus pss=%s\n", (unsigned long long)t_s, a);
+}
+
+/* Per-mapping memory of THIS process (read-only /proc/self/smaps): the largest mappings by resident+swapped size, so guest RAM, the JIT region, shared memory and the GPU can be told apart instead of read as one RSS number.
+   One line per mapping: g7-mem-map: t=<s>s #<rank> size=<n>MiB rss=<n>MiB swap=<n>MiB perm=<rwxp> name=<last path part or [anon]>. The name is cut to 24 printable characters after the last '/'; no full path is printed.
+   Streaming: feed every smaps line (header lines and "Key: n kB" lines) to hv_g7m_maps_feed(); hv_g7m_maps_render() writes the top HV_G7M_TOPN. */
+#define HV_G7M_TOPN 6
+typedef struct { uint64_t size_kb, rss_kb, swap_kb; char perm[5]; char name[25]; } HvG7MapEnt;
+typedef struct { HvG7MapEnt top[HV_G7M_TOPN]; HvG7MapEnt cur; int have; uint64_t maps, rss_total_kb, swap_total_kb; } HvG7MapTop;
+
+static inline void hv_g7m_maps_init(HvG7MapTop *t) { memset(t, 0, sizeof *t); }
+
+static inline void hv_g7m_maps_close(HvG7MapTop *t) {
+    if (!t->have) return;
+    t->maps++; t->rss_total_kb += t->cur.rss_kb; t->swap_total_kb += t->cur.swap_kb;
+    uint64_t w = t->cur.rss_kb + t->cur.swap_kb;
+    int at = -1;
+    for (int i = 0; i < HV_G7M_TOPN; i++) { if (w > t->top[i].rss_kb + t->top[i].swap_kb) { at = i; break; } }
+    if (at >= 0) { for (int i = HV_G7M_TOPN - 1; i > at; i--) t->top[i] = t->top[i - 1]; t->top[at] = t->cur; }
+    t->have = 0;
+}
+
+static inline uint64_t hv_g7m_maps_num(const char *q) {
+    uint64_t v = 0; while (*q == ' ' || *q == '\t') q++;
+    while (*q >= '0' && *q <= '9') { v = v * 10 + (uint64_t)(*q - '0'); q++; }
+    return v;
+}
+
+/* One line of smaps. A header line starts with hex digits, '-', hex digits and a space; everything else is a "Key: value" line of the current mapping. */
+static inline void hv_g7m_maps_feed(HvG7MapTop *t, const char *line) {
+    const char *p = line; int hex = 0;
+    while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f')) { p++; hex++; }
+    if (hex > 0 && *p == '-') {
+        unsigned long long a = 0, b = 0; char perm[8] = {0};
+        if (sscanf(line, "%llx-%llx %7s", &a, &b, perm) == 3 && b >= a) {
+            hv_g7m_maps_close(t);
+            memset(&t->cur, 0, sizeof t->cur); t->have = 1;
+            t->cur.size_kb = (uint64_t)((b - a) >> 10); memcpy(t->cur.perm, perm, 4);
+            const char *nm = line; int fields = 0;   /* the path is the 6th field; anonymous mappings have none */
+            while (*nm && fields < 5) { while (*nm && *nm != ' ') nm++; while (*nm == ' ') nm++; fields++; }
+            while (*nm == ' ') nm++;
+            const char *last = nm, *e = nm; while (*e && *e != '\n') { if (*e == '/') last = e + 1; e++; }
+            size_t n = 0; if (e == nm) { memcpy(t->cur.name, "[anon]", 7); }
+            else { while (last + n < e && n < 24) { char c = last[n]; t->cur.name[n] = (c >= 0x20 && c < 0x7f) ? c : '?'; n++; } t->cur.name[n] = 0; }
+            return;
+        }
+    }
+    if (!t->have) return;
+    if (strncmp(line, "Rss:", 4) == 0) t->cur.rss_kb = hv_g7m_maps_num(line + 4);
+    else if (strncmp(line, "Swap:", 5) == 0) t->cur.swap_kb = hv_g7m_maps_num(line + 5);
+}
+
+static inline size_t hv_g7m_maps_render(HvG7MapTop *t, char *out, size_t cap, uint64_t t_s) {
+    hv_g7m_maps_close(t);
+    size_t n = 0;
+    n += (size_t)snprintf(out + n, cap - n, "g7-mem-map: t=%llus mappings=%llu rss_sum=%lluMiB swap_sum=%lluMiB\n", (unsigned long long)t_s, (unsigned long long)t->maps, (unsigned long long)(t->rss_total_kb >> 10), (unsigned long long)(t->swap_total_kb >> 10));
+    for (int i = 0; i < HV_G7M_TOPN && n < cap; i++) {
+        const HvG7MapEnt *e = &t->top[i]; if (e->size_kb == 0) break;
+        n += (size_t)snprintf(out + n, cap - n, "g7-mem-map: t=%llus #%d size=%lluMiB rss=%lluMiB swap=%lluMiB perm=%s name=%s\n", (unsigned long long)t_s, i + 1, (unsigned long long)(e->size_kb >> 10), (unsigned long long)(e->rss_kb >> 10), (unsigned long long)(e->swap_kb >> 10), e->perm, e->name);
+    }
+    return n < cap ? n : cap - 1;
+}
+
+/* Reads /proc/self/smaps line by line. false when the file cannot be opened. */
+static inline int hv_g7m_maps_sample(char *out, size_t cap, uint64_t t_s) {
+    FILE *f = fopen("/proc/self/smaps", "r"); if (!f) return 0;
+    HvG7MapTop *t = (HvG7MapTop *)malloc(sizeof *t); if (!t) { fclose(f); return 0; }
+    hv_g7m_maps_init(t); char ln[512];
+    while (fgets(ln, sizeof ln, f)) hv_g7m_maps_feed(t, ln);
+    fclose(f); hv_g7m_maps_render(t, out, cap, t_s); free(t); return 1;
 }
 #endif

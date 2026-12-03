@@ -53,17 +53,17 @@
 | 31 | GPU 단계별 성공률 센서스(기존 로그 전수 분석: 생성·Draw·Submit·Fence·DEVICE_LOST·출력) | 완료(분석 산출물) | tools/gpu-census.py + docs/research/gpu-census*.md/tsv, 34런 / 쌍별 총 시도 수·180초 이후·Adreno 730/725 호스트 모델은 로그에서 알 수 없음 | 불필요 | P0 |
 | 32 | MSAA Resolve | 구현 완료·검증 대기(lavapipe) | g7-msaa da772ee: 구현+lavapipe 시험(ledger 이전 항목) / 게스트 MS 캡처 없음(게스트 요청 미관측), 기기 미검증, DeviceInfo MSAASamples=4 변경 금지 | 필요 | P2 |
 | 33 | AIR Atomic | 부분 구현 | 변환 매트릭스 evidence/2026-11-28/air-atomic-matrix.tsv(SUPPORTED_V / REFUSED 구분, 예: i64 반환 거부) / 거부 조합 구현·실사용 빈도 확인 필요 | 필요 | P2 |
-| 34 | Gamma | 분석 중 | 근거 문서 oss-display-gamma.md(Gamma descriptor 근거) / 현재 구현 대조·누락 확인 중(Agent H) | 필요 | P2 |
+| 34 | Gamma | 분석 중(ledger 214: 검토문 지적 반영 — LUT 읽기·체크섬 일치는 확인됨; 실제 Gamma 적용·화면 정확성 검증이 남음) | 근거 문서 oss-display-gamma.md(Gamma descriptor 근거) / 현재 구현 대조·누락 확인 중(Agent H) | 필요 | P2 |
 | 35 | Blit·Fill·Copy | 부분 구현 | blit_decoder/blit_opcodes로 주요 연산 연결(M5 20%) / 미지원 opcode·mapped 복사 경계 목록 확인 중(Agent G) | 필요 | P2 |
 | 36 | 초기 Apple 로고 (+ 부팅 단계별 화면 이력·시간 계측) | 분석 중(화면 이력 계측은 구현 완료·호스트 시험: 러너 --screen-history-dir, FRAME-STAMP·SCREEN-FIRST 로그, 로그 내보내기 포함, 기기 검증 대기; 화면 내용 자동 판별은 하지 않음) | 근거 oss-bootfb.md: 로고는 iBoot가 boot_args.Video 프레임버퍼에 그림(XNU/PVG 아님) / 우리 경로에서 안 보이는 이유 미확정(Agent H) | 필요 | P0 |
 | 37 | VBL | 분석 중 | 근거 oss-display-events.md(이벤트 비트 0x8, 마스크 +0x104) / 구현 대조 중(Agent H) | 필요 | P2 |
 | 38 | JIT(256 MB 유지) | 구현 완료·검증 대기 | g7-jit3: emit 실패 재시도 정책·카운터·exact-set 메모리 계산 / 기기 로그로 효과 미확인(Agent I가 부팅 구간 비교) | 필요 | P2 |
 | 39 | RAM·Swap | 분석 중 | 기기 로그의 메모리/swap 수치 분석 대기(Agent I); 과제 미등록이던 항목 | 필요 | P3 |
-| 40 | GPU 실행 완료율(올바른 출력·이전 APK 대비) | 분석 중(Agent J) | #31 센서스는 로그 분석 산출물로 완료; 판정 세분화(지연 성공/완료 미확인/hard timeout/DEVICE_LOST/출력 오류/정상) + sha별 비교표 + 올바른 출력 비율 | 불필요(로그 기반) | P0 |
+| 40 | GPU 실행 완료율(올바른 출력·이전 APK 대비) | 분석 중(Agent J; ledger 214: 실제 기기 Draw 성공률은 측정됨 — 이번 Recovery 실행도 submit 실패 0; 렌더링 정확성·여러 앱에서의 완료율은 미검증) | #31 센서스는 로그 분석 산출물로 완료; 판정 세분화(지연 성공/완료 미확인/hard timeout/DEVICE_LOST/출력 오류/정상) + sha별 비교표 + 올바른 출력 비율 | 불필요(로그 기반) | P0 |
 | 41 | 플랫폼 호환 회귀 관리(Apple·Linux 기존 경로 보호) | 부분 구현(Agent R) | 기존: 파일 분류 감사(Henge 784·lagfx 780파일)·공통 엔진 기본 동작 변경 D1~D20 목록·`tools/platform-compat-gate.sh`·엔진 CI의 핵심 장치 시험 continue-on-error 3곳 제거; 남음: macOS/iOS 실행·arm64 엔진 시험은 CI·기기에서만 확인 가능, D2/D3/D9/D16/D18 소유자 판단, lagfx descriptor ABI 결정 | Apple 실행 확인 필요 | P1 |
 | 42 | COW 차등 디스크(복제본 저장공간 절감·초기 상태 복귀) | 부분 구현(runner 생성·초기화 모드, Java 생성·초기화·삭제·부팅 목록·UI 연결, 기기 미검증) | `host/disk_cow.c`(포맷 v02, 수명주기 잠금, 지문, ENOSPC 시험) + **ledger 182: 쓰기 열기의 배타 flock 유지(raw 먼저/COW 먼저 양방향 보호), fd 기반 `hv_cow_open_fds`, `host/cow_clone.h`(COW 복제본 폴더 검증: aux·overlay·lock·cow_state.txt 5줄, 기준은 기존 `hv_clone_open`으로 검증·읽기 전용·폴더 잠금), runner `--cow-clone-dir`, `HvVmConfig.overlay_fds_valid`**. 호스트 시험: COW 91×3 + ENOSPC 8 + cow-clone 30×2. 미연결: Java(`G7Clone` COW 복제본 생성·초기화·AUX 복사, 기준 부팅·삭제 금지, UI), 부팅환경 내보내기 논리 읽기(현재 runner가 거부), 기기 측정 | 필요 | **P0** **ledger 183: runner `--cow-make/--cow-base/--cow-reset`(host/cow_clone.h `hv_cowclone_make`), `G7CowClone`(만들기·초기화·목록·검증), `G7Storage` 삭제의 COW 의존 확인(의존 COW가 있는 기준 삭제 거부, 표식 손상 시 fail-closed), 기준의 일반 부팅 차단, 부팅 목록에 COW 포함, UI 버튼. 부팅 환경 내보내기(COW)와 기기 실행은 미구현·미검증.** |
 
-기술 과제 집계(ledger 213에서 갱신): 42건 / 최종 완료 14(#3 #4 #5 #6 #7 #12 #16 #25 #26 #27 #28 #29 #30 #31) / 구현 완료·검증 대기 5(#9 #11 #13 #32 #38) / 부분 구현 16(#1 #8 #10 #14 #15 #17 #18 #19 #20 #22 #23 #24 #33 #35 #41 #42) / 분석 중 7(#2 #21 #34 #36 #37 #39 #40) / 남은 28. 완료 기준은 과제 성격별(V1 소스·V2 단위·V3 통합·V4 CI·V5 기기 독립 GPU·V6 VM 실행): 진단·상한·시험 과제는 V2~V4로 완료, GPU 출력은 V5, 부팅 기능은 V6.
+기술 과제 집계(ledger 214에서 갱신): 42건 / 최종 완료 14(#3 #4 #5 #6 #7 #12 #16 #25 #26 #27 #28 #29 #30 #31) / 구현 완료·검증 대기 5(#9 #11 #13 #32 #38) / 부분 구현 16(#1 #8 #10 #14 #15 #17 #18 #19 #20 #22 #23 #24 #33 #35 #41 #42) / 분석 중 7(#2 #21 #34 #36 #37 #39 #40) / 남은 28. 완료 기준은 과제 성격별(V1 소스·V2 단위·V3 통합·V4 CI·V5 기기 독립 GPU·V6 VM 실행): 진단·상한·시험 과제는 V2~V4로 완료, GPU 출력은 V5, 부팅 기능은 V6.
 
 완료 기준: 기기 시험 불필요 과제는 호스트 시험+CI 성공 및 정해진 산출물이 있으면 완료 처리. 기기 필요 과제는 기기 검증 전에는 "구현 완료·검증 대기"까지만.
 

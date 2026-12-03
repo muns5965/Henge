@@ -26,6 +26,32 @@ final class G7UiPolicy {
         return finished && exitCode == 0 && "done".equals(pairState) && !alreadyHandled;
     }
 
+    /** The macOS-restore menu is always on screen. What it OFFERS depends on the install-pair state, NOT on whether the IPSW file exists (IPSW present and restore done are different facts). */
+    enum RestoreOffer { NONE_RUNNING, PREPARE_FIRST, START_NEW, RECOVER_ISOLATION, ISOLATE_THEN_NEW }
+
+    static RestoreOffer restoreOffer(boolean live, PairAction pair, boolean filesReady) {
+        if (live) return RestoreOffer.NONE_RUNNING;
+        if (pair == PairAction.RECOVER_FIRST) return RestoreOffer.RECOVER_ISOLATION;
+        if (pair == PairAction.NONE) return filesReady ? RestoreOffer.START_NEW : RestoreOffer.PREPARE_FIRST;
+        return RestoreOffer.ISOLATE_THEN_NEW;   // a done / unfinished / unreadable pair is never overwritten or deleted: it is moved to archives first (the engine refuses while COW clones depend on it)
+    }
+
+    /** The state lines of the restore menu. deps = COW clones that use the finished original as their base (empty = none). */
+    static String restoreStatus(PairAction pair, boolean ipsw, boolean rom, boolean ecid, java.util.List<String> deps) {
+        StringBuilder b = new StringBuilder("설치 파일: IPSW ").append(ipsw ? "있음" : "없음").append(", ROM ").append(rom ? "있음" : "없음").append(", ECID ").append(ecid ? "있음" : "없음").append("\n");
+        b.append("macOS 복원 상태: ");
+        switch (pair) {
+            case NONE: b.append("복원본 없음(새로 복원할 수 있음)"); break;
+            case KEEP_DONE: b.append("복원 완료 디스크가 있음. 자동 삭제·덮어쓰기는 하지 않습니다."); break;
+            case OFFER_ISOLATE: b.append("끝나지 않은 복원본이 있음(이어받기 불가)"); break;
+            case RECOVER_FIRST: b.append("끝나지 않은 격리가 있음(먼저 복구해야 함)"); break;
+            default: b.append("복원본 상태를 읽을 수 없음(아무것도 옮기거나 지우지 않음)"); break;
+        }
+        b.append('\n');
+        if (deps != null && !deps.isEmpty()) b.append("이 복원본을 기준으로 쓰는 COW 복제본 ").append(deps).append(": 있는 동안은 격리(보관)가 거부되어 복원본이 보호됩니다.\n");
+        return b.toString();
+    }
+
     /** The text of the isolate-and-reload offer. */
     static String offerText(String freeText) {
         return "끝나지 않은(in_progress) 설치 쌍이 남아 있습니다. 복원 도구는 이어받기를 지원하지 않아 그대로 다시 쓰지 않습니다.\n"

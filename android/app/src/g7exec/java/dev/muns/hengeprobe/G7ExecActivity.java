@@ -44,7 +44,7 @@ public class G7ExecActivity extends Activity {
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
     private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
-    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
+    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button restoreBtn; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
@@ -318,13 +318,7 @@ public class G7ExecActivity extends Activity {
         if (cLive != null && !cLive.finished()) { cbtn.setEnabled(false); cbStop.setEnabled(true); cbootPoll(); }
         G7NetProbe.Run netLive = G7NetProbe.current();
         if (netLive != null && !netLive.finished()) { netStop.setEnabled(true); netPoll(); }
-        start.setOnClickListener(v -> {
-            if (offerIsolateIfInProgress()) return;   // a left-over in_progress pair is offered for isolate-and-reload, never silently reused
-            G7ExecLauncher.Start s = G7ExecLauncher.start(nativeDir, ext, priv, getFilesDir(), consent.isChecked());
-            status.setText(s.message);
-            consent.setChecked(false);   // every start needs a fresh consent
-            if (s.started) { start.setEnabled(false); cancel.setEnabled(true); runScreenWanted = true; startRestoreService(); poll(); refreshSteps(); }
-        });
+        start.setOnClickListener(v -> startRestore());
         cancel.setOnClickListener(v -> { cloneCancel = true; G7ExecLauncher.Run r = G7ExecLauncher.current(); if (r != null) { r.cancel(); status.setText("취소를 요청했습니다(복원을 멈추고 쌍은 in_progress로 보존)."); } });
         refresh.setOnClickListener(v -> { G7ExecLauncher.Run r = G7ExecLauncher.current(); log.setText(r != null ? r.tail() : G7ExecLauncher.readLogTail(getFilesDir(), 6000)); showSummary(); });
         share.setOnClickListener(v -> shareLog());
@@ -341,6 +335,8 @@ public class G7ExecActivity extends Activity {
             stepBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); stepBar.setMax(100); stepBar.setVisibility(View.GONE); card.addView(stepBar);
             isoMain = new Button(this); isoMain.setAllCaps(false); isoMain.setVisibility(View.GONE); card.addView(isoMain);
             isoMain.setOnClickListener(v -> { G7UiPolicy.PairAction a = pairCache; if (a != G7UiPolicy.PairAction.NONE) confirmIsolate(a); });
+            restoreBtn = new Button(this); restoreBtn.setAllCaps(false); restoreBtn.setText("macOS 복원 · 상태 확인 / 새 복원"); card.addView(restoreBtn);   // always shown; what it offers depends on the pair state, not on the IPSW file
+            restoreBtn.setOnClickListener(v -> openRestoreMenu());
             prepBtn = new Button(this); prepBtn.setAllCaps(false); prepBtn.setText("설치 파일 준비 (IPSW · ROM · ECID)"); card.addView(prepBtn);
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
             prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
@@ -1585,6 +1581,49 @@ public class G7ExecActivity extends Activity {
     }
 
     /** The isolation from the main screen (and from the start button's offer): a confirmation dialog, then G7Isolation (recover when an isolation was interrupted, else isolate). The moves run off the screen thread. */
+    /** The one place a restore is started (the advanced "시작" button and the restore menu both end here): same engine, same checks, the consent is the (always fresh) checkbox. */
+    private void startRestore() {
+        if (offerIsolateIfInProgress()) return;   // a left-over in_progress pair is offered for isolate-and-reload, never silently reused
+        final File nativeDir = nativeDirRef, ext = extDirRef, priv = privDir;
+        G7ExecLauncher.Start s = G7ExecLauncher.start(nativeDir, ext, priv, getFilesDir(), consent.isChecked());
+        status.setText(s.message);
+        consent.setChecked(false);   // every start needs a fresh consent
+        if (s.started) { start.setEnabled(false); cancel.setEnabled(true); runScreenWanted = true; startRestoreService(); poll(); refreshSteps(); }
+    }
+
+    /** The always-visible restore menu: shows the real restore state (pair state, COW dependents) and offers only what the state allows. Nothing is deleted or overwritten here. */
+    private void openRestoreMenu() {
+        final G7ExecLauncher.Preflight pf = pfCache; final G7UiPolicy.PairAction pa = pairCache;
+        G7ExecLauncher.Run r = G7ExecLauncher.current(); final boolean live = r != null && !r.finished();
+        status.setText("복원 상태를 읽는 중…");
+        bg.execute(() -> {
+            final java.util.List<String> deps = G7Storage.cowDependents(new File(privDir, "clones"), G7Storage.ORIGINAL_BASE);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                boolean ready = pf != null && pf.ipsw && pf.rom && pf.ecid;
+                final G7UiPolicy.RestoreOffer offer = G7UiPolicy.restoreOffer(live, pa, ready);
+                String msg = G7UiPolicy.restoreStatus(pa, pf != null && pf.ipsw, pf != null && pf.rom, pf != null && pf.ecid, deps);
+                AlertDialog.Builder db = new AlertDialog.Builder(this).setTitle("macOS 복원").setNegativeButton("닫기", null);
+                switch (offer) {
+                    case NONE_RUNNING: msg += "\n복원이 진행 중입니다. 진행 화면에서 확인하거나 취소할 수 있습니다."; break;
+                    case PREPARE_FIRST: msg += "\n먼저 '설치 파일 준비'로 없는 항목을 준비하세요."; db.setPositiveButton("설치 파일 준비", (d, w) -> confirmPrep()); break;
+                    case START_NEW: msg += "\n새 복원은 설치 디스크·AUX를 만들고 Apple 서버에 요청합니다."; db.setPositiveButton("새 복원…", (d, w) -> confirmNewRestore()); break;
+                    case RECOVER_ISOLATION: msg += "\n끝나지 않은 격리를 먼저 복구해야 합니다."; db.setPositiveButton("격리 복구", (d, w) -> confirmIsolate(pa)); break;
+                    default: msg += "\n새 복원을 하려면 기존 복원본을 archives 폴더로 옮겨 보관(이름만 변경, 삭제·덮어쓰기 없음)해야 합니다."; db.setPositiveButton("기존 복원본 보관 후 새 복원…", (d, w) -> confirmIsolate(pa)); break;
+                }
+                status.setText("");
+                db.setMessage(msg).show();
+            });
+        });
+    }
+
+    /** Explicit consent for a new restore (its own box, never remembered), then the same start as the advanced button. */
+    private void confirmNewRestore() {
+        final CheckBox cb = new CheckBox(this); cb.setText("설치 디스크·AUX 생성, 저장소 쓰기, Apple 서버 요청을 포함하는 실제 복원 실행에 동의합니다.");
+        new AlertDialog.Builder(this).setTitle("새 macOS 복원").setView(cb).setNegativeButton("취소", null)
+                .setPositiveButton("복원 시작", (d, w) -> { consent.setChecked(cb.isChecked()); startRestore(); }).show();
+    }
+
     private void confirmIsolate(final G7UiPolicy.PairAction a) {
         final boolean recover = a == G7UiPolicy.PairAction.RECOVER_FIRST;
         String msg = recover ? "끝나지 않은 격리를 마저 옮깁니다(이름만 바꾸며 삭제·덮어쓰기·복사는 하지 않습니다)."
@@ -1598,7 +1637,7 @@ public class G7ExecActivity extends Activity {
                         final G7Isolation.Result ir = recover ? G7Isolation.recover(privDir, runnerSt()) : G7Isolation.isolate(privDir, runnerSt());
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
-                            statusWithPreflight(ir.message + (ir.ok && !recover ? "\n\n격리했습니다. 동의에 체크하고 '시작'을 다시 누르면 새로 복원합니다." : ""));
+                            statusWithPreflight(ir.message + (ir.ok && !recover ? "\n\n격리했습니다. 'macOS 복원' 메뉴에서 새 복원을 시작할 수 있습니다." : ""));
                             showSummary(); refreshStorage(); refreshSteps();
                         });
                     });

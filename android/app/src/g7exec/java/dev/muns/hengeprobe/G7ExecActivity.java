@@ -73,6 +73,8 @@ public class G7ExecActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
+        G7CrashLog.install(getFilesDir());   // an uncaught Java exception is written to g7_app_crash.txt before the process dies
+        final String prevCrash = G7CrashLog.lastEntry(getFilesDir(), 1500);   // shown once the layout exists (below)
         super.onCreate(b);
         // every boot start of this Activity writes the Android model / SoC into the VM log's g7-run-config ("device="): a raw g7_cboot log alone then says which tablet ran it
         G7CloneBoot.deviceTag = G7GpuIdentity.deviceTag(android.os.Build.MANUFACTURER, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT, android.os.Build.DEVICE, android.os.Build.HARDWARE,
@@ -127,7 +129,8 @@ public class G7ExecActivity extends Activity {
             statusWithPreflight(r.message);
             isoConsent.setChecked(false);   // every isolation needs a fresh consent
             showSummary();
-            refreshStorage();
+            if (!prevCrash.isEmpty()) status.post(() -> status.setText(status.getText() + "\n\n직전 앱 오류(g7_app_crash.txt):\n" + prevCrash));
+        refreshStorage();
         });
         add(root, "[저장공간 관리] 격리된 설치 쌍과 지금 남아 있는 실패한 설치 쌍을 삭제해 공간을 확보합니다. 삭제는 되돌릴 수 없고, 확인 창에서 '삭제'를 눌러야만 실행됩니다(자동 삭제 없음). 지우는 것은 디스크·AUX·AUX 원본 복사·상태 파일·격리 메모뿐이며 ROM·IPSW·ECID·로그는 지우지 않습니다. 복원이 실행 중이면 삭제할 수 없고, 정상 설치가 끝난 디스크(state=done)는 지우지 않습니다.", 13);
         storageInfo = new TextView(this);
@@ -1064,11 +1067,17 @@ public class G7ExecActivity extends Activity {
                     File xd = getExternalFilesDir(null);
                     G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
                     G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
+                    G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
+                    try {
                     G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), clones.get(pick[0]), ok.isChecked() || recFlow, runnerSt(), mode, seconds);
                     status.setText(st.message);
                     if (st.started) {
                         restartPolicy.reset(); restartGen++; restartClone = clones.get(pick[0]); restartUsb = mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode; restartSeconds = seconds; restartPending = false;
                         cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll();
+                    }
+                    } catch (RuntimeException | Error ex) {   // the start must show its reason, not close the app
+                        G7CrashLog.record(Thread.currentThread().getName(), ex);
+                        status.setText("부팅 시작 중 오류가 나 시작하지 않았습니다: " + ex + "\n(자세한 내용: 앱 안 g7_app_crash.txt, 아래 '직전 앱 오류'에도 표시됩니다)");
                     }
                 }).create();
         wireHelp(dlg);

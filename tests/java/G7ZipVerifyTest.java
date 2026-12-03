@@ -157,7 +157,8 @@ public class G7ZipVerifyTest {
         Files.write(new File(fd, rid.cbootName()).toPath(), (rid.headerLine() + "g7-run-config: clone=clone-001; " + rid.configText() + "\ng7-lagfx-log: " + rid.lagfxName() + " (x)\n").getBytes());
         G7ExecDumpExport.Result er = G7ExecDumpExport.export(fd, G7ExecDumpExport.listRuns(root).get(0), "v", "h", "l", "dev");
         r = G7ZipVerify.verify(er.zip);
-        check("the exporter's own ZIP (run with dump, new-style ids) verifies with no warning: " + r.text(), r.ok() && r.warnings.isEmpty() && r.members == 8);
+        check("member names the exporter really writes are accepted (recovery_exp.txt, recovery_stages.txt, bootenv/, screen_history/); anything else is still refused", G7ZipVerify.badName("recovery_exp.txt") == null && G7ZipVerify.badName("recovery_stages.txt") == null && G7ZipVerify.badName("bootenv/x.txt") == null && G7ZipVerify.badName("screen_history/a.png") == null && G7ZipVerify.badName("other/x.txt") != null && G7ZipVerify.badName("../recovery_exp.txt") != null);
+        check("the exporter's own ZIP (run with dump, new-style ids) verifies with no warning: " + r.text(), r.ok() && r.warnings.isEmpty() && r.members == 9);
         check("the ZIP is named by the run id and its manifest carries run_id_logged and the clone origin at the start", er.zip.getName().equals("g7_export_" + rid.id + ".zip") && has(Arrays.asList(read(er.zip, "export-info.txt").split("\n")), "run_id_logged=" + rid.id) && read(er.zip, "export-info.txt").contains("run_clone_origin_at_start=install-pair/done") && read(er.zip, "export-info.txt").contains("run_id_consistent=yes"));
         check("all of the run's artefacts carry the same stamp: VM log, GPU log, dump folder, ZIP, first line", rid.cbootName().substring(9, 22).equals(rid.lagfxName().substring(9, 22)) && run.getName().equals("run-" + rid.id) && G7RunId.nameMatchesId(rid.cbootName(), rid.id) && G7RunId.nameMatchesId(rid.lagfxName(), rid.id) && G7RunId.idOfLine(rid.headerLine().trim()).equals(rid.id));
         // now damage the real ZIP: copy it with one member's bytes changed (re-zipped, so the CRCs are consistent but the LISTING no longer is)
@@ -180,7 +181,7 @@ public class G7ZipVerifyTest {
         List<G7ExecDumpExport.DumpRun> un = G7ExecDumpExport.unified(fd3, new File(fd3, "g7_gpudump"), new File(fd3, "g7_aircapture"));
         G7ExecDumpExport.Result e3 = G7ExecDumpExport.export(fd3, un.get(0), "v", "h", "l", "dev");
         r = G7ZipVerify.verify(e3.zip);
-        check("a logs-only run exported by the exporter verifies: " + r.text(), r.ok() && r.members == 4 && has(Arrays.asList(read(e3.zip, "export-info.txt").split("\n")), "run_clone_origin_at_start=no_record"));
+        check("a logs-only run exported by the exporter verifies: " + r.text(), r.ok() && r.members == 5 && has(Arrays.asList(read(e3.zip, "export-info.txt").split("\n")), "run_clone_origin_at_start=no_record"));
         // the command line tool
         File outTxt = new File(d, "cli.txt");
         int rc = cli(er.zip), rc2 = cli(dmg), rc3 = cli(new File(d, "missing.zip"));

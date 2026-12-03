@@ -390,6 +390,9 @@ final class G7ExecDumpExport {
             if (lagfx != null) putFile(z, "logs/" + lagfx.getName(), lagfx, tally);
             if (cboot != null) putFile(z, "logs/" + cboot.getName(), cboot, tally);
             if (hasRecExp) putFile(z, "recovery_exp.txt", recExp, tally);
+            if (cboot != null && cboot.isFile() && cboot.length() <= 16L * 1024 * 1024) {   // what this run's log says about the chosen boot target (text only; see G7RecoveryStages for the limits)
+                try { put(z, "recovery_stages.txt", G7RecoveryStages.analyze(new String(Files.readAllBytes(cboot.toPath()), StandardCharsets.UTF_8), null).getBytes(StandardCharsets.UTF_8), tally); } catch (IOException ignored) { }
+            }
             if (run.air != null) {
                 String ab = run.air.getCanonicalPath() + File.separator;
                 for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f, tally); }

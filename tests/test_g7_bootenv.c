@@ -152,10 +152,15 @@ int main(int argc, char **argv) {
     CHECK(strstr(A, "update-text") && strstr(A, "ERROR: fixture failure") && strstr(A, "FixtureOK"), "A: matching log lines and the plist text are shown (escaped)");
     CHECK(count(A, "update-text") <= 200, "the update text is bounded (%d lines)", count(A, "update-text"));
     CHECK(strstr(A, "g7-bootenv: recovery-image ") && strstr(A, "udif_trailer=") && strstr(A, "head_sha256="), "A: the BaseSystem image is read (hash of the first bytes, trailer check)");
-    CHECK(strstr(A, "rp0_candidate=/") && !strstr(A, "boot/\""), "A: rp0 candidates are plain paths");
+    CHECK(strstr(A, "g7-bootenv: recovery-target-boot ") && strstr(A, "basesystem=present") && strstr(A, "rp0_candidate=/") && !strstr(A, "boot/\""), "A: the BaseSystem image gives a recovery-target-boot line with a plain rp0 candidate path");
+    CHECK(strstr(A, "g7-bootenv: recovery-image-fork ") && strstr(A, "chunks=4 first_offset=20 expected_first=20 first_ok=yes") && strstr(A, "last_within_fork=yes") && strstr(A, "decompress=not-attempted"), "A: a compressed image (decmpfs type 8, resource fork stream) gets its offset table checked WITHOUT decompressing");
+    CHECK(strstr(A, "data_location=compressed-decmpfs") && strstr(A, "logical_size=200000 datastream_size=0 rsrc_stored_size=420"), "A: the compressed image shows logical size, data-stream size 0 and the fork's stored size as three separate numbers");
+    CHECK(strstr(A, "image_part=disk3") && strstr(A, "preboot_dir_in=disk2") && strstr(A, "match_container=disk1"), "A: Preboot (disk2), the image (disk3) and the owning volume (disk1) are joined across containers");
+    CHECK(strstr(A, "recovery-preboot-boot") && strstr(A, "basesystem_found_in_any_container=yes"), "A: the Preboot boot hash is joined to the image found in a volume (any container)");
+    CHECK(count(A, "boot_hash_dirs=1") >= 1 && !strstr(A, "hash=System") && !strstr(A, "hash=\"System"), "a non-hash directory (System) is not taken for a boot hash");
     CHECK(strstr(A, "nvram-recovery-plan") && strstr(A, "write=none(read-only)") && !strstr(A, "write=yes"), "A: the NVRAM plan is read-only");
     CHECK(strstr(B, "update-file") != NULL, "B: the Update files are read too");
-    CHECK(strstr(B, "kind=f size=") == NULL || !strstr(B, "BaseSystem.dmg\"") , "B has no arm64eBaseSystem.dmg listing"); CHECK(!strstr(B, "g7-bootenv: recovery-image ") && strstr(B, "basesystem=absent") && !strstr(B, "basesystem=present"), "B: no recovery-image line, the Recovery target says basesystem=absent");
+    CHECK(strstr(B, "kind=f size=") == NULL || !strstr(B, "BaseSystem.dmg\"") , "B has no arm64eBaseSystem.dmg listing"); CHECK(!strstr(B, "g7-bootenv: recovery-image ") && strstr(B, "basesystem_in_preboot=absent") && strstr(B, "basesystem_found_in_any_container=no") && !strstr(B, "recovery-target-boot "), "B: no recovery-image line; the Preboot boot hash says its BaseSystem is absent and found nowhere");
     CHECK(count(A, "g7-bootenv: localpolicy ") == 1 && strstr(A, "ecid_bytes_inside=yes"), "A: one LocalPolicy file, ECID bytes inside yes");
     CHECK(count(B, "g7-bootenv: localpolicy ") == 1 && strstr(B, "ecid_bytes_inside=no"), "B: one LocalPolicy file, ECID bytes inside no");
     CHECK(count(A, "g7-bootenv: nvram-bank ") == 2 && count(A, "adler=ok") == 2, "A: two NVRAM banks, both Adler ok (%d)", count(A, "adler=ok"));

@@ -77,6 +77,16 @@ def node(oid, xid, flags, level, entries, fixed, root, kfix=16, vfix=16):
     return seal(b)
 
 
+class Comp:
+    """A file stored like a decmpfs type 8 file: no data stream, the compressed chunks live in the ResourceFork xattr stream (its own object id), logical size in the decmpfs header."""
+    def __init__(self, logical, oid):
+        self.logical = logical
+        self.oid = oid
+        n = (logical + 65535) // 65536
+        offs = [4 * (n + 1) + 100 * i for i in range(n + 1)]
+        self.fork = b''.join(struct.pack('<I', o) for o in offs).ljust(offs[-1], b'\xAB')
+
+
 def jkey(i, t):
     return struct.pack('<Q', (t << 60) | i)
 
@@ -105,6 +115,25 @@ def build_records(tree, alloc, put_block):
             drk = jkey(parent, 9) + struct.pack('<I', (0x123456 << 10) | len(nb)) + nb
             is_dir = isinstance(d[name], dict)
             recs.append(((parent, 9, name), drk, struct.pack('<QQH', ident, 0, 4 if is_dir else 8)))
+            if isinstance(d[name], Comp):
+                cv = d[name]
+                counts['files'] += 1
+                iv = bytearray(inode_val(parent, ident, False, 0)[:92])
+                struct.pack_into('<Q', iv, 48, 0x40000)
+                struct.pack_into('<Q', iv, 84, cv.logical)
+                recs.append(((ident, 3, 0), jkey(ident, 3), bytes(iv)))
+                dn = b'com.apple.decmpfs\0'
+                recs.append(((ident, 4, 'com.apple.decmpfs'), jkey(ident, 4) + struct.pack('<H', len(dn)) + dn, struct.pack('<HH', 2, 16) + b'fpmc' + struct.pack('<IQ', 8, cv.logical)))
+                rn = b'com.apple.ResourceFork\0'
+                nblk = (len(cv.fork) + BS - 1) // BS
+                pa = alloc(nblk)
+                for j in range(nblk):
+                    put_block(pa + j, cv.fork[j * BS:(j + 1) * BS].ljust(BS, b'\0'))
+                counter[0] += 1
+                oid = counter[0]
+                recs.append(((ident, 4, 'com.apple.ResourceFork'), jkey(ident, 4) + struct.pack('<H', len(rn)) + rn, struct.pack('<HH', 1, 48) + struct.pack('<QQQQQQ', oid, len(cv.fork), nblk * BS, 0, len(cv.fork), 0)))
+                recs.append(((oid, 8, 0), jkey(oid, 8) + struct.pack('<Q', 0), struct.pack('<QQQ', nblk * BS, pa, 0)))
+                continue
             if is_dir:
                 counts['dirs'] += 1
                 recs.append(((ident, 3, 0), jkey(ident, 3), inode_val(parent, ident, True, 0)))
@@ -285,7 +314,9 @@ def make(variant, outdir):
     lp_name = ('FEEDBEEF99.img4' if B else 'AB12CD34EF.img4')
     lp_data = (b'\x30\x82\x01\x00' + b'NO-ECID-HERE' * 20) if B else (b'\x30\x82\x01\x00' + b'IM4P' + ecid_der + b'TAIL' * 10)
     isc = {GROUP: {'LocalPolicy': {lp_name: lp_data}, 'Other': {}}}
-    recov = {'ABCDEF01-0000-0000-0000-000000000002': {'readme.txt': b'recovery volume fixture\n'}, 'Update': {'restore.log': (b'restore: begin\nrestore: step personalization complete\nERROR: fixture failure at step 3 (not a real error)\nrecovery volume: installed ok\nfinal status: success\n' * 3), 'last_update_result.plist': b'<?xml version="1.0"?>\n<plist><dict><key>Result</key><string>FixtureOK</string></dict></plist>\n'}}
+    comp_hash = 'C0DEC0DE00AA11'
+    comp_img = {'boot': {comp_hash: {'usr': {'standalone': {'firmware': {'arm64eBaseSystem.dmg': Comp(200000, 0)}}}}, 'System': {'Library': {}}}}
+    recov = {GROUP: ({'boot': {'System': {'Library': {}}}} if B else comp_img), 'ABCDEF01-0000-0000-0000-000000000002': {'readme.txt': b'recovery volume fixture\n'}, 'Update': {'restore.log': (b'restore: begin\nrestore: step personalization complete\nERROR: fixture failure at step 3 (not a real error)\nrecovery volume: installed ok\nfinal status: success\n' * 3), 'last_update_result.plist': b'<?xml version="1.0"?>\n<plist><dict><key>Result</key><string>FixtureOK</string></dict></plist>\n'}}
     cs = {}
 
     def mk(cuuid, vols, nblocks_part):

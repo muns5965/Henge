@@ -68,7 +68,7 @@ sys.exit(1 if bad else 0)
 PY
 python3 -I tools/g7-bootenv-compare.py "$OUT/o/outA.txt" "$OUT/o/outB.txt" --rp0 "rp0=file:///3D3287DE-1111-2222-3333-444444444444/boot/E019807B00AA11/usr/standalone/firmware/arm64eBaseSystem.dmg" > "$OUT/cmp.txt"; rc=$?
 [ $rc = 0 ] || bad "comparer exit $rc"
-for want in "DIFF \[NSIH\]" "DIFF \[BASESYSTEM\]" "DIFF \[RP0\]" "DIFF \[LOCALPOLICY\]" "DIFF \[NVRAM-VARS\] bank 0xa00000 system variable names" "DIFF \[APFS-CONTAINER\] auxnx@0x200000" "exact path present: True" "exact path present: False" "A has 1, B has 0 BaseSystem" "DIFF \[NVRAM-VALUES\] active bank variable boot-volume" "GPT partition 2 \"Container\"" "GPT partition 3 \"Recovery\""; do
+for want in "DIFF \[NSIH\]" "DIFF \[BASESYSTEM\]" "DIFF \[RP0\]" "DIFF \[LOCALPOLICY\]" "DIFF \[NVRAM-VARS\] bank 0xa00000 system variable names" "DIFF \[APFS-CONTAINER\] auxnx@0x200000" "exact path present: True" "exact path present: False" "A has 2, B has 0 BaseSystem" "DIFF \[NVRAM-VALUES\] active bank variable boot-volume" "GPT partition 2 \"Container\"" "GPT partition 3 \"Recovery\""; do
   grep -qE "$want" "$OUT/cmp.txt" && echo "PASS comparer output has: $want" || bad "comparer output lacks: $want"
 done
 grep -E "DIFF \[(ROM|ECID|GPT|BOOT-VOLUME-UUID|APFS-VOLUME)\]" "$OUT/cmp.txt" | grep -v auxnx | grep -q . && bad "comparer reports a difference the fixtures do not plant (ROM/ECID/GPT/BOOT-VOLUME-UUID/APFS-VOLUME)" || echo "PASS comparer: no unplanted ROM/ECID/GPT/BOOT-VOLUME-UUID/APFS-VOLUME difference"

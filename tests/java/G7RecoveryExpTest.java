@@ -75,6 +75,22 @@ public class G7RecoveryExpTest {
             check("level out of range refused", !G7RecoveryExp.apply(f0[1], f0[0], 9).ok);
             File[] fm = pair(dir, "miss", aux); new File(fm[0], "macos_aux.img").delete();
             check("base AUX missing refused", !G7RecoveryExp.apply(fm[1], fm[0], 1).ok);
+            // backup -> R3 -> restore: the AUX goes back byte for byte; bad backups are refused
+            File[] fb = pair(dir, "bk", aux); File files = dir.resolve("files").toFile(); files.mkdirs(); String[] err = {""};
+            File bak = G7RecoveryExp.backupRegion(fb[1], files, err);
+            check("backup written (1 MiB region only) and found as the newest", bak != null && bak.length() == 0x100000 && bak.equals(G7RecoveryExp.newestBackup(fb[1], files)));
+            G7RecoveryExp.Outcome o3 = G7RecoveryExp.apply(fb[1], fb[0], 3);
+            byte[] a3 = Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath());
+            check("R3 after the backup: boot-command=recover and recovery-boot-mode=iboot, boot-volume kept", o3.ok && "recover".equals(val(a3, "boot-command")) && "iboot".equals(val(a3, "recovery-boot-mode")) && "AAA:BBB:CCC".equals(val(a3, "boot-volume")));
+            G7RecoveryExp.Outcome rs = G7RecoveryExp.restoreRegion(fb[1], bak);
+            check("restore puts the AUX back byte for byte", rs.ok && G7BootEnvCompareTest.sha(Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath())).equals(sha0));
+            File junk = new File(files, "junk.bin"); Files.write(junk.toPath(), new byte[0x100000]);
+            byte[] keep = Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath());
+            check("a backup without a valid NVRAM partition is refused, AUX untouched", !G7RecoveryExp.restoreRegion(fb[1], junk).ok && Arrays.equals(keep, Files.readAllBytes(new File(fb[1], "macos_aux.img").toPath())));
+            File shortf = new File(files, "short.bin"); Files.write(shortf.toPath(), new byte[100]);
+            check("a backup of the wrong size is refused", !G7RecoveryExp.restoreRegion(fb[1], shortf).ok && !G7RecoveryExp.restoreRegion(fb[1], null).ok);
+            String[] err2 = {""}; File fsmall = dir.resolve("small").toFile(); fsmall.mkdirs(); Files.write(new File(fsmall, "macos_aux.img").toPath(), new byte[0x20000]);
+            check("backup of an AUX that is too short fails with a reason", G7RecoveryExp.backupRegion(fsmall, files, err2) == null && !err2[0].isEmpty());
         } finally { /* temp only */ }
         System.out.println(failed == 0 ? "ALL PASS" : failed + " FAILED");
         System.exit(failed == 0 ? 0 : 1);

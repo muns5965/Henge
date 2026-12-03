@@ -132,6 +132,62 @@ public final class G7RecoveryExp {
         }
     }
 
+    /** The backup of a clone's NVRAM region BEFORE an edit (1 MiB file, ~33 MB AUX is NOT copied): written next to the experiment log, named after the clone and the time. Returns the file, or null with why in err[0]. */
+    public static File backupRegion(File cloneDir, File filesDir, String[] err) {
+        try {
+            File aux = new File(cloneDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) { err[0] = "AUX 파일이 일반 파일이 아닙니다"; return null; }
+            byte[] region = G7BootEnvCompare.readRegion(aux);
+            if (region.length != (int) (G7BootEnvCompare.GUEST_END - G7BootEnvCompare.GUEST_START)) { err[0] = "NVRAM 영역을 끝까지 읽지 못했습니다(AUX가 짧음)"; return null; }
+            File out = new File(filesDir, "g7_recovery_nvram_backup_" + cloneDir.getName().replaceAll("[^A-Za-z0-9._-]", "_") + "_" + System.currentTimeMillis() + ".bin");
+            try (java.io.FileOutputStream fo = new java.io.FileOutputStream(out)) { fo.write(region); fo.getFD().sync(); }
+            if (out.length() != region.length) { out.delete(); err[0] = "백업 파일 크기가 맞지 않습니다"; return null; }
+            return out;
+        } catch (IOException | RuntimeException e) { err[0] = "백업하지 못했습니다: " + e.getMessage(); return null; }
+    }
+
+    /** Newest backup of this clone in filesDir, or null. */
+    public static File newestBackup(File cloneDir, File filesDir) {
+        final String pre = "g7_recovery_nvram_backup_" + cloneDir.getName().replaceAll("[^A-Za-z0-9._-]", "_") + "_";
+        File[] fs = filesDir.listFiles((d, n) -> n.startsWith(pre) && n.endsWith(".bin"));
+        File best = null; if (fs != null) for (File f : fs) if (best == null || f.getName().compareTo(best.getName()) > 0) best = f;
+        return best;
+    }
+
+    /**
+     * Puts a backed-up NVRAM region back into the AUX of this COW clone (only the 1 MiB region, nothing else). The backup must be exactly the region size and hold a valid active NVRAM partition
+     * (Adler ok); the result is re-read and compared. The caller has validated the clone (G7CowClone.validate). Guest disk changes are NOT touched: for those use the COW reset.
+     */
+    public static Outcome restoreRegion(File cloneDir, File backup) {
+        List<String> out = new ArrayList<>();
+        try {
+            File aux = new File(cloneDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
+            long want = G7BootEnvCompare.GUEST_END - G7BootEnvCompare.GUEST_START;
+            if (backup == null || !backup.isFile() || backup.length() != want) return new Outcome(false, "백업 파일이 없거나 크기가 맞지 않아 되돌리지 않았습니다.", out);
+            byte[] saved = Files.readAllBytes(backup.toPath());
+            G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(saved));
+            if (act == null || !act.adlerOk) return new Outcome(false, "백업의 NVRAM이 유효하지 않아(검사합) 되돌리지 않았습니다.", out);
+            byte[] before = G7BootEnvCompare.readRegion(aux);
+            out.add("restore: backup generation " + act.generation + " ; current region " + (Arrays.equals(before, saved) ? "already equals the backup" : "differs from the backup"));
+            try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(saved); f.getFD().sync(); }
+            byte[] after = G7BootEnvCompare.readRegion(aux);
+            if (!Arrays.equals(after, saved)) {
+                try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(before); } catch (IOException ignored) { }
+                return new Outcome(false, "되돌린 뒤 다시 읽은 값이 백업과 달라 원래 상태로 복구했습니다.", out);
+            }
+            return new Outcome(true, "NVRAM 영역을 백업(세대 " + act.generation + ")으로 되돌렸습니다. 게스트 디스크 변경은 그대로입니다(디스크까지 되돌리려면 COW 복제본 초기화).", out);
+        } catch (IOException | RuntimeException e) { return new Outcome(false, "되돌리지 못했습니다: " + e.getMessage(), out); }
+    }
+
+    /** Appends a restore to the experiment log (best effort). */
+    public static void logRestore(File logFile, String clone, String backup, Outcome o) {
+        try (java.io.FileWriter fw = new java.io.FileWriter(logFile, true)) {
+            fw.write("recovery-restore: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + " clone=" + clone + " backup=" + backup + " ok=" + o.ok + " | " + o.message + "\n");
+            for (String l : o.lines) fw.write("  " + l + "\n");
+        } catch (IOException ignored) { }
+    }
+
     /** Appends what happened to the experiment log (best effort; a log failure never changes the outcome). One header line per call, the plan and diff lines indented. */
     public static void log(File logFile, String clone, String base, int level, Outcome o) {
         try (java.io.FileWriter fw = new java.io.FileWriter(logFile, true)) {

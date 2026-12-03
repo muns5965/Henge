@@ -45,13 +45,15 @@
 
 typedef struct { int fd; uint64_t base, size; } G7BeDev;   /* base = hidden bytes at the start of the file (aux: 16384); size = bytes the guest sees */
 typedef struct { char part[24]; unsigned idx; char uuid[37], group[37], name[64]; uint16_t role; } G7BeVs;   /* one APFS volume of a container (for the cross-checks at the end) */
+typedef struct { char part[24]; unsigned vol; char dir[40], hash[100]; uint64_t logical; char loc[24]; } G7BeImg;   /* a BaseSystem image found under /<UUID>/boot/<hash>/ in ANY volume */
+typedef struct { char part[24]; char path[200], target[140]; } G7BeLnk;   /* a symlink with "Recovery" in its path (e.g. iSCPreboot SystemRecovery) */
 typedef struct { char part[24]; unsigned vol; char dir[40]; unsigned nboot, lp_files; char hash[4][100]; int dmg[4]; uint64_t dmgsize[4]; } G7BePb;   /* one Preboot /<UUID> directory: its boot/<hash> directories and whether each has arm64eBaseSystem.dmg */
 #define G7BE_NVC 6
 typedef struct {
     FILE *out; unsigned lines; int line_cap_hit; uint64_t io_bytes; int io_cap_hit; uint64_t raw_emitted; uint64_t ecid;
     unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail; int no_raw;
     char pguid[32][37], ptype[32][37]; int npg;   /* disk GPT partitions in GPT notation (for the boot-volume cross-check) */   /* no_raw: do not print the raw NVRAM bytes (the automatic before/after capture) */
-    G7BeVs vs[32]; int nvs; G7BePb pb[16]; int npb;
+    G7BeVs vs[32]; int nvs; G7BePb pb[16]; int npb; G7BeImg img[16]; int nimg; G7BeLnk lnk[16]; int nlnk;
     char bv[200]; size_t bv_len; int bv_set, bv_distinct;   /* the boot-volume NVRAM value (first seen) and whether another bank holds a different one */
     int nvc_banks; uint32_t nvc_gen[8]; int nvc_len[8][G7BE_NVC]; char nvc_sec[8][G7BE_NVC][8];   /* Recovery-selection variables per NVRAM bank: length (-1 absent) and section */
 } G7BeCtx;
@@ -298,8 +300,8 @@ static const char *g7be_role_name(uint16_t r) {
 
 /* ---- file-system tree index of one volume */
 typedef struct { uint64_t parent, child; uint32_t noff; uint16_t nlen; uint8_t dtype; } G7BeDrec;
-typedef struct { uint64_t id, size, flags, uncompressed; uint32_t sym_off, sym_len; uint16_t mode; uint8_t has_dstream, xa_decmpfs, xa_rsrc, xa_symlink, n_xattr, xa_stream; uint32_t cmp_type; uint64_t cmp_size; } G7BeIno;   /* flags / mode / uncompressed: inode fields [I]; sym_*: symlink target (names pool) when the com.apple.fs.symlink xattr is embedded */
-typedef struct { uint64_t id, cmp_size; uint32_t sym_off, sym_len, cmp_type; uint8_t kind, stream; } G7BeXa;   /* one XATTR record, kept by object id and applied to its inode after the walk (kind 0 other, 1 decmpfs, 2 ResourceFork, 3 fs.symlink) */
+typedef struct { uint64_t id, size, flags, uncompressed; uint32_t sym_off, sym_len; uint16_t mode; uint8_t has_dstream, xa_decmpfs, xa_rsrc, xa_symlink, n_xattr, xa_stream; uint32_t cmp_type; uint64_t cmp_size, rsrc_oid, rsrc_size; } G7BeIno;   /* flags / mode / uncompressed: inode fields [I]; sym_*: symlink target (names pool) when the com.apple.fs.symlink xattr is embedded */
+typedef struct { uint64_t id, cmp_size, stream_oid, stream_size; uint32_t sym_off, sym_len, cmp_type; uint8_t kind, stream; } G7BeXa;   /* one XATTR record, kept by object id and applied to its inode after the walk (kind 0 other, 1 decmpfs, 2 ResourceFork, 3 fs.symlink) */
 typedef struct { uint64_t id, logical, phys, len, crypto; } G7BeExt;
 typedef struct {
     G7BeDrec *dr; size_t ndr, cdr; G7BeIno *ino; size_t nino, cino; G7BeExt *ex; size_t nex, cex; G7BeXa *xa; size_t nxa, cxa; char *names; size_t nnames, cnames; int trunc;
@@ -342,6 +344,7 @@ static int g7be_fs_leaf(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v
         if (g7be_grow((void **)&f->xa, &f->cxa, f->nxa, sizeof *f->xa, G7BE_REC_CAP)) { f->trunc = 1; return 1; }
         G7BeXa *x = &f->xa[f->nxa++]; memset(x, 0, sizeof *x); x->id = id; x->sym_off = 0xFFFFFFFFu;
         unsigned fl = g7be_u16(v), dl = g7be_u16(v + 2); x->stream = (fl & 1u) ? 1 : 0;
+        if (x->stream && dl >= 16 && 4 + dl <= vl) { x->stream_oid = g7be_u64(v + 4); x->stream_size = g7be_u64(v + 12); }   /* XATTR_DATA_STREAM: xattr_dstream = { object id of the stream, size, alloced size, ... } [I] */
         if (nl == 17 && !memcmp(nm, "com.apple.decmpfs", 17)) {
             x->kind = 1;
             if ((fl & 2u) && dl >= 16 && 4 + dl <= vl && !memcmp(v + 4, "fpmc", 4)) { x->cmp_type = g7be_u32(v + 8); x->cmp_size = g7be_u64(v + 12); }   /* decmpfs header: 'cmpf' magic, compression type, uncompressed size [I] */
@@ -375,8 +378,8 @@ static size_t g7be_fs_apply_xa(G7BeFs *f) {
         if (!in) { orphan++; continue; }
         if (in->n_xattr < 255) in->n_xattr++;
         if (x->stream) in->xa_stream = 1;
-        if (x->kind == 1) { in->xa_decmpfs = 1; if (x->cmp_type) { in->cmp_type = x->cmp_type; in->cmp_size = x->cmp_size; } }
-        else if (x->kind == 2) in->xa_rsrc = 1;
+        if (x->kind == 1) { in->xa_decmpfs = 1; if (x->stream && !in->rsrc_oid) { in->rsrc_oid = x->stream_oid; in->rsrc_size = x->stream_size; } if (x->cmp_type) { in->cmp_type = x->cmp_type; in->cmp_size = x->cmp_size; } }
+        else if (x->kind == 2) { in->xa_rsrc = 1; in->rsrc_oid = x->stream_oid; in->rsrc_size = x->stream_size; }
         else if (x->kind == 3) { in->xa_symlink = 1; if (x->sym_off != 0xFFFFFFFFu) { in->sym_off = x->sym_off; in->sym_len = x->sym_len; } }
     }
     return orphan;
@@ -481,8 +484,20 @@ static void g7be_image_probe(G7BeCtx *c, const G7BeNx *nx, const G7BeFs *f, uint
         uint8_t tb[512]; size_t tlq = in->size < 512 ? (size_t)in->size : 512;
         if (!g7be_file_range(c, nx, f, id, in->size - tlq, tlq, tb, &tc)) snprintf(tl, sizeof tl, "%s", tc == tlq ? (tlq >= 4 && !memcmp(tb, "koly", 4) ? "koly" : "no-koly-at-trailer-start") : "tail-not-covered"); else rf = 1;
     }
-    g7be_emit(c, "recovery-image part=%s vol=%u role=%s path=%s kind=%s data_location=%s logical_size=%llu stored_size=%llu uncompressed=%llu decmpfs_type=%u extents=%zu extent_bytes=%llu head_read=%zu head_sha256=%s head8=%s udif_trailer=%s crypto=%s read_failed=%s",
-              tag, vol, role, pathq, (in->mode & 0170000) == 0120000 ? "symlink" : (in->mode & 0170000) == 040000 ? "dir" : "file", loc, (unsigned long long)sz, (unsigned long long)in->size, (unsigned long long)in->uncompressed, (unsigned)in->cmp_type,
+    char rs[200] = "n/a";   /* compressed (decmpfs type 8, LZVN in the resource fork [I]): the fork starts with a table of (chunks+1) u32 offsets, chunk = 64 KiB; check its SHAPE without decompressing anything */
+    if (in->xa_decmpfs && !in->has_dstream && in->rsrc_oid && sz) {
+        uint64_t chunks = (sz + 65535) / 65536, fe = 0; size_t rne = 0, tcov = 0; uint8_t t8[8]; uint32_t first = 0, last = 0; int rrf = 0;
+        { G7BeExt key = {in->rsrc_oid, 0, 0, 0, 0}; size_t lo = 0, hi = f->nex; while (lo < hi) { size_t m = (lo + hi) / 2; if (g7be_cmp_ext(&f->ex[m], &key) < 0) lo = m + 1; else hi = m; }
+          for (size_t i = lo; i < f->nex && f->ex[i].id == in->rsrc_oid; i++) { rne++; fe += f->ex[i].len; } }
+        if (rne && in->cmp_type == 8 && chunks < (1u << 24)) {
+            if (g7be_file_range(c, nx, f, in->rsrc_oid, 0, 4, t8, &tcov) || tcov != 4) rrf = 1; else first = g7be_u32(t8);
+            if (!rrf && (g7be_file_range(c, nx, f, in->rsrc_oid, 4 * chunks, 4, t8, &tcov) || tcov != 4)) rrf = 1; else if (!rrf) last = g7be_u32(t8);
+            snprintf(rs, sizeof rs, "chunks=%llu first_offset=%u expected_first=%llu first_ok=%s last_offset=%u last_within_fork=%s read_failed=%s", (unsigned long long)chunks, first, (unsigned long long)(4 * (chunks + 1)), first == 4 * (chunks + 1) ? "yes" : "no", last, (uint64_t)last <= in->rsrc_size ? "yes" : "no", rrf ? "yes" : "no");
+        } else snprintf(rs, sizeof rs, "not-checked(type=%u extents=%zu)", (unsigned)in->cmp_type, rne);
+        g7be_emit(c, "recovery-image-fork part=%s vol=%u path=%s rsrc_stored_size=%llu rsrc_extents=%zu rsrc_extent_bytes=%llu decompress=not-attempted(unsupported-here) offset_table=%s", tag, vol, pathq, (unsigned long long)in->rsrc_size, rne, (unsigned long long)fe, rs);
+    }
+    g7be_emit(c, "recovery-image part=%s vol=%u role=%s path=%s kind=%s data_location=%s logical_size=%llu datastream_size=%llu rsrc_stored_size=%llu uncompressed=%llu decmpfs_type=%u extents=%zu extent_bytes=%llu head_read=%zu head_sha256=%s head8=%s udif_trailer=%s crypto=%s read_failed=%s",
+              tag, vol, role, pathq, (in->mode & 0170000) == 0120000 ? "symlink" : (in->mode & 0170000) == 040000 ? "dir" : "file", loc, (unsigned long long)sz, (unsigned long long)in->size, (unsigned long long)in->rsrc_size, (unsigned long long)in->uncompressed, (unsigned)in->cmp_type,
               ne, (unsigned long long)eb, hc, hs, hm, tl, cr ? "nonzero" : "plain", rf ? "yes" : "no");
 }
 /* restore.log / last_update_result.plist of the Update volume: size, hash and a BOUNDED set of lines (matching lines and the tail), escaped; nothing is written, the file is not copied. */
@@ -513,6 +528,16 @@ static void g7be_update_file(G7BeCtx *c, const G7BeNx *nx, const G7BeFs *f, uint
     free(b);
 }
 static int g7be_name_is(const char *n, size_t nl, const char *w) { return nl == strlen(w) && !memcmp(n, w, nl); }
+static int g7be_is_boot_hash(const char *n, size_t nl) { if (nl < 12) return 0; for (size_t i = 0; i < nl; i++) if (!isxdigit((unsigned char)n[i])) return 0; return 1; }   /* a boot-hash directory name is all hex digits (96 in real data); "System", "usr" etc. are not */
+/* "/<36-char UUID>/boot/<hash>/..." -> dir, hash */
+static int g7be_parse_boot_path(const char *p, char dir[40], char hash[100]) {
+    if (p[0] != '/' || strlen(p) < 44) return 0;
+    for (int i = 0; i < 36; i++) { char ch = p[1 + i]; if (!(isxdigit((unsigned char)ch) || ch == '-')) return 0; }
+    if (p[37] != '/' || strncmp(p + 38, "boot/", 5)) return 0;
+    const char *h = p + 43, *e = strchr(h, '/'); size_t hl = e ? (size_t)(e - h) : strlen(h);
+    if (!g7be_is_boot_hash(h, hl) || hl > 99) return 0;
+    memcpy(dir, p + 1, 36); dir[36] = 0; memcpy(hash, h, hl); hash[hl] = 0; return 1;
+}
 typedef struct { const char *tag; unsigned vol; int emit; unsigned emitted; int trunc_lines; const G7BeNx *nx; unsigned visited; unsigned lp_dirs; uint16_t role; } G7BeWalk;
 static void g7be_lp_dir(G7BeCtx *c, G7BeWalk *w, const G7BeFs *f, uint64_t dirid, const char *path) {
     for (size_t i = g7be_first_child(f, dirid); i < f->ndr && f->dr[i].parent == dirid; i++) {
@@ -547,10 +572,15 @@ static void g7be_dfs(G7BeCtx *c, G7BeWalk *w, const G7BeFs *f, uint64_t dirid, c
             char q2[1100]; g7be_q(q2, sizeof q2, (const uint8_t *)path, strlen(path));
             if (nl >= 14 && !memcmp(f->names + d->noff + nl - 14, "BaseSystem.dmg", 14)) {   /* the Recovery image: the entry itself, and what a link resolves to inside this volume */
                 g7be_image_probe(c, w->nx, f, d->child, w->tag, w->vol, q2, d->dtype == 10 ? "link" : "file");
+                if (d->dtype != 10 && c->nimg < 16) { G7BeImg *im = &c->img[c->nimg]; memset(im, 0, sizeof *im);
+                    if (g7be_parse_boot_path(path, im->dir, im->hash)) { snprintf(im->part, sizeof im->part, "%s", w->tag); im->vol = w->vol; const G7BeIno *ii = g7be_ino(f, d->child);
+                        if (ii) { im->logical = ii->size ? ii->size : ii->cmp_size ? ii->cmp_size : ii->uncompressed; snprintf(im->loc, sizeof im->loc, "%s", ii->has_dstream ? "extents" : ii->xa_decmpfs ? "compressed-decmpfs" : "no-data"); } c->nimg++; } }
                 if (d->dtype == 10) { const G7BeIno *li = g7be_ino(f, d->child);
                     if (li && li->sym_off != 0xFFFFFFFFu) { char tgt[420]; snprintf(tgt, sizeof tgt, "%.*s", (int)(li->sym_len < 400 ? li->sym_len : 400), f->names + li->sym_off); uint8_t tt = 0; uint64_t r = g7be_resolve(f, dirid, tgt, 0, &tt);
                         if (r && tt != 10) g7be_image_probe(c, w->nx, f, r, w->tag, w->vol, q2, "link-target"); else g7be_emit(c, "recovery-image part=%s vol=%u role=link-target path=%s status=target-not-in-this-volume", w->tag, w->vol, q2); } }
             }
+            if (d->dtype == 10 && c->nlnk < 16 && strstr(path, "Recovery")) { const G7BeIno *li = g7be_ino(f, d->child); G7BeLnk *lk = &c->lnk[c->nlnk]; memset(lk, 0, sizeof *lk);
+                if (li && li->sym_off != 0xFFFFFFFFu) { snprintf(lk->part, sizeof lk->part, "%s", w->tag); snprintf(lk->path, sizeof lk->path, "%.190s", path); snprintf(lk->target, sizeof lk->target, "%.*s", (int)(li->sym_len < 130 ? li->sym_len : 130), f->names + li->sym_off); c->nlnk++; } }
             if (g7be_name_is(f->names + d->noff, nl, "restore.log")) g7be_update_file(c, w->nx, f, d->child, w->tag, w->vol, q2, 1);
             else if (g7be_name_is(f->names + d->noff, nl, "last_update_result.plist")) g7be_update_file(c, w->nx, f, d->child, w->tag, w->vol, q2, 0);
         }
@@ -569,7 +599,7 @@ static void g7be_preboot_scan(G7BeCtx *c, const G7BeFs *f, const char *tag, unsi
         G7BePb *pb = &c->pb[c->npb]; memset(pb, 0, sizeof *pb); snprintf(pb->part, sizeof pb->part, "%s", tag); pb->vol = vol; snprintf(pb->dir, sizeof pb->dir, "%.36s", f->names + d->noff); g7be_safe_name(pb->dir);
         uint8_t dt; uint64_t bd = g7be_child_named(f, d->child, "boot", 4, &dt);
         if (bd && dt == 4) for (size_t j = g7be_first_child(f, bd); j < f->ndr && f->dr[j].parent == bd && pb->nboot < 4; j++) {
-            const G7BeDrec *h = &f->dr[j]; if (h->dtype != 4) continue;
+            const G7BeDrec *h = &f->dr[j]; if (h->dtype != 4 || !g7be_is_boot_hash(f->names + h->noff, h->nlen)) continue;
             unsigned k = pb->nboot++; snprintf(pb->hash[k], sizeof pb->hash[k], "%.*s", h->nlen < 99 ? (int)h->nlen : 99, f->names + h->noff); g7be_safe_name(pb->hash[k]);
             uint64_t r = g7be_resolve(f, h->child, "usr/standalone/firmware/arm64eBaseSystem.dmg", 0, &dt);
             if (r) { const G7BeIno *in = g7be_ino(f, r); pb->dmg[k] = 1; pb->dmgsize[k] = in ? in->size : 0; }
@@ -627,18 +657,6 @@ static uint64_t g7be_container(G7BeCtx *c, const G7BeDev *dev, uint64_t base, co
     if (g7be_omap_load(c, &nx, nx.omap_oid, &com)) { g7be_emit(c, "apfs-container part=%s status=container-omap-unreadable", tag); return span; }
     for (unsigned i = 0, k = 0; i < nx.max_fs; i++) if (nx.fs_oid[i]) g7be_volume(c, &nx, &com, tag, k++, nx.fs_oid[i]);
     free(com.e);
-    for (int i = 0; i < c->npb; i++) {   /* Recovery target cross-check: which volume does each Preboot /<UUID> directory belong to, and what boot/<hash> directories (with the BaseSystem image) does it hold */
-        const G7BePb *pb = &c->pb[i]; if (strcmp(pb->part, tag)) continue;
-        const char *mk = "none", *mn = "-", *mr = "-";
-        for (int v = 0; v < c->nvs; v++) { const G7BeVs *vs = &c->vs[v]; if (strcmp(vs->part, tag)) continue;
-            if (!strcasecmp(vs->uuid, pb->dir)) { mk = "volume-uuid"; mn = vs->name; mr = g7be_role_name(vs->role); break; }
-            if (!strcasecmp(vs->group, pb->dir) && !strcmp(mk, "none")) { mk = "volume-group"; mn = vs->name; mr = g7be_role_name(vs->role); } }
-        char nq[200]; g7be_q(nq, sizeof nq, (const uint8_t *)mn, strlen(mn));
-        g7be_emit(c, "recovery-target part=%s preboot_vol=%u dir=%s matches=%s match_volume=%s match_role=%s boot_dirs=%u localpolicy_files=%u reviewer_system_recovery_uuid=%s", tag, pb->vol, pb->dir, mk, nq, mr, pb->nboot, pb->lp_files,
-                  strcasecmp(pb->dir, "3D3287DE-280D-4619-AAAB-D97469CA9C71") ? "no" : "yes");
-        for (unsigned k = 0; k < pb->nboot; k++) { char hq[240]; g7be_q(hq, sizeof hq, (const uint8_t *)pb->hash[k], strlen(pb->hash[k]));
-            g7be_emit(c, "recovery-target-boot part=%s dir=%s hash=%s basesystem=%s basesystem_size=%llu rp0_candidate=/%s/boot/%s/usr/standalone/firmware/arm64eBaseSystem.dmg", tag, pb->dir, hq, pb->dmg[k] ? "present" : "absent", (unsigned long long)pb->dmgsize[k], pb->dir, pb->hash[k]); }
-    }
     return span;
 }
 
@@ -751,6 +769,34 @@ static void g7be_nvram_plan(G7BeCtx *c) {
         g7be_emit(c, "nvram-recovery-plan bank=%d generation=%u var=%s current=%s candidate_from_reviewer_001=%s verified_on_device=no write=none(read-only)", b, c->nvc_gen[b], nvn[w], cur, cand[w]);
     }
 }
+/* Recovery target cross-check over ALL containers (the Preboot /<UUID> directory, the volume that owns the UUID, the BaseSystem image and the SystemRecovery-style link usually live in DIFFERENT containers). READ-ONLY. */
+static void g7be_recovery_report(G7BeCtx *c) {
+    for (int i = 0; i < c->npb; i++) {
+        const G7BePb *pb = &c->pb[i]; const char *mk = "none", *mn = "-", *mr = "-", *mp = "-";
+        for (int v = 0; v < c->nvs; v++) { const G7BeVs *vs = &c->vs[v];
+            if (!strcasecmp(vs->uuid, pb->dir)) { mk = "volume-uuid"; mn = vs->name; mr = g7be_role_name(vs->role); mp = vs->part; break; }
+            if (!strcasecmp(vs->group, pb->dir) && !strcmp(mk, "none")) { mk = "volume-group"; mn = vs->name; mr = g7be_role_name(vs->role); mp = vs->part; } }
+        char nq[200]; g7be_q(nq, sizeof nq, (const uint8_t *)mn, strlen(mn));
+        g7be_emit(c, "recovery-target part=%s preboot_vol=%u dir=%s matches=%s match_volume=%s match_role=%s match_container=%s boot_hash_dirs=%u localpolicy_files=%u reviewer_system_recovery_uuid=%s", pb->part, pb->vol, pb->dir, mk, nq, mr, mp, pb->nboot, pb->lp_files,
+                  strcasecmp(pb->dir, "3D3287DE-280D-4619-AAAB-D97469CA9C71") ? "no" : "yes");
+    }
+    for (int k = 0; k < c->nimg; k++) {
+        const G7BeImg *im = &c->img[k]; const char *pbc = "none"; for (int i = 0; i < c->npb; i++) if (!strcasecmp(c->pb[i].dir, im->dir)) { pbc = c->pb[i].part; break; }
+        const char *mn = "-", *mr = "-", *mp = "-", *mk = "none";
+        for (int v = 0; v < c->nvs; v++) { const G7BeVs *vs = &c->vs[v]; if (!strcasecmp(vs->uuid, im->dir)) { mk = "volume-uuid"; mn = vs->name; mr = g7be_role_name(vs->role); mp = vs->part; break; } if (!strcasecmp(vs->group, im->dir) && !strcmp(mk, "none")) { mk = "volume-group"; mn = vs->name; mr = g7be_role_name(vs->role); mp = vs->part; } }
+        char nq[200]; g7be_q(nq, sizeof nq, (const uint8_t *)mn, strlen(mn));
+        g7be_emit(c, "recovery-target-boot image_part=%s dir=%s hash=%s basesystem=present logical_size=%llu data_location=%s preboot_dir_in=%s dir_matches=%s match_volume=%s match_role=%s match_container=%s rp0_candidate=/%s/boot/%s/usr/standalone/firmware/arm64eBaseSystem.dmg",
+                  im->part, im->dir, im->hash, (unsigned long long)im->logical, im->loc, pbc, mk, nq, mr, mp, im->dir, im->hash);
+        char lh[100]; snprintf(lh, sizeof lh, "%s", im->hash); for (char *q = lh; *q; q++) *q = (char)tolower((unsigned char)*q);
+        for (int l = 0; l < c->nlnk; l++) if (g7be_ci_has(c->lnk[l].target, strlen(c->lnk[l].target), lh)) { char q1[420], q2[300]; g7be_q(q1, sizeof q1, (const uint8_t *)c->lnk[l].path, strlen(c->lnk[l].path)); g7be_q(q2, sizeof q2, (const uint8_t *)c->lnk[l].target, strlen(c->lnk[l].target));
+            g7be_emit(c, "recovery-link part=%s path=%s target=%s points_to_boot_hash=%s image_part=%s", c->lnk[l].part, q1, q2, im->hash, im->part); }
+    }
+    for (int i = 0; i < c->npb; i++) for (unsigned k = 0; k < c->pb[i].nboot; k++) {   /* a boot hash directory in Preboot whose BaseSystem is not found anywhere */
+        int found = 0; for (int m = 0; m < c->nimg; m++) if (!strcasecmp(c->img[m].dir, c->pb[i].dir) && !strcasecmp(c->img[m].hash, c->pb[i].hash[k])) found = 1;
+        g7be_emit(c, "recovery-preboot-boot part=%s dir=%s hash=%s basesystem_in_preboot=%s basesystem_found_in_any_container=%s", c->pb[i].part, c->pb[i].dir, c->pb[i].hash[k], c->pb[i].dmg[k] ? "present" : "absent", found ? "yes" : "no");
+    }
+    if (!c->nimg && !c->npb) g7be_emit(c, "recovery-target status=nothing-found");
+}
 static int g7be_export(const G7BeIn *in) {
     G7BeCtx c; memset(&c, 0, sizeof c); c.out = in->out; c.ecid = in->ecid; c.no_raw = in->no_raw;
     struct stat sd, sa;
@@ -785,7 +831,7 @@ static int g7be_export(const G7BeIn *in) {
         g7be_emit(&c, "aux-probe gpt=none nxsb_found=%d scanned_bytes=%llu", found, (unsigned long long)(aux.size < G7BE_AUX_SCAN ? aux.size : G7BE_AUX_SCAN));
     }
     g7be_nvram(&c, &aux);
-    g7be_boot_volume_report(&c); g7be_nvram_plan(&c);
+    g7be_recovery_report(&c); g7be_boot_volume_report(&c); g7be_nvram_plan(&c);
     g7be_emit(&c, "end lines=%u io_bytes=%llu io_cap_hit=%s line_cap_hit=%s bad_checksums=%u read_failures=%u raw_bytes=%llu", c.lines + 1, (unsigned long long)c.io_bytes, c.io_cap_hit ? "yes" : "no", c.line_cap_hit ? "yes" : "no",
               c.bad_cksum, c.read_fail, (unsigned long long)c.raw_emitted);
     fflush(in->out);

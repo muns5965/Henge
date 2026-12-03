@@ -88,7 +88,7 @@ public final class G7ZipVerify {
     static String badName(String n) {
         if (n.isEmpty() || n.startsWith("/") || n.contains("\\") || n.contains("\0")) return "not a plain relative path";
         for (String p : n.split("/", -1)) if (p.isEmpty() || p.equals(".") || p.equals("..")) return "path segment '" + p + "' not allowed";
-        if (!(n.equals("export-info.txt") || n.equals(MEMBERS) || n.startsWith("logs/") || n.startsWith("dump/") || n.startsWith("aircapture/"))) return "outside export-info.txt, export-members.txt, logs/, dump/, aircapture/";
+        if (!(n.equals("export-info.txt") || n.equals(MEMBERS) || n.equals("recovery_exp.txt") || n.equals("recovery_stages.txt") || n.startsWith("logs/") || n.startsWith("dump/") || n.startsWith("aircapture/") || n.startsWith("bootenv/") || n.startsWith("screen_history/"))) return "outside export-info.txt, export-members.txt, recovery_exp.txt, recovery_stages.txt, logs/, dump/, aircapture/, bootenv/, screen_history/";
         return null;
     }
 

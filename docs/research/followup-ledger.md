@@ -1874,3 +1874,12 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
   - **독립 GPU 시험 화면(F)**: 현재는 "GPU 호환 검사"(드라이버별·전체)와 "파이프라인 재현" 대화상자가 따로 있다. 검토문이 요구한 **한 번에 시작하는 전체 독립 시험 + 실패 항목 재시험 + 결과 ZIP**은 아직 없다. 다음 구현 후보 1순위.
   - **S8 미전환 호출부(D)**: draw_record·render_encoder·pipeline_build의 Legacy Render Pass 전환은 이번에도 하지 않았다(lagfx 저장소 작업이며 호스트 lavapipe 시험으로 개발 가능한 부분).
   - **B UI 독립화**: Recovery 프레임 파일을 이용한 가상 화면 시험은 없다. 미착수.
+
+## 218. 검토 efad6b41 수용: 드라이버 일치 검사 · 444 B 정정 · 집계 통일
+
+  - **CI**: `79c527e`의 APK(lagfx)·엔진·IPA 모두 성공(`7ba0b5c`의 APK도 성공). `25dd84d`의 APK 실패는 `fpsSel` 선언 순서 오류였고 `7ba0b5c`에서 해결됨. 앞으로 푸시 전에 `tools/check-g7exec-java.sh`(STUB 모드에서도 변수 선언 순서 오류는 잡는다)를 실행한다 — 이번에 실행해 현재 소스 통과를 확인.
+  - **D 드라이버 일치 검사**: 검토문 요구(driverID·driverName·driverInfo·실제 적재 경로 대조)의 앞 세 가지는 이미 있다 — `hv_turnip_probe`가 `driverID == MESA_TURNIP`(18)이 아니면 `probe FAILED`로 반환하고 러너는 부팅하지 않는다(`ui_runner_vm_clone.c`). 추가한 것: 실제 프로세스에 매핑된 Vulkan 드라이버 파일 경로(`/proc/self/maps`)를 `g7-turnip: mapped-driver chosen/SYSTEM:` 줄과 요약 줄로 기록(Android 16+ SONAME 충돌처럼 System 드라이버가 먼저 매핑되는 경우를 로그에서 볼 수 있다). 구문 검사 통과, 기기 미검증. Eden의 수정 사례·libadrenotools 소스는 이 환경에서 접근할 수 없어 읽지 못했다(참고 필요: libadrenotools `driver.cpp`의 namespace 처리, Eden 저장소의 SONAME 관련 커밋 — 파일·커밋 목록을 사용자가 확보해 주면 대조).
+  - **C 정정(중요)**: 검토문은 444 B 실패를 "write mask `0 15 15 15`와 Fragment 셰이더" 문제로 보고 `vkCmdClearAttachments` 대체를 제안했다. 그러나 원장 1338행: 이 번들은 **FS가 아니라 VS 단독 실패**(pipeline-matrix M11a FAIL / M11b BUILT)이고, write mask 15 15 15 15인 -13 번들도 5건이며, 같은 desc 쌍이 Turnip에서는 성공했다. 즉 write mask가 원인이라는 데이터는 없다. 그 VS에서는 `spirv-val`이 거부하는 구조(같은 폭 `OpUConvert`, VertexIndex builtin 중복)가 실제로 발견돼 번역기와 정규화 패스(`spv_normalize`)로 고쳐졌다(호스트 시험). **이 수정이 기기 -13을 없앴는지는 아직 기기로 확인된 적이 없다.** 따라서 clear 명령 대체는 지금 만들지 않는다: 원인이 번역 결함이었다면 우회가 필요 없고, 우회는 이 한 파이프라인만 가리며 Draw와 같은 결과(blend·scissor·depth/stencil)임을 입증하기 전에는 위험하다. 우선순위는 수정이 들어간 APK에서 444 B 번들의 -13 재현 여부를 한 번 확인하는 것이다(독립 재현 실행기로 가능, 복원·부팅 불필요).
+  - **C spirv-opt 자산 "10개 누락" 정정**: 누락이 아니라 입력과 같거나(중복 제거) 약 9.5 MB로 너무 커서 일부러 뺀 변형이다(`assets/red/MANIFEST.txt` 2~4행, 현재 38개 파일 25 MB). 사다리의 "CRASH" 표기는 ledger 이전 항목에서 이미 "실행 안 됨"으로 정정됐다. 크기 제한을 풀 필요가 있는지는 별도 판단 사항.
+  - **집계 통일**: 요약 줄이 #10·#14를 "부분 구현"으로 적고 있어 표 행(#10 구현 완료·호스트 시험 통과, #14 분석 중)과 달랐다. 행을 기준으로 요약 줄을 14 / 6 / 14 / 8로 고치고 `tools/report-status.sh`가 줄과 행이 다르면 실패하도록 했다.
+  - **하지 않은 것**: S8 Legacy Render Pass 미전환 호출부 전환, Dynamic Rendering 강제 비활성화 시험 환경, 재현기·GPU 호환 검사에서 외부 드라이버 선택, 통합 독립 시험 화면, UI(확대·전체화면·터치·설치 이어하기), 네트워크·사운드 조사 — 이번 턴에는 착수하지 못했다.

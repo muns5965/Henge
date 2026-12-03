@@ -92,6 +92,26 @@ typedef struct { VkStructureType sType; void *pNext; VkBool32 dynamicRenderingLo
 #define G7_DRIVER_ID_MESA_TURNIP 18   /* VK_DRIVER_ID_MESA_TURNIP */
 #endif
 
+/* Which Vulkan driver files are really mapped into this process: the answer to "did the system driver win the SONAME race" (a custom driver can be silently replaced by the system one). Prints each distinct path once. */
+static void print_mapped_drivers(void)
+{
+    FILE *f = fopen("/proc/self/maps", "r"); if (!f) { printf("g7-turnip: mapped-drivers: /proc/self/maps unreadable\n"); return; }
+    char line[1024], seen[8][512]; int ns = 0, sys = 0, ours = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *p = strchr(line, '/'); if (!p) continue;
+        size_t L = strlen(p); while (L && (p[L - 1] == '\n' || p[L - 1] == ' ')) p[--L] = 0;
+        int is_sys = strstr(p, "vulkan.adreno") != NULL || strstr(p, "libvulkan_adreno") != NULL || strstr(p, "/vendor/lib64/hw/vulkan.") != NULL;
+        int is_our = strstr(p, "libvulkan_freedreno") != NULL || strstr(p, "/ext-") != NULL;
+        if (!is_sys && !is_our) continue;
+        int dup = 0; for (int i = 0; i < ns; i++) if (!strcmp(seen[i], p)) dup = 1;
+        if (dup || ns >= 8) continue;
+        snprintf(seen[ns++], sizeof seen[0], "%s", p); if (is_sys) sys = 1; if (is_our) ours = 1;
+        printf("g7-turnip: mapped-driver %s: %s\n", is_sys ? "SYSTEM" : "chosen", p);
+    }
+    fclose(f);
+    printf("g7-turnip: mapped-drivers summary: chosen=%d system=%d%s\n", ours, sys, sys ? " (a system Vulkan driver file is mapped too: check driverID above; the custom one must be the one answering)" : "");
+}
+
 int hv_turnip_probe(void)
 {
     VkApplicationInfo ai = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "g7-turnip-probe", .apiVersion = VK_API_VERSION_1_1 };
@@ -148,6 +168,7 @@ int hv_turnip_probe(void)
             probed++;
         }
     }
+    print_mapped_drivers();
     vkDestroyInstance(inst, NULL);
     fflush(stdout);
     if (probed && !is_tu) { printf("g7-turnip: probe FAILED: no physical device reports driverID MESA_TURNIP; this is NOT the Turnip driver\n"); return -3; }

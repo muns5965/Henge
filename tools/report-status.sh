@@ -23,5 +23,12 @@ for n, name, st in rows:
     print(f"#{n:<2} [{k}] {name} — {st[:70]}")
 print()
 print("합계 %d건: " % len(rows) + ", ".join(f"{k} {v}" for k, v in sorted(c.items())))
+txt = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"기술 과제 집계.*?최종 완료 (\d+).*?검증 대기 (\d+).*?부분 구현 (\d+).*?분석 중 (\d+)", txt)
+if m:
+    want = dict(zip(["완료", "검증 대기", "부분 구현", "분석 중"], map(int, m.groups())))
+    got = {k: c.get(k, 0) for k in want}
+    if want != got: print("경고: 집계 줄과 표 행이 다릅니다 — 줄 %s / 행 %s" % (want, got)); sys.exit(1)
+    print("집계 줄과 표 행 일치")
 if len(rows) != 42: print("경고: 42건이 아님 — 표 형식을 확인하세요"); sys.exit(1)
 PY

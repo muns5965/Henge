@@ -32,7 +32,10 @@ public final class G7CloneBoot {
     /** Start-dialog choices of the Vulkan driver, index = vkDriver. 0 = the system (Qualcomm) driver; 1 = Mesa 26.0.0 Turnip for Adreno 6xx/7xx (Tab S8); 2 = Mesa main + A8xx stack for Adreno 8xx (S26 Ultra, experimental). */
     static final String[] VK_DRIVER_LABELS = { "Qualcomm 기본 드라이버", "Mesa Turnip 26.0.0 (Adreno 6xx/7xx, 탭 S8)", "Mesa Turnip A8xx (Adreno 8xx, S26, 실험)" };
     static final String[] VK_DRIVER_FILES = { null, "libvulkan_freedreno.so", "libvulkan_freedreno_a8.so" };
-    static String vkDriverName(int v) { return v == 1 ? "turnip" : v == 2 ? "turnip-a8xx" : "system"; }
+    /** vkDriver value for a driver file the person added (G7ExternalDriver); the list above stays three entries so the other dialogs never offer it. The file's own stored name and its folder are set with it. */
+    static final int VK_EXTERNAL = 3;
+    static volatile String externalDriverName = null; static volatile File externalDriverDir = null;
+    static String vkDriverName(int v) { return v == 1 ? "turnip" : v == 2 ? "turnip-a8xx" : v == VK_EXTERNAL ? "external-" + externalDriverName : "system"; }
     static final int RUN_SECONDS = 900;
     /** The run times a person may choose (seconds; 0 = no limit, the run then ends by the stop button, a guest end, a fatal engine error or the app closing). Anything else is refused. The stop, quiesce and flush path is the same for all of them. */
     /** What every clone boot passes to the runner (not a dialog choice). */
@@ -107,7 +110,8 @@ public final class G7CloneBoot {
         // The Turnip runner needs libadrenotools.so from its own folder; a process started with exec does not search the app's native library directory (device log: CANNOT LINK EXECUTABLE ... libadrenotools.so not found).
         if (!c.isEmpty() && c.get(0).endsWith("/" + LIB_NAME_TU)) {
             pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
-            int vd = vkDriver; if (vd >= 1 && vd < VK_DRIVER_FILES.length) pb.environment().put("G7_TURNIP_DRIVER", VK_DRIVER_FILES[vd]);   // a fixed name from the list above; the runner validates it again
+            int vd = vkDriver; if (vd >= 1 && vd < VK_DRIVER_FILES.length) pb.environment().put("G7_TURNIP_DRIVER", VK_DRIVER_FILES[vd]);
+            else if (vd == VK_EXTERNAL && G7ExternalDriver.isStoredName(externalDriverName) && externalDriverDir != null) { pb.environment().put("G7_TURNIP_DRIVER", externalDriverName); pb.environment().put("G7_TURNIP_EXT_DIR", externalDriverDir.getPath()); }   // a fixed name from the list above; the runner validates it again
         }
         return pb.start();
     };
@@ -396,6 +400,11 @@ public final class G7CloneBoot {
     /** The Turnip runner AND every file it loads from the same folder (driver, libadrenotools, its hook libraries). Returns the name of the first missing file, or null. */
     static String missingTurnipFile(File nativeLibDir, int vk) { return missingTurnipFile(nativeLibDir, vk, LIB_NAME_TU); }
     static String missingTurnipFile(File nativeLibDir, int vk, String runner) {
+        if (vk == VK_EXTERNAL) {
+            if (nativeLibDir == null || !G7ExternalDriver.isStoredName(externalDriverName) || externalDriverDir == null || !new File(externalDriverDir, externalDriverName).isFile()) return "외부 드라이버 파일";
+            for (String n : new String[] { runner, "libadrenotools.so", "libhook_impl.so", "libmain_hook.so" }) if (!new File(nativeLibDir, n).isFile()) return n;
+            return null;
+        }
         if (nativeLibDir == null || vk < 1 || vk >= VK_DRIVER_FILES.length) return runner;
         for (String n : new String[] { runner, VK_DRIVER_FILES[vk], "libadrenotools.so", "libhook_impl.so", "libmain_hook.so" }) if (!new File(nativeLibDir, n).isFile()) return n;
         return null;
@@ -589,7 +598,7 @@ public final class G7CloneBoot {
             if (G7Isolation.pending(priv)) return new Start(false, "끝나지 않은 격리가 있어 부팅하지 않았습니다.", null);
             if (!isPackaged(nativeLibDir)) return new Start(false, "복제본 부팅 실행 파일(" + LIB_NAME + ")이 이 빌드에 없어 시작하지 않았습니다.", null);
             final int vkd = vkDriver;   // one read: the check, the command line and the log use this value
-            if (vkd < 0 || vkd >= VK_DRIVER_FILES.length) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
+            if (vkd < 0 || (vkd >= VK_DRIVER_FILES.length && vkd != VK_EXTERNAL)) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
             final boolean tu = vkd != 0;
             if (tu) { String mf = missingTurnipFile(nativeLibDir, vkd); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
             File rom = roms.find(extVmDir, priv);

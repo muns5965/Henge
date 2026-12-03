@@ -40,6 +40,9 @@ on:
       - tools/check-g7exec-*.sh
       - tools/g7-watch-test.sh
       - tools/g7-mem-test.sh
+      - tools/g7-lat-test.sh
+      - tests/test_g7_lat.c
+      - host/g7_lat.h
       - tools/g7-diag-test.sh
       - tools/ui-runner-vm-clone-build.sh
       - tools/check-runner-vm-clone-safe.sh
@@ -93,6 +96,7 @@ jobs:
           tools/g7-bootenv-test.sh "$(mktemp -d)"
           tools/g7-watch-test.sh
           tools/g7-mem-test.sh
+          tools/g7-lat-test.sh
           tools/g7-diag-test.sh
           tools/g7-tssdiag-test.sh
           tools/net-probe-test.sh build-netprobe-host

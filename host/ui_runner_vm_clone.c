@@ -48,6 +48,7 @@
 #include "xhci.h"
 #include "virtio_input.h"
 #include "g7_mem.h"
+#include "g7_lat.h"
 #include "g7_diag.h"
 #include "g7_nvram.h"
 #include "g7_bootenv.h"
@@ -174,6 +175,7 @@ static void inj_log(void *ctx, const char *line) {
     fflush(stdout);
 }
 static int g_input_line_done;
+static HvLat g_lat; static unsigned g_lat_lines;   /* input-to-picture latency (host/g7_lat.h); the first 40 samples are printed, the summary at the end */
 /* Once per run, at the first inject command (the counters mean something then): which guest input devices exist and what the guest has taken so far. usb_present is the virtio USB DEVICE port (DFU/probe,
    board.vusb); the keyboard that hv_vm_key feeds is the xhci HID controller (board.usb), a different device that exists in every usb mode. */
 static void input_path_line(void) {
@@ -844,6 +846,7 @@ int main(int argc, char **argv) {
                 else if (!strncmp(inl, "inject ", 7)) {
                     char im[120] = "";
                     int ir = g_inj_on ? hv_inject_command(&g_inj, inl + 7, (int64_t)(now() * 1000), im, sizeof im) : -1;
+                    if (ir == 0) hv_lat_input(&g_lat, now());
                     if (!g_input_line_done) { g_input_line_done = 1; input_path_line(); }
                     /* REJECTED = the device the command needs does not exist: nothing was queued or sent, no counter moved. "queued" = accepted by the injector only; it says nothing about the guest. */
                     printf("ui_runner_vm_clone INJECT-CMD: '%s' -> %s%s%s\n", inl + 7, ir == 0 ? "queued (accepted by the injector; guest delivery is reported by the INJECT lines)" : ir == -2 ? "REJECTED" : "refused", im[0] || !g_inj_on ? ": " : "", g_inj_on ? im : "machine not running"); fflush(stdout);
@@ -856,7 +859,7 @@ int main(int argc, char **argv) {
         hv_runner_pump_cmds(g_run);
         hv_runner_pump_pointer(g_run);
         double t = now();
-        if (t >= next_frame) { double iv = (double)shm_frame_ms / 1000.0; hv_runner_pump_frame(g_run); next_frame += iv; if (next_frame < t) next_frame = t + iv; }   /* fixed rhythm (no drift); after a long stall it restarts from now instead of firing a burst */
+        if (t >= next_frame) { double iv = (double)shm_frame_ms / 1000.0; int pf = hv_runner_pump_frame(g_run); if (pf == HV_DISP_NEW) { char ll[360]; if (hv_lat_frame(&g_lat, now(), (unsigned)shm_frame_ms, ll, sizeof ll) && g_lat_lines++ < 40) fputs(ll, stdout); } next_frame += iv; if (next_frame < t) next_frame = t + iv; }   /* fixed rhythm (no drift); after a long stall it restarts from now instead of firing a burst */
         if (frame_auto_ms) frame_auto_look((uint64_t)(t * 1000.0));
         if (g_sh_on) screen_history_look();
         if (g_fc_on) frame_capture_look();
@@ -919,6 +922,7 @@ int main(int argc, char **argv) {
     disk_counters_line(confirmed ? "at stop (after the final flush; a guest SYSTEM_RESET stop included)" : "at stop (stop NOT confirmed)");
     g7nv_summary(&g_nv);   /* one line: what the guest asked of the aux disk (where its NVRAM lives) during this run */
     status_line("final");
+    { char ls[420]; if (hv_lat_summary(&g_lat, ls, sizeof ls) > 0) fputs(ls, stdout); }
     printf("ui_runner_vm_clone RESULT: %s (%s), ignored input lines %ld\n", confirmed ? "stopped, confirmed" : "STOP NOT CONFIRMED within the wait; ending the process anyway", why_stop, ignored);
     /* Structured end result for the app (appended AFTER macos_boot=..., so the app's older pattern, which ends in ".*$", still matches). outcome says what the app may do next: only a
        confirmed guest SYSTEM_RESET is "restart"; a guest pvpanic is "guest-panic"; everything the host ended, an unconfirmed stop, or a halt without a PSCI record is not. */

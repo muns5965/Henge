@@ -35,7 +35,7 @@ public class G7ExecActivity extends Activity {
     private android.widget.ProgressBar cloneBar;
     private Button start, cancel, refresh, share, copy, isolate, netStart, netStop, netShare, delSel, delAll, delCur, delClone, cloneBtn, cloneFromBtn, cbtn, directBtn, cbStop, cbShare, cbLagfx, cbFrame, cbCapture, auxBtn, cbCopy, cbDump;
     private File pendingExport;   // the ZIP the user is about to save with the system file picker
-    private static final int REQ_SAVE_ZIP = 77;
+    private static final int REQ_SAVE_ZIP = 77, REQ_EXT_DRIVER = 78;
     private TextView cbMon; private ScrollView cbScroll;
     // UI-stability state (research/g7-ui-fix). uiPaused: the person froze the live monitor/picture/log; the VM and the run-state polls keep going. The fixed dock holds the input controls outside the scrolling page.
     private volatile boolean uiPaused; private CheckBox cbPause; private LinearLayout inputPanel; private ScrollView inputScroll; private Button inputToggle, cbBig; private TextView injMsg;
@@ -193,6 +193,11 @@ public class G7ExecActivity extends Activity {
         cbDump.setOnClickListener(v -> chooseDumpExport());
         Button pipeRepro = new Button(this); pipeRepro.setText("Pipeline repro (VM 없이)"); root.addView(pipeRepro);
         pipeRepro.setOnClickListener(v -> choosePipeRepro());
+        Button extDrv = new Button(this); extDrv.setAllCaps(false); extDrv.setText("외부 GPU 드라이버 추가 (Vulkan 드라이버 .so 파일 · 검사 후 앱 안에 보관)"); root.addView(extDrv);
+        extDrv.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
+            try { startActivityForResult(i, REQ_EXT_DRIVER); } catch (RuntimeException e) { status.setText("파일 선택 창을 열 수 없습니다: " + e.getClass().getSimpleName()); }
+        });
         Button gpuCompat = new Button(this); gpuCompat.setText("GPU 호환 검사(그리기·Framebuffer Fetch·Subgroup, VM 부팅 없음)"); root.addView(gpuCompat);
         gpuCompat.setOnClickListener(v -> chooseGpuCompat());
         cbCopy = new Button(this); cbCopy.setText("복제본 부팅 로그 끝부분 복사"); root.addView(cbCopy);
@@ -960,7 +965,10 @@ public class G7ExecActivity extends Activity {
         final Runnable jpkShow = () -> { int v = G7CloneBoot.STATS_EXACT_PEAK_CHOICES[Math.max(0, Math.min(jpk.length - 1, jpkSp.getSelectedItemPosition()))]; jpkNote.setText(!jex.isChecked() ? "정확 통계 꺼짐: 아래 한도는 쓰이지 않음" : v == 100 ? "100 MiB 한도: 표가 48 MiB(최대 72 MiB, 약 147만 키)에서 멈춰 부팅의 고유 블록 약 200만 개를 모두 기록할 수 없음. 넘친 만큼은 exact_overflow로 세고 exact_* 수치는 부분 결과" : "표 최대 96 MiB, 확장 중 최대 144 MiB(48+96). 고유 블록 약 200만 개를 모두 기록할 수 있음"); };
         jpkSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() { @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { jpkShow.run(); } @Override public void onNothingSelected(android.widget.AdapterView<?> p) { } });
         jex.setOnCheckedChangeListener((b, c) -> jpkShow.run()); jpkShow.run();
-        final android.widget.Spinner tub = new android.widget.Spinner(this); tub.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.VK_DRIVER_LABELS)); tub.setSelection(0);   // default = the system driver; never remembered; a Turnip choice that cannot load stops the run (no fallback)
+        final android.widget.Spinner tub = new android.widget.Spinner(this); final File[] extDrv = externalDrivers(); final String[] drvLabels = new String[G7CloneBoot.VK_DRIVER_LABELS.length + extDrv.length];
+        System.arraycopy(G7CloneBoot.VK_DRIVER_LABELS, 0, drvLabels, 0, G7CloneBoot.VK_DRIVER_LABELS.length);
+        for (int xi = 0; xi < extDrv.length; xi++) drvLabels[G7CloneBoot.VK_DRIVER_LABELS.length + xi] = "외부 드라이버 " + extDrv[xi].getName() + " (직접 추가, 실험)";
+        tub.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, drvLabels)); tub.setSelection(0);   // default = the system driver; never remembered; a Turnip choice that cannot load stops the run (no fallback)
         final CheckBox rbc = shortBox("독립 readback (LAGFX_GPU_READBACK=1, 기본 꺼짐, 기억 안 함; fence 대기로 프레임 경쟁을 가릴 수 있음)"); rbc.setChecked(false);
         final CheckBox wvc = shortBox("write-back 검증 (LAGFX_WB_VERIFY=1, 기본 꺼짐, 기억 안 함)"); wvc.setChecked(false);
         final CheckBox gac = shortBox("Gamma LUT 적용 (LAGFX_GAMMA_APPLY=1, 기본 꺼짐, 기억 안 함; RGB 평면 순서·색공간 미확정, 항등 테이블은 변화 없음)"); gac.setChecked(false);
@@ -1001,8 +1009,8 @@ public class G7ExecActivity extends Activity {
         final CheckBox ok = shortBox("복제본 디스크·AUX 쓰기 동의(원본은 쓰지 않음)");
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(pad * 2, pad, pad * 2, pad);
         box.addView(cloneView.root); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
-        final android.widget.Spinner fpsSp = new android.widget.Spinner(this); fpsSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FPS_LABELS)); fpsSp.setSelection(0);   // never remembered
-        box.addView(labelRow("화면 갱신 속도", fpsSp));
+        final android.widget.Spinner fpsSp = new android.widget.Spinner(this); fpsSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FPS_LABELS)); fpsSp.setSelection(Math.max(0, Math.min(FPS_MS.length - 1, opts.getInt(KEY_FPS, 0))));   // the last choice is remembered (default 10 fps = the runner default); it overrides the older "빠른 화면 게시" box when above 10
+        box.addView(labelRow("화면 갱신 속도 (10fps 초과를 고르면 아래 '빠른 화면 게시' 설정보다 우선)", fpsSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
         box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
@@ -1036,9 +1044,13 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    G7CloneBoot.quarantineFile = (qrc.isChecked() || qac.isChecked()) ? new java.io.File(getFilesDir(), "g7_lagfx_quarantine.txt").getPath() : null; G7CloneBoot.quarantineApply = qac.isChecked(); G7CloneBoot.quarantineReset = qxc.isChecked(); G7CloneBoot.pipeRetry = !prc.isChecked() ? 0 : pra.isChecked() ? 2 : 1; G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = (ffc.isChecked() || fpsSel > 0) ? (G7ShmFrame.LOADED ? 500 : 250) : 1000; final int fpsSel = Math.max(0, Math.min(FPS_MS.length - 1, fpsSp.getSelectedItemPosition()));   // 10/20/30/60 fps = the runner's shared-memory publish interval 100/50/33/16 ms; 10 fps = the runner's own default (nothing on the command line)
+                    final int fpsSel = Math.max(0, Math.min(FPS_MS.length - 1, fpsSp.getSelectedItemPosition()));   // 10/20/30/60 fps = the runner's shared-memory publish interval 100/50/33/16 ms; 10 fps = the runner's own default (nothing on the command line)
+                    G7CloneBoot.quarantineFile = (qrc.isChecked() || qac.isChecked()) ? new java.io.File(getFilesDir(), "g7_lagfx_quarantine.txt").getPath() : null; G7CloneBoot.quarantineApply = qac.isChecked(); G7CloneBoot.quarantineReset = qxc.isChecked(); G7CloneBoot.pipeRetry = !prc.isChecked() ? 0 : pra.isChecked() ? 2 : 1; G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = (ffc.isChecked() || fpsSel > 0) ? (G7ShmFrame.LOADED ? 500 : 250) : 1000;
                     G7CloneBoot.shmFrameMs = fpsSel > 0 ? FPS_MS[fpsSel] : ffc.isChecked() ? 33 : 0; G7CloneBoot.screenHistory = shc.isChecked(); G7CloneBoot.frameCapture = fcc.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.bootEnvAuto = bea.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
-                    G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tub.getSelectedItemPosition()));
+                    final int tubPos = tub.getSelectedItemPosition();
+                    if (tubPos >= G7CloneBoot.VK_DRIVER_LABELS.length && tubPos - G7CloneBoot.VK_DRIVER_LABELS.length < extDrv.length) {
+                        G7CloneBoot.externalDriverName = extDrv[tubPos - G7CloneBoot.VK_DRIVER_LABELS.length].getName(); G7CloneBoot.externalDriverDir = externalDriverStore(); G7CloneBoot.vkDriver = G7CloneBoot.VK_EXTERNAL;
+                    } else G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tubPos));
                     G7CloneBoot.statsExact = jex.isChecked();
                     G7CloneBoot.jitRelease = jrc.isChecked();
                     G7CloneBoot.statsExactPeakMib = G7CloneBoot.STATS_EXACT_PEAK_CHOICES[Math.max(0, Math.min(G7CloneBoot.STATS_EXACT_PEAK_CHOICES.length - 1, jpkSp.getSelectedItemPosition()))];
@@ -1046,7 +1058,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.displayEvents = de.isChecked();
                     G7CloneBoot.captureData = cdc.isChecked();
                     G7CloneBoot.drawDiag = dd.isChecked();
-                    opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).apply();
+                    opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
                     opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).apply();
                     G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
                     File xd = getExternalFilesDir(null);
@@ -1065,7 +1077,7 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
-    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_DRAW_DIAG = "draw_diag";   // the write consent is NOT here: it is ticked by hand for every run
+    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
@@ -1880,6 +1892,19 @@ public class G7ExecActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_EXT_DRIVER) {
+            if (res != RESULT_OK || data == null || data.getData() == null) { status.setText("외부 드라이버 추가를 취소했습니다."); return; }
+            final Uri src = data.getData(); status.setText("외부 드라이버 파일을 검사하는 중…");
+            new Thread(() -> {
+                String msg;
+                try (java.io.InputStream in = getContentResolver().openInputStream(src)) {
+                    G7ExternalDriver.Info info = in == null ? null : G7ExternalDriver.importFrom(in, externalDriverStore(), G7ExternalDriver.MAX_BYTES);
+                    msg = info == null ? "파일을 열 수 없습니다." : info.ok ? "외부 드라이버를 추가했습니다: " + info.storedName + " (" + info.summary() + "). 구조만 검사한 것이며 이 기기에서 동작한다는 뜻이 아닙니다. 부팅 대화상자의 'GPU 드라이버' 목록에서 고를 수 있습니다." : "외부 드라이버를 추가하지 않았습니다. " + info.summary();
+                } catch (IOException | RuntimeException e) { msg = "외부 드라이버를 읽지 못했습니다: " + e.getClass().getSimpleName(); }
+                final String m = msg; runOnUiThread(() -> status.setText(m));
+            }, "g7-ext-driver").start();
+            return;
+        }
         if (req != REQ_SAVE_ZIP) return;
         final File z = pendingExport; pendingExport = null;
         if (res != RESULT_OK || data == null || data.getData() == null || z == null) { status.setText("저장을 취소했습니다(ZIP은 앱 안에 그대로 있습니다: " + (z == null ? "-" : z.getName()) + ")."); return; }
@@ -1890,6 +1915,14 @@ public class G7ExecActivity extends Activity {
             catch (IOException | RuntimeException e) { msg = "저장 실패: " + e.getClass().getSimpleName() + " " + e.getMessage(); }
             final String m = msg; runOnUiThread(() -> status.setText(m));
         }, "g7-dump-save").start();
+    }
+
+    private File externalDriverStore() { return new File(getFilesDir(), "g7_ext_drivers"); }
+    /** The driver files the person added, newest name order; only names the runner accepts. */
+    private File[] externalDrivers() {
+        File[] l = externalDriverStore().listFiles((d, n) -> G7ExternalDriver.isStoredName(n));
+        if (l == null) return new File[0];
+        java.util.Arrays.sort(l); return l;
     }
 
     private void shareFile(File f, String title) {

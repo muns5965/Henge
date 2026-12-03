@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,10 +22,35 @@ extern void *g7_vk_tbl[];
 
 static void set_why(char *w, unsigned n, const char *fmt, const char *a) { if (w && n) snprintf(w, n, fmt, a ? a : ""); }
 
+/* An external driver the person chose in the app: file name "ext-" + 12 lower-case hex digits + ".so" (the app derives it from the file's SHA-256), stored in the app's private
+   folder named by G7_TURNIP_EXT_DIR. The runner checks everything again: absolute path without "..", a regular file (not a link) of a sane size that starts with an ELF header. */
+static int ext_name_ok(const char *d)
+{
+    if (strncmp(d, "ext-", 4) != 0 || strlen(d) != 4 + 12 + 3 || strcmp(d + 16, ".so") != 0) return 0;
+    for (int i = 4; i < 16; i++) if (!((d[i] >= '0' && d[i] <= '9') || (d[i] >= 'a' && d[i] <= 'f'))) return 0;
+    return 1;
+}
+
+static int ext_dir_check(const char *dir, const char *drv, char *why, unsigned why_sz)
+{
+    if (!dir || dir[0] != '/' || strstr(dir, "..") || strlen(dir) > PATH_MAX - 40) { set_why(why, why_sz, "external driver folder not allowed: %s", dir); return -5; }
+    char p[PATH_MAX + 64]; snprintf(p, sizeof p, "%s/%s", dir, drv);
+    struct stat st;
+    if (lstat(p, &st) != 0 || !S_ISREG(st.st_mode)) { set_why(why, why_sz, "external driver is not a regular file: %s", drv); return -2; }
+    if (st.st_size < 4096 || st.st_size > (off_t)256 * 1024 * 1024) { set_why(why, why_sz, "external driver has an odd size: %s", drv); return -5; }
+    unsigned char h[20] = {0}; FILE *f = fopen(p, "rb");
+    if (!f) { set_why(why, why_sz, "cannot open external driver: %s", drv); return -2; }
+    size_t r = fread(h, 1, sizeof h, f); fclose(f);
+    /* ELF magic, 64-bit, little endian, shared object, AArch64 (183) */
+    if (r < sizeof h || memcmp(h, "\177ELF", 4) != 0 || h[4] != 2 || h[5] != 1 || h[16] != 3 || h[18] != 183) { set_why(why, why_sz, "external driver is not an AArch64 shared library: %s", drv); return -5; }
+    return 0;
+}
+
 int hv_turnip_init(const char *drv, char *why, unsigned why_sz)
 {
     if (!drv || !*drv) drv = DRV_NAME;
-    if (strcmp(drv, DRV_NAME) != 0 && strcmp(drv, DRV_NAME_A8) != 0) { set_why(why, why_sz, "driver name not allowed: %s", drv); return -5; }
+    int ext = ext_name_ok(drv);
+    if (!ext && strcmp(drv, DRV_NAME) != 0 && strcmp(drv, DRV_NAME_A8) != 0) { set_why(why, why_sz, "driver name not allowed: %s", drv); return -5; }
     char self[PATH_MAX], dir[PATH_MAX + 2], p[PATH_MAX + 64];
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (n <= 0) { set_why(why, why_sz, "cannot read /proc/self/exe", NULL); return -1; }
@@ -33,20 +59,26 @@ int hv_turnip_init(const char *drv, char *why, unsigned why_sz)
     if (!sl) { set_why(why, why_sz, "odd executable path %s", self); return -1; }
     *sl = 0;
     snprintf(dir, sizeof dir, "%s/", self);
-    /* the driver and all hook libraries sit next to this executable (the APK is packaged with extracted native libraries) */
-    const char *const need[] = { drv, "libhook_impl.so", "libmain_hook.so", NULL };
+    char edir[PATH_MAX + 2]; const char *cdir = dir;
+    if (ext) {
+        const char *e = getenv("G7_TURNIP_EXT_DIR");
+        int rc = ext_dir_check(e, drv, why, why_sz); if (rc) return rc;
+        snprintf(edir, sizeof edir, "%s/", e); cdir = edir;
+    }
+    /* the driver and all hook libraries sit next to this executable (the APK is packaged with extracted native libraries); an external driver sits in its own folder */
+    const char *const need[] = { ext ? "libhook_impl.so" : drv, "libhook_impl.so", "libmain_hook.so", NULL };
     for (int i = 0; need[i]; i++) {
         snprintf(p, sizeof p, "%s%s", dir, need[i]);
         if (access(p, R_OK) != 0) { set_why(why, why_sz, "missing next to the runner: %s", need[i]); return -2; }
     }
-    void *h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, NULL, dir, dir, drv, NULL, NULL);
+    void *h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, NULL, dir, cdir, drv, NULL, NULL);
     if (!h) { set_why(why, why_sz, "adrenotools_open_libvulkan returned NULL (%s)", dlerror()); return -3; }
     unsigned missing = 0; char first[64] = "";
     for (unsigned i = 0; i < g7_vk_count; i++) {
         g7_vk_tbl[i] = dlsym(h, g7_vk_names[i]);
         if (!g7_vk_tbl[i]) { if (!missing) snprintf(first, sizeof first, "%s", g7_vk_names[i]); missing++; }
     }
-    printf("g7-turnip: driver %s%s loaded through libadrenotools; %u of %u Vulkan entry points resolved from it\n", dir, drv, g7_vk_count - missing, g7_vk_count);
+    printf("g7-turnip: driver %s%s loaded through libadrenotools%s; %u of %u Vulkan entry points resolved from it\n", cdir, drv, ext ? " (EXTERNAL driver chosen by the person)" : "", g7_vk_count - missing, g7_vk_count);
     if (missing) { set_why(why, why_sz, "entry point(s) not found in the custom loader, first: %s", first); return -4; }
     return 0;
 }

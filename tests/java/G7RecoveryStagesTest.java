@@ -21,6 +21,11 @@ public class G7RecoveryStagesTest {
         String rr = G7RecoveryStages.analyze(real, "50C967CF");
         check("real clone-005 R3 line: root-dmg= form gives UUID and boot hash, another UUID than the reviewer's Recovery one", rr.contains("rp0_uuid=67A17420-91D0-487B-95B9-87773AA78C4D") && rr.contains("rp0_boot_hash=50C967CF43E0") && rr.contains("basesystem-root-other-uuid") && rr.contains("matches_rp0_hash=yes"));
         check("guest_panic=0 is not a panic", rr.contains("panic_lines=0"));
+        String pr = "stats   13s: blocks 0.16M/s, x\ng7-mem: t=30s rss=2739MiB peak=2754MiB anon=1 file=1 shmem=0MiB swap=306MiB available=1224MiB cached=1MiB\nstats   95s: blocks 0.01M/s, y\ng7-mem: t=150s rss=1092MiB peak=2754MiB anon=628MiB file=89MiB shmem=373MiB swap=1813MiB available=1953MiB cached=2062MiB\ngfx-ch: root wp=9c rp=9c db=8 age_ms=169137 | ch1 wr=1 rd=1 pend=0 db=2511 age_ms=36744 | ch2 wr=1 rd=1 pend=0 db=1 age_ms=36447\nui_runner_vm_clone VERDICT: vm_stop_confirmed=1 stop_kind=time-limit disk_flush=ok uptime_s=180 guest_panic=0\n";
+        String pp = G7RecoveryStages.analyze(pr, null);
+        check("progress: end reason, rate drop, rss fall and swap are copied, quiet gfx channels counted", pp.contains("end_reason=time-limit uptime_s=180") && pp.contains("guest_blocks_per_s_M first=0.16 max=0.16 last=0.01") && pp.contains("process_rss_peak_MiB=2754 at 30s; rss_last_MiB=1092") && pp.contains("swap_max_MiB=1813") && pp.contains("phone_available_min_MiB=1224") && pp.contains("gfx_channels_quiet_for_s_at_last_sample=36"));
+        check("progress: memory pressure pattern named only as a possible reason, a time-limit stop is not called a hang", pp.contains("memory_pressure_pattern=yes") && pp.contains("not shown to be hung") && pp.contains("not proven the cause"));
+        check("progress: a log without those lines says unknown and claims no pattern", G7RecoveryStages.analyze("x\n", null).contains("end_reason=unknown") && G7RecoveryStages.analyze("x\n", null).contains("memory_pressure_pattern=no"));
         check("the limits are always stated", t.contains("limits:"));
         System.exit(failed == 0 ? 0 : 1);
     }

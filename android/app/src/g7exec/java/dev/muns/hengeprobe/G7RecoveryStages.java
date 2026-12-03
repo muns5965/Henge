@@ -16,6 +16,33 @@ public final class G7RecoveryStages {
     private static final Pattern RP0 = Pattern.compile("(?:rp0|root-dmg)=(?:file://)?(/?[^\\s\"]+)");   // rp0= (001 Recovery run) or root-dmg= (-rootdmg-ramdisk form seen on clone-005 with R3)
     private static final Pattern RP0_PATH = Pattern.compile("^/?([0-9A-Fa-f-]{36})/boot/([0-9A-Fa-f]{12,})(/.*)?$");
 
+    private static final Pattern STATS = Pattern.compile("^stats\\s+([0-9]+)s: blocks ([0-9.]+)M/s");
+    private static final Pattern MEM = Pattern.compile("^g7-mem: t=([0-9]+)s rss=([0-9]+)MiB peak=([0-9]+)MiB.*? swap=([0-9]+)MiB available=([0-9]+)MiB");
+    private static final Pattern CHAGE = Pattern.compile("\\| ch[0-9]+ .*?age_ms=([0-9]+)");
+    private static final Pattern STOPK = Pattern.compile("stop_kind=(\\S+).*?uptime_s=([0-9]+)");
+
+    /** Run-progress facts for "was it a hang or was the time limit too short?": end reason, how fast the guest ran over time, the process's memory against the phone's, and how long the gfx channels were quiet at the end. Numbers copied from the log lines; the verdict words say what the numbers allow, nothing more. */
+    static String progress(String log) {
+        double firstRate = -1, maxRate = 0, lastRate = -1; int lastRateT = -1;
+        int memPeakT = -1, memPeak = 0, rssLast = -1, swapMax = 0, availMin = Integer.MAX_VALUE, tLast = -1; long lastAge = -1; String stop = null, up = null;
+        for (String l : log.split("\n")) {
+            Matcher m;
+            if ((m = STATS.matcher(l)).find()) { double r = Double.parseDouble(m.group(2)); if (firstRate < 0) firstRate = r; maxRate = Math.max(maxRate, r); lastRate = r; lastRateT = Integer.parseInt(m.group(1)); }
+            else if ((m = MEM.matcher(l)).find()) { int t = Integer.parseInt(m.group(1)), peak = Integer.parseInt(m.group(3)); if (peak > memPeak) { memPeak = peak; memPeakT = t; } rssLast = Integer.parseInt(m.group(2)); tLast = t; swapMax = Math.max(swapMax, Integer.parseInt(m.group(4))); availMin = Math.min(availMin, Integer.parseInt(m.group(5))); }
+            else if (l.startsWith("gfx-ch:")) { Matcher a = CHAGE.matcher(l); long mn = -1; while (a.find()) { long v = Long.parseLong(a.group(1)); if (mn < 0 || v < mn) mn = v; } if (mn >= 0) lastAge = mn; }
+            else if (l.contains("VERDICT:") && (m = STOPK.matcher(l)).find()) { stop = m.group(1); up = m.group(2); }
+        }
+        StringBuilder b = new StringBuilder("progress: (numbers from the log; a run cut by the time limit cannot show whether the guest would have finished)\n");
+        b.append("  end_reason=").append(stop == null ? "unknown" : stop).append(" uptime_s=").append(up == null ? "?" : up).append('\n');
+        if (maxRate > 0) b.append("  guest_blocks_per_s_M first=").append(firstRate).append(" max=").append(maxRate).append(" last=").append(lastRate).append(" (at ").append(lastRateT).append("s)\n");
+        if (memPeak > 0) b.append("  process_rss_peak_MiB=").append(memPeak).append(" at ").append(memPeakT).append("s; rss_last_MiB=").append(rssLast).append(" at ").append(tLast).append("s; swap_max_MiB=").append(swapMax).append("; phone_available_min_MiB=").append(availMin).append('\n');
+        if (lastAge >= 0) b.append("  gfx_channels_quiet_for_s_at_last_sample=").append(lastAge / 1000).append('\n');
+        boolean slow = maxRate > 0 && lastRate >= 0 && lastRate < maxRate * 0.25, swapped = swapMax >= 500 && rssLast >= 0 && rssLast < memPeak * 0.6;
+        b.append("  throughput_dropped=").append(slow ? "yes" : "no").append(" memory_pressure_pattern=").append(slow && swapped ? "yes(rss fell below 60% of its peak while swap >= 500 MiB, and the guest rate fell below 25% of its best)" : "no").append('\n');
+        b.append("  reading: ").append("time-limit".equals(stop) ? "the host stopped the run at its time limit; the guest was not shown to be hung" : stop == null ? "no end verdict in the log" : "stopped by " + stop).append(slow && swapped ? "; a slow guest under memory pressure is a possible reason progress is slow (not proven the cause)" : "").append('\n');
+        return b.toString();
+    }
+
     private static String clip(String s, int n) { String t = s.replace('\n', ' ').replace('\r', ' '); return t.length() > n ? t.substring(0, n) + "…" : t; }
 
     public static String analyze(String log, String expectedHashPrefix) {
@@ -46,6 +73,7 @@ public final class G7RecoveryStages {
         b.append('\n');
         b.append("  last_frame=").append(lastFrame == null ? "none" : clip(lastFrame, 200)).append('\n');
         b.append("  last_alive=").append(lastAlive == null ? "none" : clip(lastAlive, 200)).append('\n');
+        b.append(progress(log));
         b.append("  limits: whether iBoot loaded the Recovery kernelcache, how far the kernel got and whether user space ran are NOT separately visible in this log; a screen picture and the rp0 line together are the evidence, and 'Choose Startup Disk' is judged by a person looking at the screen.\n");
         return b.toString();
     }

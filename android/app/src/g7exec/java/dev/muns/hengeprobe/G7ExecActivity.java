@@ -929,7 +929,7 @@ public class G7ExecActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
         });
         final android.widget.Spinner limSp = new android.widget.Spinner(this); limSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lm));
-        limSp.setSelection(0);   // 3 minutes: the length the GPU tests use (index into G7CloneBoot.RUN_SECONDS_CHOICES)
+        limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900));   // 10 min for a Recovery boot, 15 min otherwise: every earlier normal boot ended at the 3-minute limit while still running, so 3 minutes cannot show whether macOS finishes (the person can still pick 3 minutes)
         final String[] jm = new String[G7CloneBoot.JIT_MB_CHOICES.length];
         for (int i = 0; i < jm.length; i++) jm[i] = G7CloneBoot.JIT_MB_CHOICES[i] + " MiB" + (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT ? " (기본)" : "");
         final android.widget.Spinner jitSp = new android.widget.Spinner(this); jitSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, jm));
@@ -1047,7 +1047,7 @@ public class G7ExecActivity extends Activity {
                     File xd = getExternalFilesDir(null);
                     G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
                     G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
-                    G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), clones.get(pick[0]), ok.isChecked(), runnerSt(), mode, seconds);
+                    G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), clones.get(pick[0]), ok.isChecked() || recFlow, runnerSt(), mode, seconds);
                     status.setText(st.message);
                     if (st.started) {
                         restartPolicy.reset(); restartGen++; restartClone = clones.get(pick[0]); restartUsb = mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode; restartSeconds = seconds; restartPending = false;
@@ -1056,6 +1056,7 @@ public class G7ExecActivity extends Activity {
                 }).create();
         wireHelp(dlg);
         dlg.show();
+        if (recFlow) dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick();   // one flow: the Recovery dialog already chose the clone and said what is written; the boot dialog's remembered options apply and it starts
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
@@ -1364,15 +1365,19 @@ public class G7ExecActivity extends Activity {
         }
         final G7ClonePicker.View2 pv = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, cows), pre, "부팅 대상", null);
         final android.widget.Spinner lsp = new android.widget.Spinner(this); lsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, RECOVERY_LEVEL_UI));
-        lsp.setSelection(3);   // R3 first: it reproduces the 001 state in one step; R1/R2 separate the cause if it does not enter Recovery
+        lsp.setSelection(3);   // R3 first: it reproduces the 001 state in one step and, on clone-005, led to the RecoveryOS screen; the single-variable levels are only for developers
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 8);
         box.addView(pv.root);
-        box.addView(labelRow("시험 방식", lsp));
         TextView msg = new TextView(this); msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        msg.setText("기준 복제본 보호: 시작하면 이 COW 복제본의 NVRAM 영역(1 MiB)만 먼저 백업하고, 그 영역에만 설정을 씁니다. 기준 복제본·디스크·ROM은 바꾸지 않습니다. 게스트 디스크 쓰기는 COW 변경분에만 기록됩니다. 복제본의 AUX가 기준과 같을 때만 적용됩니다(방금 만들었거나 초기화한 상태). 값이 실제로 Recovery로 이어지는지는 이 시험이 확인하는 것이며 아직 확인되지 않았습니다. 되돌리려면 '기존 부팅 설정 복원'과 'COW 복제본 초기화'를 쓰세요.");
+        msg.setText("기준 복제본 디스크와 AUX는 바꾸지 않습니다. 시작하면 이 COW 복제본의 NVRAM 영역(1 MiB)만 먼저 백업하고 그 영역에만 Recovery 설정을 쓴 뒤 바로 부팅합니다(기본값: GPU ON · JIT 256 MiB · 10분). 시작을 누르면 이 COW 복제본의 변경분·NVRAM 쓰기에 동의하는 것으로 봅니다. 복제본의 AUX가 기준과 같을 때(방금 만들었거나 초기화한 상태)만 적용됩니다. 되돌리려면 '기존 부팅 설정 복원'과 'COW 복제본 초기화'를 쓰세요.");
         box.addView(msg);
+        final LinearLayout adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
+        adv.addView(labelRow("시험 방식(개발자용)", lsp));
+        final TextView advT = new TextView(this); advT.setText("고급 설정 ▾"); advT.setTextColor(G7ClonePicker.GREEN); advT.setPadding(12, 12, 12, 12);
+        advT.setOnClickListener(v -> { boolean open = adv.getVisibility() == View.VISIBLE; adv.setVisibility(open ? View.GONE : View.VISIBLE); advT.setText(open ? "고급 설정 ▾" : "고급 설정 ▴"); });
+        box.addView(advT); box.addView(adv);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
-        new AlertDialog.Builder(this).setTitle("Recovery 부팅 (실험)").setView(sv).setNegativeButton("취소", null).setPositiveButton("Recovery 설정 적용 후 부팅 화면으로", (d, w) -> {
+        new AlertDialog.Builder(this).setTitle("Recovery 부팅 (실험)").setView(sv).setNegativeButton("취소", null).setPositiveButton("Recovery 부팅 시작", (d, w) -> {
             final int at = pv.selection();
             if (at < 0) { status.setText("부팅 대상을 고르지 않았습니다."); return; }
             final File clone = cows.get(at); final String baseName = bases[at]; final int level = lsp.getSelectedItemPosition();

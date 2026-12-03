@@ -112,6 +112,7 @@ static HvSurfaceHold pvg_hold;   /* last non-black PVG surface (host/surface_hol
 static HvDisplayPolicy display_policy;   /* host/display_policy.h; reset at every hv_vm_create */
 static int (*gpu_lost_probe)(void);   /* optional: 1 when the GPU backend reports the device lost (no runner sets it yet) */
 void hv_vm_set_gpu_lost_probe(int (*probe)(void)) { gpu_lost_probe = probe; }
+unsigned long long hv_vm_display_policy_longest_read_failure_ms(void) { return display_policy.fail_longest_ms; }
 void hv_vm_display_policy_extra(unsigned long *fresh, unsigned long *repeat, unsigned long *gone_resets, unsigned long *direct) { if (fresh) *fresh = display_policy.pvg_fresh; if (repeat) *repeat = display_policy.pvg_repeat; if (gone_resets) *gone_resets = display_policy.gone_resets; if (direct) *direct = display_policy.direct_frames; }
 void hv_vm_display_policy_stats(int *state, int *valid_seen, unsigned long n[6], unsigned long *transitions) { if (state) *state = display_policy.state; if (valid_seen) *valid_seen = display_policy.valid_seen; if (n) for (int i = 0; i < HV_DP_ST_N; i++) n[i] = display_policy.n[i]; if (transitions) *transitions = display_policy.transitions; }
 const char *hv_vm_display_policy_state_name(int s) { return hv_dp_state_name(s); }
@@ -520,7 +521,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
     uint32_t fw, fh;
     if (hv_pvg_lite_frame(pvg, &frame, &fw, &fh) == 0) {
         g7_fbp_src(0, "pvg_frame", fw, fh);
-        if (pvg_surface_fallback) hv_dp_note_direct(&display_policy);   /* a direct GPU frame is a valid PVG picture too (only the runners that use the policy) */
+        if (pvg_surface_fallback) hv_dp_note_direct(&display_policy, hv_pvg_lite_display_epoch(pvg));   /* a direct GPU frame is a valid PVG picture too (only the runners that use the policy) */
         frame_pvg_series("pvg", frame, fw, fh);
         d->pixels = (uint8_t *)frame;
         d->width = fw, d->height = fh, d->stride = fw * 4, d->source = HV_SCREEN_PVG;
@@ -561,9 +562,9 @@ int hv_vm_boot_display(HvBootDisplay *d) {
         }
     }
     /* Which picture: host/display_policy.h + host/display_select.h (a black frame after a valid PVG picture is the guest's output and is shown; the boot framebuffer is only for before the
-       first valid picture or after the surface has been gone for HV_DP_GONE_MS; a short read failure hands out no new frame). */
+       first valid picture or after the guest announced its display again; a read failure hands out no new frame). */
     HvDsIn in = { .pol = &display_policy, .hold = &pvg_hold, .hold_on = hold_enabled(), .gpu_lost = gpu_lost_probe ? gpu_lost_probe() != 0 : 0, .surf_ok = surf_ok, .surf = pvg_live_buf, .sw = surf_w, .sh = surf_h,
-                  .gen = surf_gen, .now_ms = (unsigned long long)(frame_mono() * 1000.0), .filter = scanout_filter, .boot = boot_args_pic, .ctx = d };
+                  .gen = surf_gen, .now_ms = (unsigned long long)(frame_mono() * 1000.0), .epoch = hv_pvg_lite_display_epoch(pvg), .filter = scanout_filter, .boot = boot_args_pic, .ctx = d };
     HvDsPic pic;
     int rc2 = hv_display_select(&in, &pic);
     if (pic.changed && display_policy.transitions <= 64)

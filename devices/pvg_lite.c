@@ -76,6 +76,7 @@ struct HvPvgLite {
     uint64_t ev_tick_suppressed, ev_swap_or2_skipped; int ev_bit3_sent; uint64_t ev_bit3_enable_swaps;   /* LAGFX_VBL_EXP bookkeeping (all zero unless an experiment is selected) */
     HvVblDiag vbl;   /* diagnostics only (pvg_vbldiag.h): bounded log lines and counters, no effect on delivery */
     uint64_t swaps;
+    uint64_t display_epoch;   /* display_set_page() calls */
     uint64_t last_mapping; /* the most recent display_swap()'s mapping id, for hv_pvg_lite_tally_surface() */
     /* hv_pvg_lite_live_surface_bgra(): a private copy of an RGhA surface's raw bytes, taken under the device lock and converted after it is
        released (the conversion is most of the work). One caller at a time owns it (live_busy 0 -> 1); another one at the same moment uses the
@@ -281,6 +282,7 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
     if (!d) return;
     p->display_pa = pa;
+    p->display_epoch++;   /* host/display_policy.h: the display was announced (again) */
 #define PUT32(off, v) (*(uint32_t *)(d + (off)) = (uint32_t)(v))
 #define PUTF(off, v) (*(float *)(d + (off)) = (v))
     PUT32(0x00, 1);
@@ -568,6 +570,7 @@ static int live_surface_in_lock(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint
     return rc;
 }
 
+unsigned long long hv_pvg_lite_display_epoch(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->display_epoch; hv_dev_unlock(p->m); return n; }
 unsigned long long hv_pvg_lite_swaps(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->swaps; hv_dev_unlock(p->m); return n; }
 
 int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {

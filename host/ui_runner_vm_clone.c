@@ -256,7 +256,7 @@ static void status_line(const char *tag) {
         { int ds = 0, dv = 0; unsigned long dn[6] = {0}, dt = 0; hv_vm_display_policy_stats(&ds, &dv, dn, &dt);
           printf("ui_runner_vm_clone %s display-policy: state=%s valid_pvg_seen=%d transitions=%lu frames boot_framebuffer=%lu pvg_new=%lu pvg_black=%lu pvg_black_gpu_lost=%lu held_old_picture=%lu pvg_read_failed=%lu\n", tag, hv_vm_display_policy_state_name(ds), dv, dt, dn[0], dn[1], dn[2], dn[3], dn[4], dn[5]); }
         { unsigned long fr = 0, rp = 0, gr = 0, dr = 0; hv_vm_display_policy_extra(&fr, &rp, &gr, &dr);
-          printf("ui_runner_vm_clone %s display-policy: pvg frames shown from a new swap=%lu, same swap read again=%lu, surface-gone resets=%lu, direct GPU frames=%lu (pvg_new above counts non-black reads, not new swaps)\n", tag, fr, rp, gr, dr); }
+          printf("ui_runner_vm_clone %s display-policy: pvg frames shown from a new swap=%lu, same swap read again=%lu, display re-announced resets=%lu, direct GPU frames=%lu, longest surface read failure=%llu ms (pvg_new above counts non-black reads, not new swaps)\n", tag, fr, rp, gr, dr, hv_vm_display_policy_longest_read_failure_ms()); }
         if (ib && ib->usb) { char st[1024]; hv_xhci_input_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
         if (ib && ib->usb && hv_xhci_tablet_present(ib->usb)) { char st[1024]; hv_xhci_tablet_status(ib->usb, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); }
         for (int k = 0; k < 2; k++) { HvVirtioInput *vi = ib ? (k ? ib->keyboard : ib->mouse) : NULL; if (vi) { char st[768]; hv_virtio_input_status(vi, st, sizeof st); printf("ui_runner_vm_clone %s %s\n", tag, st); } }

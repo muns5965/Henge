@@ -11,7 +11,7 @@ typedef enum { HV_DS_NONE = 0, HV_DS_BOOT, HV_DS_PVG, HV_DS_PVG_BLACK, HV_DS_HEL
 typedef struct { const uint8_t *px; uint32_t w, h, stride; HvDsKind kind; int changed; } HvDsPic;
 typedef struct {
     HvDisplayPolicy *pol; HvSurfaceHold *hold; int hold_on, gpu_lost;
-    int surf_ok; uint8_t *surf; uint32_t sw, sh; unsigned long long gen, now_ms;   /* surf: BGRA, 8-byte aligned (malloc), tight rows; untouched unless shown non-black with a filter */
+    int surf_ok; uint8_t *surf; uint32_t sw, sh; unsigned long long gen, now_ms, epoch;   /* surf: BGRA, 8-byte aligned (malloc), tight rows; untouched unless shown non-black with a filter */
     HvScanoutFilter filter;
     int (*boot)(void *ctx, HvDsPic *out); void *ctx;   /* fills px/w/h/stride, 0 = a boot framebuffer exists */
 } HvDsIn;
@@ -25,7 +25,7 @@ static inline int hv_ds_all_black(const uint8_t *px, uint32_t w, uint32_t h) {
 /* 0 = *out is a picture to show; -1 = nothing new to show (out->kind HV_DS_KEEP: keep the screen as it is; HV_DS_NONE: there is no picture at all). */
 static inline int hv_display_select(const HvDsIn *in, HvDsPic *out) {
     int black = in->surf_ok ? hv_ds_all_black(in->surf, in->sw, in->sh) : 0;
-    HvDpIn di = { .surf_ok = in->surf_ok, .surf_black = black, .hold_on = in->hold_on, .hold_have = in->hold ? in->hold->valid : 0, .gpu_lost = in->gpu_lost, .gen = in->gen, .now_ms = in->now_ms };
+    HvDpIn di = { .surf_ok = in->surf_ok, .surf_black = black, .hold_on = in->hold_on, .hold_have = in->hold ? in->hold->valid : 0, .gpu_lost = in->gpu_lost, .gen = in->gen, .now_ms = in->now_ms, .epoch = in->epoch };
     HvDpShow show = hv_dp_decide(in->pol, &di, &out->changed);
     out->px = NULL; out->w = out->h = out->stride = 0; out->kind = HV_DS_NONE;
     if (show == HV_DP_SHOW_PVG) {

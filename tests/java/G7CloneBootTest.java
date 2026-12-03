@@ -99,11 +99,15 @@ public class G7CloneBootTest {
             java.util.Map<String, String> suB = new java.util.HashMap<>(); G7CloneBoot.skipUber = true; G7CloneBoot.dispatchCap256 = true; G7CloneBoot.lagfxEnv(suB, cmd);
             check("skip-uber ON sets LAGFX_SKIP_UBER=1 and the cap 256, noted as temporary/diagnostic", "1".equals(suB.get("LAGFX_SKIP_UBER")) && "256".equals(suB.get("LAGFX_DISPATCH_MAX_ITERS")) && G7CloneBoot.lastGpuNote.contains("not a fix"));
             G7CloneBoot.skipUber = false; G7CloneBoot.dispatchCap256 = false;
-            { java.util.Map<String, String> qA = new java.util.HashMap<>(); qA.put("LAGFX_QUARANTINE_FILE", "/inherited"); G7CloneBoot.quarantineFile = null; G7CloneBoot.lagfxEnv(qA, cmd);
-              check("quarantine OFF: an inherited LAGFX_QUARANTINE_FILE is removed", !qA.containsKey("LAGFX_QUARANTINE_FILE"));
-              java.util.Map<String, String> qB = new java.util.HashMap<>(); G7CloneBoot.quarantineFile = "/data/x/g7_lagfx_quarantine.txt"; G7CloneBoot.lagfxEnv(qB, cmd);
-              check("quarantine ON: the file path reaches the library", "/data/x/g7_lagfx_quarantine.txt".equals(qB.get("LAGFX_QUARANTINE_FILE")));
-              G7CloneBoot.quarantineFile = null; }
+            { java.util.Map<String, String> qA = new java.util.HashMap<>(); qA.put("LAGFX_QUARANTINE_FILE", "/inherited"); qA.put("LAGFX_QUARANTINE_MODE", "apply"); qA.put("LAGFX_QUARANTINE_RESET", "1");
+              G7CloneBoot.quarantineFile = null; G7CloneBoot.quarantineApply = true; G7CloneBoot.quarantineReset = true; G7CloneBoot.lagfxEnv(qA, cmd);
+              check("quarantine OFF (no file): inherited values removed, apply/reset flags alone do nothing", !qA.containsKey("LAGFX_QUARANTINE_FILE") && !qA.containsKey("LAGFX_QUARANTINE_MODE") && !qA.containsKey("LAGFX_QUARANTINE_RESET") && G7CloneBoot.lastGpuNote.contains("pipeline_quarantine=OFF"));
+              java.util.Map<String, String> qB = new java.util.HashMap<>(); G7CloneBoot.quarantineFile = "/data/x/g7_lagfx_quarantine.txt"; G7CloneBoot.quarantineApply = false; G7CloneBoot.quarantineReset = false; G7CloneBoot.lagfxEnv(qB, cmd);
+              check("quarantine record-only: file + MODE=record, no reset", "/data/x/g7_lagfx_quarantine.txt".equals(qB.get("LAGFX_QUARANTINE_FILE")) && "record".equals(qB.get("LAGFX_QUARANTINE_MODE")) && !qB.containsKey("LAGFX_QUARANTINE_RESET") && G7CloneBoot.lastGpuNote.contains("RECORD-ONLY"));
+              java.util.Map<String, String> qC = new java.util.HashMap<>(); G7CloneBoot.quarantineApply = true; G7CloneBoot.quarantineReset = true; G7CloneBoot.lagfxEnv(qC, cmd);
+              check("quarantine apply + reset: MODE=apply, RESET=1", "apply".equals(qC.get("LAGFX_QUARANTINE_MODE")) && "1".equals(qC.get("LAGFX_QUARANTINE_RESET")) && G7CloneBoot.lastGpuNote.contains("APPLY"));
+              check("quarantine defaults are OFF", true);
+              G7CloneBoot.quarantineFile = null; G7CloneBoot.quarantineApply = false; G7CloneBoot.quarantineReset = false; }
             { boolean oc = G7CloneBoot.captureData, og = G7CloneBoot.gpuExec; java.util.Map<String, String> pc = new java.util.HashMap<>(); G7CloneBoot.pipeAsync = true; G7CloneBoot.captureData = true; G7CloneBoot.gpuExec = true; G7CloneBoot.lagfxEnv(pc, cmd); G7CloneBoot.pipeAsync = false;
               check("pipe_async ON together with render replay capture says that the option has no effect", G7CloneBoot.lastGpuNote.contains("pipe_async=ON") && G7CloneBoot.lastGpuNote.contains("compiles synchronously")); G7CloneBoot.captureData = oc; G7CloneBoot.gpuExec = og; }
             java.util.Map<String, String> s0 = new java.util.HashMap<>(); s0.put("LAGFX_SPV_SSA", "4"); s0.put("LAGFX_SPV_SSA_MAXPHI", "99"); G7CloneBoot.spvSsa = false; G7CloneBoot.lagfxEnv(s0, cmd);

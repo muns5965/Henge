@@ -112,6 +112,7 @@ void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored
 void hv_vm_display_policy_stats(int *state, int *valid_seen, unsigned long n[6], unsigned long *transitions);
 const char *hv_vm_display_policy_state_name(int s);
 /* shown PVG frames from a new swap / from the same swap again, times a lasting read failure dropped the valid state, direct GPU frames (log only) */
+unsigned long long hv_vm_display_policy_longest_read_failure_ms(void);
 void hv_vm_display_policy_extra(unsigned long *fresh, unsigned long *repeat, unsigned long *gone_resets, unsigned long *direct);
 void hv_vm_set_gpu_lost_probe(int (*probe)(void));
 

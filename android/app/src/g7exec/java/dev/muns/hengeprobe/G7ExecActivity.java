@@ -172,6 +172,8 @@ public class G7ExecActivity extends Activity {
         cowMakeBtn.setOnClickListener(v -> confirmCowMake());
         cowResetBtn = new Button(this); cowResetBtn.setText("COW 복제본 초기화(변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
         cowResetBtn.setOnClickListener(v -> confirmCowReset());
+        Button recExpBtn = new Button(this); recExpBtn.setText("Recovery 선택 시험 준비(COW 복제본의 AUX만 편집 · 실험)"); root.addView(recExpBtn);
+        recExpBtn.setOnClickListener(v -> chooseRecoveryExp());
         add(root, "[복제본 부팅] 검증된 복제본(vm/clones/)을 설치 단계가 아닌 일반 부팅으로 시험합니다. 이 복제본의 디스크·AUX만 쓰며 원본 설치 쌍은 사용하지 않습니다(최대 15분, 취소 가능). 화면이 나왔는지는 이 앱에서 '화면 프레임 수'와 부팅 단계 추정으로만 보입니다(실측 아님).", 13);
         cbtn = new Button(this); cbtn.setText("복제본 부팅 시작"); root.addView(cbtn);
         directBtn = new Button(this); directBtn.setText("원본 직접 부팅 (복제 없음 · 원본에 기록)"); root.addView(directBtn);
@@ -1311,6 +1313,39 @@ public class G7ExecActivity extends Activity {
                                     () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running).message)).show();
                 })
                 .setNegativeButton("취소", null).show();
+    }
+
+
+    /** EXPERIMENT (G7RecoveryExp): edits the AUX NVRAM of a COW clone that is still byte-identical to its base, then the user boots that clone normally. Not a Recovery feature; nothing about it is confirmed on a device. */
+    private void chooseRecoveryExp() {
+        if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복원이 실행 중입니다. 끝난 뒤에 준비하세요."); return; }
+        final List<File> cows = G7CowClone.listValid(privDir);
+        if (cows.isEmpty()) { status.setText("시험에 쓸 COW 복제본이 없습니다. 먼저 'COW 복제본 만들기'로 기준(예: clone-004)의 복제본을 만드세요."); return; }
+        final String[] names = new String[cows.size()];
+        final String[] bases = new String[cows.size()];
+        for (int i = 0; i < names.length; i++) {
+            String b = "?";
+            try { String[] ln = new String(java.nio.file.Files.readAllBytes(new File(cows.get(i), "cow_state.txt").toPath()), java.nio.charset.StandardCharsets.US_ASCII).split("\n"); if (ln.length > 1 && ln[1].startsWith("base=")) b = ln[1].substring(5); } catch (IOException ignored) { }
+            bases[i] = b; names[i] = cows.get(i).getName() + " (기준 " + b + ")";
+        }
+        final android.widget.Spinner csp = new android.widget.Spinner(this); csp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        final android.widget.Spinner lsp = new android.widget.Spinner(this); lsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7RecoveryExp.LEVELS));
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 8);
+        TextView msg = new TextView(this); msg.setText("선택한 COW 복제본의 AUX NVRAM만 편집합니다(기준 복제본·디스크·ROM은 건드리지 않음). 이 복제본의 AUX가 기준과 같을 때만 됩니다(방금 만들었거나 초기화한 상태). 편집 뒤에는 그 복제본을 '일반 부팅'으로 시작하세요. 단계는 R0부터 순서대로 시험하고, 각 시험 전에 'COW 복제본 초기화'를 하세요. 값은 001·004 NVRAM 비교에서 읽은 것이며 iBoot가 따르는지는 이 시험이 확인하는 것입니다.");
+        box.addView(msg); box.addView(csp); box.addView(lsp);
+        new AlertDialog.Builder(this).setTitle("Recovery 선택 시험 준비(실험)").setView(box).setNegativeButton("취소", null).setPositiveButton("편집", (d, w) -> {
+            final File clone = cows.get(csp.getSelectedItemPosition()); final String baseName = bases[csp.getSelectedItemPosition()]; final int level = lsp.getSelectedItemPosition();
+            final File base = new File(clone.getParentFile(), baseName);
+            long ecid = G7ProbeLauncher.readEcid(privDir);
+            String bad = G7CowClone.validate(clone, privDir, ecid);
+            if (bad != null) { status.setText("이 복제본을 쓸 수 없습니다: " + bad); return; }
+            status.setText("AUX 확인·편집 중…");
+            new Thread(() -> {
+                final G7RecoveryExp.Outcome o = G7RecoveryExp.apply(clone, base, level);
+                G7RecoveryExp.log(new File(getFilesDir(), "g7_recovery_exp.txt"), clone.getName(), baseName, level, o);
+                runOnUiThread(() -> status.setText((o.ok ? "" : "하지 않았습니다: ") + o.message));
+            }, "g7-recovery-exp").start();
+        }).show();
     }
 
     private void runCowJob(final java.util.function.Supplier<String> job) {

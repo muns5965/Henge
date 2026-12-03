@@ -1,0 +1,142 @@
+package dev.muns.hengeprobe;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * [G7-EXEC] EXPERIMENT, not a Recovery feature: edits the NVRAM of the AUX image of a COPY-ON-WRITE test clone (never of a base clone, never of a clone that is not a valid COW clone) so one normal boot of that clone
+ * shows whether iBoot of this guest then picks the Recovery image. Levels R0..R5 are the order proposed after the 001 vs 004 NVRAM comparison (001 active NVRAM: boot-command=recover, recovery-boot-mode=iboot,
+ * iboot-failure-reason=0x65, no boot-volume; 004: none of the first three, boot-volume set). THOSE VALUES COME FROM A REVIEWER'S READING OF THE EXPORT, they are not re-read here; the value TYPE of iboot-failure-reason
+ * (text "0x65" vs a number) is an assumption; whether iBoot of vma2ap honours any of them is exactly what the experiment asks. Nothing here marks Recovery as supported (G7BootMode stays NORMAL-only).
+ * Safety: the clone must be a valid COW clone (G7CowClone.validate), its AUX must still be byte-identical to its base's AUX (= freshly made or reset; otherwise the start state differs and the run says nothing), the
+ * edit goes through G7NvramWrite.editAll (generation + 1, other bank, Adler-32, every other entry kept raw) and is re-read afterwards; a failed check restores the 1 MiB region from memory. Variables that are never
+ * touched: boop-storage-*, krn.*, *-breadcrumbs, LocalPolicy, ROM, ECID. No Android classes.
+ */
+public final class G7RecoveryExp {
+    private G7RecoveryExp() { }
+
+    public static final String[] LEVELS = {"R0 기준(변경 없음)", "R1 boot-command=recover", "R2 recovery-boot-mode=iboot", "R3 R1+R2", "R4 R3 + boot-volume 제거", "R5 R4 + iboot-failure-reason=0x65"};
+    /** op: set / del. Levels are cumulative only where the name says so (R3 = R1+R2, R4 = R3+del, R5 = R4+set); R2 does NOT include R1. */
+    static String[][] ops(int level) {
+        switch (level) {
+            case 0: return new String[][] {};
+            case 1: return new String[][] {{"set", "boot-command", "recover"}};
+            case 2: return new String[][] {{"set", "recovery-boot-mode", "iboot"}};
+            case 3: return new String[][] {{"set", "boot-command", "recover"}, {"set", "recovery-boot-mode", "iboot"}};
+            case 4: return new String[][] {{"set", "boot-command", "recover"}, {"set", "recovery-boot-mode", "iboot"}, {"del", "boot-volume", null}};
+            case 5: return new String[][] {{"set", "boot-command", "recover"}, {"set", "recovery-boot-mode", "iboot"}, {"del", "boot-volume", null}, {"set", "iboot-failure-reason", "0x65"}};
+            default: throw new IllegalArgumentException("level " + level);
+        }
+    }
+
+    public static final class Plan {
+        public final String[] sections, names; public final byte[][] values; public final List<String> lines = new ArrayList<>();
+        Plan(int n) { sections = new String[n]; names = new String[n]; values = new byte[n][]; }
+        public String render() { StringBuilder b = new StringBuilder(); for (String l : lines) b.append(l).append('\n'); return b.toString(); }
+    }
+
+    /** The section a variable is written to: where it already is; a new one goes to the section that holds auto-boot (the guest's own boot variables), else 'system'. Throws when nothing fits. */
+    static String sectionFor(G7BootEnvCompare.Part act, String name, boolean mustExist) throws IOException {
+        byte[] nm = name.getBytes(StandardCharsets.ISO_8859_1);
+        for (G7BootEnvCompare.Section s : act.sections) for (G7BootEnvCompare.Entry e : s.entries) if (Arrays.equals(e.name, nm)) return s.name;
+        if (mustExist) return null;
+        byte[] ab = "auto-boot".getBytes(StandardCharsets.ISO_8859_1);
+        for (G7BootEnvCompare.Section s : act.sections) for (G7BootEnvCompare.Entry e : s.entries) if (Arrays.equals(e.name, ab)) return s.name;
+        for (G7BootEnvCompare.Section s : act.sections) if (s.name.equals("system")) return s.name;
+        throw new IOException("no section to put " + name + " in");
+    }
+
+    /** Pure: what level would do to this NVRAM region. A deletion of a variable that is not there is reported and skipped (not an error: the state is what it is). */
+    public static Plan plan(byte[] region, int level) throws IOException {
+        String[][] o = ops(level);
+        G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(region));
+        if (act == null) throw new IOException("no valid 'nvram' partition in the region");
+        List<String[]> keep = new ArrayList<>(); List<String> note = new ArrayList<>();
+        for (String[] op : o) {
+            String sec = sectionFor(act, op[1], op[0].equals("del"));
+            if (sec == null) { note.add("  skip del " + op[1] + " (not present in the active partition)"); continue; }
+            keep.add(new String[] {sec, op[1], op[0].equals("del") ? null : op[2]});
+        }
+        Plan p = new Plan(keep.size());
+        p.lines.add("recovery-exp plan: level=" + LEVELS[level] + " active_generation=" + act.generation + " steps=" + keep.size());
+        for (int i = 0; i < keep.size(); i++) {
+            String[] k = keep.get(i); p.sections[i] = k[0]; p.names[i] = k[1]; p.values[i] = k[2] == null ? null : k[2].getBytes(StandardCharsets.ISO_8859_1);
+            p.lines.add("  " + (k[2] == null ? "del " : "set ") + k[0] + "/" + k[1] + (k[2] == null ? "" : " len=" + k[2].length()));
+        }
+        p.lines.addAll(note);
+        return p;
+    }
+
+    public static final class Outcome { public final boolean ok; public final String message; public final List<String> lines;
+        Outcome(boolean ok, String m, List<String> l) { this.ok = ok; message = m; lines = l; } }
+
+    /** Same bytes in both files (read only, bounded buffers). */
+    static boolean sameBytes(File a, File b) throws IOException {
+        if (a.length() != b.length()) return false;
+        try (InputStream x = Files.newInputStream(a.toPath(), LinkOption.NOFOLLOW_LINKS); InputStream y = Files.newInputStream(b.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            byte[] p = new byte[1 << 16], q = new byte[1 << 16];
+            for (;;) {
+                int n = readFully(x, p); int m = readFully(y, q);
+                if (n != m) return false;
+                if (n <= 0) return true;
+                if (!Arrays.equals(Arrays.copyOf(p, n), Arrays.copyOf(q, n))) return false;
+            }
+        }
+    }
+    private static int readFully(InputStream in, byte[] b) throws IOException { int o = 0; while (o < b.length) { int n = in.read(b, o, b.length - o); if (n <= 0) break; o += n; } return o; }
+
+    /**
+     * Applies level to the AUX of the COW clone cloneDir whose base is baseDir. Both must already have been validated by the caller (G7CowClone.validate); this checks the start state itself.
+     * Level 0 changes nothing (the baseline still passes the start-state check, so a baseline run is comparable). Returns what happened; the clone is unchanged unless ok.
+     */
+    public static Outcome apply(File cloneDir, File baseDir, int level) {
+        List<String> out = new ArrayList<>();
+        try {
+            if (level < 0 || level >= LEVELS.length) return new Outcome(false, "알 수 없는 단계", out);
+            File aux = new File(cloneDir, "macos_aux.img"), baseAux = new File(baseDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(baseAux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
+            if (aux.getCanonicalFile().equals(baseAux.getCanonicalFile())) return new Outcome(false, "복제본과 기준의 AUX가 같은 파일입니다. 시험하지 않았습니다.", out);
+            if (!sameBytes(aux, baseAux)) return new Outcome(false, "이 복제본의 AUX가 기준과 다릅니다(이미 부팅했거나 편집됨). 먼저 'COW 복제본 초기화'를 하세요. 시작 상태가 같아야 결과를 비교할 수 있습니다.", out);
+            byte[] before = G7BootEnvCompare.readRegion(aux);
+            Plan p = plan(before, level);
+            out.addAll(p.lines);
+            if (p.names.length == 0) { out.add("변경 없음(기준선): 이 복제본의 NVRAM은 기준과 같습니다."); return new Outcome(true, LEVELS[level] + ": 변경 없이 기준선으로 준비했습니다.", out); }
+            G7NvramWrite.Result r = G7NvramWrite.editAll(before, p.sections, p.names, p.values);
+            // re-read what would be written, BEFORE writing it
+            G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(r.region));
+            if (act == null || !act.adlerOk || act.generation != r.generation) return new Outcome(false, "편집 결과를 다시 읽어 확인하지 못해 쓰지 않았습니다.", out);
+            for (int i = 0; i < p.names.length; i++) {
+                String v = null; byte[] nm = p.names[i].getBytes(StandardCharsets.ISO_8859_1);
+                for (G7BootEnvCompare.Section s : act.sections) for (G7BootEnvCompare.Entry e : s.entries) if (Arrays.equals(e.name, nm)) v = new String(e.value, StandardCharsets.ISO_8859_1);
+                if (p.values[i] == null ? v != null : !new String(p.values[i], StandardCharsets.ISO_8859_1).equals(v)) return new Outcome(false, "편집 결과에서 " + p.names[i] + " 값이 의도와 달라 쓰지 않았습니다.", out);
+            }
+            out.addAll(G7NvramWrite.diffLines(before, r.region, G7BootEnvCompare.GUEST_START));
+            try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) {
+                f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(r.region);
+            } catch (IOException e) {
+                try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(before); } catch (IOException ignored) { }
+                return new Outcome(false, "쓰는 중 오류: " + e.getMessage() + " (원래 NVRAM 영역을 되돌렸습니다)", out);
+            }
+            out.add("written: generation " + (r.generation - 1) + " -> " + r.generation + ", bank 0x" + Integer.toHexString(r.fromOffset) + " -> 0x" + Integer.toHexString(r.toOffset));
+            return new Outcome(true, LEVELS[level] + ": 이 복제본의 AUX NVRAM을 편집했습니다. 이제 이 복제본을 '일반 부팅'으로 시작하세요.", out);
+        } catch (IOException | RuntimeException e) {
+            return new Outcome(false, "준비하지 못했습니다: " + e.getMessage(), out);
+        }
+    }
+
+    /** Appends what happened to the experiment log (best effort; a log failure never changes the outcome). One header line per call, the plan and diff lines indented. */
+    public static void log(File logFile, String clone, String base, int level, Outcome o) {
+        try (java.io.FileWriter fw = new java.io.FileWriter(logFile, true)) {
+            fw.write("recovery-exp: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + " clone=" + clone + " base=" + base + " level=" + LEVELS[level] + " ok=" + o.ok + " | " + o.message + "\n");
+            for (String l : o.lines) fw.write("  " + l + "\n");
+        } catch (IOException ignored) { }
+    }
+}

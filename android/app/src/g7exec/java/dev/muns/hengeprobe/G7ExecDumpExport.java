@@ -381,11 +381,15 @@ final class G7ExecDumpExport {
         m.append("aircapture_folder=").append(run.air == null ? "NONE (no g7_aircapture folder belongs to this run; an older run's folder is never substituted)" : run.air.getName()).append('\n');
         m.append("pipefail_bundles=").append(airCnt[0] + dumpCnt[0]).append(" (aircapture ").append(airCnt[0]).append(", dump ").append(dumpCnt[0]).append(") segdump_files=").append(airCnt[1] + dumpCnt[1]).append(" (aircapture ").append(airCnt[1]).append(", dump ").append(dumpCnt[1]).append(") aircapture_total_files=").append(airFiles.size()).append('\n');
         m.append("note=originals are not deleted or changed; the app keeps its own copies\n");
+        File recExp = new File(filesDir, "g7_recovery_exp.txt");
+        boolean hasRecExp = recExp.isFile() && recExp.length() > 0 && recExp.length() <= 256 * 1024;
+        m.append("recovery_exp_log=").append(hasRecExp ? "recovery_exp.txt (every Recovery-selection experiment edit made on this phone, all runs; the entry that belongs to this run is the last one before its start time)" : "none").append('\n');
         Tally tally = new Tally();
         try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip.toPath(), StandardOpenOption.CREATE_NEW))) {
             put(z, "export-info.txt", m.toString().getBytes(StandardCharsets.UTF_8), tally);
             if (lagfx != null) putFile(z, "logs/" + lagfx.getName(), lagfx, tally);
             if (cboot != null) putFile(z, "logs/" + cboot.getName(), cboot, tally);
+            if (hasRecExp) putFile(z, "recovery_exp.txt", recExp, tally);
             if (run.air != null) {
                 String ab = run.air.getCanonicalPath() + File.separator;
                 for (File f : airFiles) { String p = f.getCanonicalPath(); if (p.startsWith(ab)) putFile(z, "aircapture/" + p.substring(ab.length()).replace(File.separatorChar, '/'), f, tally); }

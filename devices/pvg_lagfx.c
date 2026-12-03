@@ -18,6 +18,8 @@
    also links (and then refuses at run time) against such a library. */
 #pragma weak lagfx_abi_version
 #pragma weak lagfx_device_new_v2
+/* lagfx_device_gpu_lost(): 1 once the library's Vulkan device is latched lost (VK_ERROR_DEVICE_LOST or a fence that never signals). Newer libraries only: weak, absent = never lost as far as the display policy knows. */
+extern int lagfx_device_gpu_lost(lagfx_device_t *device) __attribute__((weak));
 
 #define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
 struct HvPvgLagfx {
@@ -47,6 +49,12 @@ static bool g_enter(HvPvgLagfx *g) {
     return true;
 }
 static void g_leave(HvPvgLagfx *g) { atomic_fetch_sub(&g->inflight, 1); }
+static HvPvgLagfx *s_lost_g;   /* the glue the display policy's GPU-lost probe asks (set at create, cleared at destroy; g itself is never freed) */
+static int pvg_lagfx_gpu_lost(void) {
+    HvPvgLagfx *g = __atomic_load_n(&s_lost_g, __ATOMIC_ACQUIRE); int r = 0;
+    if (g && lagfx_device_gpu_lost && g_enter(g)) { r = lagfx_device_gpu_lost(g->dev) != 0; g_leave(g); }
+    return r;
+}
 
 /* Guest memory is reached with the address the library computed, unchanged. (An earlier version added the RAM base to any address below it; the
    rings turned out to be 16 KiB-page numbers, so that read the wrong memory.) A failed lookup is logged a few times, with the first bytes at "address +
@@ -232,6 +240,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
         const char *ge = getenv("LAGFX_GAMMA_APPLY");
         if (ge && ge[0] == '1' && !ge[1]) hv_vm_set_scanout_filter(lagfx_display_gamma_apply_bgra8);
     }
+    __atomic_store_n(&s_lost_g, g, __ATOMIC_RELEASE); hv_vm_set_gpu_lost_probe(pvg_lagfx_gpu_lost);   /* host/display_policy.h: a black frame after the GPU is lost gets its own state */
     {
         static int registered;
         s_exit_g = g;
@@ -242,6 +251,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
 
 void hv_pvg_lagfx_destroy(HvPvgLagfx *g) {
     if (!g) return;
+    if (__atomic_load_n(&s_lost_g, __ATOMIC_ACQUIRE) == g) __atomic_store_n(&s_lost_g, NULL, __ATOMIC_RELEASE);
     atomic_store(&g->closing, 1);   /* from here no new MMIO / tick / exit-handler call reaches the library */
     if (s_exit_g == g) s_exit_g = NULL;
     for (int ms = 0; ms < 3000 && atomic_load(&g->inflight) > 0; ms++) {   /* threads already inside finish (the library's own waits are bounded) */

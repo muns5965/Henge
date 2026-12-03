@@ -2226,6 +2226,66 @@ public class G7ExecActivity extends Activity {
     }
 
     /** The preparation of what a new device lacks (ECID, ROM, IPSW) from this screen: the same code as the developer app (VmEcid, RomPrep, IpswDownload); nothing that exists is replaced or re-downloaded. */
+    /** Speed and time left from the bytes received so far (smoothed); the first reading has no speed yet. */
+    private static final class Meter {
+        long t = -1, b = -1; double ema = 0; final long start;
+        Meter(long startBytes) { start = startBytes; }
+        String line(long dn, long total) {
+            long now = System.currentTimeMillis();
+            if (t >= 0 && now > t && dn >= b) { double inst = (dn - b) / ((now - t) / 1000.0); ema = ema == 0 ? inst : 0.8 * ema + 0.2 * inst; }
+            t = now; b = dn;
+            String sp = ema > 1 ? String.format(java.util.Locale.US, "%.1f MiB/s", ema / 1048576.0) : "계산 중";
+            String eta = ema > 1 && total > dn ? hmsText((total - dn) / ema) : "계산 중";
+            return String.format(java.util.Locale.US, "%.2f / %.2f GiB (%.1f%%)\n속도 %s · 남은 시간 %s", dn / 1073741824.0, total / 1073741824.0, 100.0 * dn / Math.max(1, total), sp, eta);
+        }
+    }
+    private static String hmsText(double sec) { long s = (long) sec; return s >= 3600 ? (s / 3600) + "시간 " + (s % 3600 / 60) + "분" : s >= 60 ? (s / 60) + "분 " + (s % 60) + "초" : s + "초"; }
+
+    /** Integrity check of the finished IPSW (no network, nothing is changed) or a re-download into a scratch folder that replaces the old file only after the new one is verified. */
+    private void runIpswJob(final boolean redownload) {
+        if (prepRunning) return;
+        final File exe = new File(nativeDirRef, "libipswdl.so");
+        if (!exe.exists()) { status.setText("libipswdl.so가 이 APK에 없습니다."); return; }
+        final G7ExecLauncher.Preflight pf0 = pfCache;
+        if (pf0 != null && pf0.pending) { status.setText("격리 작업이 끝나지 않은 상태라 IPSW 작업을 하지 않았습니다. 복구를 먼저 끝내세요."); return; }   // NOT !clean: a restored install pair is the normal case here
+        final long need = 16814137790L + 1073741824L;
+        if (redownload && privDir.getUsableSpace() < need) { status.setText(String.format(java.util.Locale.US, "다시 받으려면 여유 공간이 약 %.1f GiB 필요합니다(지금 %.1f GiB). 기존 파일은 그대로입니다.", need / 1073741824.0, privDir.getUsableSpace() / 1073741824.0)); return; }
+        prepRunning = true; prepCancel = false;
+        prepBtn.setVisibility(View.GONE); prepText.setVisibility(View.VISIBLE); prepStop.setVisibility(View.VISIBLE); prepStop.setEnabled(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        final File vmDir = privDir; final int par = ipswParallel();
+        new Thread(() -> {
+            final File workDir = redownload ? new File(vmDir, "ipsw_redl") : vmDir;
+            final IpswDownload d = new IpswDownload(exe, workDir); d.setParallel(par); prepDl = d;
+            runOnUiThread(() -> prepStop.setEnabled(true));
+            final String head = redownload ? "IPSW 다시 받는 중 (새 폴더, 기존 파일은 검증 끝난 뒤에만 교체)\n" : "IPSW 무결성 검사 중 (SHA-256 계산, 네트워크 없음, 아무것도 바꾸지 않음)\n";
+            prepShow(head);
+            final Meter mt = new Meter(0); final long[] lastUi = {0};
+            IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
+                @Override public void onProgress(long dn, long total) {
+                    long now = System.currentTimeMillis(); if (now - lastUi[0] < 1000 || total <= 0) return; lastUi[0] = now;
+                    prepShow(head + mt.line(dn, total));
+                }
+                @Override public void onLine(String line) { }
+            });
+            prepDl = null;
+            String res;
+            if (redownload && r.code == 0) {
+                String why = G7IpswReplace.replace(new File(workDir, G7ExecLauncher.IPSW_NAME), new File(vmDir, G7ExecLauncher.IPSW_NAME), 16814137790L);
+                res = why == null ? "✔ 새 IPSW를 받아 SHA-256을 확인하고 기존 파일을 바꿨습니다." : "✖ " + why;
+            } else if (r.code == 0) res = "✔ IPSW 무결성 검사 통과(SHA-256 일치). 아무것도 바꾸지 않았습니다.";
+            else if (r.code == 6) res = "✖ IPSW의 SHA-256이 기대값과 다릅니다(손상 가능). 아무것도 지우거나 바꾸지 않았습니다. 필요하면 '다시 받기'를 쓰세요.";
+            else if (r.code == 8) res = redownload ? "• 중단했습니다. 받은 부분은 새 폴더에 남아 있고, 다시 받기를 누르면 이어받습니다. 기존 IPSW는 그대로입니다." : "• 검사를 중단했습니다. 아무것도 바꾸지 않았습니다.";
+            else res = "✖ 코드 " + r.code + ": " + r.text + (redownload ? "\n기존 IPSW는 그대로입니다." : "");
+            final String result = res;
+            prepRunning = false;
+            runOnUiThread(() -> {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                prepStop.setVisibility(View.GONE); prepText.setText(result); prepShown = result; stepsShown = ""; refreshSteps();
+            });
+        }, "g7-ipsw").start();
+    }
+
     private static final int[] IPSW_CONN = {1, 2, 4, 8};
     private int ipswParallel() { int v = getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).getInt("ipsw_parallel", 4); for (int c : IPSW_CONN) if (c == v) return v; return 4; }
 
@@ -2249,12 +2309,34 @@ public class G7ExecActivity extends Activity {
         TextView mt = new TextView(this); mt.setText(m.toString()); mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); box.addView(mt);
         box.addView(labelRow("IPSW 다운로드 연결 수(다음 다운로드부터 적용, 저장됨)", connSp));
         if (missing) box.addView(ok);
+        final AlertDialog[] dref = new AlertDialog[1];
+        if (pf.ipsw) {   // the IPSW exists: check it or fetch a fresh copy (the old file is replaced only after the new one is verified)
+            Button chk = new Button(this); chk.setAllCaps(false); chk.setText("IPSW 무결성 검사 (네트워크 없음)"); chk.setOnClickListener(v -> { dref[0].dismiss(); runIpswJob(false); });
+            Button redl = new Button(this); redl.setAllCaps(false); redl.setText("IPSW 다시 받기 (새 폴더에 받아 검증 후 교체)"); redl.setOnClickListener(v -> { dref[0].dismiss(); confirmRedownload(); });
+            box.addView(chk); box.addView(redl);
+        }
         final AlertDialog dlg = new AlertDialog.Builder(this).setTitle(missing ? "설치 파일 준비" : "설치 파일 상태").setView(box).setNegativeButton(missing ? "취소" : "닫기", null).setPositiveButton(missing ? "준비 시작" : "확인", null).create();
+        dref[0] = dlg;
         dlg.setOnDismissListener(x -> getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).edit().putInt("ipsw_parallel", IPSW_CONN[Math.max(0, Math.min(IPSW_CONN.length - 1, connSp.getSelectedItemPosition()))]).apply());
         dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (!missing) { dlg.dismiss(); return; }   // nothing to prepare: information only
             if (!ok.isChecked()) { Toast.makeText(this, "동의에 체크해야 시작합니다.", Toast.LENGTH_SHORT).show(); return; }
             dlg.dismiss(); runPrep(!pf.ecid, !pf.rom, !pf.ipsw);
+        }));
+        dlg.show();
+    }
+
+    private void confirmRedownload() {
+        final CheckBox ok = new CheckBox(this); ok.setText("Apple 서버에서 약 15.7 GiB를 다시 받는 것에 동의합니다."); ok.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); int pd = (int) (16 * getResources().getDisplayMetrics().density); box.setPadding(pd, pd, pd, 0);
+        TextView mt = new TextView(this); mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        mt.setText("기존 IPSW는 지우지 않습니다. 앱 저장소의 새 폴더에 받고, 크기와 SHA-256이 맞을 때만 기존 파일을 바꿉니다. 실패하거나 중단하면 기존 파일이 그대로입니다(중단한 부분은 이어받습니다). 복원 완료 디스크·AUX·ROM·ECID·COW는 건드리지 않습니다.\n\n여유 공간 "
+                + String.format(java.util.Locale.US, "%.1f GiB (필요 약 17.4 GiB)", privDir.getUsableSpace() / 1073741824.0) + "\n연결 수 " + ipswParallel() + "개");
+        box.addView(mt); box.addView(ok);
+        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("IPSW 다시 받기").setView(box).setNegativeButton("취소", null).setPositiveButton("받기 시작", null).create();
+        dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!ok.isChecked()) { Toast.makeText(this, "동의에 체크해야 시작합니다.", Toast.LENGTH_SHORT).show(); return; }
+            dlg.dismiss(); runIpswJob(true);
         }));
         dlg.show();
     }
@@ -2291,13 +2373,13 @@ public class G7ExecActivity extends Activity {
                 else {
                     runOnUiThread(() -> prepStop.setEnabled(true));
                     final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(ipswParallel()); prepDl = d;
-                    final String base = done.toString(); final long[] lastUi = {0};
+                    final String base = done.toString(); final long[] lastUi = {0}; final Meter pmeter = new Meter(0);
                     IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
                         @Override public void onProgress(long dn, long total) {
                             long now = System.currentTimeMillis();
                             if (now - lastUi[0] < 1000 || total <= 0) return;
                             lastUi[0] = now;
-                            prepShow(base + String.format(java.util.Locale.US, "▶ IPSW 받는 중: %.2f / %.2f GiB (%.1f%%)", dn / 1073741824.0, total / 1073741824.0, 100.0 * dn / total));
+                            prepShow(base + "▶ IPSW 받는 중: " + pmeter.line(dn, total));
                         }
                         @Override public void onLine(String line) { }
                     });

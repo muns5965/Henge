@@ -285,7 +285,7 @@ def make(variant, outdir):
     lp_name = ('FEEDBEEF99.img4' if B else 'AB12CD34EF.img4')
     lp_data = (b'\x30\x82\x01\x00' + b'NO-ECID-HERE' * 20) if B else (b'\x30\x82\x01\x00' + b'IM4P' + ecid_der + b'TAIL' * 10)
     isc = {GROUP: {'LocalPolicy': {lp_name: lp_data}, 'Other': {}}}
-    recov = {'ABCDEF01-0000-0000-0000-000000000002': {'readme.txt': b'recovery volume fixture\n'}}
+    recov = {'ABCDEF01-0000-0000-0000-000000000002': {'readme.txt': b'recovery volume fixture\n'}, 'Update': {'restore.log': (b'restore: begin\nrestore: step personalization complete\nERROR: fixture failure at step 3 (not a real error)\nrecovery volume: installed ok\nfinal status: success\n' * 3), 'last_update_result.plist': b'<?xml version="1.0"?>\n<plist><dict><key>Result</key><string>FixtureOK</string></dict></plist>\n'}}
     cs = {}
 
     def mk(cuuid, vols, nblocks_part):

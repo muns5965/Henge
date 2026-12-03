@@ -478,8 +478,9 @@ public final class G7CloneBoot {
         public String verdict() {
             String v = verdictLine;
             if (v == null && resultLine != null && resultLine.startsWith("ui_runner_vm_clone RESULT: OK, boot environment exported") && exitCode != 0) return "내보내기 성공 줄을 남긴 뒤 비정상 종료했습니다(종료 코드 " + exitCode + "). 결과를 신뢰할 수 없습니다: 정상 종료로 보지 않습니다. 가상 머신은 만들지 않았습니다.";
-            if (v == null && resultLine != null && resultLine.startsWith("ui_runner_vm_clone RESULT: OK, boot environment exported")) return "읽기 전용 내보내기가 정상 종료했습니다(종료 코드 " + exitCode + "). 가상 머신을 만들지 않았고 아무것도 쓰지 않았습니다. macOS 부팅 여부는 해당 없음.";
+            if (v == null && resultLine != null && resultLine.startsWith("ui_runner_vm_clone RESULT: OK, boot environment exported")) return "읽기 전용 내보내기가 정상 종료했습니다(종료 코드 " + exitCode + "). ①프로세스 정상 종료 ②내보내기 성공 줄 확인. ③분석 결과가 맞는지는 판정하지 않았습니다(출력의 end 줄·검사합 확인 필요). 가상 머신을 만들지 않았고 아무것도 쓰지 않았습니다. macOS 부팅 여부는 해당 없음.";
             if (v == null && resultLine != null && resultLine.startsWith("ui_runner_vm_clone RESULT: FAILED")) return "러너가 시작 전에 거부/실패로 끝났습니다(종료 코드 " + exitCode + "): " + (resultLine.length() > 200 ? resultLine.substring(0, 200) : resultLine) + ". 가상 머신은 시작되지 않았습니다.";
+            if (v == null && exitCode == 0 && resultLine == null) return "러너가 종료 코드 0으로 끝났지만 결과 줄이 없습니다. 결과 확인 불가(정상으로 보지 않음, 원인 미확인). macOS 부팅 성공 여부는 판정하지 않았습니다.";
             if (v == null) return "러너가 결과 줄을 남기지 않고 끝났습니다(종료 코드 " + exitCode + "). VM 종료 확인 없음, 원인 미확인(비정상 종료 가능). macOS 부팅 성공 여부는 판정하지 않았습니다.";
             java.util.regex.Matcher m = VERDICT.matcher(v);
             if (!m.matches()) return "러너의 결과 줄을 해석하지 못했습니다. macOS 부팅 성공 여부는 판정하지 않았습니다.";

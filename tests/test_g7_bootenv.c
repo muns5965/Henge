@@ -55,6 +55,10 @@ static void xattr_rec(G7BeFs *f, uint64_t id, const char *name, const char *data
     size_t dl = data ? strlen(data) + 1 : 0; put16(v, data ? 2 : 0); put16(v + 2, (unsigned)dl); if (data) memcpy(v + 4, data, dl);
     g7be_fs_leaf(f, k, (uint32_t)(10 + nl), v, (uint32_t)(4 + dl));
 }
+static void xattr_rec_raw(G7BeFs *f, uint64_t id, const char *name, unsigned fl) {
+    uint8_t k[80], v[16]; size_t nl = strlen(name) + 1; put64(k, ((uint64_t)4 << 60) | id); put16(k + 8, (unsigned)nl); memcpy(k + 10, name, nl); memset(v, 0, sizeof v); put16(v, fl);
+    g7be_fs_leaf(f, k, (uint32_t)(10 + nl), v, 4);
+}
 static void test_inode_xattrs(void) {
     G7BeFs f; memset(&f, 0, sizeof f);
     inode_rec(&f, 100, 0120755, 0, 0, 0, 0);                         /* symlink: no data stream, size 0 */
@@ -62,19 +66,55 @@ static void test_inode_xattrs(void) {
     inode_rec(&f, 101, 0100644, 0x40000, 123456789, 0, 0);            /* compressed: no data stream, uncompressed size in the inode */
     xattr_rec(&f, 101, "com.apple.decmpfs", NULL); xattr_rec(&f, 101, "com.apple.ResourceFork", NULL);
     inode_rec(&f, 102, 0100644, 0, 0, 1, 4096);                       /* plain file with a data stream */
-    qsort(f.ino, f.nino, sizeof *f.ino, g7be_cmp_ino);
+    qsort(f.ino, f.nino, sizeof *f.ino, g7be_cmp_ino); size_t orph0 = g7be_fs_apply_xa(&f); CHECK(orph0 == 0, "every xattr found its inode (%zu orphans)", orph0);
     const G7BeIno *a = g7be_ino(&f, 100), *b = g7be_ino(&f, 101), *c = g7be_ino(&f, 102);
     CHECK(a && a->size == 0 && !a->has_dstream && a->xa_symlink && a->mode == 0120755, "symlink inode: size 0, no dstream, symlink xattr, mode 0120755");
     CHECK(a && a->sym_off != 0xFFFFFFFFu && a->sym_len == 36 && !strcmp(f.names + a->sym_off, "../../Recovery/arm64eBaseSystem.dmg"), "symlink target read from the embedded xattr");
     CHECK(b && b->size == 0 && b->xa_decmpfs && b->xa_rsrc && (b->flags & 0x40000) && b->uncompressed == 123456789, "compressed file: decmpfs + resource fork seen, uncompressed size from the inode");
     CHECK(c && c->size == 4096 && c->has_dstream && !c->xa_decmpfs && !c->xa_symlink, "plain file: data stream size, no xattr flags");
-    inode_rec(&f, 200, 0100644, 0, 0, 1, 10); xattr_rec(&f, 999, "com.apple.decmpfs", NULL);   /* an xattr of ANOTHER object id must not attach to the inode just seen */
-    { const G7BeIno *d = &f.ino[f.nino - 1]; CHECK(d->id == 200 && d->n_xattr == 0 && !d->xa_decmpfs, "xattr with a different object id is not attached to the previous inode"); }
-    f.nino = 0; xattr_rec(&f, 5, "com.apple.decmpfs", NULL);
-    CHECK(f.nino == 0, "xattr without a preceding inode record is ignored");
+    /* object-id based: xattrs of another id, xattrs that arrive BEFORE their inode, several xattrs, interleaved ids, a decmpfs header, a stream xattr, an orphan */
+    { G7BeFs g; memset(&g, 0, sizeof g);
+      xattr_rec(&g, 300, "com.apple.ResourceFork", NULL);            /* arrives first */
+      inode_rec(&g, 300, 0100644, 0x40000, 5000, 0, 0);
+      xattr_rec(&g, 301, "com.apple.decmpfs", NULL);                   /* another id between two xattrs of 300 */
+      xattr_rec(&g, 300, "com.apple.decmpfs", NULL);
+      inode_rec(&g, 301, 0100644, 0, 0, 1, 77);
+      xattr_rec(&g, 999, "com.apple.decmpfs", NULL);                   /* orphan */
+      xattr_rec_raw(&g, 301, "com.apple.ResourceFork", 1);             /* STREAM xattr */
+      qsort(g.ino, g.nino, sizeof *g.ino, g7be_cmp_ino); size_t orph = g7be_fs_apply_xa(&g);
+      const G7BeIno *x = g7be_ino(&g, 300), *y = g7be_ino(&g, 301);
+      CHECK(x && x->n_xattr == 2 && x->xa_rsrc && x->xa_decmpfs, "inode 300 got both xattrs although one arrived before the inode and another id came between them");
+      CHECK(y && y->n_xattr == 2 && y->xa_decmpfs && y->xa_rsrc && y->xa_stream && y->size == 77, "inode 301 got its own xattrs (incl. a stream one) and none of 300's");
+      CHECK(orph == 1, "an xattr without an inode is counted as an orphan, not attached (%zu)", orph);
+      g7be_fs_free(&g); }
+    { G7BeFs g; memset(&g, 0, sizeof g);   /* decmpfs header: 'fpmc' magic, type, uncompressed size */
+      uint8_t k[40], v[60]; memset(v, 0, sizeof v); put64(k, ((uint64_t)4 << 60) | 400); put16(k + 8, 18); memcpy(k + 10, "com.apple.decmpfs", 18);
+      put16(v, 2); put16(v + 2, 16); memcpy(v + 4, "fpmc", 4); v[8] = 7; put64(v + 12, 123456789ull);
+      g7be_fs_leaf(&g, k, 28, v, 20); inode_rec(&g, 400, 0100644, 0x40000, 0, 0, 0); g7be_fs_apply_xa(&g);
+      const G7BeIno *z = g7be_ino(&g, 400); CHECK(z && z->cmp_type == 7 && z->cmp_size == 123456789ull, "decmpfs header read: type 7 (LZVN-family), uncompressed size from the xattr");
+      g7be_fs_free(&g); }
     g7be_fs_free(&f);
 }
 
+static void dir_rec(G7BeFs *f, uint64_t parent, const char *name, uint64_t child, unsigned dtype) {
+    uint8_t k[100], v[18]; size_t nl = strlen(name) + 1; put64(k, ((uint64_t)9 << 60) | parent); k[8] = (uint8_t)(nl | 0); k[9] = 0; k[10] = 0; k[11] = 0x12; memcpy(k + 12, name, nl);   /* hashed key: u32 (hash<<10 | len) */
+    uint32_t hl = (0x123456u << 10) | (uint32_t)nl; k[8] = (uint8_t)hl; k[9] = (uint8_t)(hl >> 8); k[10] = (uint8_t)(hl >> 16); k[11] = (uint8_t)(hl >> 24);
+    memset(v, 0, sizeof v); put64(v, child); put16(v + 16, dtype); g7be_fs_leaf(f, k, (uint32_t)(12 + nl), v, 18);
+}
+static void test_resolve(void) {
+    G7BeFs f; memset(&f, 0, sizeof f);
+    dir_rec(&f, 2, "a", 10, 4); dir_rec(&f, 2, "b", 12, 4); dir_rec(&f, 10, "link", 11, 10); dir_rec(&f, 12, "real.dmg", 13, 8); dir_rec(&f, 10, "abslink", 14, 10); dir_rec(&f, 10, "loop", 15, 10);
+    inode_rec(&f, 10, 040755, 0, 0, 0, 0); inode_rec(&f, 12, 040755, 0, 0, 0, 0); inode_rec(&f, 11, 0120755, 0, 0, 0, 0); inode_rec(&f, 13, 0100644, 0, 0, 1, 5000); inode_rec(&f, 14, 0120755, 0, 0, 0, 0); inode_rec(&f, 15, 0120755, 0, 0, 0, 0);
+    xattr_rec(&f, 11, "com.apple.fs.symlink", "../b/real.dmg"); xattr_rec(&f, 14, "com.apple.fs.symlink", "/b/real.dmg"); xattr_rec(&f, 15, "com.apple.fs.symlink", "loop");
+    qsort(f.dr, f.ndr, sizeof *f.dr, g7be_cmp_drec); qsort(f.ino, f.nino, sizeof *f.ino, g7be_cmp_ino); g7be_fs_apply_xa(&f);
+    uint8_t t = 0;
+    CHECK(g7be_resolve(&f, 10, "../b/real.dmg", 0, &t) == 13 && t == 8, "relative path with .. resolves");
+    CHECK(g7be_resolve(&f, 10, "link", 0, &t) == 13, "a relative symlink is followed (link -> ../b/real.dmg)");
+    CHECK(g7be_resolve(&f, 10, "abslink", 0, &t) == 13, "an absolute symlink is followed from the volume root");
+    CHECK(g7be_resolve(&f, 10, "loop", 0, &t) == 0, "a symlink loop is cut after 8 hops, not followed forever");
+    CHECK(g7be_resolve(&f, 10, "../b/missing", 0, &t) == 0, "a missing target resolves to 0");
+    g7be_fs_free(&f);
+}
 static void test_boot_volume_guid(void) {
     char o[37];
     CHECK(!g7be_guid_swap("EF57347C-0000-AA11-AA11-00306543ECAC", o) && !strcmp(o, "7C3457EF-0000-11AA-AA11-00306543ECAC"), "APFS type GUID: raw byte order -> GPT notation (reviewer's 004 values)");
@@ -92,7 +132,7 @@ static void test_boot_volume_guid(void) {
 }
 
 int main(int argc, char **argv) {
-    test_inode_xattrs(); test_boot_volume_guid();
+    test_inode_xattrs(); test_boot_volume_guid(); test_resolve();
     if (argc < 3) { fprintf(stderr, "usage: %s FIXTURE_DIR OUT_DIR\n", argv[0]); return 2; }
     char dA[600], aA[600], dB[600], aB[600], rom[600], oA[600], oB[600];
     snprintf(dA, sizeof dA, "%s/diskA.img", argv[1]); snprintf(aA, sizeof aA, "%s/auxA.img", argv[1]); snprintf(dB, sizeof dB, "%s/diskB.img", argv[1]);
@@ -116,7 +156,14 @@ int main(int argc, char **argv) {
     CHECK(count(A, "g7-bootenv: apfs-volume ") == 5, "A: five APFS volumes (%d)", count(A, "g7-bootenv: apfs-volume "));
     CHECK(count(A, "listed=no(") == 2, "A: System and Data are not walked (%d)", count(A, "listed=no("));
     CHECK(strstr(A, "arm64eBaseSystem.dmg") != NULL, "A lists arm64eBaseSystem.dmg");
-    CHECK(strstr(B, "arm64eBaseSystem.dmg") == NULL, "B has no arm64eBaseSystem.dmg");
+    CHECK(strstr(A, "g7-bootenv: update-file ") && strstr(A, "restore.log") && strstr(A, "last_update_result.plist"), "A: restore.log and last_update_result.plist are analysed");
+    CHECK(strstr(A, "update-text") && strstr(A, "ERROR: fixture failure") && strstr(A, "FixtureOK"), "A: matching log lines and the plist text are shown (escaped)");
+    CHECK(count(A, "update-text") <= 200, "the update text is bounded (%d lines)", count(A, "update-text"));
+    CHECK(strstr(A, "g7-bootenv: recovery-image ") && strstr(A, "udif_trailer=") && strstr(A, "head_sha256="), "A: the BaseSystem image is read (hash of the first bytes, trailer check)");
+    CHECK(strstr(A, "rp0_candidate=/") && !strstr(A, "boot/\""), "A: rp0 candidates are plain paths");
+    CHECK(strstr(A, "nvram-recovery-plan") && strstr(A, "write=none(read-only)") && !strstr(A, "write=yes"), "A: the NVRAM plan is read-only");
+    CHECK(strstr(B, "update-file") != NULL, "B: the Update files are read too");
+    CHECK(strstr(B, "kind=f size=") == NULL || !strstr(B, "BaseSystem.dmg\"") , "B has no arm64eBaseSystem.dmg listing"); CHECK(!strstr(B, "g7-bootenv: recovery-image ") && strstr(B, "basesystem=absent") && !strstr(B, "basesystem=present"), "B: no recovery-image line, the Recovery target says basesystem=absent");
     CHECK(count(A, "g7-bootenv: localpolicy ") == 1 && strstr(A, "ecid_bytes_inside=yes"), "A: one LocalPolicy file, ECID bytes inside yes");
     CHECK(count(B, "g7-bootenv: localpolicy ") == 1 && strstr(B, "ecid_bytes_inside=no"), "B: one LocalPolicy file, ECID bytes inside no");
     CHECK(count(A, "g7-bootenv: nvram-bank ") == 2 && count(A, "adler=ok") == 2, "A: two NVRAM banks, both Adler ok (%d)", count(A, "adler=ok"));

@@ -425,6 +425,17 @@ public class G7CloneBootTest {
         Fake rcrash = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 139, false);
         G7CloneBoot.Start rc2 = G7CloneBoot.startWith(sp(rcrash), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rc2.run);
         check("RESULT: OK followed by a non-zero exit code is NOT a normal end", rc2.started && rc2.run.verdict().contains("비정상 종료했습니다") && !rc2.run.verdict().startsWith("읽기 전용 내보내기가 정상"));
+        {   // the (output, exit code) matrix: process end, export success and result validity are three different things
+            String rOk = "ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", rBad = "ui_runner_vm_clone RESULT: FAILED, the boot environment could not be exported\n";
+            Object[][] m = {{rOk, 0, "정상 종료했습니다", null}, {rOk, 1, "비정상 종료했습니다", "읽기 전용 내보내기가 정상"}, {rOk, 139, "비정상 종료했습니다", "읽기 전용 내보내기가 정상"},
+                            {rBad, 0, "실패", "읽기 전용 내보내기가 정상"}, {rBad, 1, "실패", "읽기 전용 내보내기가 정상"}, {"", 0, "결과 확인 불가", "읽기 전용 내보내기가 정상"}, {"", 137, "결과 줄을 남기지 않고", "읽기 전용 내보내기가 정상"}};
+            for (Object[] row : m) {
+                Fake fk = new Fake((String) row[0], (Integer) row[1], false);
+                G7CloneBoot.Start ms = G7CloneBoot.startWith(sp(fk), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(ms.run);
+                String vd = ms.run.verdict();
+                check("matrix RESULT=" + (((String) row[0]).isEmpty() ? "none" : ((String) row[0]).contains("OK") ? "OK" : "FAILED") + " exit=" + row[1] + " -> '" + row[2] + "'", ms.started && vd.contains((String) row[2]) && (row[3] == null || !vd.startsWith((String) row[3])));
+            }
+        }
         Fake rbad = new Fake("ui_runner_vm_clone RESULT: FAILED, the boot environment could not be exported\n", 1, false);
         G7CloneBoot.Start rb = G7CloneBoot.startWith(sp(rbad), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rb.run);
         check("RESULT: FAILED is reported as failed, not as OK", rb.started && rb.run.verdict().contains("실패") && !rb.run.verdict().contains("정상 종료"));

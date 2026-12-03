@@ -1784,3 +1784,16 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
   - **xattr 연결**: 이미 직전 inode의 object id가 같을 때만 붙도록 되어 있었다. 다른 id의 xattr가 붙지 않는 시험 추가. 실제 IPSW 복원 디스크에서의 B-tree 순회 순서는 여전히 미검증(단위시험은 합성 자료).
   - **boot-volume GUID**: 검토문의 004 값으로 확인된 규칙 — NVRAM 문자열은 바이트 순서 그대로, GPT 출력은 앞 3개 필드(4·2·2바이트)가 뒤바뀜. 종류 GUID·파티션 GUID는 변환하면 일치, 세 번째 볼륨 그룹 UUID는 **변환하지 않고** 그대로 일치. `g7be_guid_swap()`과 내보내기 줄 `boot-volume-check type_gpt= part_gpt= group_uuid= part_in_gpt= type_in_gpt=`(디스크 GPT에서 실제로 찾았는지 자동 대조)를 추가. 호스트 시험으로 검토문 값(EF57347C… ↔ 7C3457EF…)을 확인. 이는 검토문에 적힌 값을 근거로 한 변환 규칙이며, 제가 원본 로그를 다시 읽은 것은 아니다.
   - **하지 않은 것**: 004 System Recovery 경로(02BEDC07…)와 LocalPolicy·심볼릭 링크의 자동 대조, Update 볼륨 로그 분석, BaseSystem.dmg 실제 데이터 읽기, Recovery 선택 기능 구현(#15 분석 중 유지), 모든 기기 검증.
+
+## 210. 통합 읽기 전용 진단: Recovery 대상 대조 · BaseSystem 데이터 읽기 · Update 로그 · NVRAM 후보 · 판정 매트릭스 (25ca213f)
+
+이번 변경은 **진단 기능**이며 Recovery 선택 기능의 구현·완성이 아니다(#15 분석 중 유지). 모두 호스트 합성 fixture로만 시험했고 실제 IPSW 복원 디스크·기기에서는 확인하지 않았다. `host/g7_bootenv.h`의 새 출력 줄(전부 읽기 전용, 아무것도 쓰지 않음):
+  - **xattr를 object id 기반으로 수집**(`G7BeXa`): 순서·leaf 경계·다른 id가 끼어드는 경우에 의존하지 않고 순회 뒤 같은 id의 inode에 붙임. inode보다 먼저 온 xattr, 복수 xattr, 스트림 xattr, 고아 xattr(셈만 하고 붙이지 않음) 시험. decmpfs 헤더(유형·압축 해제 크기)를 읽음. `apfs-vol-tree`에 `xattrs=… xattr_orphans=…` 추가.
+  - **`recovery-image`**: `…BaseSystem.dmg` 항목마다 종류·데이터 위치(extents/symlink/compressed-decmpfs/no-data-stream)·논리/저장 크기·extent 수와 바이트·앞 64 KiB 해시·앞 8바이트·UDIF 꼬리 `koly` 확인·암호화 표시·읽기 실패 여부. 심볼릭 링크는 같은 볼륨 안에서 대상을 따라가(상대/절대, `..`, 최대 8단계) 대상도 같은 줄 형식으로 검사. 전체 복사는 하지 않음. 압축(decmpfs/rsrc)된 데이터의 실제 압축 해제는 하지 않는다(확인 불가로 표시).
+  - **`recovery-target` / `recovery-target-boot`**: Preboot의 `/<UUID>` 디렉터리마다 어느 볼륨의 uuid/그룹에 해당하는지, `boot/<hash>` 디렉터리 수, 각 hash의 BaseSystem 유무·크기, LocalPolicy 파일 수, 검토문이 적은 System Recovery UUID(3D3287DE-280D-4619-AAAB-D97469CA9C71)와 같은지, 예상 rp0 경로(`rp0_candidate`). 경로에 쓰이는 이름은 안전 문자만 남김.
+  - **`boot-volume-check`**: 원본 GUID 3개, 정규화(앞 3필드 바이트 교환) 값, GPT 종류·파티션 일치와 인덱스, **교환 없이도 일치하는지**(인코딩 가정 점검), APFS 컨테이너 일치, 볼륨 그룹 일치(그룹 UUID는 교환하지 않음; 현재 확보한 사례에 맞는 규칙이며 모든 환경에서의 인코딩은 미검증), Recovery 대상(Preboot 그룹 디렉터리+boot hash) 일치. 뱅크마다 값이 다르면 `banks_differ=yes`.
+  - **`update-file` / `update-text`**: `restore.log`(뒤 256 KiB 안에서 error·fail·recovery·bootstrap·result 등을 포함한 줄과 마지막 15줄, 최대 90줄)와 `last_update_result.plist`(XML이면 줄, 이진이면 문자열만; 최대 80줄)를 이스케이프해서 출력. 크기·해시·읽은 구간 표시.
+  - **`nvram-recovery-plan`**: 가장 높은 세대 뱅크의 boot-command·recovery-boot-mode·boot-volume·iboot-failure-reason·boot-breadcrumbs·failboot-breadcrumbs의 현재 상태(없음/있음·길이·섹션)와 검토문이 적은 001 후보값. `verified_on_device=no write=none(read-only)`로 표시, 어떤 값도 쓰지 않음.
+  - **판정 매트릭스**: RESULT×종료 코드 7조합 JVM 시험(OK/0 정상, OK/1·139 비정상, FAILED/0·1 실패, 결과 없음/0 확인 불가, 결과 없음/137 비정상). 정상 문구는 ①프로세스 정상 종료 ②내보내기 성공 줄 확인 ③분석 결과 정확성은 판정하지 않음을 구분해서 표시.
+  - 호스트 시험: bootenv 시험 통과(fixture A/B, 훼손 사본 60개 ASAN/UBSAN), 런처 JVM PASS 1118, 소스 규칙 OK.
+  - **알 수 없는 것**: 실제 004에서 BaseSystem 0 B가 심볼릭 링크인지 압축인지 데이터 스트림 누락인지(다음 읽기 전용 내보내기 1회), 압축 파일 내용, 실제 복원 디스크에서의 B-tree 순회, iBoot가 편집 변수를 따르는지, 변수값 형식.

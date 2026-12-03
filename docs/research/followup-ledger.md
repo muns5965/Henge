@@ -1750,3 +1750,9 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
 - **시험 하니스 누수(lagfx ff3ab1a)**: `unmk()`로 제품 순서 해제. LeakSanitizer 보고 11/10/12/22/108 → 3/2/2/2/4. 남은 제품 측 2건(의도된 동작으로 보임): 컴파일 워커가 종료 시한을 넘기면 파이프라인 객체를 해제하지 않음(3024 B), 실패한 fence 대기 뒤 fence 미해제(192 B). 다른 8개 시험은 미수정.
 - **통합**: lagfx d7e8d31(병합) meson 249 OK / 0 FAIL, pin 갱신. Henge JVM 전부 통과, 화면 시험·pvg·c1vm·소스 검사 통과.
 - **하지 않은 것**: 541 결합 포맷 구현, -13 자동 재시도, 장치 재생성 설계, VBL 기기 판정, #15 Recovery(기기 내보내기 대기), 실제 기기 검증 전부.
+- **205 (12/3 10:50, 10:22 검토문 b8cf0d40 처리 통합)**
+  - **격리 v2(lagfx 03744f2)**: 키에 파이프라인 descriptor 해시(`desc=`, 첨부 포맷·샘플 수·블렌드·정점 배치) 포함, 라이브러리 빌드 해시(`lib=`)와 실행 id(`run=`), 줄당 영향 파이프라인 수 `n=`. 증거 수준: STRONG(`why=compile`, 그 파이프라인 컴파일 중 DEVICE_LOST)만 즉시 적용, SUSPECT(exec/pending)는 n=1이거나 서로 다른 2회 실행에서 기록된 경우만 적용, 나머지는 SUSPECT_PENDING(기록·계수만, 적용 안 함). 모드 `LAGFX_QUARANTINE_MODE`: apply만 건너뜀, 미지정·record는 기록 전용. v1 줄은 계수만 하고 적용하지 않음. **Henge 앱: 기본 OFF, "격리 기록만" / "격리 적용" / "격리 목록 초기화" 체크박스(전부 기본 꺼짐)**. 호스트 시험은 lavapipe 주입 손실뿐 — Turnip 실제 효과 미검증.
+  - **병합(lagfx 7fe2405, meson 252 OK / 0 FAIL / skip 3(fixture·spirv-val 없음))**: agent/int64-b(구조체 멤버 인덱스·배열 길이 64비트 상수는 항상 32비트 OpConstant, ExtractDynamic 결과 변환 허용, 렌더 동등 약 199만 픽셀 비트 일치), agent/fmt541(`LAGFX_422F_RGB541=1` 옵트인 변환, 쓰기 반영 없음 — 의미 전부 가정), agent/gpucompat-msaa(MSAA 해결 3종·fetch 제거 대조·인덱스/인스턴스 draw). tests/meson.build 충돌은 양쪽 유지로 해결.
+  - **화면 정책 v2**: 5초 읽기 실패를 제거로 보지 않음. 부트 프레임버퍼 복귀는 디스플레이 epoch 변경(게스트의 디스플레이 페이지 재공지) 또는 머신 리셋일 때만. 31개 시험.
+  - **Henge pin**: LAGFX_SHA / G7_LAGFX_SHA → 7fe2405.
+  - **하지 않은 것**: 제품 측 누수 2건 분류, -13 자동 재시도, Compute 204, 541 의미 검증, #15 Recovery, VBL 판정, 기기 검증 전부.

@@ -1902,3 +1902,8 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
   - **S8 Legacy 확인(리뷰 요구)**: lagfx de87c09를 새 빌드 디렉터리에서 처음부터 빌드(662 타깃)하고 강제 Legacy 시험 6건(arm64 exec render, render compat, exec depth/stencil+EDS1, MSAA 경로, 프레임버퍼 캐시 6칸, fallback 화소 동일) 통과. 실기기 S8 확인은 아직 아니다.
   - **CI 기준 빌드**: 79c527e의 CI 3종 성공 → 기기 검증용 고정. 이후 커밋은 개발용.
   - **하지 않은 것**: 기기 실행, 저장 화면에서 원본 항목의 의존 COW 표시, 복원 직후 자동 COW(복원 종료 이벤트 연결 — 현재는 단계 4 버튼에서 자동), S26·S8 기기 시험.
+
+## 221. upstream 대비 변경 1차 감사(#41 원칙 재확립)
+
+검토(공통 소스 유지·Android 분리)를 받아 `git merge-base`(17e9ed9) 기준으로 실측했다. 추가 776·수정 89·삭제 0, 수정 파일의 줄 변화 +7,724/-777. 원본 경로에 영향을 줄 수 있는 후보 1건을 구체화했다: `host/disk.c`가 쓰기 열기마다 배타 flock을 건다(COW 기준 보호용이지만 Apple 경로에도 적용). 삭제량이 큰 `img4.c`·`libusbmuxd.c`·`xhci.c`·`vm.c`·`pvg_lite.c`는 함수 단위 대조가 남았다. 상세: `docs/research/upstream-diff-audit.md`.
+  - **하지 않은 것**: 함수 단위 대조, flock 조건부 전환(Apple 시험 없이 바꾸면 COW 기준 보호가 약해져 보류), Apple 기기 회귀 확인.

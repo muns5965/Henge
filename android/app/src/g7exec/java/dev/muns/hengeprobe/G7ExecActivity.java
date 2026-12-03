@@ -1662,7 +1662,7 @@ public class G7ExecActivity extends Activity {
         if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 검사하세요(GPU를 함께 쓰면 결과를 해석하기 어렵습니다)."); return; }
         final android.widget.Spinner dsp = new android.widget.Spinner(this);
         dsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.VK_DRIVER_LABELS));
-        new android.app.AlertDialog.Builder(this).setTitle("GPU 호환 검사: 드라이버 선택").setView(dsp).setNegativeButton("취소", null).setPositiveButton("검사 시작", (d, w) -> {
+        new android.app.AlertDialog.Builder(this).setTitle("GPU 호환 검사: 드라이버 선택").setView(dsp).setNegativeButton("취소", null).setNeutralButton("전체 일괄 + ZIP", (d, w) -> runGpuCompatBatch()).setPositiveButton("검사 시작", (d, w) -> {
             final int vk = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, dsp.getSelectedItemPosition()));
             if (!G7GpuCompat.isPackaged(nativeDirRef, vk)) { status.setText("이 APK에는 선택한 드라이버(" + G7CloneBoot.vkDriverName(vk) + ")용 GPU 호환 검사 파일이 없습니다."); return; }
             status.setText("GPU 호환 검사 중(" + G7CloneBoot.vkDriverName(vk) + ", 최대 " + G7GpuCompat.timeoutS + "초)…");
@@ -1682,6 +1682,26 @@ public class G7ExecActivity extends Activity {
                 });
             }, "g7-gpucompat").start();
         }).show();
+    }
+
+    /** One tap: the probe on every packaged driver in turn, one ZIP (reports + summary) that is shared right away. */
+    private void runGpuCompatBatch() {
+        if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 검사하세요."); return; }
+        final String dev = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (SDK " + android.os.Build.VERSION.SDK_INT + ")";
+        status.setText("GPU 호환 일괄 검사 시작(드라이버마다 최대 " + G7GpuCompat.timeoutS + "초)…");
+        new Thread(() -> {
+            G7GpuCompatBatch.Result br = null; String err = null;
+            try { br = G7GpuCompatBatch.runAll(nativeDirRef, getFilesDir(), dev, G7ExecLauncher.LAGFX_SHA, t -> runOnUiThread(() -> status.setText(t))); }
+            catch (Throwable t) { err = "일괄 검사 중 오류: " + t; }
+            final G7GpuCompatBatch.Result r = br; final String e = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (r == null) { status.setText(e); return; }
+                status.setText("일괄 검사 종료(실행 " + r.ran + ", APK에 없음 " + r.notPackaged + "): " + r.zip.getName());
+                if (r.ran == 0) return;
+                try { shareZip(r.zip); } catch (RuntimeException ex) { status.setText("ZIP 공유 실패: " + ex.getClass().getSimpleName() + " (" + r.zip.getName() + " 은 앱 안에 있습니다)"); }
+            });
+        }, "g7-gpucompat-batch").start();
     }
 
     /** ONE export for everything a run leaves: every VM boot is listed (newest first, the newest preselected, with clone / time / driver / APK and what exists for it), and the ZIP of the chosen run holds exactly

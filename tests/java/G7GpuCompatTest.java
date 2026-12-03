@@ -43,6 +43,18 @@ public class G7GpuCompatTest {
         check("driver init failure is named", r.verdict.contains("Turnip 초기화 실패"));
 
         check("verdict() on empty output", G7GpuCompat.verdict("", 0, false).contains("케이스 결과 없음"));
+
+        // batch: system driver packaged only -> turnip entries are "not packaged", zip holds summary + one report
+        Path d2 = Files.createTempDirectory("g7gcb"); File out2 = Files.createTempDirectory("g7gcbo").toFile();
+        fake(d2, "echo 'msaa4_resolve_rp PASS px'\necho 'RESULT PASS (1 cases)'\nexit 0\n");
+        G7GpuCompatBatch.Result br = G7GpuCompatBatch.runAll(d2.toFile(), out2, "S26", "abc", null);
+        check("batch ran 1, 2 not packaged", br.ran == 1 && br.notPackaged == 2);
+        check("batch summary names every driver", br.summary.contains("system: msaa4_resolve_rp=PASS") && br.summary.contains("turnip: 이 APK에 없음") && br.summary.contains("turnip-a8xx: 이 APK에 없음"));
+        java.util.Set<String> names = new java.util.TreeSet<>();
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(br.zip)) { for (java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries(); en.hasMoreElements();) names.add(en.nextElement().getName()); }
+        check("batch zip = summary + 1 report", names.size() == 2 && names.contains("summary.txt"));
+        G7GpuCompatBatch.Result none = G7GpuCompatBatch.runAll(Files.createTempDirectory("g7gcn").toFile(), out2, "x", "y", null);
+        check("batch with nothing packaged runs nothing", none.ran == 0 && none.notPackaged == 3);
         System.out.println(fails == 0 ? "ALL OK" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

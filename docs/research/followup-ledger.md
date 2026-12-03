@@ -1883,3 +1883,11 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
   - **C spirv-opt 자산 "10개 누락" 정정**: 누락이 아니라 입력과 같거나(중복 제거) 약 9.5 MB로 너무 커서 일부러 뺀 변형이다(`assets/red/MANIFEST.txt` 2~4행, 현재 38개 파일 25 MB). 사다리의 "CRASH" 표기는 ledger 이전 항목에서 이미 "실행 안 됨"으로 정정됐다. 크기 제한을 풀 필요가 있는지는 별도 판단 사항.
   - **집계 통일**: 요약 줄이 #10·#14를 "부분 구현"으로 적고 있어 표 행(#10 구현 완료·호스트 시험 통과, #14 분석 중)과 달랐다. 행을 기준으로 요약 줄을 14 / 6 / 14 / 8로 고치고 `tools/report-status.sh`가 줄과 행이 다르면 실패하도록 했다.
   - **하지 않은 것**: S8 Legacy Render Pass 미전환 호출부 전환, Dynamic Rendering 강제 비활성화 시험 환경, 재현기·GPU 호환 검사에서 외부 드라이버 선택, 통합 독립 시험 화면, UI(확대·전체화면·터치·설치 이어하기), 네트워크·사운드 조사 — 이번 턴에는 착수하지 못했다.
+
+## 219. 정정: S8 Legacy Render Pass "미전환 호출부" 목록은 낡은 정보였다
+
+ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build, arm64_exec_run"을 ledger 215·216·217·218의 문서와 이전 보고가 그대로 되풀이했고, 검토 3건(d76ab9ad·dbe3280d·efad6b41)도 그 목록을 전제로 했다. lagfx `de87c09` 소스를 직접 확인한 결과(호스트 소스 판독, 기기 아님):
+  - `lagfx_vk_render_backend() == LAGFX_RENDER_LEGACY` 분기가 `draw_record.c`, `render_encoder.c`(`begin_legacy`: MSAA·resolve·깊이/스텐실 resolve·fetch 포함), `arm64_exec_run.c`(765·899·1713행), `pipeline.c`(passthrough·cursor), `composite.c`, `draw_emit.c`에 있다. `lagfx_vk_init`은 동적 렌더링이 없다는 이유로 거부하지 않는다.
+  - 강제 Legacy 시험이 이미 여럿 있다: arm64 exec render(legacy forced), arm64 render compat(legacy forced), msaa guest path(legacy VkRenderPass, 프레임버퍼 캐시 6칸 포함), depth/stencil resolve(Vulkan 1.1 시뮬레이션) 등. 기존 빌드로 3건을 다시 돌려 모두 OK(lavapipe + validation; 빌드 디렉터리가 소스 최신인지는 확인하지 않았다).
+  - 따라서 "S8 Legacy 경로 전환"이라는 구현 과제는 코드 기준으로는 대부분 끝나 있고, **남은 것은 S8 실기기에서의 실행 확인**(프레임버퍼 캐시 가득 참 수정 후 Draw 누락 749건의 재확인)이다. 이전 보고에서 이 항목을 "미구현"으로 쓴 것은 잘못이며 정정한다. 아직 남은 Legacy 제한은 `render_pass.h` 머리말의 "NOT here yet"(다중 서브패스 등)뿐이다.
+  - 내가 잘못 전제한 것: ledger 215~218의 해당 문장. 같은 이유로 "다음 작업 3. S8 Legacy 전환"도 철회한다.

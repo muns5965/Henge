@@ -36,6 +36,6 @@
 - GPU ID(예: Y700 device id)로 드라이버를 **자동 선택**하는 기능: 현재는 사용자가 드라이버를 직접 고름. 기본값은 System 유지(기본 드라이버 오류를 Turnip으로 우회하지 않는다는 원칙).
 - 외부 드라이버의 **GPU 세대·ABI 호환 판정과 실제 동작 확인**: 없음(구조 검사와 SHA-256 기록까지). 호환 검사·재현 실행기에서 외부 드라이버 선택: 없음.
 - **Lavapipe 참조 실행**을 앱 선택지로: 없음(호스트 시험에서만 사용).
-- **Vulkan 기능 검사 기반 렌더링 경로 자동 선택**: 라이브러리 초기화(`lagfx_vk_init`)가 동적 렌더링 유무로 경로를 가르는 부분은 있으나, 미전환 경로(draw_record·render_encoder·pipeline_build 등)는 동적 렌더링 전용(ledger 287~316). 사용자가 Dynamic/Legacy를 고르는 선택지는 없음.
+- **렌더링 경로(Dynamic/Legacy)**: lagfx는 이미 장치 기능에 따라 고르고(`lagfx_vk_render_backend`), 강제 Legacy 시험 환경(`LAGFX_VK_FORCE_LEGACY_RENDERPASS=1`)이 있다. 소스 확인(ledger 219): draw_record·render_encoder·arm64_exec_run·pipeline·composite가 Legacy 분기를 가진다. 앱에서 사용자가 경로를 고르는 선택지와 기기(S8) 실행 검증은 없다.
 - Y700 세대별(Adreno 650/730/750/830/840) 자동 식별: 기록되는 GPU 정보(`G7GpuIdentity`)는 있으나 실행 전 식별·분기는 없음.
 - S26 A8xx Turnip 지원 조사: 이번 대화에서 확인한 자료 없음(외부 커뮤니티 빌드 언급은 검토문 인용, 안정성 미검증).

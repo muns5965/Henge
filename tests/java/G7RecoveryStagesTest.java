@@ -17,6 +17,10 @@ public class G7RecoveryStagesTest {
         String p = G7RecoveryStages.analyze("hengevm: cpu 0 pc sample #1 panic\nPanic: rootvp failed\n", null);
         check("no cmdline is stated and a panic is counted (cpu sample lines are not panics)", p.contains("cmdline_logged=no") && p.contains("panic_lines=1") && p.contains("no-kernel-cmdline"));
         check("null log does not crash", G7RecoveryStages.analyze(null, null).contains("cmdline_logged=no"));
+        String real = "g7-boot-fb: boot_args tail (INFER) machineType=0 cmdline_len=218 terminated=1 cmdline=\" -rootdmg-ramdisk root-dmg=file:///67A17420-91D0-487B-95B9-87773AA78C4D/boot/50C967CF43E03A0743D1000FF5D72689C4C62294CB3B1743111BE42B600C96A00ABAE12AD2CD9351921C4F0D426F2735/usr/standalone/firmware/arm64eBaseSystem.dmg\"\nui_runner_vm_clone VERDICT: vm_stop_confirmed=1 guest_panic=0 outcome=host-stop\n";
+        String rr = G7RecoveryStages.analyze(real, "50C967CF");
+        check("real clone-005 R3 line: root-dmg= form gives UUID and boot hash, another UUID than the reviewer's Recovery one", rr.contains("rp0_uuid=67A17420-91D0-487B-95B9-87773AA78C4D") && rr.contains("rp0_boot_hash=50C967CF43E0") && rr.contains("basesystem-root-other-uuid") && rr.contains("matches_rp0_hash=yes"));
+        check("guest_panic=0 is not a panic", rr.contains("panic_lines=0"));
         check("the limits are always stated", t.contains("limits:"));
         System.exit(failed == 0 ? 0 : 1);
     }

@@ -172,9 +172,9 @@ public class G7ExecActivity extends Activity {
         cowMakeBtn.setOnClickListener(v -> confirmCowMake());
         cowResetBtn = new Button(this); cowResetBtn.setText("COW 복제본 초기화(변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
         cowResetBtn.setOnClickListener(v -> confirmCowReset());
-        Button recExpBtn = new Button(this); recExpBtn.setText("Recovery 선택 시험 준비(COW 복제본의 AUX만 편집 · 실험)"); root.addView(recExpBtn);
+        Button recExpBtn = new Button(this); recExpBtn.setText("Recovery 부팅 (실험 · COW 복제본만)"); root.addView(recExpBtn);
         recExpBtn.setOnClickListener(v -> chooseRecoveryExp());
-        Button recRestoreBtn = new Button(this); recRestoreBtn.setText("Recovery 시험 NVRAM 되돌리기(백업에서 · 이 복제본의 NVRAM만)"); root.addView(recRestoreBtn);
+        Button recRestoreBtn = new Button(this); recRestoreBtn.setText("기존 부팅 설정 복원(백업에서 · 이 복제본의 NVRAM만)"); root.addView(recRestoreBtn);
         recRestoreBtn.setOnClickListener(v -> chooseRecoveryRestore());
         add(root, "[복제본 부팅] 검증된 복제본(vm/clones/)을 설치 단계가 아닌 일반 부팅으로 시험합니다. 이 복제본의 디스크·AUX만 쓰며 원본 설치 쌍은 사용하지 않습니다(최대 15분, 취소 가능). 화면이 나왔는지는 이 앱에서 '화면 프레임 수'와 부팅 단계 추정으로만 보입니다(실측 아님).", 13);
         cbtn = new Button(this); cbtn.setText("복제본 부팅 시작"); root.addView(cbtn);
@@ -902,11 +902,12 @@ public class G7ExecActivity extends Activity {
         final List<File> clones = G7CloneBoot.listBootable(privDir);
         if (clones.isEmpty()) {
             List<String> all = G7CloneBoot.describeAll(privDir);
+            recoveryBootFlow = false;
             status.setText("부팅할 수 있는 검증된 복제본이 없습니다." + (all.isEmpty() ? "(복제본을 먼저 만드세요)" : "\n" + android.text.TextUtils.join("\n", all)));
             return;
         }
         final String[] names = new String[clones.size()];
-        for (int i = 0; i < names.length; i++) names[i] = G7CloneHistory.label(getFilesDir(), privDir, clones.get(i));
+        for (int i = 0; i < names.length; i++) names[i] = clones.get(i).getName();   // the spinner is only the value holder now; the person sees the picker below
         final int[] pick = {0};
         { String want = cloneToBoot; if (want != null) for (int i = 0; i < clones.size(); i++) if (clones.get(i).getName().equals(want)) pick[0] = i; }   // preselect the clone a Recovery preparation just edited
         final int pad = (int) (8 * getResources().getDisplayMetrics().density);
@@ -915,6 +916,7 @@ public class G7ExecActivity extends Activity {
         for (int i = 0; i < lm.length; i++) { int sec = G7CloneBoot.RUN_SECONDS_CHOICES[i]; lm[i] = sec == 0 ? "제한 없음" : sec == 3600 ? "1시간" : (sec % 60 == 0 ? (sec / 60) + "분" : sec + "초"); }
         final android.widget.Spinner cloneSp = new android.widget.Spinner(this); cloneSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
         cloneSp.setSelection(pick[0]);
+        final G7ClonePicker.View2 cloneView = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, clones), pick[0], "선택된 복제본", i -> { pick[0] = i; cloneSp.setSelection(i); });
         cloneSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { pick[0] = i; }
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
@@ -996,7 +998,7 @@ public class G7ExecActivity extends Activity {
         dd.setOnCheckedChangeListener((b, c) -> ddShow.run()); ddShow.run();
         final CheckBox ok = shortBox("복제본 디스크·AUX 쓰기 동의(원본은 쓰지 않음)");
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(pad * 2, pad, pad * 2, pad);
-        box.addView(labelRow("복제본", cloneSp)); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
+        box.addView(cloneView.root); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
         box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
@@ -1016,10 +1018,11 @@ public class G7ExecActivity extends Activity {
                 new CheckBox[]{bec, bea});
         box.addView(sectionLabel("동의")); box.addView(ok);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);   // the dialog's own buttons stay at the bottom; only the options scroll
-        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle("복제본 부팅").setView(sv)
+        final boolean recFlow = recoveryBootFlow; recoveryBootFlow = false;
+        final AlertDialog dlg = new AlertDialog.Builder(this).setTitle(recFlow ? "Recovery 부팅 시작(설정 적용 완료: " + clones.get(pick[0]).getName() + ")" : "복제본 부팅").setView(sv)
                 .setNegativeButton("취소", null)
                 .setNeutralButton("도움말", null)
-                .setPositiveButton("부팅 시작", (d, w) -> {
+                .setPositiveButton(recFlow ? "Recovery 부팅 시작" : "부팅 시작", (d, w) -> {
                     int mode = Math.max(0, Math.min(4, usbSp.getSelectedItemPosition()));
                     int limIdx = Math.max(0, Math.min(G7CloneBoot.RUN_SECONDS_CHOICES.length - 1, limSp.getSelectedItemPosition()));
                     final int seconds = G7CloneBoot.RUN_SECONDS_CHOICES[limIdx];
@@ -1283,20 +1286,21 @@ public class G7ExecActivity extends Activity {
     private void confirmCowMake() {
         final List<File> bases = G7CloneBoot.listValid(privDir);
         if (bases.isEmpty()) { status.setText("기준으로 쓸 검증된 복제본이 없습니다."); return; }
-        final String[] names = new String[bases.size()];
-        for (int i = 0; i < names.length; i++) names[i] = G7CloneHistory.label(getFilesDir(), privDir, bases.get(i));
-        new AlertDialog.Builder(this).setTitle("기준 복제본 고르기")
-                .setItems(names, (d, which) -> {
-                    final File base = bases.get(which);
-                    new AlertDialog.Builder(this).setTitle(base.getName() + " 기준 COW 복제본 만들기")
-                            .setMessage(base.getName() + "의 디스크는 복사하지 않습니다. 새 폴더에는 독립 AUX(약 32 MiB)와 빈 변경분 파일만 만들어지고, 게스트가 쓴 부분만 거기에 쌓입니다.\n\n"
-                                    + "• " + base.getName() + "은(는) 읽기 전용 기준이 됩니다. 이 COW 복제본이 실행되는 동안에는 기준을 일반 부팅할 수 없고, COW 복제본이 남아 있는 동안에는 기준을 삭제할 수 없습니다.\n"
-                                    + "• 같은 기준에서 만든 COW 복제본은 한 번에 하나만 실행할 수 있습니다.\n• 복제본 부팅이나 복제가 진행 중이면 만들지 않습니다.")
-                            .setNegativeButton("취소", null)
-                            .setPositiveButton("만들기", (dd, ww) -> runCowJob(() -> G7CowClone.create(nativeDirRef, privDir, base.getName(), runnerSt(),
-                                    () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running).message)).show();
-                })
-                .setNegativeButton("취소", null).show();
+        final G7ClonePicker.View2 pv = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, bases), -1, "선택된 기준 복제본", null);
+        final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(pv.root);
+        final TextView note = new TextView(this); note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); note.setPadding(36, 8, 36, 8);
+        note.setText("디스크는 복사하지 않습니다. 새 폴더에는 독립 AUX(약 32 MiB)와 빈 변경분 파일만 만들어지고, 게스트가 쓴 부분만 거기에 쌓입니다. 기준 복제본은 읽기 전용이 되며, COW 복제본이 남아 있는 동안 기준은 삭제할 수 없고 실행 중에는 기준을 일반 부팅할 수 없습니다. 같은 기준의 COW 복제본은 한 번에 하나만 실행할 수 있고, 부팅·복제가 진행 중이면 만들지 않습니다.");
+        box.addView(note);
+        final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
+        new AlertDialog.Builder(this).setTitle("기준 복제본 고르기").setView(sv).setNegativeButton("취소", null)
+                .setPositiveButton("COW 복제본 생성", (d, w) -> {
+                    final int at = pv.selection();
+                    if (at < 0) { status.setText("기준 복제본을 고르지 않아 만들지 않았습니다. 목록에서 하나를 눌러 선택하세요."); return; }
+                    final File base = bases.get(at);
+                    runCowJob("기준 " + base.getName() + "에서 COW 복제본을 만드는 중… (디스크 복사 없음)", () -> G7CowClone.create(nativeDirRef, privDir, base.getName(), runnerSt(),
+                            () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running), base.getName());
+                }).show();
     }
 
     /** Reset: the overlay is made empty again and the AUX is restored from the base's AUX, then the marker says complete. A clone whose reset was interrupted is not bootable until a reset finishes. */
@@ -1313,8 +1317,8 @@ public class G7ExecActivity extends Activity {
                     new AlertDialog.Builder(this).setTitle(it.name + " 초기화")
                             .setMessage(it.name + "의 변경분(약 " + G7Storage.fmt(it.allocated) + ")과 AUX를 지우고 기준 복제본의 처음 상태로 되돌립니다. 되돌릴 수 없습니다. 기준 복제본은 바뀌지 않습니다.\n초기화가 끝나기 전에는 이 복제본을 부팅할 수 없습니다.")
                             .setNegativeButton("취소", null)
-                            .setPositiveButton("초기화", (dd, ww) -> runCowJob(() -> G7CowClone.reset(nativeDirRef, privDir, it.name, runnerSt(),
-                                    () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running).message)).show();
+                            .setPositiveButton("초기화", (dd, ww) -> runCowJob(it.name + " 초기화 중…", () -> G7CowClone.reset(nativeDirRef, privDir, it.name, runnerSt(),
+                                    () -> G7CloneBoot.hasLive() || G7CloneProgress.current().running), null)).show();
                 })
                 .setNegativeButton("취소", null).show();
     }
@@ -1327,9 +1331,9 @@ public class G7ExecActivity extends Activity {
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복원이 실행 중입니다. 끝난 뒤에 하세요."); return; }
         final List<File> cows = G7CowClone.listValid(privDir);
         final List<File> withBackup = new java.util.ArrayList<>(); for (File c : cows) if (G7RecoveryExp.newestBackup(c, getFilesDir()) != null) withBackup.add(c);
-        if (withBackup.isEmpty()) { status.setText("NVRAM 백업이 있는 COW 복제본이 없습니다(백업은 'Recovery 선택 시험 준비'를 할 때 만들어집니다)."); return; }
+        if (withBackup.isEmpty()) { status.setText("NVRAM 백업이 있는 COW 복제본이 없습니다(백업은 'Recovery 부팅'을 시작할 때 만들어집니다)."); return; }
         final String[] names = new String[withBackup.size()]; for (int i = 0; i < names.length; i++) names[i] = withBackup.get(i).getName() + " · 백업 " + G7RecoveryExp.newestBackup(withBackup.get(i), getFilesDir()).getName();
-        new AlertDialog.Builder(this).setTitle("NVRAM 되돌리기").setItems(names, (d, w) -> {
+        new AlertDialog.Builder(this).setTitle("기존 부팅 설정 복원").setItems(names, (d, w) -> {
             final File clone = withBackup.get(w); final File bak = G7RecoveryExp.newestBackup(clone, getFilesDir());
             long ecid = G7ProbeLauncher.readEcid(privDir); String bad = G7CowClone.validate(clone, privDir, ecid);
             if (bad != null) { status.setText("이 복제본을 쓸 수 없습니다: " + bad); return; }
@@ -1342,49 +1346,72 @@ public class G7ExecActivity extends Activity {
         }).setNegativeButton("취소", null).show();
     }
 
+    private volatile boolean recoveryBootFlow;   // set for the one boot dialog that follows a successful Recovery setting
+    private static final String[] RECOVERY_LEVEL_UI = {"R0 기준(변경 없음)", "R1 — boot-command만", "R2 — recovery-boot-mode만", "R3 — Recovery 복합 설정(R1+R2)", "R4 — R3 + boot-volume 제거", "R5 — R4 + iboot-failure-reason"};
+
+    /** One dialog: pick the COW clone, pick the method (default R3), then "Recovery 부팅 시작" backs up the NVRAM region, applies the setting and opens the boot dialog on that clone. Nothing is booted before the person confirms the boot dialog. */
     private void chooseRecoveryExp() {
-        if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복원이 실행 중입니다. 끝난 뒤에 준비하세요."); return; }
+        if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복원이 실행 중입니다. 끝난 뒤에 하세요."); return; }
         final List<File> cows = G7CowClone.listValid(privDir);
-        if (cows.isEmpty()) { status.setText("시험에 쓸 COW 복제본이 없습니다. 먼저 'COW 복제본 만들기'로 기준(예: clone-004)의 복제본을 만드세요."); return; }
-        final String[] names = new String[cows.size()];
+        if (cows.isEmpty()) { status.setText("부팅할 COW 복제본이 없습니다. 먼저 'COW 복제본 만들기'로 기준(예: clone-004)의 복제본을 만드세요."); return; }
         final String[] bases = new String[cows.size()];
-        for (int i = 0; i < names.length; i++) {
+        int pre = cows.size() - 1;   // newest by name unless a clone was just made or prepared
+        for (int i = 0; i < cows.size(); i++) {
             String b = "?";
             try { String[] ln = new String(java.nio.file.Files.readAllBytes(new File(cows.get(i), "cow_state.txt").toPath()), java.nio.charset.StandardCharsets.US_ASCII).split("\n"); if (ln.length > 1 && ln[1].startsWith("base=")) b = ln[1].substring(5); } catch (IOException ignored) { }
-            bases[i] = b; names[i] = cows.get(i).getName() + " (기준 " + b + ")";
+            bases[i] = b;
+            if (cows.get(i).getName().equals(cloneToBoot)) pre = i;
         }
-        final android.widget.Spinner csp = new android.widget.Spinner(this); csp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-        final android.widget.Spinner lsp = new android.widget.Spinner(this); lsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7RecoveryExp.LEVELS));
-        lsp.setSelection(3);   // R3 (boot-command + recovery-boot-mode together) first: it reproduces the 001 state in one step; if it does not enter Recovery, single-variable levels (R1, R2) separate the cause
+        final G7ClonePicker.View2 pv = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, cows), pre, "부팅 대상", null);
+        final android.widget.Spinner lsp = new android.widget.Spinner(this); lsp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, RECOVERY_LEVEL_UI));
+        lsp.setSelection(3);   // R3 first: it reproduces the 001 state in one step; R1/R2 separate the cause if it does not enter Recovery
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 8, 24, 8);
-        TextView msg = new TextView(this); msg.setText("선택한 COW 복제본의 AUX NVRAM만 편집합니다(기준 복제본·디스크·ROM은 건드리지 않음). 이 복제본의 AUX가 기준과 같을 때만 됩니다(방금 만들었거나 초기화한 상태). 편집 뒤에는 그 복제본을 '일반 부팅'으로 시작하세요. 단계는 R0부터 순서대로 시험하고, 각 시험 전에 'COW 복제본 초기화'를 하세요. 값은 001·004 NVRAM 비교에서 읽은 것이며 iBoot가 따르는지는 이 시험이 확인하는 것입니다.");
-        box.addView(msg); box.addView(csp); box.addView(lsp);
-        new AlertDialog.Builder(this).setTitle("Recovery 선택 시험 준비(실험)").setView(box).setNegativeButton("취소", null).setPositiveButton("편집", (d, w) -> {
-            final File clone = cows.get(csp.getSelectedItemPosition()); final String baseName = bases[csp.getSelectedItemPosition()]; final int level = lsp.getSelectedItemPosition();
+        box.addView(pv.root);
+        box.addView(labelRow("시험 방식", lsp));
+        TextView msg = new TextView(this); msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        msg.setText("기준 복제본 보호: 시작하면 이 COW 복제본의 NVRAM 영역(1 MiB)만 먼저 백업하고, 그 영역에만 설정을 씁니다. 기준 복제본·디스크·ROM은 바꾸지 않습니다. 게스트 디스크 쓰기는 COW 변경분에만 기록됩니다. 복제본의 AUX가 기준과 같을 때만 적용됩니다(방금 만들었거나 초기화한 상태). 값이 실제로 Recovery로 이어지는지는 이 시험이 확인하는 것이며 아직 확인되지 않았습니다. 되돌리려면 '기존 부팅 설정 복원'과 'COW 복제본 초기화'를 쓰세요.");
+        box.addView(msg);
+        final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
+        new AlertDialog.Builder(this).setTitle("Recovery 부팅 (실험)").setView(sv).setNegativeButton("취소", null).setPositiveButton("Recovery 설정 적용 후 부팅 화면으로", (d, w) -> {
+            final int at = pv.selection();
+            if (at < 0) { status.setText("부팅 대상을 고르지 않았습니다."); return; }
+            final File clone = cows.get(at); final String baseName = bases[at]; final int level = lsp.getSelectedItemPosition();
             final File base = new File(clone.getParentFile(), baseName);
             long ecid = G7ProbeLauncher.readEcid(privDir);
             String bad = G7CowClone.validate(clone, privDir, ecid);
             if (bad != null) { status.setText("이 복제본을 쓸 수 없습니다: " + bad); return; }
-            status.setText("NVRAM 백업 후 AUX 편집 중…");
+            status.setText("NVRAM 백업 후 Recovery 설정 적용 중… (" + clone.getName() + ")"); cloneBar.setIndeterminate(true); cloneBar.setVisibility(View.VISIBLE);
             new Thread(() -> {
                 String[] berr = {""};
                 final File bak = level == 0 ? null : G7RecoveryExp.backupRegion(clone, getFilesDir(), berr);   // the 1 MiB NVRAM region only; the ~33 MB AUX file is not copied
-                final G7RecoveryExp.Outcome o = (level != 0 && bak == null) ? new G7RecoveryExp.Outcome(false, "NVRAM 백업을 만들지 못해 편집하지 않았습니다: " + berr[0], new java.util.ArrayList<String>()) : G7RecoveryExp.apply(clone, base, level);
+                final G7RecoveryExp.Outcome o = (level != 0 && bak == null) ? new G7RecoveryExp.Outcome(false, "NVRAM 백업을 만들지 못해 적용하지 않았습니다: " + berr[0], new java.util.ArrayList<String>()) : G7RecoveryExp.apply(clone, base, level);
                 G7RecoveryExp.log(new File(getFilesDir(), "g7_recovery_exp.txt"), clone.getName(), baseName, level, o);
-                if (o.ok) cloneToBoot = clone.getName();   // the next 'clone boot' dialog opens on this clone
-                runOnUiThread(() -> status.setText((o.ok ? "" : "하지 않았습니다: ") + o.message + (bak != null ? "\n백업: " + bak.getName() + " (되돌리기 버튼으로 이 NVRAM만 복원)" : "") + (o.ok ? "\n다음: '복제본 부팅 시작'에서 이 복제본을 '일반 부팅'으로 시작하세요(게스트 디스크 쓰기는 COW 차등 디스크에만 기록되고 기준 복제본은 바뀌지 않습니다)." : "")));
+                if (o.ok) cloneToBoot = clone.getName();
+                runOnUiThread(() -> {
+                    cloneBar.setIndeterminate(false); cloneBar.setVisibility(View.GONE);
+                    status.setText((o.ok ? "" : "하지 않았습니다: ") + o.message + (bak != null ? "\n백업: " + bak.getName() + " (되돌리기 버튼으로 이 NVRAM만 복원)" : ""));
+                    if (o.ok) { recoveryBootFlow = true; confirmCloneBoot(); }   // the boot dialog opens on this clone; nothing starts until its button is pressed
+                });
             }, "g7-recovery-exp").start();
         }).show();
     }
 
-    private void runCowJob(final java.util.function.Supplier<String> job) {
+    /** Runs a COW job on a thread. `baseName` != null = a create: the done text names the new clone, its base and the really used size, and the Recovery boot dialog preselects the new clone. */
+    private void runCowJob(final String progress, final java.util.function.Supplier<G7CowClone.Result> job, final String baseName) {
         setDeleteButtons(false); cowMakeBtn.setEnabled(false); cowResetBtn.setEnabled(false);
-        status.setText("COW 복제본 작업 중입니다…");
+        status.setText(progress); cloneBar.setIndeterminate(true); cloneBar.setVisibility(View.VISIBLE);
         new Thread(() -> {
             String m;
-            try { m = job.get(); } catch (RuntimeException e) { m = "COW 복제본 작업 중 예기치 못한 오류가 났습니다. 기준 복제본은 바뀌지 않았습니다."; }
+            try {
+                G7CowClone.Result r = job.get(); m = r.message;
+                if (r.ok && baseName != null && r.name != null) {
+                    cloneToBoot = r.name;
+                    long a = 0; File[] in = new File(new File(privDir, "clones"), r.name).listFiles(); if (in != null) for (File f : in) { long x = G7CloneHistory.allocatedOf(f); if (x > 0) a += x; }
+                    m = "COW 복제본을 만들었습니다.\n신규 복제본: " + r.name + "\n기준 복제본: " + baseName + "\n실제 사용 용량: " + G7Storage.fmt(a) + "\n(Recovery 부팅 화면에서 이 복제본이 자동으로 선택됩니다)\n" + r.message;
+                }
+            } catch (RuntimeException e) { m = "COW 복제본 작업 중 예기치 못한 오류가 났습니다. 기준 복제본은 바뀌지 않았습니다."; }
             final String msg = m;
-            runOnUiThread(() -> { refreshStorage(); showSummary(); setDeleteButtons(true); cowMakeBtn.setEnabled(true); cowResetBtn.setEnabled(true); statusWithPreflight(msg); });
+            runOnUiThread(() -> { cloneBar.setIndeterminate(false); cloneBar.setVisibility(View.GONE); refreshStorage(); showSummary(); setDeleteButtons(true); cowMakeBtn.setEnabled(true); cowResetBtn.setEnabled(true); statusWithPreflight(msg); });
         }, "g7-cow").start();
     }
 

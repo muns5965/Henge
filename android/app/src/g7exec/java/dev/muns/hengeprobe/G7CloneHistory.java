@@ -133,6 +133,16 @@ public final class G7CloneHistory {
         return sb.toString();
     }
 
+    /** Pure text of the brief line: "복원 완료 · 실제 18.3 GB · 11-29 20:15 생성". Unknown parts are said as unknown, never hidden. */
+    static String briefLine(boolean cow, String baseName, String sourceState, String made, long allocated) {
+        StringBuilder sb = new StringBuilder();
+        if (cow) sb.append("COW · 기준 ").append(baseName == null ? "?" : baseName);
+        else sb.append(sourceState == null ? "복원 출처 미확인" : sourceState.equals("in_progress") ? "복원 미완료(복제 당시)" : "복원 완료");
+        sb.append(" · 실제 ").append(allocated >= 0 ? G7Storage.fmt(allocated) : "측정 불가");
+        sb.append(" · ").append(made == null ? "생성 시각 모름" : made);
+        return sb.toString();
+    }
+
     static long allocatedOf(File marker) {
         try {
             for (String l : new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).split("\n")) if (l.startsWith("allocated_bytes=")) return Long.parseLong(l.substring(16));

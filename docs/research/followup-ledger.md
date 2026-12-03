@@ -1777,3 +1777,10 @@ lagfx c7c2287 기준. 구현됨: (1) <1.2 장치(또는 시험용 `LAGFX_VK_FORC
   - **수정**: `RESULT:` 줄도 저장. 내보내기 `RESULT: OK`는 "읽기 전용 내보내기 정상 종료(VM 미생성·쓰기 없음)", `RESULT: FAILED …`는 "시작 전 거부/실패(VM 시작 안 됨)"로 구분. 결과 줄이 둘 다 없으면 기존처럼 비정상 가능. JVM 시험 2건 추가(OK→정상, FAILED→실패, "비정상" 문구 없음). 전체 호스트 시험 PASS 1110, 실패 0.
   - **APFS 진단(host/g7_bootenv.h)**: 크기 0·심볼릭 링크·decmpfs/ResourceFork 항목에 `inode_mode, inode_flags, dstream, uncompressed, xattrs, decmpfs, rsrcfork, symlink_xattr, target`을 출력. 호스트 시험 5건(tests/test_g7_bootenv.c test_inode_xattrs). 가설(미확인): arm64eBaseSystem.dmg 0 B는 심볼릭 링크 또는 dstream 없는 압축 파일이라 검사기가 크기를 0으로 읽은 것. 이 값은 다음 읽기 전용 내보내기에서야 확인된다.
   - **하지 않은 것**: 기기 검증 전부, Recovery 진입 구현 완료 주장, 새 NVRAM 쓰기 경로. #15는 "분석 중" 유지. 사용자에게 001/004 재추출을 요청하지 않는다(새 APK가 CI를 통과한 뒤 004 복제본 1회 내보내기만 필요).
+
+## 209. 종료 코드 검증 · xattr 연결 시험 · boot-volume GUID 자동 대조 (ec0f8c36)
+
+  - **종료 코드**: 내보내기 `RESULT: OK` 뒤 종료 코드가 0이 아니면 "성공 줄을 남긴 뒤 비정상 종료 · 결과 신뢰 불가"로 표시(정상 종료로 보지 않음). 회귀시험 추가(OK 줄 + 종료 코드 139). 전체 JVM PASS 1111, 실패 0.
+  - **xattr 연결**: 이미 직전 inode의 object id가 같을 때만 붙도록 되어 있었다. 다른 id의 xattr가 붙지 않는 시험 추가. 실제 IPSW 복원 디스크에서의 B-tree 순회 순서는 여전히 미검증(단위시험은 합성 자료).
+  - **boot-volume GUID**: 검토문의 004 값으로 확인된 규칙 — NVRAM 문자열은 바이트 순서 그대로, GPT 출력은 앞 3개 필드(4·2·2바이트)가 뒤바뀜. 종류 GUID·파티션 GUID는 변환하면 일치, 세 번째 볼륨 그룹 UUID는 **변환하지 않고** 그대로 일치. `g7be_guid_swap()`과 내보내기 줄 `boot-volume-check type_gpt= part_gpt= group_uuid= part_in_gpt= type_in_gpt=`(디스크 GPT에서 실제로 찾았는지 자동 대조)를 추가. 호스트 시험으로 검토문 값(EF57347C… ↔ 7C3457EF…)을 확인. 이는 검토문에 적힌 값을 근거로 한 변환 규칙이며, 제가 원본 로그를 다시 읽은 것은 아니다.
+  - **하지 않은 것**: 004 System Recovery 경로(02BEDC07…)와 LocalPolicy·심볼릭 링크의 자동 대조, Update 볼륨 로그 분석, BaseSystem.dmg 실제 데이터 읽기, Recovery 선택 기능 구현(#15 분석 중 유지), 모든 기기 검증.

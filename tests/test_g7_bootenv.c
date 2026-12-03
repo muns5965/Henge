@@ -68,13 +68,31 @@ static void test_inode_xattrs(void) {
     CHECK(a && a->sym_off != 0xFFFFFFFFu && a->sym_len == 36 && !strcmp(f.names + a->sym_off, "../../Recovery/arm64eBaseSystem.dmg"), "symlink target read from the embedded xattr");
     CHECK(b && b->size == 0 && b->xa_decmpfs && b->xa_rsrc && (b->flags & 0x40000) && b->uncompressed == 123456789, "compressed file: decmpfs + resource fork seen, uncompressed size from the inode");
     CHECK(c && c->size == 4096 && c->has_dstream && !c->xa_decmpfs && !c->xa_symlink, "plain file: data stream size, no xattr flags");
+    inode_rec(&f, 200, 0100644, 0, 0, 1, 10); xattr_rec(&f, 999, "com.apple.decmpfs", NULL);   /* an xattr of ANOTHER object id must not attach to the inode just seen */
+    { const G7BeIno *d = &f.ino[f.nino - 1]; CHECK(d->id == 200 && d->n_xattr == 0 && !d->xa_decmpfs, "xattr with a different object id is not attached to the previous inode"); }
     f.nino = 0; xattr_rec(&f, 5, "com.apple.decmpfs", NULL);
     CHECK(f.nino == 0, "xattr without a preceding inode record is ignored");
     g7be_fs_free(&f);
 }
 
+static void test_boot_volume_guid(void) {
+    char o[37];
+    CHECK(!g7be_guid_swap("EF57347C-0000-AA11-AA11-00306543ECAC", o) && !strcmp(o, "7C3457EF-0000-11AA-AA11-00306543ECAC"), "APFS type GUID: raw byte order -> GPT notation (reviewer's 004 values)");
+    CHECK(!g7be_guid_swap("FE866C76-BC81-E44B-A1B2-C3D4E5F60718", o) && !strcmp(o, "766C86FE-81BC-4BE4-A1B2-C3D4E5F60718"), "partition GUID: first three fields swapped, the rest unchanged");
+    char o2[37]; g7be_guid_swap(o, o2); CHECK(!strcmp(o2, "FE866C76-BC81-E44B-A1B2-C3D4E5F60718"), "swap twice returns the original");
+    CHECK(g7be_guid_swap("not-a-guid", o) == 1 && g7be_guid_swap("EF57347C-0000-AA11-AA11-00306543ECAG", o) == 1, "malformed GUIDs are refused");
+    G7BeCtx c; memset(&c, 0, sizeof c); char *buf = NULL; size_t bl = 0; c.out = open_memstream(&buf, &bl);
+    strcpy(c.ptype[0], "7C3457EF-0000-11AA-AA11-00306543ECAC"); strcpy(c.pguid[0], "766C86FE-81BC-4BE4-A1B2-C3D4E5F60718"); c.npg = 1;
+    const char *v = "EF57347C-0000-AA11-AA11-00306543ECAC:FE866C76-BC81-E44B-A1B2-C3D4E5F60718:67A17420-91D0-487B-8000-000000000001";
+    g7be_boot_volume_check(&c, v, strlen(v)); g7be_boot_volume_check(&c, "junk", 4); fflush(c.out);
+    CHECK(strstr(buf, "part_in_gpt=yes") && strstr(buf, "type_in_gpt=yes"), "boot-volume-check finds the partition and type in the GPT");
+    CHECK(strstr(buf, "group_uuid=67A17420-91D0-487B-8000-000000000001") && !strstr(buf, "group_uuid=2074A167"), "the volume-group UUID is NOT swapped (identical in APFS and NVRAM)");
+    CHECK(strstr(buf, "format=unrecognised len=4"), "an unrecognised boot-volume value is reported, not guessed");
+    fclose(c.out); free(buf);
+}
+
 int main(int argc, char **argv) {
-    test_inode_xattrs();
+    test_inode_xattrs(); test_boot_volume_guid();
     if (argc < 3) { fprintf(stderr, "usage: %s FIXTURE_DIR OUT_DIR\n", argv[0]); return 2; }
     char dA[600], aA[600], dB[600], aB[600], rom[600], oA[600], oB[600];
     snprintf(dA, sizeof dA, "%s/diskA.img", argv[1]); snprintf(aA, sizeof aA, "%s/auxA.img", argv[1]); snprintf(dB, sizeof dB, "%s/diskB.img", argv[1]);

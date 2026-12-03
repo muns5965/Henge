@@ -422,6 +422,9 @@ public class G7CloneBootTest {
         Fake rok = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 0, false);
         G7CloneBoot.Start rxo = G7CloneBoot.startWith(sp(rok), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rxo.run);
         check("a read-only export that ends with RESULT: OK is a normal end, not an abnormal exit", rxo.started && rxo.run.verdict().contains("정상 종료") && !rxo.run.verdict().contains("비정상"));
+        Fake rcrash = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 139, false);
+        G7CloneBoot.Start rc2 = G7CloneBoot.startWith(sp(rcrash), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rc2.run);
+        check("RESULT: OK followed by a non-zero exit code is NOT a normal end", rc2.started && rc2.run.verdict().contains("비정상 종료했습니다") && !rc2.run.verdict().startsWith("읽기 전용 내보내기가 정상"));
         Fake rbad = new Fake("ui_runner_vm_clone RESULT: FAILED, the boot environment could not be exported\n", 1, false);
         G7CloneBoot.Start rb = G7CloneBoot.startWith(sp(rbad), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none); waitDone(rb.run);
         check("RESULT: FAILED is reported as failed, not as OK", rb.started && rb.run.verdict().contains("실패") && !rb.run.verdict().contains("정상 종료"));

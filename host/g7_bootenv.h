@@ -44,7 +44,8 @@
 typedef struct { int fd; uint64_t base, size; } G7BeDev;   /* base = hidden bytes at the start of the file (aux: 16384); size = bytes the guest sees */
 typedef struct {
     FILE *out; unsigned lines; int line_cap_hit; uint64_t io_bytes; int io_cap_hit; uint64_t raw_emitted; uint64_t ecid;
-    unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail; int no_raw;   /* no_raw: do not print the raw NVRAM bytes (the automatic before/after capture) */
+    unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail; int no_raw;
+    char pguid[32][37], ptype[32][37]; int npg;   /* disk GPT partitions in GPT notation (for the boot-volume cross-check) */   /* no_raw: do not print the raw NVRAM bytes (the automatic before/after capture) */
 } G7BeCtx;
 typedef struct {
     FILE *out; int disk_fd, aux_fd; uint64_t aux_hidden; const char *clone_name; const char *rom_path; uint64_t ecid; const char *ecid_tag; int ecid_tag_ok; int no_raw;
@@ -81,6 +82,29 @@ static void g7be_uuid(const uint8_t u[16], char o[37]) {   /* APFS: the bytes in
 }
 static void g7be_guid(const uint8_t g[16], char o[37]) {   /* GPT: first three fields little-endian */
     snprintf(o, 37, "%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X", g7be_u32(g), g7be_u16(g + 4), g7be_u16(g + 6), g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+}
+/* boot-volume in NVRAM is "type:partition:volume-group" with each GUID printed in RAW BYTE ORDER; GPT tools print the first three fields byte-swapped (4/2/2 bytes). Convert one to the other (the operation is its own inverse). Returns 0 and fills o[37] when s is a well-formed GUID, else 1. */
+static int g7be_guid_swap(const char *s, char o[37]) {
+    static const int pos[16] = {0, 2, 4, 6, 9, 11, 14, 16, 19, 21, 24, 26, 28, 30, 32, 34};
+    int hy[4] = {8, 13, 18, 23};
+    for (int i = 0; i < 36; i++) { char ch = s[i]; int isd = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'); if (i == hy[0] || i == hy[1] || i == hy[2] || i == hy[3]) { if (ch != '-') return 1; } else if (!isd) return 1; }
+    char b[16][2]; for (int i = 0; i < 16; i++) { b[i][0] = (char)toupper((unsigned char)s[pos[i]]); b[i][1] = (char)toupper((unsigned char)s[pos[i] + 1]); }
+    static const int sw[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    char t[33]; for (int i = 0; i < 16; i++) { t[2 * i] = b[sw[i]][0]; t[2 * i + 1] = b[sw[i]][1]; } t[32] = 0;
+    snprintf(o, 37, "%.8s-%.4s-%.4s-%.4s-%.12s", t, t + 8, t + 12, t + 16, t + 20);
+    return 0;
+}
+/* Parse "type:part:vg" (value as stored; GUIDs are plain ASCII) and emit one boot-volume-check line: both GUIDs converted to GPT notation, and whether the partition GUID / type GUID exist in the disk GPT. */
+static void g7be_boot_volume_check(G7BeCtx *c, const char *v, size_t n) {
+    char t[37] = "", p[37] = "", g[37] = "", tg[37] = "", pg[37] = "";
+    if (n >= 36 * 3 + 2 && v[36] == ':' && v[73] == ':' && !g7be_guid_swap(v, t) && !g7be_guid_swap(v + 37, p)) {
+        strcpy(tg, t); strcpy(pg, p);
+        { int ok = 1; for (int i = 0; i < 36; i++) { char ch = v[74 + i]; int isd = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'); if (i == 8 || i == 13 || i == 18 || i == 23 ? ch != '-' : !isd) ok = 0; }
+          if (ok && n >= 110) { for (int i = 0; i < 36; i++) g[i] = (char)toupper((unsigned char)v[74 + i]); g[36] = 0; } else strcpy(g, "(malformed)"); }   /* the volume-group UUID is NOT byte-swapped: the reviewer's 004 logs show it identical in GPT/APFS and NVRAM */
+        int pi = 0, ti = 0; for (int i = 0; i < c->npg; i++) { if (!strcmp(c->pguid[i], pg)) pi = i + 1; if (!strcmp(c->ptype[i], tg)) ti = i + 1; }
+        g7be_emit(c, "boot-volume-check format=type:partition:group type_gpt=%s part_gpt=%s group_uuid=%s part_in_gpt=%s type_in_gpt=%s", tg, pg, g, pi ? "yes" : "no", ti ? "yes" : "no");
+        if (pi) g7be_emit(c, "boot-volume-check part_gpt_index=%d", pi);
+    } else g7be_emit(c, "boot-volume-check format=unrecognised len=%zu", n);
 }
 static uint32_t g7be_crc32(const uint8_t *p, size_t n) {
     uint32_t c = 0xFFFFFFFFu;
@@ -157,6 +181,7 @@ static int g7be_gpt(G7BeCtx *c, const G7BeDev *d, const char *src, G7BePart *par
             if (!memcmp(p, zero, 16)) continue;
             char tg[37], ug[37], nm[200], q[820]; g7be_utf16(p + 56, (es - 56) / 2 < 36 ? (es - 56) / 2 : 36, nm, sizeof nm); g7be_q(q, sizeof q, (const uint8_t *)nm, strlen(nm));
             g7be_guid(p, tg); g7be_guid(p + 16, ug);
+            if (src[0] == 'd' && c->npg < 32) { strcpy(c->ptype[c->npg], tg); strcpy(c->pguid[c->npg], ug); c->npg++; }
             uint64_t f = g7be_u64(p + 32), l = g7be_u64(p + 40);
             g7be_emit(c, "gpt-part src=%s idx=%u type=%s type_hint=%s guid=%s first_lba=%llu last_lba=%llu bytes=%llu attrs=0x%llx name=%s", src, i + 1, tg, g7be_type_hint(p), ug, (unsigned long long)f, (unsigned long long)l,
                       (unsigned long long)((l >= f ? l - f + 1 : 0) * ss), (unsigned long long)g7be_u64(p + 48), q);
@@ -515,6 +540,7 @@ static void g7be_nvram(G7BeCtx *c, const G7BeDev *aux) {
                     int want = 0; for (int w = 0; vv[w]; w++) if (nl == strlen(vv[w]) && !memcmp(sb + j, vv[w], nl)) want = 1;
                     char vq[400] = "";
                     if (want && rawl <= 160) g7be_q(vq, sizeof vq, (const uint8_t *)eq + 1, rawl);
+                    if (nl == 11 && !memcmp(sb + j, "boot-volume", 11)) g7be_boot_volume_check(c, (const char *)eq + 1, rawl);
                     if (vq[0]) g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x val_status=escaped_raw val=%s", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl), vq);
                     else if (want) g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x val_status=omitted_length_limit", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl));
                     else g7be_emit(c, "nvram-var bank=%d section=%s name=%s len=%zu raw=%zu fnv=%08x", banks, sn[s], q, g7be_unesc_len(eq + 1, rawl), rawl, g7be_fnv(eq + 1, rawl));

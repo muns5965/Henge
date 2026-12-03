@@ -35,6 +35,7 @@ on:
       - tools/frame-capture-test.sh
       - tools/surface-hold-test.sh
       - host/display_policy.h
+      - host/display_select.h
       - host/surface_hold.h
       - tests/test_display_policy.c
       - host/frame_capture.h

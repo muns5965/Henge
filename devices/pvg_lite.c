@@ -568,6 +568,8 @@ static int live_surface_in_lock(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint
     return rc;
 }
 
+unsigned long long hv_pvg_lite_swaps(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->swaps; hv_dev_unlock(p->m); return n; }
+
 int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
     if (need_out) *need_out = 0;
     if (!p || !buf || !width || !height) return -1;

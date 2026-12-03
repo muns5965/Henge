@@ -103,6 +103,8 @@ int hv_vm_ncpus(void) { return ncpus; }
    decode_surface() refuses anything over 8192x8192 either way. */
 #include "surface_hold.h"
 #include "display_policy.h"
+#include "display_select.h"
+static const char *const ds_kind_name[] = { "none", "boot_framebuffer", "pvg", "pvg_black", "held_old_picture", "keep_previous" };
 #include "scanout_hook.h"
 static HvScanoutFilter scanout_filter;   /* NULL = no filter (every platform by default); set only by the lagfx glue under LAGFX_GAMMA_APPLY=1 */
 void hv_vm_set_scanout_filter(HvScanoutFilter f) { scanout_filter = f; }
@@ -110,6 +112,7 @@ static HvSurfaceHold pvg_hold;   /* last non-black PVG surface (host/surface_hol
 static HvDisplayPolicy display_policy;   /* host/display_policy.h; reset at every hv_vm_create */
 static int (*gpu_lost_probe)(void);   /* optional: 1 when the GPU backend reports the device lost (no runner sets it yet) */
 void hv_vm_set_gpu_lost_probe(int (*probe)(void)) { gpu_lost_probe = probe; }
+void hv_vm_display_policy_extra(unsigned long *fresh, unsigned long *repeat, unsigned long *gone_resets, unsigned long *direct) { if (fresh) *fresh = display_policy.pvg_fresh; if (repeat) *repeat = display_policy.pvg_repeat; if (gone_resets) *gone_resets = display_policy.gone_resets; if (direct) *direct = display_policy.direct_frames; }
 void hv_vm_display_policy_stats(int *state, int *valid_seen, unsigned long n[6], unsigned long *transitions) { if (state) *state = display_policy.state; if (valid_seen) *valid_seen = display_policy.valid_seen; if (n) for (int i = 0; i < HV_DP_ST_N; i++) n[i] = display_policy.n[i]; if (transitions) *transitions = display_policy.transitions; }
 const char *hv_vm_display_policy_state_name(int s) { return hv_dp_state_name(s); }
 static int pvg_hold_on = -1;     /* -1: from HV_HOLD_LAST_SURFACE (tests), else set by hv_vm_set_hold_last_surface */
@@ -507,6 +510,7 @@ int hv_vm_capture_boot_args(HvBootDisplay *d) {
     return boot_args_display(d) == 0 ? 0 : -1;
 }
 
+static int boot_args_pic(void *ctx, HvDsPic *out) { (void)out; return boot_args_display((HvBootDisplay *)ctx); }
 int hv_vm_boot_display(HvBootDisplay *d) {
     /* What the guest's GPU has drawn, once it has drawn anything. */
     HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
@@ -516,6 +520,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
     uint32_t fw, fh;
     if (hv_pvg_lite_frame(pvg, &frame, &fw, &fh) == 0) {
         g7_fbp_src(0, "pvg_frame", fw, fh);
+        if (pvg_surface_fallback) hv_dp_note_direct(&display_policy);   /* a direct GPU frame is a valid PVG picture too (only the runners that use the policy) */
         frame_pvg_series("pvg", frame, fw, fh);
         d->pixels = (uint8_t *)frame;
         d->width = fw, d->height = fh, d->stride = fw * 4, d->source = HV_SCREEN_PVG;
@@ -532,8 +537,9 @@ int hv_vm_boot_display(HvBootDisplay *d) {
         pvg_live_buf = malloc(pvg_live_cap);
         if (!pvg_live_buf) pvg_live_cap = 0;
     }
-    int surf_ok = 0, surf_black = 0;
+    int surf_ok = 0;
     uint32_t surf_w = 0, surf_h = 0;
+    unsigned long long surf_gen = hv_pvg_lite_swaps(pvg);   /* sampled before the copy (display_policy.h: fresh vs repeat, counters only) */
     if (pvg_live_buf) {
         uint32_t sw, sh;
         size_t need = 0;
@@ -552,42 +558,28 @@ int hv_vm_boot_display(HvBootDisplay *d) {
             pvg_last_w = sw; pvg_last_h = sh;
             frame_pvg_series("pvg_surface", pvg_live_buf, sw, sh);
             surf_ok = 1, surf_w = sw, surf_h = sh;
-            surf_black = bgra_all_black(pvg_live_buf, sw, sh);
-            g7_fbp_src(surf_black ? 3 : 2, surf_black ? "pvg_surface_black" : "pvg_surface_nonblack", sw, sh);
         }
     }
-    /* Which picture: host/display_policy.h (a black frame after a valid PVG picture is the guest's output and is shown; the boot framebuffer is only for before the first valid picture). */
-    HvDpIn in = { .surf_ok = surf_ok, .surf_black = surf_black, .hold_on = hold_enabled(), .hold_have = pvg_hold.valid, .gpu_lost = gpu_lost_probe ? gpu_lost_probe() != 0 : 0 };
-    int changed = 0;
-    HvDpShow show = hv_dp_decide(&display_policy, &in, &changed);
-    if (changed && display_policy.transitions <= 64)
-        fprintf(stderr, "hengevm: display-policy: mono=%.1fs state=%s valid_pvg_seen=%d surface=%s%s hold=%s gpu_lost=%d [%ux%u]\n", frame_mono(), hv_dp_state_name(display_policy.state), display_policy.valid_seen,
-                surf_ok ? (surf_black ? "black" : "nonblack") : "none", "", in.hold_on ? (in.hold_have ? "on" : "on(empty)") : "off", in.gpu_lost, (unsigned)surf_w, (unsigned)surf_h);
-    if (show == HV_DP_SHOW_PVG && !surf_black) {
-        if (scanout_filter) (void)hv_scanout_apply(scanout_filter, pvg_live_buf, surf_w, surf_h, surf_w * 4);   /* the black test above ran on the raw picture; a held copy is stored already filtered, so it is filtered exactly once */
-        if (hold_enabled()) (void)hv_surface_hold_store(&pvg_hold, pvg_live_buf, surf_w, surf_h);
+    /* Which picture: host/display_policy.h + host/display_select.h (a black frame after a valid PVG picture is the guest's output and is shown; the boot framebuffer is only for before the
+       first valid picture or after the surface has been gone for HV_DP_GONE_MS; a short read failure hands out no new frame). */
+    HvDsIn in = { .pol = &display_policy, .hold = &pvg_hold, .hold_on = hold_enabled(), .gpu_lost = gpu_lost_probe ? gpu_lost_probe() != 0 : 0, .surf_ok = surf_ok, .surf = pvg_live_buf, .sw = surf_w, .sh = surf_h,
+                  .gen = surf_gen, .now_ms = (unsigned long long)(frame_mono() * 1000.0), .filter = scanout_filter, .boot = boot_args_pic, .ctx = d };
+    HvDsPic pic;
+    int rc2 = hv_display_select(&in, &pic);
+    if (pic.changed && display_policy.transitions <= 64)
+        fprintf(stderr, "hengevm: display-policy: mono=%.1fs state=%s valid_pvg_seen=%d surface=%s shown=%s hold=%s gpu_lost=%d swap=%llu [%ux%u]\n", frame_mono(), hv_dp_state_name(display_policy.state), display_policy.valid_seen,
+                surf_ok ? (pic.kind == HV_DS_PVG ? "nonblack" : "black_or_other") : "none", ds_kind_name[pic.kind], in.hold_on ? (pvg_hold.valid ? "on" : "on(empty)") : "off", in.gpu_lost, (unsigned long long)surf_gen, (unsigned)surf_w, (unsigned)surf_h);
+    switch (pic.kind) {
+        case HV_DS_PVG: g7_fbp_src(2, "pvg_surface_nonblack", surf_w, surf_h); break;
+        case HV_DS_PVG_BLACK: g7_fbp_src(3, "pvg_surface_black", surf_w, surf_h); g7_fbp_src(6, "pvg_black_shown", surf_w, surf_h); break;
+        case HV_DS_HELD: g7_fbp_src(7, "held_old_picture_shown", pic.w, pic.h); break;
+        case HV_DS_BOOT: if (surf_ok) g7_fbp_src(3, "pvg_surface_black", surf_w, surf_h); return 0;   /* boot_args_pic filled d (and named the source) */
+        default: return -1;   /* KEEP (a short read failure after a valid picture: the screen keeps what it shows) or no picture at all */
     }
-    if (show == HV_DP_SHOW_PVG) {
-        if (surf_black) g7_fbp_src(6, "pvg_black_shown", surf_w, surf_h);
-        d->pixels = pvg_live_buf;
-        d->width = surf_w, d->height = surf_h, d->stride = surf_w * 4, d->source = HV_SCREEN_PVG_SURFACE;
-        return 0;
-    }
-    if (show == HV_DP_SHOW_HELD) {   /* explicit opt-in (default OFF): the kept old picture, counted in held_frames, never a new render */
-        uint32_t hw, hh; const uint8_t *hp = hv_surface_hold_get(&pvg_hold, &hw, &hh);
-        if (hp) {
-            g7_fbp_src(7, "held_old_picture_shown", hw, hh);
-            d->pixels = (uint8_t *)hp; d->width = hw, d->height = hh, d->stride = hw * 4, d->source = HV_SCREEN_PVG_SURFACE;
-            return 0;
-        }
-    }
-    if (boot_args_display(d) == 0) return 0;
-    if (surf_ok) {   /* no boot framebuffer either: the (black) surface is the only picture there is */
-        d->pixels = pvg_live_buf;
-        d->width = surf_w, d->height = surf_h, d->stride = surf_w * 4, d->source = HV_SCREEN_PVG_SURFACE;
-        return 0;
-    }
-    return -1;
+    (void)rc2;
+    d->pixels = (uint8_t *)pic.px;
+    d->width = pic.w, d->height = pic.h, d->stride = pic.stride, d->source = HV_SCREEN_PVG_SURFACE;
+    return 0;
 }
 /* See the doc comment in vm.h: just reads back the `source` hv_vm_boot_display() itself already filled in,
    rather than re-deriving it from the pixel pointer -- a pointer-range check alone cannot any longer tell

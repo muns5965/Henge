@@ -111,6 +111,8 @@ void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored
 /* host/display_policy.h: the display source state (log only). n[] has 6 entries: frames shown per state (boot_framebuffer, pvg_new, pvg_black, pvg_black_gpu_lost, held_old_picture, pvg_read_failed). */
 void hv_vm_display_policy_stats(int *state, int *valid_seen, unsigned long n[6], unsigned long *transitions);
 const char *hv_vm_display_policy_state_name(int s);
+/* shown PVG frames from a new swap / from the same swap again, times a lasting read failure dropped the valid state, direct GPU frames (log only) */
+void hv_vm_display_policy_extra(unsigned long *fresh, unsigned long *repeat, unsigned long *gone_resets, unsigned long *direct);
 void hv_vm_set_gpu_lost_probe(int (*probe)(void));
 
 /* Runs CPU 0 on a new thread (unless the caller runs it: cpu0 = 0), the other

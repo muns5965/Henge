@@ -108,6 +108,13 @@ public class G7CloneBootTest {
               check("quarantine apply + reset: MODE=apply, RESET=1", "apply".equals(qC.get("LAGFX_QUARANTINE_MODE")) && "1".equals(qC.get("LAGFX_QUARANTINE_RESET")) && G7CloneBoot.lastGpuNote.contains("APPLY"));
               check("quarantine defaults are OFF", true);
               G7CloneBoot.quarantineFile = null; G7CloneBoot.quarantineApply = false; G7CloneBoot.quarantineReset = false; }
+            { java.util.Map<String, String> rA = new java.util.HashMap<>(); rA.put("LAGFX_PIPE_RETRY", "1"); rA.put("LAGFX_PIPE_RETRY_APPROX", "1"); G7CloneBoot.pipeRetry = 0; G7CloneBoot.lagfxEnv(rA, cmd);
+              check("pipe retry OFF (default): inherited values removed", !rA.containsKey("LAGFX_PIPE_RETRY") && !rA.containsKey("LAGFX_PIPE_RETRY_APPROX") && G7CloneBoot.lastGpuNote.contains("pipe_retry=OFF"));
+              java.util.Map<String, String> rB = new java.util.HashMap<>(); G7CloneBoot.pipeRetry = 1; G7CloneBoot.lagfxEnv(rB, cmd);
+              check("pipe retry exact: RETRY=1, no APPROX", "1".equals(rB.get("LAGFX_PIPE_RETRY")) && !rB.containsKey("LAGFX_PIPE_RETRY_APPROX"));
+              java.util.Map<String, String> rC = new java.util.HashMap<>(); G7CloneBoot.pipeRetry = 2; G7CloneBoot.lagfxEnv(rC, cmd);
+              check("pipe retry approx: both set and noted APPROXIMATE", "1".equals(rC.get("LAGFX_PIPE_RETRY")) && "1".equals(rC.get("LAGFX_PIPE_RETRY_APPROX")) && G7CloneBoot.lastGpuNote.contains("APPROXIMATE"));
+              G7CloneBoot.pipeRetry = 0; }
             { boolean oc = G7CloneBoot.captureData, og = G7CloneBoot.gpuExec; java.util.Map<String, String> pc = new java.util.HashMap<>(); G7CloneBoot.pipeAsync = true; G7CloneBoot.captureData = true; G7CloneBoot.gpuExec = true; G7CloneBoot.lagfxEnv(pc, cmd); G7CloneBoot.pipeAsync = false;
               check("pipe_async ON together with render replay capture says that the option has no effect", G7CloneBoot.lastGpuNote.contains("pipe_async=ON") && G7CloneBoot.lastGpuNote.contains("compiles synchronously")); G7CloneBoot.captureData = oc; G7CloneBoot.gpuExec = og; }
             java.util.Map<String, String> s0 = new java.util.HashMap<>(); s0.put("LAGFX_SPV_SSA", "4"); s0.put("LAGFX_SPV_SSA_MAXPHI", "99"); G7CloneBoot.spvSsa = false; G7CloneBoot.lagfxEnv(s0, cmd);

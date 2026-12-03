@@ -1601,7 +1601,7 @@ public class G7ExecActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 boolean ready = pf != null && pf.ipsw && pf.rom && pf.ecid;
-                final G7UiPolicy.RestoreOffer offer = G7UiPolicy.restoreOffer(live, pa, ready);
+                final G7UiPolicy.RestoreOffer offer = G7UiPolicy.restoreOffer(live, pa, ready, deps);
                 String msg = G7UiPolicy.restoreStatus(pa, pf != null && pf.ipsw, pf != null && pf.rom, pf != null && pf.ecid, deps);
                 AlertDialog.Builder db = new AlertDialog.Builder(this).setTitle("macOS 복원").setNegativeButton("닫기", null);
                 switch (offer) {
@@ -1609,7 +1609,9 @@ public class G7ExecActivity extends Activity {
                     case PREPARE_FIRST: msg += "\n먼저 '설치 파일 준비'로 없는 항목을 준비하세요."; db.setPositiveButton("설치 파일 준비", (d, w) -> confirmPrep()); break;
                     case START_NEW: msg += "\n새 복원은 설치 디스크·AUX를 만들고 Apple 서버에 요청합니다."; db.setPositiveButton("새 복원…", (d, w) -> confirmNewRestore()); break;
                     case RECOVER_ISOLATION: msg += "\n끝나지 않은 격리를 먼저 복구해야 합니다."; db.setPositiveButton("격리 복구", (d, w) -> confirmIsolate(pa)); break;
-                    default: msg += "\n새 복원을 하려면 기존 복원본을 archives 폴더로 옮겨 보관(이름만 변경, 삭제·덮어쓰기 없음)해야 합니다."; db.setPositiveButton("기존 복원본 보관 후 새 복원…", (d, w) -> confirmIsolate(pa)); break;
+                    case BLOCKED_BY_COW: msg += "\n보관(격리)할 수 없습니다: 위 COW 복제본이 이 복원본을 기준으로 쓰고 있어 복원본을 옮기면 복제본이 깨집니다. 새 복원은 그 복제본을 정리한 뒤에만 가능하며, 지금은 아무것도 옮기거나 지우지 않습니다."; break;
+                    case UNREADABLE: msg += "\n상태를 읽을 수 없는 복원본은 옮기거나 지우지 않으므로 새 복원도 제안하지 않습니다. 앱 오류·종료 기록을 내보내 확인하세요."; break;
+                    default: msg += "\n새 복원을 하려면 기존 복원본을 archives 폴더로 옮겨 보관(이름만 변경, 삭제·덮어쓰기 없음)해야 합니다. 보관한 복원본은 현재 앱에서 다시 불러오거나 부팅할 수 없습니다(보관 폴더에서 되돌리는 기능 없음). 삭제는 아니지만 재사용할 수 있다는 뜻은 아닙니다."; db.setPositiveButton("기존 복원본 보관 후 새 복원…", (d, w) -> confirmIsolate(pa)); break;
                 }
                 status.setText("");
                 db.setMessage(msg).show();

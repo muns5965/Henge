@@ -2151,3 +2151,12 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 ### 247 보정 (00:14 수신: cboot/lagfx 로그/export zip)
 export-info 확인: run_henge_commit=1c7335b, lagfx=b081343(구버전 APK, 8983b2b 이전), run_vk_driver=system(Qualcomm), gpu_exec=ON, pipeline_matrix=ON, 300초 시험 제한 종료(g7-cboot-verdict: 시험 시간 제한). lagfx 로그에 GPU FAULT/hard timeout 없음, vkCreateGraphicsPipelines -13 반복. 즉 Qualcomm 시스템 드라이버 실행은 -13이 나도 fault 없이 끝남(Turnip의 draw hang과 대비). 이 APK에는 F행 파일 없음.
 CI: cc51d85 "Android G7 lagfx APK" 실패 원인 = Maven Central 429(Too Many Requests, jsr305 pom) — 코드 문제 아님. 실패 job 재실행 → 성공(run 47358576432).
+
+## 248. Y700(Adreno 730) 300초 로그 검토 → 작은 VS(-13) M22를 실제 빌드 경로에 연결 (lagfx af51e3e)
+
+**검증한 사실(로그)**: 기기는 Adreno 730(vendor 0x5143, api 1.1.128, 시스템 드라이버), Henge 1c7335b / lagfx b081343. 작은 VS bff42686ad34ddb5(AIR 636d180b) + FS 87ecc05959232c29 쌍의 매트릭스: M0/M2/M11a 실패, M16·M22·M22n·M23 BUILT. M22 = 미사용 Location 입력 2개 + 명령 6개 제거만으로 vk=0. 이 쌍만 펼쳐짐(프로세스당 2쌍 제한, 나머지 FS 쌍 cb01…/e200…/c97c…는 "NOT expanded"). 우버 쌍(e8bd…/a36d…)은 M22 n/a, M23 FAIL.
+**정정(리뷰문 vs 로그)**: "M11a 실패"는 작은 VS 쌍에서만 해당(우버 쌍에서는 M11a BUILT). M22가 다른 FS 쌍에서도 성공하는지는 로그에 없음(미확인).
+**구현(lagfx af51e3e)**: 원본·caps 제거(variant 1)가 모두 실패했을 때, 양 stage의 미사용 Location 입력을 제거한 모듈로 재시도하는 variant 4를 기본 ON으로 추가(끄기: LAGFX_PIPE_FALLBACK_UNUSED_IN=0). 값 보존 변환이며 정점 입력 state/stride는 유지(M22, M22n 아님). 실패 경로에서만 비용 발생.
+**호스트 시험**: 전체 255 OK / 0 FAIL / 3 SKIP. 신규: pipeline-fallback-draw-lavapipe에 미사용 입력 2개가 있는 VS(주입 "드라이버"가 거부) → variant 4 빌드 → 원본과 픽셀 동일(legacy+dynamic), 옵트아웃 시 실패 유지. pipe-retry-unit은 래더 격리를 위해 variant 4를 끔.
+**미검증**: Adreno 730 실기기 빌드(-13 해소 여부), 실제 draw 완료/fence/화면 개선, 다른 FS 쌍에서의 성공, 렌더 동등성(기기). 완료 판정은 기기에서 draw 실행·화면 개선·fault 없음까지.
+Henge: android-g7lagfx.yml의 lagfx 핀 8983b2b → af51e3e.

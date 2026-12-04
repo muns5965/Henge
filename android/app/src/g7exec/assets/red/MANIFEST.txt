@@ -39,3 +39,7 @@ c9f9f9d603a23d2ead9cb1a5198cb4ca407aa0e2f593cc1ab76c6bbd735e430c  ce5c70c189b740
 f5c31adeb7ea878f39f9ba3aeffd16b5f025b42c63d6b55e84457ef384092bfa  ce5c70c189b74076.red.u5.fs.spv
 df1e862c4d0fa91067ae061e8b9b0f0a59229b33562500b2098ce15ceaa69709  ce5c70c189b74076.red.unify.fs.spv
 # total: 37 files, 25328959 bytes
+# 12-04: ledger 243. Host-generated from the Uber fs 42efc320b0621ead (255,588 B, bundle pipefail_203bfae7…) with SPIRV-Tools v2025.1, --preserve-bindings --preserve-interface --target-env=vulkan1.2; every file spirv-val vulkan1.2 clean.
+8d7c458e3e1c0fbdf70cb649d56adc57617fb96cf18d3a1dd439300c8e3cca38  42efc320b0621ead.red.mergeret.fs.spv
+6936a0fb2f2e7b7a49989da8565c7f0c177ce5b8723d71079774cb0a89be9a58  42efc320b0621ead.red.inline-deadfn.fs.spv
+94950a78bc6bf14b875c550a8367945f92977caff20bd8fd5f17af7c8b56c8ca  42efc320b0621ead.red.mr-inline-deadfn.fs.spv

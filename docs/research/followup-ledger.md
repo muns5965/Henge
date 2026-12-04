@@ -2102,3 +2102,17 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - VariablePointersStorageBuffer는 포인터 인수가 0이어도 남음: OpPtrAccessChain 387개가 있고 Element가 상수 0이 아닌 것 381·동적 6(원본도 60·1)이라 OpAccessChain으로 단순 대체 불가. VPSB 제거는 이 구조에서는 불가능하며 spirv-opt --trim-capabilities가 못 지우는 이유도 그것(해당 명령이 존재함).
 - 해석: 인라인 제한은 기존 오픈소스 패스로 풀림(신규 CFG 구조화 엔진 불필요, 지시 7번 충족). 그러나 결과 모듈이 훨씬 커서 Adreno에서 -13이 사라질지는 오히려 불리할 수 있음(이전 기기 결과: 크기를 줄인 변형도 증상 불변, -O 계열은 같은 2,138 블록 형태). **기기 시험 없음. -13 원인 확정 아님.**
 - 다음 후보(미실행): (a) 인라인 없이 merge-return만 적용한 변형(+0.2k 명령)을 기기 행으로, (b) 부분 인라인(소형·값 인수 함수만), (c) 기존 기기 행 결과표와 대조해 크기 가설이 약화됐다는 기록(후속 52)을 재확인.
+
+## 243. Strict 재변환 정정 + OpPtrAccessChain 61개 전수 + 변형 3종을 독립 기기 행으로 동봉
+
+**정정**: 242번의 "변환기에 Strict 모드라는 이름의 스위치는 없다"는 틀림. 내가 getenv 문자열만 검색해 env_flag1("…") 호출을 놓쳤다. translate_function.c:11227에 LAGFX_STRICT_INTRINSICS=1(기본 OFF: non-void air.* 호출 중 미처리 항목이 있으면 모듈 거부)과 LAGFX_ALLOW_UNLOWERED_LLVM(기본: 미낮춤 llvm.* 호출을 이름으로 거부, void 표식 llvm.lifetime.* 제외)이 있다. 242번의 "버려진 AIR 명령 0건"은 **trace 검사**(기본 설정)이고, 아래가 **Strict 검사**다. 둘을 구분해 기록한다.
+- Strict 검사 [V]: LAGFX_STRICT_INTRINSICS=1로 같은 번들(vs.bc/fs.bc)을 air-pair-translate로 재변환 → 종료 0, 거부 없음, vs.spv·fs.spv가 번들과 바이트 동일. 즉 non-void 미처리 intrinsic 없음이 Strict 설정에서도 확인됨.
+
+**OpPtrAccessChain 61개 전수 [V]** (원본 fs 255,588 B):
+- 61개 전부 **베이스가 함수 매개변수**(피호출 함수 안의 `p[i]`), StorageBuffer, 추가 인덱스 없음. 함수별: 223(상수 Element 1..6, 총 28개 v4f32), 206(2), 230(4), 247·248·251·252(각 2 또는 3), 249·250·253·256(각 4), 258(3), 183(동적 Element 1개, f16). 원소 형식은 v4f16 / v4f32 / f16. 호출부가 넘기는 값은 `AccessChain(root, 0, K)`(K 상수, 223은 0,7,14,…)이고 그 K가 매개변수의 시작 원소.
+- StorageBuffer 포인터 인수 16개·호출부 54곳 전부: **root 전역 변수가 (피호출 함수, 매개변수)당 정확히 1개**, 체인 인덱스는 전부 상수(마지막 인덱스 동적 0건). 인수 3개(223 p6, 271 p1, 272 p1)는 root 자체(Block 구조체 포인터)를 넘김.
+- 따라서 이론상 동등 표현이 있다: `p[i]`(= root 배열의 K+i번째 원소)를 `AccessChain(root, 0, K+i)`로, 즉 포인터 매개변수를 정수 시작 위치(또는 상수 접어넣기)로 바꾸고 피호출 함수가 root를 직접 참조. 이러면 StorageBuffer 포인터 매개변수와 OpPtrAccessChain이 모두 사라져 VariablePointersStorageBuffer 없이 표현 가능. **구현·동등성 검증은 하지 않음**(조건: 포인터 타입의 ArrayStride가 root 배열 stride와 같을 것, 223 p3의 12개 K 패턴은 정수 매개변수로, 단일 패턴은 상수로). 번역기 쪽 생성 코드(translate_function.c의 DATABUF/OpPtrAccessChain 경로, 6820행 근처)를 고치는 방식이 SPIR-V 후처리보다 안전하다고 판단되나 아직 시작 안 함.
+
+**독립 재현 행 3종(원본 포함 4행으로 비교)**: lagfx에 F 행 `mergeret`, `inline-deadfn`, `mr-inline-deadfn` 추가(원본은 R0/R0V 행). 파일 3개를 현재 fs 해시 42efc320b0621ead로 assets/red에 동봉(258,348 / 393,216 / 761,048 B, spirv-val 통과, MANIFEST에 sha256). `mr-inline-deadfn`은 명령 3배라 기본 처리로 채택하지 않는 **실험 행**. 렌더링 결과 동등성 검증과 Qualcomm 기본 드라이버 vs Turnip 비교는 기기에서 하는 것이며 아직 안 함. 아이패드 Metal 참조 시험 연계는 검토만(같은 AIR·리소스 재현은 번들의 vs.bc/fs.bc/state가 이미 있음) — 시작 안 함.
+
+**회귀 시험(오피코드 68/70)**: tests/spv-int64-report-unit.c(lagfx_spv_int64_report의 access_chain_indices): 65/66/67/70은 64비트 인덱스를 세고 68(OpArrayLength)의 리터럴 멤버는 세지 않음. 수정 전 코드로 되돌리면 정확히 2건 실패함을 확인.

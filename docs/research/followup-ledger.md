@@ -2163,3 +2163,7 @@ Henge: android-g7lagfx.yml의 lagfx 핀 8983b2b → af51e3e.
 
 ## 249. 로그 g7_cboot_1796398370472 (00:32, 180초): 여전히 구버전 APK
 export-info: Henge 1c7335b / lagfx b081343, 시스템 드라이버, Adreno 730. variant 4(af51e3e) 로그 "BUILT with unread Location inputs" 0건 → 새 APK가 아님. -13 13건, GPU FAULT/hard timeout 없음, 시험 시간 제한 종료. 새 APK(6281969, CI run 47365257412 성공)로 설치 업데이트 후 재시험 필요.
+
+## 250. 기기 로그 g7_cboot_1796399040109 (Y700 Adreno 730 시스템 드라이버, Henge 6281969 / lagfx af51e3e, 180초): variant 4 첫 기기 검증
+**로그 사실**: variant 4 "BUILT with unread Location inputs removed" 8건(VS 2입력·6명령 제거 6건, FS도 일부 제거 2건) → build_failed 12→4(built 51). draws 8,315 중 ok 8,213, no_pipeline 102(1.2%; 이전 실행은 24%). 남은 no_pipeline은 전부 우버 쌍 b3ff20df/a08c83bf(pso36/pso65). cq_hard_timeouts=0, fault 0, swaps 840. 시험 시간 제한(180초) 종료.
+**해석 한계**: 파이프라인 빌드와 draw 완료는 확인. 화면 정확성(렌더 동등성)은 로그로 판단하지 않음(이미지 별도 확인 필요). 우버 쌍은 여전히 -13(F행 시험 대상).

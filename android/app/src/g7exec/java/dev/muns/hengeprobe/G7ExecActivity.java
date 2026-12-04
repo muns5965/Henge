@@ -96,6 +96,12 @@ public class G7ExecActivity extends Activity {
         int p = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16, getResources().getDisplayMetrics());
         root.setPadding(p, p, p, p);
         final TextView titleV = add(root, "Henge G7 — macOS 설치", 20);
+        final TextView buildV = add(root, G7BuildInfo.line(BuildConfig.G7_HENGE_SHA, BuildConfig.G7_BUILD_TIME, BuildConfig.VERSION_CODE, BuildConfig.G7_LAGFX_SHA) + "  (눌러서 상세·복사)", 12);
+        buildV.setOnClickListener(v -> {
+            final String det = G7BuildInfo.detail(BuildConfig.G7_HENGE_SHA, BuildConfig.G7_LAGFX_SHA, BuildConfig.G7_BUILD_TIME, BuildConfig.G7_RUN_ID, BuildConfig.G7_BUILD_KIND, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, getPackageName());
+            new AlertDialog.Builder(this).setTitle("빌드 정보").setMessage(det).setNegativeButton("닫기", null)
+                    .setPositiveButton("복사", (d, w) -> { try { ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("henge-build-info", det)); status.setText("빌드 정보를 복사했습니다."); } catch (RuntimeException e) { status.setText("복사하지 못했습니다: " + e.getClass().getSimpleName()); } }).show();
+        });
         final TextView descV = add(root, "시작하면: 128 GiB 희소 설치 디스크와 AUX를 이 앱의 개인 저장소에 만들고, 쓰기 가능한 가상 머신을 띄워 Apple 서명 서버(gs.apple.com 등)에 요청하며 복원을 진행합니다. 수 시간이 걸릴 수 있습니다. "
                 + "화면을 켠 채 이 앱을 앞에 두세요. 취소하거나 시스템이 앱을 끝내도 미완성 쌍은 in_progress로 남고, 자동으로 재개·삭제·덮어쓰지 않습니다.", 13);
         summary = new TextView(this);

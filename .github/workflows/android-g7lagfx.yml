@@ -218,7 +218,10 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           G7_HENGE_SHA: ${{ github.sha }}
           G7_LAGFX_SHA: de87c092df08f36bca6a145eed93f1e64d504384
-        run: gradle -p android assembleG7start --no-daemon --stacktrace
+          G7_RUN_ID: ${{ github.run_id }}
+        run: |
+          export G7_BUILD_TIME="$(date -u +'%Y-%m-%d %H:%M')"
+          gradle -p android assembleG7start --no-daemon --stacktrace
       - name: Check the APK (runner present as AArch64, launcher present)
         run: |
           ls -l android/app/build/outputs/apk/g7start/

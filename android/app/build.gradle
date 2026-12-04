@@ -31,6 +31,9 @@ android {
         // build identity for the dump export (CI sets both; a local build says unknown): which Henge commit and which libapplegfx-vulkan commit produced the logs and dumps
         buildConfigField 'String', 'G7_HENGE_SHA', '"' + (System.getenv('G7_HENGE_SHA') ?: 'unknown') + '"'
         buildConfigField 'String', 'G7_LAGFX_SHA', '"' + (System.getenv('G7_LAGFX_SHA') ?: 'unknown') + '"'
+        // shown under the title and in the build-info dialog: when CI built the APK (UTC, set by the workflow, never typed by hand) and which Actions run did; a local build says unknown
+        buildConfigField 'String', 'G7_BUILD_TIME', '"' + (System.getenv('G7_BUILD_TIME') ?: 'unknown') + '"'
+        buildConfigField 'String', 'G7_RUN_ID', '"' + (System.getenv('G7_RUN_ID') ?: 'unknown') + '"'
         versionName '0.2+' + (System.getenv('GITHUB_SHA') ?: 'local').take(7)
         ndk {
             abiFilters 'arm64-v8a'

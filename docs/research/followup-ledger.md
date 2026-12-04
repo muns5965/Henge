@@ -1992,3 +1992,10 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - 엔진(`G7Isolation.isolate`)은 clones 폴더가 **있는데** 읽을 수 없어 의존 목록이 "?"이면 격리를 거부하고(fail closed), 폴더가 아예 없을 때만 통과시킨다. UI 정책은 "?"만 있으면 무조건 보관을 제안해 어긋나 있었다. `blockedByCow(deps, clonesDirExists)`로 엔진과 같은 판정으로 맞췄다(읽을 수 없는 clones 폴더 → 보관 버튼 없음·이유 표시).
 - 고급 메뉴("기존 설치 쌍 격리")와 복원 메뉴의 보관은 모두 같은 `G7Isolation.isolate`를 호출하므로 COW 보호 정책이 두 경로에 동일하게 적용된다(소스로 확인: G7ExecActivity 129행·1639행). 호스트 시험 1건 추가(`G7UiPolicyTest`).
 - CI: 2879240 엔진(linux-arm64)·IPA는 20분/15분 시점에 취소되어(코드 오류 로그 없음, 66ce0a1에서는 같은 엔진 작업이 성공) 재실행함. APK는 성공.
+
+## 233 — 메인 화면 제목 아래에 APK 빌드 정보 상시 표시
+
+- **요청(리뷰)**: 설치된 APK가 최신인지 화면에서 바로 구분(앱 이름·아이콘이 같음). Henge 커밋 7자리, 빌드 날짜·시각(CI 자동), versionCode, lagfx 커밋; 눌러서 전체 커밋·Actions 실행 번호·앱 종류·상세 버전 확인과 복사. 기존 UI 재배치 없이 제목 아래 한 줄만.
+- **구현**: 제목 바로 아래 한 줄 `APK: 2879240 · 2026-12-04 05:12 UTC · code N · lagfx de87c09`(누르면 상세 대화상자 + "복사"). 값은 기존 `BuildConfig.G7_HENGE_SHA/G7_LAGFX_SHA/VERSION_CODE`에 새 `G7_BUILD_TIME`·`G7_RUN_ID`를 추가해 연결. 두 값은 워크플로(`android-g7lagfx.yml`)가 `date -u`와 `github.run_id`로 자동 주입(손으로 입력하지 않음); 로컬 빌드는 "빌드 시각 미상(로컬 빌드)"·"unknown"으로 표시하고 값을 지어내지 않는다. 문자열 조립은 Android 클래스 없는 `G7BuildInfo`. 같은 소스 집합이라 g7exec(시작 스위치 OFF)·g7start(ON) 빌드 모두에 동일 적용(상세에 앱 종류 표시).
+- **호스트 시험**: `G7BuildInfoTest` 5건(CI 줄 형식, 로컬 빌드 표기, 짧은/없는 sha, 상세 항목과 실행 URL, 실행 번호 없을 때 URL 미생성). 전체 launcher 시험·소스 규칙·`check-no-test-flags` 통과.
+- **하지 않은 것**: 자동 최신 버전 확인(요청 범위 밖), 일반 개발 앱(`src/main`)의 화면 — G7 실행 화면만 대상으로 했다. 기기 확인 미실시.

@@ -2116,3 +2116,13 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 **독립 재현 행 3종(원본 포함 4행으로 비교)**: lagfx에 F 행 `mergeret`, `inline-deadfn`, `mr-inline-deadfn` 추가(원본은 R0/R0V 행). 파일 3개를 현재 fs 해시 42efc320b0621ead로 assets/red에 동봉(258,348 / 393,216 / 761,048 B, spirv-val 통과, MANIFEST에 sha256). `mr-inline-deadfn`은 명령 3배라 기본 처리로 채택하지 않는 **실험 행**. 렌더링 결과 동등성 검증과 Qualcomm 기본 드라이버 vs Turnip 비교는 기기에서 하는 것이며 아직 안 함. 아이패드 Metal 참조 시험 연계는 검토만(같은 AIR·리소스 재현은 번들의 vs.bc/fs.bc/state가 이미 있음) — 시작 안 함.
 
 **회귀 시험(오피코드 68/70)**: tests/spv-int64-report-unit.c(lagfx_spv_int64_report의 access_chain_indices): 65/66/67/70은 64비트 인덱스를 세고 68(OpArrayLength)의 리터럴 멤버는 세지 않음. 수정 전 코드로 되돌리면 정확히 2건 실패함을 확인.
+
+## 244. 기기 로그 g7_cboot_1796395498046(APK 1c7335b / lagfx b081343, clone-001) 분석 + F 행 해시 정정
+
+**대상 구분**: 이 실행은 Henge 1c7335b + lagfx b081343 APK다. 243의 F 행(mergeret / inline-deadfn / mr-inline-deadfn)과 lagfx 8983b2b는 **포함되어 있지 않다**(F 행은 이번에 시험되지 않음).
+
+**기기 사실(로그에서)**: build_failed 12회 = 실패 번들 8개(pipefail 디렉터리), vkCreateGraphicsPipelines -13 12회(`VK_ERROR_UNKNOWN`), 전부 legacy_renderpass 경로, caps_mask=0x113f89e. 실패 쌍: (1) VS e8bd67312dd9d2e5(7,604 B)+FS **a36dd71adce5424f(260,004 B)**, air vs=b3ff20df fs=a08c83bf, color_format 44와 97 두 가지, 정점 입력 0개. (2) VS bff42686ad34ddb5(1,628 B, 정점 속성 4개 fmt109@0/fmt103@16/fmt103@24/fmt97@32, stride 48, air vs=636d180b)와 FS 4종(1,272 / 2,272 / 3,116 / 3,248 B) — 작은 셰이더 쌍도 실패. 행렬(LAGFX_PIPELINE_MATRIX, 2쌍만 확장): 우버 쌍은 M2·M3·M4·M6a·M9·M17~M21 모두 -13, VS 단독(+스텁 FS) BUILT, 상태만(M16) BUILT, 스텁 VS+실제 FS는 -13(참고용). 작은 쌍은 VS 단독(+스텁 FS)도 **-13**, 상태만 BUILT → 이 VS(bff42686…) 자체가 거부됨(과거 ade84f52 VS 기록과 같은 계열; M12는 half4 속성 없음으로 n/a).
+
+**F 행 해시 정정(내 오류)**: 243에서 F 파일을 해시 42efc320b0621ead(255,588 B 모듈)로 만들었으나, 이 기기의 우버 FS는 **a36dd71adce5424f(260,004 B, FNV-1a64 43df39148c87f489)** 로 다른 모듈이다(기기의 caps_mask에 따른 번역 결과가 호스트 측정과 달랐을 가능성; 원인 미확정). 그대로면 F 행이 기기에서 n/a가 된다. 기기가 실제로 만든 fs.spv(pipefail_411c…)에서 같은 3종을 다시 만들어 a36dd71adce5424f 이름으로 동봉: mergeret 262,764 B / inline-deadfn 398,752 B / mr-inline-deadfn 771,424 B(전부 spirv-val spv1.4 통과, 입력과 다름, sha256은 MANIFEST). 42efc… 파일은 남겨둠. 기기 실행 전.
+
+**화면/VM 쪽(로그 사실만)**: pvg_new 프레임 1,673, GPU swap 90회(RGBA16F 1920x1080) 후 약 30초 명령 정체(gap 30,260ms), 이후 swap #91 mapping=1. vbl ticks=0. 이 실행에서 입력 이벤트는 0(마우스·키보드·태블릿 delivered 0). JIT 전체 flush 6회, swap 0. 원인 추정은 하지 않음.

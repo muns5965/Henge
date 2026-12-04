@@ -2062,3 +2062,14 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - UI: 부팅 대화상자의 "부팅 시작"에서 Recovery 값이 남은 복제본이면 3택 확인(설정 해제 후 일반 부팅 / 그대로 부팅 / 취소). 해제 전 NVRAM 1 MiB 백업을 먼저 만들고, 백업 실패 시 해제·부팅 모두 하지 않음. Recovery 부팅 흐름에서는 묻지 않음.
 - 한계: R4/R5가 지운 boot-volume은 해제로 복구되지 않음(기존 "기존 부팅 설정 복원"의 백업 복원 사용). 005의 macOS 디스크는 건드리지 않음. 실기기 미검증.
 - 시험: G7RecoveryExpTest 12건 추가(없음→무변경, R3 해제, 다른 변수 유지, 세대 +1, 두 번째 해제 무변경, R5 후 해제, NVRAM 없는 AUX 거부, 로그).
+
+## 241. 검토안(SPIRV-Tools 패스·LLVM/Mesa 구조화) 호스트 실측 — 문제 셰이더 fs 255,588 B (12-04 19:41 ZIP, 번들 203bfae7…/d3bcfb95…)
+
+- 대상 확인: 12-04 ZIP의 두 실패 번들은 같은 쌍(vs 7,628 B + fs 255,588 B, translator b0813430)이며 spirv-val(vulkan1.2) 통과. 기존 분석(uber-13-host-analysis.md)의 쌍과 같음.
+- 도구 추가(lagfx f27303f): tools/spv_ptrarg_audit.py(+offline 시험). 함수별 포인터 인수의 저장 클래스·읽기/쓰기·피호출 호출부 인수 출처·같은 root 별칭·인라인 차단 요인을 표로 냄. 모듈은 바꾸지 않음.
+- 실측 [V]: 포인터 인수 32개 = UniformConstant 15(전부 읽기, 인수는 전역 변수) + StorageBuffer 16(**전부 읽기 전용, store 0**, 인수는 전역 또는 전역의 AccessChain 40/전역 14) + Function 1(읽기/쓰기, 지역 변수). 호출 중 같은 root를 두 포인터 인수로 넘기는 경우 **0건**(별칭 위험 없음). PtrAccessChain 인수로 넘기는 호출 **0건**(OpPtrAccessChain 61개는 피호출 함수 안의 인덱싱) → CreateFixFuncCallArguments가 OpAccessChain만 본다는 점은 이 모듈에서는 문제가 아님.
+- 인라인이 막히는 이유 [V]: spirv-opt --inline-entry-points-exhaustive로 호출 162→57, 그러나 남는 함수 13개는 모두 **루프 1 + Switch 1 + 반환 2개**(번역기의 dispatch-loop 구조, 14개 함수에 Switch case 총 597개)이고, 값 인수만 있는 함수도 같은 이유로 남음. 즉 포인터 인수가 인라인을 막는 것이 아니라 "루프 안 조기 반환"이 막음(검토안의 "포인터 인수 정리를 먼저"는 이 모듈에서는 순서가 맞지 않음).
+- 패스별 [V](모두 spirv-val 통과, --preserve-bindings --preserve-interface): 인라인만 명령 13,814→22,816(+65%), 포인터 인수 함수 정의는 그대로(죽은 함수 미제거). 인라인+--eliminate-dead-functions: 함수 56→14, 포인터 인수 32→6, 명령 20,233(+46%), 256→393 KB. --fix-func-call-param(CLI 이름): 효과 없음(+200 명령, 호출·인수 수 불변). --combine-access-chains / --remove-dont-inline: 변화 없음. --trim-capabilities: StorageBuffer16BitAccess(4433)만 제거; **VariablePointersStorageBuffer(4441)는 남음** — 남은 dispatch-loop 함수 223(1,406 명령, 12회 호출)이 StorageBuffer 포인터 인수 2개를 계속 받기 때문. 전체 체인(인라인→접근 체인 결합→지역 접근 변환→SSA→분기 제거→CFG 정리): 19,638 명령, 그러나 phi 696·1.1 MB.
+- 기존 기기 결과와의 관계: 크기·지역 변수를 줄인 변형은 이미 시험됨(SSA 승격 -23%: 컴파일 36 s·DEVICE_LOST 동일, 후속 52; spirv-opt inline/ssa/local-single-block/scalar/O 변형은 이전 라운드 자산으로 존재). 이번 인라인 변형이 기기에서 어떻게 되는지는 **시험하지 않았음**(자산 파일을 만들었을 뿐 기기에 올리지 않음). 이 호스트 결과는 -13의 원인을 가리키지 않음.
+- 검토안 중 새로 확인된 것: (1) 인라인 차단 원인 = dispatch-loop+조기 반환(14개 함수/597 case) (2) StorageBuffer 포인터 인수는 읽기 전용·별칭 없음 → 인라인 가능한 소형 함수(9·10개)를 인라인하면 포인터 인수가 32→6으로 줄고, 나머지는 dispatch-loop 함수 223·269에 집중 (3) VariablePointers 제거는 함수 223의 구조화 없이는 불가.
+- 하지 않은 것: dispatch-loop 구조화(검토안 5번, 신규 구현), LLVM/Mesa 코드 이식(clean-room 규칙상 코드 복사 없음, 알고리즘 참고만), Strict 모드로 미처리 AIR 함수 목록(1번), 기기 시험. 다음 후보: 함수 223의 dispatch-loop을 구조화 가능한지(블록 92개, case 86개) 호스트에서 먼저 판정.

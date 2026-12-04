@@ -1444,15 +1444,28 @@ public class G7ExecActivity extends Activity {
     private void showStartRefused(final G7CloneBoot.Start st, final File chosen) {
         if (st == null || st.started || st.popup == null) return;
         final List<String> deps = st.dependents == null ? new ArrayList<String>() : st.dependents;
-        final boolean baseCase = chosen != null && !deps.isEmpty() && !deps.contains("?");
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("부팅을 시작하지 않았습니다").setMessage(st.popup + (baseCase ? "\n\n이 복제본의 데이터는 그대로입니다. 아래 방법 중 하나로 부팅할 수 있습니다." : ""));
+        final boolean baseCase = chosen != null && G7StartRefusal.isBaseCase(deps);
+        final String clone = chosen == null ? "원본" : chosen.getName();
+        final float dn = getResources().getDisplayMetrics().density;
+        final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding((int) (20 * dn), (int) (8 * dn), (int) (20 * dn), (int) (8 * dn));
+        final TextView body = new TextView(this); body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); body.setText(G7StartRefusal.popup(clone, st.message, baseCase ? deps : new ArrayList<String>(), st.refusalFile != null)); box.addView(body);
+        final TextView det = new TextView(this); det.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); det.setTextColor(0xFF555555); det.setPadding(0, (int) (6 * dn), 0, 0); det.setVisibility(View.GONE);
+        det.setText(G7StartRefusal.detail(clone, st.message, deps, st.refusalFile == null ? null : st.refusalFile.getName())); det.setTextIsSelectable(true);
+        final TextView more = new TextView(this); more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); more.setTextColor(0xFF1A5FB4); more.setText("자세히 ▾"); more.setPadding(0, (int) (10 * dn), 0, (int) (6 * dn));
+        more.setOnClickListener(x -> { boolean open = det.getVisibility() == View.VISIBLE; det.setVisibility(open ? View.GONE : View.VISIBLE); more.setText(open ? "자세히 ▾" : "자세히 ▴"); });
+        box.addView(more); box.addView(det);
+        final AlertDialog[] dlg = new AlertDialog[1];
         if (baseCase) {
             final String dep = deps.get(0);
-            b.setPositiveButton(dep + " 부팅(기존 변경사항 유지)", (d, w) -> { cloneToBoot = dep; confirmCloneBoot(); });
-            b.setNeutralButton(chosen.getName() + " 기준 새 COW 만들기", (d, w) -> { cowBaseHint = chosen.getName(); confirmCowMake(); });
-            b.setNegativeButton("취소", null);
-        } else b.setPositiveButton("확인", null);
-        b.show();
+            Button mk = new Button(this); mk.setText("새 COW 복제본 만들기"); mk.setOnClickListener(x -> { dlg[0].dismiss(); cowBaseHint = chosen.getName(); confirmCowMake(); }); box.addView(mk);
+            Button bt = new Button(this); bt.setText(dep + " 부팅 (기존 변경사항 유지)"); bt.setOnClickListener(x -> { dlg[0].dismiss(); cloneToBoot = dep; confirmCloneBoot(); }); box.addView(bt);
+            Button cn = new Button(this); cn.setText("취소"); cn.setOnClickListener(x -> dlg[0].dismiss()); box.addView(cn);
+        } else {
+            Button ok = new Button(this); ok.setText("확인"); ok.setOnClickListener(x -> dlg[0].dismiss()); box.addView(ok);
+        }
+        final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);
+        dlg[0] = new AlertDialog.Builder(this).setTitle(G7StartRefusal.title(clone, baseCase ? deps : new ArrayList<String>())).setView(sv).create();
+        dlg[0].show();
     }
 
     private volatile String cloneToBoot;   // set by a successful Recovery preparation: the clone-boot dialog preselects it (never remembered across app starts)

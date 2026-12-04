@@ -100,15 +100,26 @@ final class G7StartRefusal {
     /** The picker's warning for a clone that a normal boot would be refused for: it is the base of COW clones. "" when nothing blocks. A COW clone itself is never blocked by this rule. */
     static String bootNote(boolean cow, List<String> deps) {
         if (cow || deps == null || deps.isEmpty()) return "";
-        if (deps.size() == 1 && "?".equals(deps.get(0))) return "⚠ COW 의존 여부를 확인하지 못해 일반 부팅이 거부될 수 있음";
-        return "⚠ 일반 부팅 불가: COW 복제본 " + deps + "의 기준(읽기 전용). 시작을 누르면 그 COW 복제본 부팅 또는 새 COW 만들기를 안내합니다";
+        if (deps.size() == 1 && "?".equals(deps.get(0))) return "⚠ COW 의존 여부 확인 불가";
+        return "⚠ 직접 부팅 불가 (" + String.join(", ", deps) + " 사용 중)";
     }
 
-    /** Text for the refusal pop-up and the status line: what, why, and what to do. */
-    static String popup(String clone, String reason, List<String> dependents, boolean recorded) {
-        StringBuilder b = new StringBuilder("부팅을 시작하지 않았습니다. (VM은 실행되지 않았습니다.)\n\n선택한 복제본: ").append(clone).append("\n사유: ").append(reason);
-        if (dependents != null && !dependents.isEmpty() && !dependents.contains("?")) b.append("\n의존하는 COW 복제본: ").append(dependents);
-        b.append(recorded ? "\n\n이 거부는 기록되었습니다(g7_start_refused_*.txt, 크래시 ZIP에 포함)." : "\n\n(기록 파일은 쓰지 못했습니다.)");
+    static boolean isBaseCase(List<String> deps) { return deps != null && !deps.isEmpty() && !deps.contains("?"); }
+
+    /** Pop-up title: short, and not repeated in the body. */
+    static String title(String clone, List<String> deps) { return isBaseCase(deps) ? clone + " 직접 부팅 불가" : "부팅을 시작하지 않았습니다"; }
+
+    /** Pop-up body for the person: why (1-2 sentences) and that nothing changed. No file names, no log talk. */
+    static String popup(String clone, String reason, List<String> deps, boolean recorded) {
+        if (isBaseCase(deps)) return String.join(", ", deps) + "이(가) 이 복제본을 사용 중이라 데이터 보호를 위해 직접 부팅할 수 없습니다.\n기존 데이터는 변경되지 않았습니다.";
+        return (reason == null || reason.isEmpty() ? "시작 조건을 만족하지 못했습니다." : reason) + "\n기존 데이터는 변경되지 않았습니다.";
+    }
+
+    /** The collapsed 'details' part: the technical reason and where the record is. */
+    static String detail(String clone, String reason, List<String> deps, String recordName) {
+        StringBuilder b = new StringBuilder("선택: ").append(clone).append("\n사유: ").append(reason == null ? "" : reason);
+        if (deps != null && !deps.isEmpty()) b.append("\nCOW 의존: ").append(deps);
+        b.append("\n기록: ").append(recordName == null ? "쓰지 못함" : recordName + " (크래시 ZIP에 포함)");
         return b.toString();
     }
 }

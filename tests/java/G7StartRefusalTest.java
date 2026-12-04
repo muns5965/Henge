@@ -25,8 +25,16 @@ public class G7StartRefusalTest {
         File full = Files.createTempDirectory("g7srf").toFile();
         for (int i = 0; i < G7StartRefusal.MAX_KEEP_NEW; i++) G7StartRefusal.write(full, 1796350000000L + i, t);
         check("at the limit nothing more is written and nothing is deleted", G7StartRefusal.write(full, 1796359999999L, t) == null && G7StartRefusal.all(full).size() == G7StartRefusal.MAX_KEEP_NEW);
-        check("popup: names clone, reason, dependents and the record", G7StartRefusal.popup("clone-004", "r", Arrays.asList("clone-005"), true).contains("clone-005") && G7StartRefusal.popup("clone-004", "r", new ArrayList<String>(), false).contains("쓰지 못했습니다"));
-        check("bootNote: unknown dependents (\"?\") says it may be refused", G7StartRefusal.bootNote(false, Arrays.asList("?")).contains("확인하지 못해"));
+        java.util.List<String> d5 = Arrays.asList("clone-005");
+        String body = G7StartRefusal.popup("clone-004", "r", d5, true);
+        check("popup body: names the dependent, says data is protected and unchanged, once each, no file/log/ZIP words", body.contains("clone-005") && body.contains("데이터 보호") && body.split("기존 데이터는 변경되지 않았습니다", -1).length == 2 && body.split("clone-005", -1).length == 2 && !body.contains("g7_") && !body.contains("ZIP") && !body.contains("로그") && !body.contains("시작하지 않았습니다"));
+        check("title for a base clone does not repeat the body; for another refusal it says not started", G7StartRefusal.title("clone-004", d5).equals("clone-004 직접 부팅 불가") && G7StartRefusal.title("clone-004", new ArrayList<String>()).equals("부팅을 시작하지 않았습니다") && G7StartRefusal.title("clone-004", Arrays.asList("?")).equals("부팅을 시작하지 않았습니다"));
+        String other = G7StartRefusal.popup("clone-004", "동의가 체크되지 않았습니다.", new ArrayList<String>(), true);
+        check("popup body for another refusal: the reason and the unchanged note only", other.startsWith("동의가 체크되지 않았습니다.") && !other.contains("g7_"));
+        String det = G7StartRefusal.detail("clone-004", "사유 원문", d5, "g7_start_refused_1796350000000.txt");
+        check("details (collapsed part) hold the technical reason, dependents, record name and the ZIP note; a missing record says so", det.contains("사유 원문") && det.contains("[clone-005]") && det.contains("g7_start_refused_1796350000000.txt") && det.contains("크래시 ZIP") && G7StartRefusal.detail("c", "r", d5, null).contains("쓰지 못함"));
+        check("picker note is one short line naming the dependent", G7StartRefusal.bootNote(false, d5).equals("⚠ 직접 부팅 불가 (clone-005 사용 중)"));
+        check("bootNote: unknown dependents (\"?\") says it may be refused", G7StartRefusal.bootNote(false, Arrays.asList("?")).contains("확인 불가"));
         System.out.println(fails == 0 ? "G7 STARTREFUSAL OK" : "G7 STARTREFUSAL FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

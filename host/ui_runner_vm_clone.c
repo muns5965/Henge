@@ -727,7 +727,7 @@ int main(int argc, char **argv) {
     if (bd && bd->usb) {   /* what the controller actually got (read back from the device, not from the flags) */
         HvXhci *ux = bd->usb;
         printf("input: effective xhci force-interrupter-0 %s, root ports %d (MaxPorts as the guest reads it), usb-tablet %s | keyboard: xHCI HID on port 1 | pointer fed to: %s%s\n", ux->force_intr0 ? "ON" : "OFF", ux->nports,
-               hv_xhci_tablet_present(ux) ? "present on port 2" : "absent", hv_xhci_tablet_present(ux) ? "the USB tablet (absolute reports; virtio-input mouse exists but is NOT fed)" : "the virtio-input mouse (relative, as before)",
+               hv_xhci_tablet_present(ux) ? "present on port 2" : "absent", hv_xhci_tablet_present(ux) ? "the USB tablet once the guest has configured it (absolute reports; until then the virtio-input mouse, relative, is fed)" : "the virtio-input mouse (relative, as before)",
                ux->force_intr0 != (g_xhci_intr0 != 0) || hv_xhci_tablet_present(ux) != (g_usb_tablet != 0) ? " | MISMATCH between the flags and the controller" : "");
         fflush(stdout);
     }
@@ -855,6 +855,7 @@ int main(int argc, char **argv) {
             } else if (ll + 1 < sizeof inl) inl[ll++] = c;
         }
     work:
+        if (g_inj_on) { int sw_ = 0, sh_ = 0; if (hv_vm_pointer_space(&sw_, &sh_) == 0) hv_inject_set_guest_space(&g_inj, sw_, sh_); }
         if (g_inj_on) { int ix = 0, iy = 0, ik = hv_vm_pointer(&ix, &iy) == 0; hv_inject_tick(&g_inj, ik, ix, iy, (int64_t)(now() * 1000)); }
         hv_runner_pump_cmds(g_run);
         hv_runner_pump_pointer(g_run);

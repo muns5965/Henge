@@ -1114,7 +1114,7 @@ void hv_vm_key_hid(uint8_t usage, int down) {
 /* The USB tablet (devices/xhci.c, absolute pointer on the xHCI's second port) is the pointer ONLY when the controller was built with it (runner flag --usb-tablet, default OFF; D55 in
    docs/research/platform-compat-audit.md): then the relative moves the touch closed loop sends are integrated into an absolute position (one pixel = 0x7fff / (display width - 1)) and the
    virtio-input mouse gets nothing, so the guest never sees two pointers move. Without the tablet every path below is exactly the virtio one it always was. */
-static int tablet_pointer(void) { return board.usb && hv_xhci_tablet_present(board.usb); }
+static int tablet_pointer(void) { return board.usb && hv_xhci_tablet_ready(board.usb); }   /* present AND configured by the guest: a tablet the guest never enumerated would swallow every move, so until it is ready the relative virtio mouse keeps working (the same pointer path as without --usb-tablet) */
 
 /* The injector's absolute path (only wired when the USB tablet is the pointer): guest pixel x,y of a dw x dh display -> the tablet's 0..0x7fff space in one report. */
 int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
@@ -1210,6 +1210,15 @@ int hv_vm_pointer(int *x, int *y) {
     if (at == 0xffffffff) return -1;
     *x = (int)(at & 0xffff), *y = (int)(at >> 16);
     return 0;
+}
+
+/* The pixel space of the guest's pointer (the display mode the guest was told): what hv_vm_pointer's x,y are measured in. -1 until the display exists. */
+int hv_vm_pointer_space(int *w, int *h) {
+    HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
+    if (!pvg) return -1;
+    uint32_t dw = 0, dh = 0; hv_pvg_lite_mode(&dw, &dh);
+    if (dw < 16 || dh < 16 || dw > 16384 || dh > 16384) return -1;
+    *w = (int)dw; *h = (int)dh; return 0;
 }
 
 int hv_vm_snapshot(uint8_t *bgra, int width, int height) {

@@ -31,7 +31,7 @@ static void say(HvInject *j, const char *fmt, ...) __attribute__((format(printf,
 #include <stdarg.h>
 static void say(HvInject *j, const char *fmt, ...) {
     if (!j->log) return;
-    char b[200]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    char b[480]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
     j->log(j->log_ctx, b);
 }
 
@@ -51,11 +51,28 @@ void hv_inject_set_paths(HvInject *j, int key_ok, const char *key_why, int mouse
     snprintf(j->mouse_why, sizeof j->mouse_why, "%s", mouse_why ? mouse_why : "no mouse device");
 }
 
+/* The closed loop's target is in the space the guest's pointer feedback is measured in: the guest's own mode when known, else the app's picture size (the old behaviour). The view stays the app's picture. */
+static void apply_space(HvInject *j) {
+    int tw = j->gw > 0 ? j->gw : j->dw, th = j->gh > 0 ? j->gh : j->dh;
+    hv_touch_set_display(&j->touch, tw, th);
+    hv_touch_set_view(&j->touch, 0, 0, (float)(j->dw - 1), (float)(j->dh - 1));
+    if (j->gw > 0 && (j->gw != j->dw || j->gh != j->dh) && (j->space_note_w != j->gw || j->space_note_h != j->gh || j->space_note_dw != j->dw || j->space_note_dh != j->dh)) {
+        j->space_note_w = j->gw; j->space_note_h = j->gh; j->space_note_dw = j->dw; j->space_note_dh = j->dh;
+        say(j, "INPUT-SPACE: the app's picture is %dx%d but the guest's pointer space is %dx%d: targets are SCALED into the guest's space (x*%d/%d)", j->dw, j->dh, j->gw, j->gh, j->gw - 1, j->dw - 1);
+    }
+}
+
 static void set_display(HvInject *j, int w, int h) {
     if (w < 16 || h < 16 || w > 16384 || h > 16384) return;
     j->dw = w; j->dh = h;
-    hv_touch_set_display(&j->touch, w, h);
-    hv_touch_set_view(&j->touch, 0, 0, (float)(w - 1), (float)(h - 1));
+    apply_space(j);
+}
+
+void hv_inject_set_guest_space(HvInject *j, int w, int h) {
+    if (w < 16 || h < 16 || w > 16384 || h > 16384) return;
+    if (j->gw == w && j->gh == h) return;
+    j->gw = w; j->gh = h;
+    apply_space(j);
 }
 
 static int push(HvInject *j, const HvInjectJob *job) {
@@ -173,6 +190,20 @@ static int arrived(HvInject *j, double *ex, double *ey) {
     return d.has_target && d.pointer_known && fabs(d.target_x - d.pointer_x) <= 1.5 && fabs(d.target_y - d.pointer_y) <= 1.5;
 }
 
+/* One line that lets a run compare what the app asked for, where the target is in the guest's space, and where the guest's pointer really is (when it can say). tag: at_button_down / after_button_up / move_done. */
+static void report_pos(HvInject *j, const char *tag, int64_t now) {
+    HvInjectJob *c = &j->cur;
+    HvTouchDiag d; hv_touch_diag(&j->touch, &d);
+    int tw = j->gw > 0 ? j->gw : j->dw, th = j->gh > 0 ? j->gh : j->dh;
+    double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
+    if (c->x < 0) { tx = d.target_x; ty = d.target_y; }
+    j->pos_lines++;
+    say(j, "INPUT-POS %s: path=%s requested_in_app_picture=%d,%d app_picture=%dx%d guest_space=%dx%d target_in_guest_space=%.0f,%.0f guest_pointer=%s%d,%d error=%s%.0f,%.0f feedback=%s%s%s after_ms=%lld",
+        tag, j->abs_job ? "absolute(USB tablet, one report)" : "relative(closed loop/dead reckoning)", c->x, c->y, j->dw, j->dh, j->gw > 0 ? j->gw : 0, j->gw > 0 ? j->gh : 0, tx, ty,
+        d.pointer_confirmed ? "" : "ESTIMATE(guest did not say) ", (int)lround(d.pointer_x), (int)lround(d.pointer_y), d.pointer_confirmed ? "" : "ESTIMATE ", d.pointer_x - tx, d.pointer_y - ty,
+        d.pointer_confirmed ? "confirmed" : "not-confirmed", d.feedback_stale ? ",FROZEN" : "", d.open_loop ? ",open-loop" : "", (long long)(now - j->start_ms));
+}
+
 static void finish(HvInject *j) { j->active = 0; j->jobs_done++; }
 
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
@@ -192,10 +223,10 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     HvInjectJob *c = &j->cur;
     if (j->sink.mouse_abs && !j->strict && !j->abs_denied && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
         /* an absolute pointer device (USB tablet): one position report is the whole move; no closed loop, no arrival wait */
-        if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { j->abs_denied = 1; say(j, "no USB tablet is present: this job uses the relative closed loop"); }
+        if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { j->abs_denied = 1; say(j, "no USB tablet usable now (absent, or the guest has not configured it yet): this job uses the relative closed loop"); }
         else {
         j->abs_moves++; j->abs_job = 1;
-        if (c->kind == J_MOVE) { finish(j); return; }
+        if (c->kind == J_MOVE) { report_pos(j, "move_done", now); finish(j); return; }
         say(j, "absolute pointer at guest %d,%d (one report, no closed loop)", c->x, c->y);
         j->phase = 2; j->phase_ms = now; j->abs_wait = 1;
         return;
@@ -225,6 +256,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
             j->phase = 1; j->phase_ms = now;
         } else if (arrived(j, &mx, &my)) {
             say(j, "pointer arrived at %.0f,%.0f (%s)", mx, my, j->arrive_confirmed ? "confirmed by the guest's pointer feedback" : "ESTIMATE ONLY: dead reckoning");
+            report_pos(j, "move_done", now);
             finish(j);
         } else if (now - j->phase_ms >= HV_INJECT_ARRIVE_MS) {
             say(j, "pointer did NOT arrive within %d ms (now %.0f,%.0f)", HV_INJECT_ARRIVE_MS, mx, my);
@@ -264,6 +296,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         if (j->abs_wait) { if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break; j->abs_wait = 0; }
         if (c->kind == J_DOWN && j->held_btn) { say(j, "down: the button is already held"); finish(j); break; }
         if (j->sink.mouse_button) j->sink.mouse_button(0, 1);
+        report_pos(j, "at_button_down", now);
         j->held_btn = 1; j->btn_down++; say(j, j->abs_job ? "button left DOWN -> hv_vm_mouse_button (USB tablet button report queued)" : "button left DOWN -> hv_vm_mouse_button (pointer-device event queued)");
         if (c->kind == J_DOWN) { j->held_ms = now; finish(j); break; }   /* held until "up" (a release asked for earlier is done by the next tick) */
         j->phase = 3; j->phase_ms = now;
@@ -272,6 +305,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         if (now - j->phase_ms >= HV_INJECT_HOLD_MS) {
             if (j->sink.mouse_button) j->sink.mouse_button(0, 0);
             j->held_btn = 0; j->btn_up++; j->clicks_done++; say(j, "button left UP (click %d of %d)", j->clicks_done, c->count);
+            report_pos(j, "after_button_up", now);
             if (j->clicks_done < c->count) { j->phase = 4; j->phase_ms = now; } else finish(j);
         }
         break;

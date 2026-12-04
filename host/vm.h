@@ -206,6 +206,8 @@ int hv_vm_mouse_abs(int x, int y, int dw, int dh);   /* 1 = report sent to the p
 void hv_vm_mouse_hwheel(int dx);
 /* Where the guest has its pointer, in display pixels. 0, or -1 before it has one. */
 int hv_vm_pointer(int *x, int *y);
+/* The pixel space the guest's pointer (hv_vm_pointer) is measured in: 0 and *w,*h set, or -1 while no display exists. */
+int hv_vm_pointer_space(int *w, int *h);
 /* The display doorbell +0x1220 ("the pointer moved", devices/pvg_lite.c) as a wake-up for a runner's loop: hv_vm_cursor_wake_open returns the read end of a
    non-blocking pipe (-1 if it cannot be made; call once, before the machine runs). A doorbell then writes ONE byte, and no more until hv_vm_cursor_wake_drain
    is called; the loop polls the fd, drains, and asks hv_vm_pointer. Nothing is sent to the GPU and no VBL is needed. Not opened = the doorbell only counts. */

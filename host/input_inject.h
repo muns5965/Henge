@@ -41,6 +41,7 @@ typedef struct HvInject {
     uint64_t jobs_done, keys_down, keys_up, btn_down, btn_up, refused;
     /* input paths: set by the runner from the machine it really built (default both 1). A path that is 0 makes key / click / dclick answer -2 (REJECTED) and nothing is queued or counted as sent. */
     int key_ok, mouse_ok; char key_why[96], mouse_why[96]; uint64_t rejected_no_path;
+    int gw, gh; int space_note_w, space_note_h, space_note_dw, space_note_dh; uint64_t pos_lines;   /* guest pointer space (0 = unknown); the last pair announced; position report lines written */
     unsigned stale_seen;               /* how many times hv_touch decided the guest pointer feedback is frozen (logged once each) */
 } HvInject;
 
@@ -51,6 +52,9 @@ void hv_inject_set_paths(HvInject *j, int key_ok, const char *key_why, int mouse
 int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, size_t cap);
 /* The guest's pointer as hv_vm_pointer says it (known 0/1), then one step of the current job. Call every loop pass (<= 20 ms). */
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now_ms);
+/* The pixel space of the guest's own pointer (what the feedback x,y is measured in; the display mode the guest was told). When it differs from the picture size the app sent with "display W H",
+   targets are scaled into it, so the closed loop compares like with like. 0,0 / out of range = unknown: the app's picture size is used (as before). */
+void hv_inject_set_guest_space(HvInject *j, int w, int h);
 int hv_inject_busy(const HvInject *j);
 /* Android key NAME to Linux code (0 = unknown). Exposed for the test. */
 uint16_t hv_inject_key_code(const char *name);

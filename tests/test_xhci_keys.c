@@ -191,13 +191,15 @@ static void tablet_tests(void) {
       EXPECT(cc2 == CC_TRB_ERROR, "default: Address Device for root port 2 fails (TRB error): there is no second device");
       hv_xhci_tablet_abs(x, 100, 100); hv_xhci_tablet_button(x, 0, 1); hv_xhci_tablet_wheel(x, 1); hv_xhci_tablet_move_rel(x, 5, 5, 1920, 1080);
       char st[600]; size_t w = hv_xhci_tablet_status(x, st, sizeof st);
-      EXPECT(!hv_xhci_tablet_present(x) && x->ttail == 0 && x->tab_events == 0 && w == 0 && st[0] == 0, "default: tablet calls are no-ops, nothing queued, no tablet status line");
+      EXPECT(!hv_xhci_tablet_ready(x) && !hv_xhci_tablet_ready(NULL), "no tablet: never ready");
+    EXPECT(!hv_xhci_tablet_present(x) && x->ttail == 0 && x->tab_events == 0 && w == 0 && st[0] == 0, "default: tablet calls are no-ops, nothing queued, no tablet status line");
       free(x); }
     /* ---- tablet ON: two ports, two slots, each device answers with its own descriptors ---- */
     HvXhci *x = g_start(0, 1);
     { uint32_t hcs1 = (uint32_t)bar_read(&x->pci, 0, 4, 4);
       EXPECT((hcs1 >> 24) == 2 && bar_read(&x->pci, 0, PORTREGS + 16, 4) != 0 && bar_read(&x->pci, 0, PORTREGS + 32, 4) == 0 && bar_read(&x->pci, 0, XECP + 8, 4) == (1u | 2u << 8),
              "tablet ON: MaxPorts = 2, PORTSC1 and PORTSC2 present, PORTSC3 reads 0, Supported Protocol capability says 2 ports"); }
+    EXPECT(hv_xhci_tablet_present(x) && !hv_xhci_tablet_ready(x), "tablet present but the guest has not enumerated it: not ready (the relative mouse keeps working)");
     int s1 = g_enumerate(x, 1), s2 = g_enumerate(x, 2);
     EXPECT(s1 == 1 && s2 == 2 && x->dev[0].slot == 1 && x->dev[1].slot == 2 && x->dev[1].ep[1].dequeue == G_EP0(2), "tablet ON: keyboard in slot 1 (port 1), tablet in slot 2 (port 2), separate control rings");
     EXPECT(g_ctl_bytes(x, 1, 0x80, 6, 1 << 8, 0, 18, device_desc, 18) && g_ctl_bytes(x, 2, 0x80, 6, 1 << 8, 0, 18, tab_device_desc, 18), "GET_DESCRIPTOR(device): slot 1 returns the keyboard's, slot 2 the tablet's descriptor");
@@ -209,6 +211,7 @@ static void tablet_tests(void) {
       (void)s; EXPECT(n, "tablet: product string 'QEMU USB Tablet'"); }
     EXPECT(g_configure(x, 1) == CC_SUCCESS && g_configure(x, 2) == CC_SUCCESS && x->dev[0].configured == 1 && x->dev[1].configured == 1 && x->dev[0].ep_running[KBD_DCI_IN] && x->dev[1].ep_running[TAB_DCI_IN],
            "both devices: Configure Endpoint + SET_CONFIGURATION(1); each has its own interrupt IN endpoint running");
+    EXPECT(hv_xhci_tablet_ready(x), "tablet addressed and configured by the guest: ready");
     /* HID class requests */
     { EXPECT(g_control(x, 2, 0x21, 11, 0, 0, 0, NULL) == 0 && x->dev[1].protocol == 0, "tablet: SET_PROTOCOL(boot=0) accepted and remembered");
       uint8_t o[4] = {0}; int n = g_control(x, 2, 0xa1, 3, 0, 0, 1, o); EXPECT(n == 1 && o[0] == 0, "tablet: GET_PROTOCOL answers 0 (boot) after SET_PROTOCOL(0)");

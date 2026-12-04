@@ -9,7 +9,7 @@ static int bad;
 
 static int gw = 1920, gh = 1080, gx, gy; static int64_t T;
 static char ev[4096]; static int nev;
-static char lg[8192];
+static char lg[65536];
 static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)nev, "%s;", s); }
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
 static int nmv;
@@ -17,7 +17,7 @@ static int abs_present = 1;
 static int ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); if (!abs_present) return 0; rec(b); gx = x; gy = y; return 1; }
 static void mv(int dx, int dy) { nmv++; gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%lld", b, d ? 'v' : '^', gx, gy, (long long)T); rec(s); }
-static void lgf(void *c, const char *l) { (void)c; strncat(lg, l, sizeof lg - strlen(lg) - 2); strcat(lg, "\n"); }
+static void lgf(void *c, const char *l) { (void)c; if (strlen(lg) + strlen(l) + 2 >= sizeof lg) return; strcat(lg, l); strcat(lg, "\n"); }
 static void run(HvInject *j, int feedback, int ms) { for (int i = 0; i < ms / 5; i++) { hv_inject_tick(j, feedback, gx, gy, T); T += 5; } }
 static void fresh(HvInject *j) { HvInputSink s = {k, mv, bt, NULL, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; }
 static int count(const char *needle) { int n = 0; for (const char *p = ev; (p = strstr(p, needle)); p++) n++; return n; }
@@ -147,7 +147,7 @@ int main(void) {
       EXPECT(count("A(") == 0 && count("B0v") == 0 && strstr(lg, "strict") != NULL, "strict on: no absolute shortcut and no click without guest-confirmed arrival: %s", ev);
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m);
       hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 3000);
-      EXPECT(count("A(") == 0 && count("B0v") == 1 && nmv > 0 && strstr(lg, "no USB tablet is present") && !strstr(lg, "USB tablet button report"), "no tablet present: the relative closed loop is used (%d moves), the log says so: %s", nmv, ev);
+      EXPECT(count("A(") == 0 && count("B0v") == 1 && nmv > 0 && strstr(lg, "no USB tablet usable now") && !strstr(lg, "USB tablet button report"), "no tablet present: the relative closed loop is used (%d moves), the log says so: %s", nmv, ev);
       abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 300);
       EXPECT(strstr(lg, "USB tablet button report queued") && !strstr(lg, "virtio-input"), "abs click: the log names the USB tablet, not virtio-input");
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "down 10 10", T, m, sizeof m); run(&j, 0, 100);
@@ -164,6 +164,23 @@ int main(void) {
       EXPECT(hv_inject_command(&j, "up", T, m, sizeof m) == 0, "up with a full queue and a pending down is accepted");
       nev = 0; ev[0] = 0; run(&j, 1, 60000);
       EXPECT(!j.held_btn && count("B0v") == count("B0^"), "no button is left held (downs %d, ups %d)", count("B0v"), count("B0^")); }
+    /* ---- position diagnostics and the guest pointer space (a picture size that is not the guest's pointer space is scaled, not trusted) */
+    fresh(&j); hv_inject_command(&j, "click 960 397", T, m, sizeof m); run(&j, 1, 3000);
+    EXPECT(strstr(lg, "INPUT-POS at_button_down:") && strstr(lg, "INPUT-POS after_button_up:") && strstr(lg, "requested_in_app_picture=960,397") && strstr(lg, "path=relative") && strstr(lg, "feedback=confirmed") && !strstr(lg, "INPUT-SPACE"), "same space: a position line at button down and after button up, no scaling note");
+    { const char *p0 = strstr(lg, "INPUT-POS at_button_down:"); const char *e0 = p0 ? strstr(p0, "error=") : NULL; int ex = 99, ey = 99; if (e0) sscanf(e0, "error=%d,%d", &ex, &ey);
+      EXPECT(e0 && abs(ex) <= 2 && abs(ey) <= 2, "same space: the logged error at the click is within 2 px (%d,%d)", ex, ey); }
+    /* the app shows a 960x540 picture, the guest's pointer is in 1920x1080: a tap at the picture centre must end at the guest centre */
+    fresh(&j); hv_inject_set_guest_space(&j, 1920, 1080); hv_inject_command(&j, "display 960 540", T, m, sizeof m); hv_inject_command(&j, "click 480 270", T, m, sizeof m); run(&j, 1, 4000);
+    EXPECT(strstr(lg, "INPUT-SPACE") && strstr(lg, "SCALED"), "different space: the scaling is announced");
+    EXPECT(abs(gx - 960) <= 2 && abs(gy - 540) <= 2 && count("B0v(") == 1, "different space: the click lands at the guest centre, not at 480,270 (pointer %d,%d)", gx, gy);
+    { const char *p0 = strstr(lg, "INPUT-POS at_button_down:"); EXPECT(p0 && strstr(p0, "guest_space=1920x1080") && strstr(p0, "target_in_guest_space=961,541"), "different space: the line names both spaces and the scaled target"); }
+    fresh(&j); hv_inject_set_guest_space(&j, 1920, 1080); hv_inject_set_guest_space(&j, 1920, 1080); hv_inject_command(&j, "display 960 540", T, m, sizeof m); hv_inject_command(&j, "display 960 540", T, m, sizeof m); run(&j, 1, 10);
+    { int n = 0; for (const char *q = lg; (q = strstr(q, "INPUT-SPACE")); q++) n++; EXPECT(n == 1, "the scaling note is written once, not on every command (%d)", n); }
+    fresh(&j); hv_inject_set_guest_space(&j, 5, 5); EXPECT(j.gw == 0, "an out-of-range guest space is ignored");
+    /* the absolute pointer path logs its position line too */
+    fresh(&j); abs_present = 1; { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; hv_inject_init(&j, &sa, lgf, NULL); lg[0] = 0; nev = 0; ev[0] = 0; gx = gy = 10; }
+    hv_inject_command(&j, "click 960 540", T, m, sizeof m); run(&j, 1, 600);
+    EXPECT(strstr(lg, "INPUT-POS at_button_down:") && strstr(lg, "path=absolute"), "absolute path: the position line names the path");
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

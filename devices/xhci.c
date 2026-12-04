@@ -898,6 +898,7 @@ void hv_xhci_poll(HvXhci *x) {
 /* ---- the tablet's host side ---- */
 
 int hv_xhci_tablet_present(const HvXhci *x) { return x && x->nports > 1; }
+int hv_xhci_tablet_ready(const HvXhci *x) { return x && x->nports > 1 && x->dev[1].slot != 0 && x->dev[1].configured != 0; }
 
 /* Queue one report from the current state; `dz` is the wheel delta of THIS report only. Caller holds x->mu. When the queue is full the newest report is replaced (position and buttons are
    states; wheel deltas add up, clamped) so the final state is never lost. */

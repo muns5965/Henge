@@ -530,7 +530,7 @@ public class G7ExecActivity extends Activity {
         final LinearLayout items = new LinearLayout(this); items.setOrientation(LinearLayout.VERTICAL); items.setVisibility(android.view.View.GONE);
         Button tg = new Button(this); tg.setText("\u2630"); tg.setAllCaps(false); tg.setMinWidth(0); tg.setMinimumWidth(0);
         tg.setOnClickListener(v -> items.setVisibility(items.getVisibility() == android.view.View.VISIBLE ? android.view.View.GONE : android.view.View.VISIBLE));
-        Button kb = new Button(this); kb.setText("키보드"); kb.setAllCaps(false); kb.setOnClickListener(v -> liveKeyboard());
+        Button kb = new Button(this); kb.setText("키보드"); kb.setAllCaps(false); kb.setOnClickListener(v -> { items.setVisibility(android.view.View.GONE); liveKeyboard(); });
         Button dbl = new Button(this); dbl.setText("더블클릭"); dbl.setAllCaps(false); dbl.setOnClickListener(v -> { liveDouble = true; label.setText("다음 탭은 더블클릭"); });
         Button one = new Button(this); one.setText("확대 초기화"); one.setAllCaps(false); one.setOnClickListener(v -> liveView.resetZoom());
         Button x = new Button(this); x.setText("닫기"); x.setAllCaps(false); x.setOnClickListener(v -> closeLiveScreen());
@@ -561,7 +561,7 @@ public class G7ExecActivity extends Activity {
     private void closeLiveScreen() { if (liveView != null) liveView.releaseDrag(); liveSendUp(); android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
     private void liveCleanup() {
         stopLiveShm();
-        liveDlg = null; liveView = null; liveKb = null; liveFps = null; liveDouble = false;
+        liveDlg = null; liveView = null; liveKb = null; liveFps = null; liveDouble = false; java.util.Arrays.fill(liveMods, false);
         try { setRequestedOrientation(liveOldOrientation); } catch (RuntimeException ignored) { }
         G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null) r.injectNote("app: live full-screen closed");
     }
@@ -588,10 +588,66 @@ public class G7ExecActivity extends Activity {
 
     /** Soft keyboard: an on-screen key grid over the live picture (no text field: the app has no typed input). Shift / Ctrl / Alt / Cmd are sticky for the next key; each key is one runner key job (US layout). */
     private android.widget.LinearLayout liveKb; private final boolean[] liveMods = new boolean[4];   // shift, ctrl, alt, cmd
+    private int liveDp(int dp) { return Math.round(dp * getResources().getDisplayMetrics().density); }
+    private void liveKeyboardClose() {
+        if (liveView == null) return;
+        android.widget.FrameLayout fl = (android.widget.FrameLayout) liveView.getParent();
+        if (liveKb != null) { fl.removeView(liveKb); liveKb = null; }
+        android.widget.FrameLayout.LayoutParams lp = (android.widget.FrameLayout.LayoutParams) liveView.getLayoutParams();
+        if (lp.leftMargin != 0) { lp.leftMargin = 0; liveView.setLayoutParams(lp); }
+        java.util.Arrays.fill(liveMods, false);
+    }
     private void liveKeyboard() {
-        final android.widget.FrameLayout fl = liveView == null ? null : (android.widget.FrameLayout) liveView.getParent();
-        if (fl == null) return;
-        if (liveKb != null) { fl.removeView(liveKb); liveKb = null; return; }
+        if (liveView == null) return;
+        if (liveKb != null) { liveKeyboardClose(); return; }
+        liveCompactKeyboard();
+    }
+    private Button liveCompactButton(String label, String description, Runnable action) {
+        Button b = new Button(this); b.setAllCaps(false); b.setText(label);
+        b.setContentDescription(description); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setPadding(0, 0, 0, 0); b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+    /** Reserve a narrow side strip instead of covering the guest framebuffer. G7LiveView.onSizeChanged recalculates the shared draw/touch transform. */
+    private void liveCompactKeyboard() {
+        if (liveView == null) return;
+        liveKeyboardClose();
+        final android.widget.FrameLayout fl = (android.widget.FrameLayout) liveView.getParent();
+        liveView.releaseDrag(); liveSendUp();
+        final int width = liveDp(112);
+        android.widget.FrameLayout.LayoutParams lp = (android.widget.FrameLayout.LayoutParams) liveView.getLayoutParams();
+        lp.leftMargin = width; liveView.setLayoutParams(lp);
+        LinearLayout kb = new LinearLayout(this); kb.setOrientation(LinearLayout.VERTICAL); kb.setBackgroundColor(0xEE202020);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(false); scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout keys = new LinearLayout(this); keys.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(keys, new android.widget.ScrollView.LayoutParams(-1, -2));
+        kb.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        final String[] names = {"shift", "ctrl", "alt", "cmd"};
+        final Button[] mods = new Button[4];
+        final String[][] keyRows = {{"up","down"},{"left","right"},{"enter","space"},{"tab","esc"}};
+        final String[][] labels = {{"↑","↓"},{"←","→"},{"Enter","Space"},{"다음","Esc"}};
+        final String[][] descriptions = {{"위 방향키","아래 방향키"},{"왼쪽 방향키","오른쪽 방향키"},{"Enter","Space"},{"다음 항목 (Tab)","Escape"}};
+        for (int i = 0; i < keyRows.length; i++) {
+            LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = 0; j < 2; j++) {
+                final String k = keyRows[i][j];
+                row.addView(liveCompactButton(labels[i][j], descriptions[i][j], () -> liveKey(k, names, mods)), new LinearLayout.LayoutParams(0, liveDp(48), 1f));
+            }
+            keys.addView(row);
+        }
+        LinearLayout actions = new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.addView(liveCompactButton("ABC", "전체 키보드", this::liveFullKeyboard), new LinearLayout.LayoutParams(0, liveDp(48), 1f));
+        actions.addView(liveCompactButton("×", "키보드 닫기", this::liveKeyboardClose), new LinearLayout.LayoutParams(0, liveDp(48), 1f));
+        kb.addView(actions);
+        liveKb = kb;
+        fl.addView(kb, new android.widget.FrameLayout.LayoutParams(width, -1, android.view.Gravity.LEFT | android.view.Gravity.CENTER_VERTICAL));
+    }
+    private void liveFullKeyboard() {
+        if (liveView == null) return;
+        liveKeyboardClose();
+        final android.widget.FrameLayout fl = (android.widget.FrameLayout) liveView.getParent();
         final String[] modNames = { "shift", "ctrl", "alt", "cmd" };
         LinearLayout kb = new LinearLayout(this); kb.setOrientation(LinearLayout.VERTICAL); kb.setBackgroundColor(0xCC202020); kb.setPadding(6, 6, 6, 6);
         String[][] rows = { {"esc","1","2","3","4","5","6","7","8","9","0","minus","equal","backspace"}, {"tab","q","w","e","r","t","y","u","i","o","p","lbracket","rbracket","backslash"},
@@ -615,6 +671,10 @@ public class G7ExecActivity extends Activity {
             ml.addView(b, new LinearLayout.LayoutParams(0, (int) (getResources().getDisplayMetrics().density * 38), 1f));
         }
         kb.addView(ml);
+        LinearLayout actions = new LinearLayout(this); actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.addView(liveCompactButton("간편 키보드", "간편 키보드로 전환", this::liveCompactKeyboard), new LinearLayout.LayoutParams(0, liveDp(40), 1f));
+        actions.addView(liveCompactButton("닫기", "키보드 닫기", this::liveKeyboardClose), new LinearLayout.LayoutParams(0, liveDp(40), 1f));
+        kb.addView(actions);
         liveKb = kb;
         fl.addView(kb, new android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM));
     }

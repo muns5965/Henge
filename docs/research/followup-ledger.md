@@ -2132,3 +2132,13 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 **로그에서 읽힌 사실만**: 이 실행은 파이프라인 -13이 아니다(g7-gpu-pipe resolved=11 failed=0 built=11 build_failed=0). 대신 GPU 명령 정체 후 fault: t=81s에 passes=12 draws=25 submits=13 submit_pending=1 cq_slow=2 vk_wait_timeouts=1 barrier_timeouts=1 barrier_holds=24,627 held_chan_mask=0x10 held_exec_mask=0xa ch1 pend=240(age 22.8s); t=91s에 cq_hard_timeouts=1 fault=1 cq_fault_completed=3 cq_fault_rejected=38; t=100s에 cq_fault_rejected=4,354, exec_received=774인데 passes=12 draws=25 그대로 → fault 이후 명령이 실행되지 않고 거부됨. swap 29회 전부 unresolved(no mirror surface: no exec ever drew into it), 화면 pvg_black/all-black. 첫 swap은 +74.8s(이전 실행은 +51s에 GPU 내용 있는 swap 90회).
 **기타**: vbl ticks=0(이전과 동일), 입력 이벤트 0, JIT 전체 flush 5, swap 0, RSS 3.0 GiB / peak 4,714 MiB(이전 실행 3.1 GiB).
 **미확인**: 어떤 submit이 끝나지 않았는지, fault가 복구되는지, 원인(드라이버 hang / fence 재사용(234) / 배리어 대기)은 이 로그로 알 수 없음. lagfx 로그의 vk wait/fence/barrier 줄과 export가 필요함. 추정하지 않음.
+
+## 246. 245 정정·확정: 23:53 실행은 Turnip 드라이버(vk_driver=turnip), 우버 FS 해시 두 가지의 정체 + 정체 지점
+
+**식별(lagfx 로그·export 수신)**: g7_cboot_1796395993738 = Henge 1c7335b / lagfx b081343 / clone-001 / **vk_driver=turnip**(`Turnip Adreno (TM) 725`, Mesa 26.0.0, api 1.4.335). 23:44 실행(…498046)은 시스템 드라이버(Qualcomm)였다. 245의 "APK 식별 없음"은 이로써 해소.
+
+**해시 의문 해소(244 정정)**: Turnip 실행의 우버 쌍은 VS 832025a0a2babf46(7,628 B) + FS **42efc320b0621ead(255,588 B)**, 즉 지난번 F 파일이 기준으로 삼은 모듈이다. Qualcomm 실행의 FS는 a36dd71adce5424f(260,004 B). 드라이버(기능 목록)에 따라 번역 결과가 달라진다. → 42efc… F 파일은 **Turnip용**, a36d… F 파일은 **Qualcomm용**으로 둘 다 유효. 어느 쪽도 버리지 않음.
+
+**Turnip에서 일어난 일(로그 사실)**: 우버 파이프라인(pipe_ref=27, color_format 44, 정점 입력 0, topology_plus1=4)은 **생성 성공**(result 0, -13 없음). 그러나 그 파이프라인으로 첫 pass의 첫 draw(1920x48 타깃, framebuffer_fetch=1, DrawIndexedPrimitives16 idx=6 inst=1)를 그리면 fence가 신호되지 않음: `vk wait: timeout`(2,007 ms) → exec 보류(stamp deferred) → 30초 한도에서 `GPU FAULT (hard timeout)` → 대기 stamp 실패 처리, 이후 새 exec 거부(cq_fault_rejected 4,354건, 패스 12/draw 25에서 정지). 같은 draw 직전에 로그 전체에서 단 한 번 `translate_render_draw_indexed: using dummy_vb placeholder (Stage 20% vertex buffers not wired)`가 찍힘(이 draw가 그 유일한 건). 상관만 확인한 것이며 이 placeholder가 hang의 원인인지, 셰이더 자체(255 KB, 루프 14개)가 원인인지는 미확정. 정체 번들 pipefail_544521050f1079de(exec-failure.txt 포함).
+
+**의미**: 같은 우버 FS가 Qualcomm에서는 생성 단계 -13, Turnip에서는 생성은 되지만 실행에서 GPU hang — 드라이버 컴파일러 버그 하나로만 설명되지 않음(번역 산출물 또는 입력 쪽 가능성 포함). 미확정.

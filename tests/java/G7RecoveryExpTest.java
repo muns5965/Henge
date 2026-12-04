@@ -95,6 +95,30 @@ public class G7RecoveryExpTest {
             check("a backup of the wrong size is refused", !G7RecoveryExp.restoreRegion(fb[1], shortf).ok && !G7RecoveryExp.restoreRegion(fb[1], null).ok);
             String[] err2 = {""}; File fsmall = dir.resolve("small").toFile(); fsmall.mkdirs(); Files.write(new File(fsmall, "macos_aux.img").toPath(), new byte[0x20000]);
             check("backup of an AUX that is too short fails with a reason", G7RecoveryExp.backupRegion(fsmall, files, err2) == null && !err2[0].isEmpty());
+            // clear: remove the Recovery settings on the same clone; other variables and the disk stay
+            File[] fc = pair(dir, "clr", aux);
+            check("clear: untouched 004-like NVRAM has no Recovery setting; clear is a no-op", !G7RecoveryExp.hasRecoverySettings(fc[1]) && G7RecoveryExp.clear(fc[1]).ok
+                && G7BootEnvCompareTest.sha(Files.readAllBytes(new File(fc[1], "macos_aux.img").toPath())).equals(sha0));
+            check("clear: R3 applied -> Recovery settings detected", G7RecoveryExp.apply(fc[1], fc[0], 3).ok && G7RecoveryExp.hasRecoverySettings(fc[1]));
+            byte[] aR3 = Files.readAllBytes(new File(fc[1], "macos_aux.img").toPath());
+            G7RecoveryExp.Outcome oc = G7RecoveryExp.clear(fc[1]);
+            byte[] aC = Files.readAllBytes(new File(fc[1], "macos_aux.img").toPath());
+            check("clear ok; boot-command and recovery-boot-mode gone; auto-boot, boot-volume, nonces kept", oc.ok && val(aC, "boot-command") == null && val(aC, "recovery-boot-mode") == null
+                && "true".equals(val(aC, "auto-boot")) && "AAA:BBB:CCC".equals(val(aC, "boot-volume")) && "keepme".equals(val(aC, "boop-storage-nonces")));
+            G7BootEnvCompare.Part actC = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(G7NvramWriteTest.regionOf(aC)));
+            check("clear: generation +1 and Adler ok; Recovery no longer detected; only the NVRAM region changed", actC.generation == 8 && actC.adlerOk && !G7RecoveryExp.hasRecoverySettings(fc[1])
+                && Arrays.equals(Arrays.copyOfRange(aC, 0, G7NvramWriteTest.HIDDEN + G7NvramWriteTest.GUEST), Arrays.copyOfRange(aR3, 0, G7NvramWriteTest.HIDDEN + G7NvramWriteTest.GUEST))
+                && Arrays.equals(Arrays.copyOfRange(aC, G7NvramWriteTest.HIDDEN + G7NvramWriteTest.GUEST + 0x100000, aC.length), Arrays.copyOfRange(aR3, G7NvramWriteTest.HIDDEN + G7NvramWriteTest.GUEST + 0x100000, aR3.length)));
+            byte[] aC2 = Files.readAllBytes(new File(fc[1], "macos_aux.img").toPath());
+            check("clear twice: second is a no-op (bytes unchanged)", G7RecoveryExp.clear(fc[1]).ok && Arrays.equals(aC2, Files.readAllBytes(new File(fc[1], "macos_aux.img").toPath())));
+            File[] fc5 = pair(dir, "clr5", aux);
+            check("clear after R5: Recovery vars gone, boot-volume still deleted (only the backup restore brings it back)", G7RecoveryExp.apply(fc5[1], fc5[0], 5).ok && G7RecoveryExp.clear(fc5[1]).ok
+                && val(Files.readAllBytes(new File(fc5[1], "macos_aux.img").toPath()), "iboot-failure-reason") == null && val(Files.readAllBytes(new File(fc5[1], "macos_aux.img").toPath()), "boot-volume") == null);
+            File[] fcb = pair(dir, "clrbad", new byte[0x20000]);
+            check("clear refuses an AUX without NVRAM, file untouched; missing AUX refused", !G7RecoveryExp.clear(fcb[1]).ok && new File(fcb[1], "macos_aux.img").length() == 0x20000 && !G7RecoveryExp.hasRecoverySettings(fcb[1])
+                && !G7RecoveryExp.clear(dir.resolve("nonexistent").toFile()).ok);
+            File logf = new File(dir.toFile(), "clear.log"); G7RecoveryExp.logClear(logf, "clone-x", "bak.bin", oc);
+            check("logClear writes a recovery-clear line", logf.length() > 0 && new String(Files.readAllBytes(logf.toPath())).contains("recovery-clear:"));
         } finally { /* temp only */ }
         System.out.println(failed == 0 ? "ALL PASS" : failed + " FAILED");
         System.exit(failed == 0 ? 0 : 1);

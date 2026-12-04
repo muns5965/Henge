@@ -158,6 +158,79 @@ public final class G7RecoveryExp {
         }
     }
 
+    /** The variables a Recovery preparation (R1..R5) sets: removing them makes the clone start the installed macOS again. boot-volume (deleted by R4/R5) cannot be put back by this: the backup restore does that. */
+    static final String[] CLEAR_NAMES = {"boot-command", "recovery-boot-mode", "iboot-failure-reason"};
+
+    private static String valueOf(G7BootEnvCompare.Part act, String name) {
+        byte[] nm = name.getBytes(StandardCharsets.ISO_8859_1);
+        for (G7BootEnvCompare.Section sec : act.sections) for (G7BootEnvCompare.Entry e : sec.entries) if (Arrays.equals(e.name, nm)) return new String(e.value, StandardCharsets.ISO_8859_1);
+        return null;
+    }
+
+    /** Pure: does this NVRAM region still tell the guest to start Recovery (boot-command=recover, or any recovery-boot-mode)? An unreadable region is "no". */
+    public static boolean hasRecoverySettings(byte[] region) {
+        try {
+            G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(region));
+            if (act == null || !act.adlerOk) return false;
+            String bc = valueOf(act, "boot-command");
+            return (bc != null && bc.startsWith("recover")) || valueOf(act, "recovery-boot-mode") != null;
+        } catch (RuntimeException e) { return false; }
+    }
+
+    /** Read only: does this clone's AUX still hold a Recovery setting? */
+    public static boolean hasRecoverySettings(File cloneDir) {
+        try {
+            File aux = new File(cloneDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return false;
+            return hasRecoverySettings(G7BootEnvCompare.readRegion(aux));
+        } catch (IOException | RuntimeException e) { return false; }
+    }
+
+    /**
+     * Removes the Recovery variables (boot-command, recovery-boot-mode, iboot-failure-reason) from this clone's NVRAM so a NORMAL start boots the installed macOS again. Same safe edit as apply():
+     * generation + 1 in the other bank, checksum, re-read BEFORE writing, rolled back when the write fails. Only those variables change; the disk and every other variable stay. Unlike apply() it
+     * does not need the AUX to equal the base (the clone may have booted since). The caller backs up the region first (backupRegion) and has validated the clone. Nothing to remove = ok, unchanged.
+     */
+    public static Outcome clear(File cloneDir) {
+        List<String> out = new ArrayList<>();
+        try {
+            File aux = new File(cloneDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
+            byte[] before = G7BootEnvCompare.readRegion(aux);
+            G7BootEnvCompare.Part act0 = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(before));
+            if (act0 == null || !act0.adlerOk) return new Outcome(false, "NVRAM이 유효하지 않아 건드리지 않았습니다.", out);
+            List<String> secs = new ArrayList<>(), names = new ArrayList<>();
+            for (String n : CLEAR_NAMES) { String sec = sectionFor(act0, n, true); if (sec != null) { secs.add(sec); names.add(n); out.add("  del " + sec + "/" + n); } }
+            if (names.isEmpty()) return new Outcome(true, "Recovery 설정이 없습니다. 바꾸지 않았습니다.", out);
+            byte[][] vals = new byte[names.size()][];
+            G7NvramWrite.Result r = G7NvramWrite.editAll(before, secs.toArray(new String[0]), names.toArray(new String[0]), vals);
+            G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(r.region));
+            if (act == null || !act.adlerOk || act.generation != r.generation) return new Outcome(false, "편집 결과를 다시 읽어 확인하지 못해 쓰지 않았습니다.", out);
+            for (String n : names) if (valueOf(act, n) != null) return new Outcome(false, "편집 결과에 " + n + " 이(가) 남아 있어 쓰지 않았습니다.", out);
+            out.addAll(G7NvramWrite.diffLines(before, r.region, G7BootEnvCompare.GUEST_START));
+            try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(r.region); f.getFD().sync(); }
+            catch (IOException e) {
+                try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(before); } catch (IOException ignored) { }
+                return new Outcome(false, "쓰는 중 오류: " + e.getMessage() + " (원래 NVRAM 영역을 되돌렸습니다)", out);
+            }
+            byte[] after = G7BootEnvCompare.readRegion(aux);
+            if (!Arrays.equals(after, r.region)) {
+                try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(before); } catch (IOException ignored) { }
+                return new Outcome(false, "쓴 뒤 다시 읽은 값이 달라 원래 상태로 되돌렸습니다.", out);
+            }
+            out.add("written: generation " + (r.generation - 1) + " -> " + r.generation);
+            return new Outcome(true, "Recovery 설정(" + String.join(", ", names) + ")을 해제했습니다. 이제 일반 부팅하면 설치된 macOS로 시작합니다.", out);
+        } catch (IOException | RuntimeException e) { return new Outcome(false, "해제하지 못했습니다: " + e.getMessage(), out); }
+    }
+
+    /** Appends a Recovery-setting removal to the experiment log (best effort). */
+    public static void logClear(File logFile, String clone, String backup, Outcome o) {
+        try (java.io.FileWriter fw = new java.io.FileWriter(logFile, true)) {
+            fw.write("recovery-clear: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + " clone=" + clone + " backup=" + backup + " ok=" + o.ok + " | " + o.message + "\n");
+            for (String l : o.lines) fw.write("  " + l + "\n");
+        } catch (IOException ignored) { }
+    }
+
     /** The backup of a clone's NVRAM region BEFORE an edit (1 MiB file, ~33 MB AUX is NOT copied): written next to the experiment log, named after the clone and the time. Returns the file, or null with why in err[0]. */
     public static File backupRegion(File cloneDir, File filesDir, String[] err) {
         try {

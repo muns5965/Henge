@@ -1083,23 +1083,49 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
                     G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
                     G7CrashLog.step("BOOT-STEP-02", "dialog settings read");
-                    G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
+                    G7CrashLog.mark("boot start pressed clone=" + bootClone.getName() + " usb=" + mode + " seconds=" + seconds);
+                    final File bootClone = bootClone;
+                    final Runnable startNow = () -> {
                     try {
-                    G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), clones.get(pick[0]), ok.isChecked() || recFlow, runnerSt(), mode, seconds);
+                    G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), bootClone, ok.isChecked() || recFlow, runnerSt(), mode, seconds);
                     status.setText(st.message);
-                    showStartRefused(st, clones.get(pick[0]));
+                    showStartRefused(st, bootClone);
                     if (st.started) {
-                        restartPolicy.reset(); restartGen++; restartClone = clones.get(pick[0]); restartUsb = mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode; restartSeconds = seconds; restartPending = false;
+                        restartPolicy.reset(); restartGen++; restartClone = bootClone; restartUsb = mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode; restartSeconds = seconds; restartPending = false;
                         cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll();
                     }
                     } catch (RuntimeException | Error ex) {   // the start must show its reason, not close the app
                         G7CrashLog.record(Thread.currentThread().getName(), ex);
                         status.setText("부팅 시작 중 오류가 나 시작하지 않았습니다: " + ex + "\n(자세한 내용: 앱 안 g7_app_crash.txt, 아래 '직전 앱 오류'에도 표시됩니다)");
                     }
+                    };
+                    // The same clone must be able to start normally after a Recovery start: leftover Recovery variables in its NVRAM make even a "normal" start enter Recovery.
+                    if (!recFlow && G7RecoveryExp.hasRecoverySettings(bootClone)) askClearRecovery(bootClone, startNow);
+                    else startNow.run();
                 }).create();
         wireHelp(dlg);
         dlg.show();
         if (recFlow) dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick();   // one flow: the Recovery dialog already chose the clone and said what is written; the boot dialog's remembered options apply and it starts
+    }
+
+    /** The clone's NVRAM still says "start Recovery" (boot-command=recover / recovery-boot-mode, left by a Recovery experiment). Ask: clear it then boot normally, boot as is, or cancel. Clearing backs the 1 MiB NVRAM region up first and changes only those variables. */
+    private void askClearRecovery(final File clone, final Runnable startNow) {
+        final String msg = clone.getName() + "의 부팅 설정에 Recovery 시작 값이 남아 있어, 그대로 일반 부팅해도 Recovery로 들어갑니다.\n\n"
+                + "설정 해제 후 일반 부팅: Recovery 관련 값(boot-command, recovery-boot-mode, iboot-failure-reason)만 지우고 부팅합니다. 디스크와 다른 설정은 그대로이며, 지우기 전에 NVRAM 백업을 만듭니다(되돌리기: '기존 부팅 설정 복원').\n"
+                + "그대로 부팅: 아무것도 바꾸지 않고 시작합니다(Recovery로 들어갈 수 있음).";
+        new AlertDialog.Builder(this).setTitle("Recovery 설정이 남아 있습니다").setMessage(msg)
+                .setPositiveButton("설정 해제 후 일반 부팅", (d, w) -> {
+                    String[] berr = {""};
+                    File bak = G7RecoveryExp.backupRegion(clone, getFilesDir(), berr);
+                    if (bak == null) { status.setText("NVRAM 백업을 만들지 못해 해제하지 않았고 부팅도 하지 않았습니다: " + berr[0]); return; }
+                    G7RecoveryExp.Outcome o = G7RecoveryExp.clear(clone);
+                    G7RecoveryExp.logClear(new File(getFilesDir(), "g7_recovery_exp.txt"), clone.getName(), bak.getName(), o);
+                    if (!o.ok) { status.setText("Recovery 설정을 해제하지 못해 부팅하지 않았습니다: " + o.message); return; }
+                    status.setText(o.message + "\n백업: " + bak.getName());
+                    startNow.run();
+                })
+                .setNeutralButton("그대로 부팅", (d, w) -> startNow.run())
+                .setNegativeButton("취소", null).show();
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */

@@ -2054,3 +2054,11 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - 일반 부팅인데 복구 진입: clone-005는 12-03 R3 실험(recovery_exp.txt: boot-command, recovery-boot-mode)으로 AUX NVRAM이 복구 부팅으로 바뀐 복제본. 일반 부팅 시험은 004 기준 새 COW 복제본 사용.
 - 미해결: 메모리·JIT(스왑·JIT 전체 초기화 6회) 분석 미착수, 파이프라인 -13 재현 미착수.
 - CI 경로 보강: 러너가 APK에 들어가므로 host/ui_runner_vm_clone.c, vm.c/h, input_inject.*, touch_input.*, devices/xhci.*, devices/pvg_lite.* 변경도 APK 빌드를 일으키도록 android-g7lagfx.yml의 push 경로에 추가(5fc146f는 이 경로가 없어 APK가 안 만들어졌음). 빌드 설정만 변경.
+
+## 240. 같은 복제본에서 일반 부팅 ↔ Recovery 부팅 전환
+
+- 원인: clone-005의 AUX NVRAM에 12-03 R3 실험 값(boot-command=recover, recovery-boot-mode=iboot)이 남아, "일반 부팅"도 Recovery로 진입. 새 복제본을 매번 만드는 것은 우회일 뿐이라 같은 복제본에서 전환 가능하게 함.
+- 구현: G7RecoveryExp.hasRecoverySettings(읽기 전용), clear(boot-command / recovery-boot-mode / iboot-failure-reason만 삭제; 다음 세대·다른 뱅크·Adler-32, 쓰기 전 재확인, 실패 시 롤백, 이미 없으면 변경 없음), logClear(g7_recovery_exp.txt). AUX==기준 조건은 요구하지 않음(이미 부팅한 복제본도 해제 가능).
+- UI: 부팅 대화상자의 "부팅 시작"에서 Recovery 값이 남은 복제본이면 3택 확인(설정 해제 후 일반 부팅 / 그대로 부팅 / 취소). 해제 전 NVRAM 1 MiB 백업을 먼저 만들고, 백업 실패 시 해제·부팅 모두 하지 않음. Recovery 부팅 흐름에서는 묻지 않음.
+- 한계: R4/R5가 지운 boot-volume은 해제로 복구되지 않음(기존 "기존 부팅 설정 복원"의 백업 복원 사용). 005의 macOS 디스크는 건드리지 않음. 실기기 미검증.
+- 시험: G7RecoveryExpTest 12건 추가(없음→무변경, R3 해제, 다른 변수 유지, 세대 +1, 두 번째 해제 무변경, R5 후 해제, NVRAM 없는 AUX 거부, 로그).

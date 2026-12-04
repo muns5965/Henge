@@ -1999,3 +1999,15 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - **구현**: 제목 바로 아래 한 줄 `APK: 2879240 · 2026-12-04 05:12 UTC · code N · lagfx de87c09`(누르면 상세 대화상자 + "복사"). 값은 기존 `BuildConfig.G7_HENGE_SHA/G7_LAGFX_SHA/VERSION_CODE`에 새 `G7_BUILD_TIME`·`G7_RUN_ID`를 추가해 연결. 두 값은 워크플로(`android-g7lagfx.yml`)가 `date -u`와 `github.run_id`로 자동 주입(손으로 입력하지 않음); 로컬 빌드는 "빌드 시각 미상(로컬 빌드)"·"unknown"으로 표시하고 값을 지어내지 않는다. 문자열 조립은 Android 클래스 없는 `G7BuildInfo`. 같은 소스 집합이라 g7exec(시작 스위치 OFF)·g7start(ON) 빌드 모두에 동일 적용(상세에 앱 종류 표시).
 - **호스트 시험**: `G7BuildInfoTest` 5건(CI 줄 형식, 로컬 빌드 표기, 짧은/없는 sha, 상세 항목과 실행 URL, 실행 번호 없을 때 URL 미생성). 전체 launcher 시험·소스 규칙·`check-no-test-flags` 통과.
 - **하지 않은 것**: 자동 최신 버전 확인(요청 범위 밖), 일반 개발 앱(`src/main`)의 화면 — G7 실행 화면만 대상으로 했다. 기기 확인 미실시.
+
+## 234 — HyperWin 비교 GPU 분석 2건 검토 (lagfx de87c09 소스로 확인; 코드 변경 없음)
+
+- **수용 범위**: 두 검토(GPU 구조 비교 / 공통·Android 전용 수정 분류)는 *방향*이며 신규 코드 요구가 아니다. 기존 구조(드라이버 로더 분리, 비동기 파이프라인, 캐시, 지연 write-back)는 재구현하지 않고, 실기기 측정 없이 대기 코드를 제거하지 않는다. HyperWin은 동작·문서 수준 참고만 하며 소스는 읽거나 복사하지 않는다(lagfx 클린룸 원칙).
+- **lagfx 소스로 직접 확인한 사실**
+  - `command.c`: `lagfx_vk_end_frame`은 non-blocking 제출이고 pending 슬롯은 **하나**(`pending_fence`/`pending_cmdbuf`), `frame_fence`도 하나. `lagfx_vk_drain_pending`은 `vkGetFenceStatus`만 호출해 아직 안 끝났으면 `LAGFX_ERR_BACKEND`를 돌려줄 뿐 기다리지 않는다.
+  - `display.c:1474`: `display_submit_rendered_frame`은 image→buffer 복사 제출 뒤 슬롯 fence를 **최대 1초 대기**(`lagfx_vk_wait_fences`)하고 나서 게스트 메모리에 기록 — 검토의 "화면 출력 경로의 동기 대기"와 일치.
+  - `qcom_tile.c`: 진단 문자열이 `chosen_path=compute_emulation qcom_native_path=not_implemented` — 확장 조회·활성화 판단만 있고 Qualcomm 네이티브 타일 실행 경로는 **없음**(검토와 일치).
+  - `pipeline_async.c`: 작업 스레드 `pthread_create`로 파이프라인을 비동기 컴파일(일치). AHardwareBuffer 참조는 lagfx에 없음(Android 전용 계층에서 다룰 신규 연구 항목, 일치).
+- **새로 보인 위험(미확정, 수정 안 함)**: `end_frame`에서 이전 제출이 아직 끝나지 않았을 때 경고 후 `drain_pending`을 부르지만 NOT_READY여도 그대로 진행해 같은 `frame_fence`를 `vkResetFences`하고 다시 제출하며 `pending_cmdbuf`를 덮어쓴다. 이전 제출이 실제로 진행 중이면 Vulkan 사용 규칙 위반(사용 중인 fence 재설정)과 cmdbuf 누수가 된다. 실제로 발생하는지(호출 순서상 대개 begin에서 drain되는지)는 미확인이라 **측정/호스트 재현 전에는 고치지 않는다**. 후보 수정은 NOT_READY일 때 제한 시간 대기 후 진행(정의된 동작)이며, 이는 lagfx 공통 수정(핀 변경 필요)이다.
+- **보고 구분(리뷰 지시, 이후 모든 변경 보고에 적용)**: Henge 공통 / lagfx 공통 / GPU 종속(Qualcomm 등) / Android 전용. 이번 단계(1~233)는 대부분 **Android 전용**(앱 UI·IPSW·복원·COW·기록)이고 Henge 공통·lagfx 공통은 변경 없음(핀 de87c09 유지).
+- **우선순위(리뷰 7항 반영, 변경 없음)**: 일반 macOS 부팅 → GPU 파이프라인 실패 → System/Turnip 실기기 검증 → 복사·Fence·Submit 병목 측정 → AHardwareBuffer 출력(Android 전용 신규) → 복수 GPU 작업 동시 처리 → Qualcomm 타일(연구) → 공통 Vulkan Wrapper(필요 시) → AVF(보류).

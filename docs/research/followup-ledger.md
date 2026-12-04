@@ -2053,3 +2053,4 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - GPU: 프로필 no_tile_imageblock이 lagfx에 실제 반영됨(0x17=0, 0x18=0, TLV 40쌍 기록). 같은 셰이더 쌍 b3ff20df/a08c83bf의 파이프라인 생성 실패(-13)는 기본 프로필(12-03 로그, pso38/40)에서도 동일 → 프로필이 이 실패를 바꾸지 않음. fbfetch 파이프라인은 두 실행 모두 존재(12 / 21개). 실행 시간·화면이 달라 수치 비교는 참고용.
 - 일반 부팅인데 복구 진입: clone-005는 12-03 R3 실험(recovery_exp.txt: boot-command, recovery-boot-mode)으로 AUX NVRAM이 복구 부팅으로 바뀐 복제본. 일반 부팅 시험은 004 기준 새 COW 복제본 사용.
 - 미해결: 메모리·JIT(스왑·JIT 전체 초기화 6회) 분석 미착수, 파이프라인 -13 재현 미착수.
+- CI 경로 보강: 러너가 APK에 들어가므로 host/ui_runner_vm_clone.c, vm.c/h, input_inject.*, touch_input.*, devices/xhci.*, devices/pvg_lite.* 변경도 APK 빌드를 일으키도록 android-g7lagfx.yml의 push 경로에 추가(5fc146f는 이 경로가 없어 APK가 안 만들어졌음). 빌드 설정만 변경.

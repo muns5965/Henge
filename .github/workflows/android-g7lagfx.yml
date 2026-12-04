@@ -36,6 +36,13 @@ on:
       - devices/virtio*
       - third_party/usbmuxd/**
       - tests/ipsw_dl_tool.c
+      - host/ui_runner_vm_clone.c
+      - host/vm.c
+      - host/vm.h
+      - host/input_inject.*
+      - host/touch_input.*
+      - devices/xhci.*
+      - devices/pvg_lite.*
 
 env:
   NDK_VERSION: r27c

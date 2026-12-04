@@ -1,80 +1,84 @@
-<p align="center"><img src="docs/icon.png" width="120" alt="Henge"></p>
+# Henge — Android / ARM64
 
-# Henge — Android 포팅 (실험적)
+[English](README.md) · [한국어](README.ko.md) · [원본 README](docs/upstream/README.md) · [원본 저장소](https://github.com/Leviidev/Henge) · [이전 문서](docs/archive/README-before-2026-12-04.ko.md)
 
-[English](README.md) · [이전 Android README](docs/archive/README-android-2026-11-25.md) · [원본 README](docs/upstream/README.md) · [원본 프로젝트](https://github.com/Leviidev/Henge)
+**현황 기준: 2026-12-04 (실험적 개발 브랜치).**
 
-Leviidev/Henge의 독립 Android/ARM64 포팅 프로젝트입니다. QEMU 기반 재작성 대신 Henge 자체 ARM64 에뮬레이션 엔진을 사용합니다. macOS 데스크톱 부팅은 아직 검증되지 않았습니다.
+Leviidev/Henge의 ARM64 에뮬레이션 엔진을 사용하는 독립 Android 포팅입니다. QEMU 기반 재작성이나 완전한 macOS 호환성을 주장하지 않습니다.
 
-**기준일: 2026-11-25.** 시험 기기: 삼성 갤럭시 S26 Ultra, Android 17, Adreno 840. 아래 결과는 개발자가 제공한 실기기 시험 결과이며 모든 기기의 호환성을 보장하지 않습니다.
+## 목차
 
-## 그래픽 호환 라이브러리
+- [현재 개발 현황](#현재-개발-현황)
+- [구조 및 소스 활용](#구조-및-소스-활용)
+- [GPU 현황과 잔여 과제](#gpu-현황과-잔여-과제)
+- [시험 및 다운로드](#시험-및-다운로드)
+- [상세 문서 및 라이선스](#상세-문서-및-라이선스)
 
-[libapplegfx-vulkan](https://github.com/muns5965/libapplegfx-vulkan)([시험 리비전](https://github.com/muns5965/libapplegfx-vulkan/tree/7574eac0d7396a9f49366f007c7fbeb44245826c))은 Android ARM64에서 실험적으로 검증된 Metal AIR→SPIR-V 변환 및 Vulkan 그래픽 호환 라이브러리입니다. 독립 GPU 시험 APK에서 교차 컴파일 및 실행을 검증했으며, Henge 실제 PVG 백엔드 연결은 미완료입니다.
+## 현재 개발 현황
 
-[GPU 시험 브랜치](https://github.com/muns5965/Henge/tree/research/gpt-vulkan-render-test) · [4.4 빌드 결과](https://github.com/muns5965/Henge/actions/runs/45575251001) · [4.4 APK 다운로드](https://github.com/muns5965/Henge/actions/runs/45575251001/artifacts/15004136515)
-
-## GPU 호환성 검증표
-
-PASS는 실제 시험 통과, FAIL은 실제 실패, NOT TESTED는 검증 미완료입니다. 음성 대조군의 예상 실패는 정상 시험 실패와 구분합니다.
-
-| 시험 | 결과 | 근거 |
+| 영역 | 상태 | 근거 및 한계 |
 | --- | --- | --- |
-| Android ARM64 빌드 및 실행 | ✅ PASS | S26 Ultra |
-| Vulkan 동적 함수 연결 | ✅ PASS | 네이티브 엔진 시험 |
-| AIR 삼각형 렌더링(1단계) | ✅ PASS | 3,724픽셀 검증, 불일치 0 |
-| 텍스처 샘플링(2단계, GLSL) | ✅ PASS | 4,096/4,096 |
-| 알파 블렌딩(3단계, GLSL) | ✅ PASS | 4,096/4,096 |
-| FP16 렌더링 및 변환(4단계, GLSL) | ✅ PASS | 원시 및 변환 픽셀 각각 4,096개 |
-| 기기 내부 AIR 변환 및 그리기(5단계) | ✅ PASS | 호스트 SHA-256 일치; 3,724/3,724 |
-| 외부 엔진 초기화 및 픽셀 읽기(6단계) | ✅ PASS | 4,096/4,096 |
-| ColorFill (7단계) | ✅ PASS | 4,096/4,096; RGBA 00FF00FF |
-| TextureCopy (8단계) | ✅ PASS | 4,096/4,096; RGBA 4080FFFF |
-| APK 원본 .bc 패키징 (4.2 / control B) | ❌ FAIL | 설치 거부 |
-| APK .airdata 패키징 (4.3/4.4) | ✅ PASS | 설치 및 실행 성공 |
-| ColorFill Draw 생략 대조군 | ❌ FAIL (예상된 실패) | 4,096개 불일치, 종료 코드 1, 대조군 검증 PASS |
-| TextureCopy Draw 생략 대조군 | ❌ FAIL (예상된 실패) | 4,096개 불일치, 종료 코드 1, 대조군 검증 PASS |
-| 실제 로그인 정점·프래그먼트 조합 | ⬜ NOT TESTED | 7~8단계 GLSL 기준 정점 사용 |
-| 패턴 텍스처·UV 좌표 정확성 | ⬜ NOT TESTED | 8단계 균일 색상 사용 |
-| UberComposite·Vfx·Xgc 렌더링 | ⬜ NOT TESTED | 변환만 검증 |
-| Henge 실제 PVG 통합 및 macOS 데스크톱 | ⬜ NOT TESTED | 독립 GPU APK 시험 |
+| IPSW 복원·iBoot·커널 | 기기 성공 보고 | S26 Ultra 복원 완료 clone-004 및 clone-005 실행 |
+| Recovery 메인 화면 | 기기 확인 | 12월 4일 19:41 실행 및 화면 |
+| 일반 macOS 데스크톱 | 미확인 | 005의 R3 NVRAM 변경 이후 일반 선택에도 BaseSystem 진입; 일반 부팅은 별도 초기 COW로 검증 필요 |
+| ARM64 PVG / Vulkan | 실제 게스트 동작 확인 | 1920×1080 복구 화면; 전체 픽셀 정확도나 Metal API 호환성은 미검증 |
+| COW 복제본 | 기기 확인 | 004 읽기 전용 기준, 005 별도 AUX/overlay |
+| 상대 마우스 | 동작하나 정확도 문제 | 커서 피드백 0,0 고정, 추정 도착 |
+| USB 절대좌표 태블릿 | 구현·호스트 시험 보고 | 최신 경로 고정·준비 조건 수정은 기기 미검증 |
+| 오디오·네트워크 | 미검증 | 해당 시험에서 비활성화 |
 
-## macOS 로그인 셰이더 검증
+코드 존재, 호스트 시험, CI 성공, 실제 기기 동작 및 시각적 정확도는 서로 다른 검증 단계입니다. 미검증은 실패 또는 미구현과 동일하지 않습니다.
 
-AIR 모듈 11종, 정의된 함수 66개 변환 성공 보고. 생성 SPIR-V는 Linux 호스트 SHA-256과 일치하고 호스트 Vulkan 1.2 spirv-val을 통과했습니다. 변환·구조 검증은 Metal 전체 의미론 검증과 다릅니다. Xgc 크기는 주 함수 기준이며 나머지 55개 함수는 별도 변환되었으나 GPU 개별 실행은 미검증입니다.
+## 구조 및 소스 활용
 
-| 함수/모듈 | 단계 | 변환 | 호스트 해시·규격 | 주 SPIR-V 바이트 | GPU 출력 |
-| --- | --- | --- | --- | ---: | --- |
-| ViewportToNDC | 정점 | 1/1 ✅ PASS | ✅ PASS | 2,056 | ⬜ NOT TESTED |
-| UberCompositeVertex | 정점 | 1/1 ✅ PASS | ✅ PASS | 1,952 | ⬜ NOT TESTED |
-| Vfx | 정점 | 1/1 ✅ PASS | ✅ PASS | 2,136 | ⬜ NOT TESTED |
-| ColorFill | 프래그먼트 | 1/1 ✅ PASS | ✅ PASS | 900 | ✅ PASS |
-| TextureCopy | 프래그먼트 | 1/1 ✅ PASS | ✅ PASS | 1,136 | ✅ PASS |
-| UberCompositeFragment A | 프래그먼트 | 1/1 ✅ PASS | ✅ PASS | 1,544 | ⬜ NOT TESTED |
-| UberCompositeFragment B | 프래그먼트 | 1/1 ✅ PASS | ✅ PASS | 1,524 | ⬜ NOT TESTED |
-| VfxU11 | 정점 | 1/1 ✅ PASS | ✅ PASS | 2,940 | ⬜ NOT TESTED |
-| TvcmXc_Isrc | 프래그먼트 | 1/1 ✅ PASS | ✅ PASS | 6,740 | ⬜ NOT TESTED |
-| VfxXgb | 정점 | 1/1 ✅ PASS | ✅ PASS | 10,208 | ⬜ NOT TESTED |
-| Xgc | 프래그먼트 | 56/56 ✅ PASS | ✅ PASS | 337,892 | ⬜ NOT TESTED |
+`macOS guest → Henge ARM64/JIT/MMU + VMAPPLE → PVG bridge → libapplegfx-vulkan → Vulkan driver → Android display`
 
-7~8단계는 기기에서 새로 변환한 실제 Metal 프래그먼트와 GLSL 기준 정점을 사용했습니다. 64×64 픽셀씩 총 8,192개 전부 일치했으며, Draw 생략 대조군은 8,192개 전부 불일치했습니다.
+| 구성 | 출처 / 활용 관계 | 관련 경로 |
+| --- | --- | --- |
+| ARM64 CPU/JIT/MMU, VMAPPLE | Henge 원본 기반, 공통 수정·확장 | Henge `host/vm.c`, `devices/vmapple.c` |
+| Apple Metal 경로 | Henge 원본 플랫폼 경로 | Henge `devices/pvg_metal.m` |
+| Android 실행·UI | Android 전용 포팅 및 확장 | Henge `android/`, `host/ui_runner_vm_clone.c` |
+| 입력·USB | 공통 장치 코드 확장, Android UI 연결 | Henge `devices/xhci.c`, `host/input_inject.c`, `host/touch_input.c` |
+| PVG 연결 | Henge와 외부 GPU 라이브러리 통합 | Henge `devices/pvg_lagfx.c` |
+| AIR→SPIR-V, Vulkan 렌더링 | MattJackson/libapplegfx-vulkan 원본 기술 활용·확장 | lagfx `src/` |
+| ARM64 PVG 실행·Info·PFN | lagfx 포크 확장 | lagfx `src/protocol/`, `src/handlers/compute/` |
+| Qualcomm Vulkan | 기기 시스템 드라이버 | 외부 런타임 |
+| Mesa Turnip / libadrenotools | 선택형 드라이버 및 로더 통합 | Henge `host/vk_turnip.c`, `tools/lagfx-clone-build.sh` |
 
-## Android VM 개발 현황
+[Henge](https://github.com/muns5965/Henge/tree/1d2262d) · [GPU 라이브러리](https://github.com/muns5965/libapplegfx-vulkan/tree/b081343)
 
-[research/android-port](https://github.com/muns5965/Henge/tree/research/android-port)에서 Android NDK 빌드, 네이티브 실행기, JIT/MMU, 복원 통신, 희소 디스크·AUX, 복제본 부팅, 공유 메모리 미리보기 및 진단 기능을 개발하고 있습니다.
+SnapMetal, SnapAdreno, air2ir3, HyperWin은 기술 조사·참고 대상으로 구분합니다. 코드 도입 근거가 확인되기 전에는 실제 의존성 또는 구현 출처로 분류하지 않습니다. 위 표는 구성 요소 수준의 초기 출처표이며, 원본 대비 파일·함수 단위 전수 비교는 미완료입니다.
 
-| VM 시험 | 결과 |
-| --- | --- |
-| ASR 시스템 이미지 전송·검증 | ✅ PASS |
-| Cryptex 및 RecoveryOS 설치 | ✅ PASS |
-| 부팅 정책 및 부팅 가능 볼륨 설정 | ✅ PASS |
-| 시스템 볼륨 봉인 및 복원 완료 | ⬜ NOT TESTED — 완료 미확인 |
-| 복제본 iBoot Stage 1 및 2 | ✅ PASS (후속 실기기 보고) |
-| macOS 정상 데스크톱 부팅 | ⬜ NOT TESTED — 성공 사례 미확인 |
-| 화면·입력·오디오·네트워크 전체 호환 | ⬜ NOT TESTED |
+## GPU 현황과 잔여 과제
 
-게스트 시험 환경: macOS 15.6.1 (24G90), VirtualMac2,1. 원본 디스크와 AUX를 보존하고 쓰기 시험은 복제본을 사용하십시오. [G7 분석](docs/g7-analysis-notes.md), [Android G7 빌드](.github/workflows/android-g7exec.yml), [Actions](https://github.com/muns5965/Henge/actions). 아티팩트는 만료되거나 로그인이 필요할 수 있습니다.
+12월 4일 19:41 S26 Ultra 실행( Henge `7ec11ff`, lagfx `b081343`, Qualcomm, `no_tile_imageblock`)의 기존 로그 분석 기준: Draw 16,354건 중 16,226건 처리, 128건 생략(99.22% 처리율). GPU 제출 실패 0건. 이 수치는 해당 실행의 명령 처리율이지 전체 기능 구현율이나 픽셀 정확도가 아닙니다. 기본 프로필과 동일 조건 비교는 미완료입니다.
 
-## 출처 및 라이선스
+| 분류 | 대상 | 판단 |
+| --- | --- | --- |
+| P0 필수 수정 | Uber shader b3ff20df/a08c83bf, Vulkan -13 | BGRA8/RGBA16Float 파이프라인 실패 및 Draw 누락; 재현·수정 필요 |
+| P1 정확도 | Blend, framebuffer fetch, gamma, 422f 등 | 실제 출력 영향 검증 후 수정 범위 결정 |
+| P2 대체 처리 검증 | Tile/Imageblock, blit 314–317 | 대체 경로 및 동기화 동등성 검증 필요 |
+| P3 성능 | JIT flush, swap, pipeline cache/async, readback | 정확도 유지 전제 최적화 |
+| P4 의도적 No-op | blit 308–311, 322–323 | 최적화 힌트 또는 현재 미러링 구조상 불필요; 조건 변경 시 재검토 |
+| PX 의미 미확인 | 부분 처리 Tag 및 기타 미확인 명령 | 원인과 실제 영향 확인 후 재분류 |
 
-원본 Henge: [Leviidev](https://github.com/Leviidev). Henge는 GPL-2.0-or-later이며 [LICENSE](LICENSE), [라이선스 안내](docs/licensing.md)를 참조하십시오. 외부 라이브러리의 저작권·라이선스는 해당 저장소를 따릅니다. macOS와 Mac 부트 ROM은 Apple 소유입니다. Metal 전체 API 또는 macOS 데스크톱 호환을 주장하지 않습니다.
+P0–PX는 초기 분류입니다. Tag 3/7, Draw 생략, 파이프라인 실패 등은 원인별 중복을 제거해야 합니다. 전체 고유 잔여 기능 수는 전수 조사 전까지 미확정입니다. 단순 stamp 완료나 오류 회피는 구현 성공으로 보지 않습니다.
+
+## 시험 및 다운로드
+
+- 최신 확인 APK: Henge [1d2262d](https://github.com/muns5965/Henge/commit/1d2262d), lagfx [b081343](https://github.com/muns5965/libapplegfx-vulkan/commit/b081343).
+- [CI 실행](https://github.com/muns5965/Henge/actions/runs/47328799215) · [APK 아티팩트](https://github.com/muns5965/Henge/actions/runs/47328799215/artifacts/15838347318). APK 및 Turnip 작업 성공 확인; 최신 수정의 기기 시험은 미완료. 아티팩트는 만료될 수 있습니다.
+- S26 Ultra (Android 17 / Adreno 840): 복구 화면 및 실제 GPU 렌더링 확인. Tab S8, Y700의 동일 빌드·동일 기능 검증은 미완료.
+- 입력 시험: clone-005, USB 모드 A, USB 태블릿 ON; 실제 커서 위치와 클릭 확인.
+- 일반 부팅 시험: 004 기준 새 COW 사용; 기존 004/005 보존. GPU 프로필 비교는 동일 초기 상태 및 설정 사용.
+
+## 상세 문서 및 라이선스
+
+- [GPU coverage census](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/g7-gpu-coverage-census.md)
+- [Blit 처리 및 동기화](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/blit-coverage.md)
+- [Henge 개발 기록](https://github.com/muns5965/Henge/blob/1d2262d/docs/research/followup-ledger.md)
+- [기존 GPU 대응표](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/metal-vulkan-compatibility.md) — 역사적 자료 포함, 최신 전수 검증표 아님.
+- [원본 README](docs/upstream/README.md) · [직전 README 보존본](docs/archive/README-before-2026-12-04.ko.md)
+- [LICENSE](LICENSE). 원본 Leviidev 및 기여자: GPL-2.0-or-later. [라이선스 안내](docs/licensing.md). 외부 구성 요소는 각 라이선스 적용. Apple macOS 및 ROM은 Apple의 별도 권리 대상입니다.
+
+개발 상태가 변경되면 영문·한국어 문서와 검증 근거를 함께 갱신합니다. 과거 문서는 삭제하지 않습니다.

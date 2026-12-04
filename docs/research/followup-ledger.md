@@ -2190,3 +2190,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - **구현(lagfx 7fb495b)**: Metal→Vulkan colour load op 매핑을 color_load_op.h로 분리, 단위시험(Clear/Load 불변, DontCare 기본 불변). 옵트인 A/B 스위치 LAGFX_COLOR_DONTCARE_LOAD=1(DontCare→LOAD; DontCare에서 항상 합법). **기본 OFF — 원인 미확정이라 영구 수정으로 적용하지 않음**(정상 LOAD 불변, 호스트 시험 256 OK/0 실패).
 - **미완**: 이 스위치를 Henge 실행 옵션(G7CloneBoot env)으로 노출하는 연결과 새 APK는 아직 없음 → 기기 A/B(스위치 ON/OFF에서 pass 28 slot1 NaN/Inf 유무) 미실시. Henge 핀은 이 항목으로 갱신하지 않음.
 - **36개 비교 불가 pass**: SKIP 사유는 "no captured post image"(캡처 제한 256 draw/128 MiB, blob trunc=1 13건)로 확인됨. 분류 도구 보강은 미착수.
+
+## 255. pass 28 slot1 NaN/Inf의 직접 원인 후보 확정(SPIR-V 분석) + 수정 (lagfx 29a63d6)
+**SPIR-V 분석(캡처된 셰이더, 기기 시험 불필요)**: draw63 FS(364 B)와 draw64 FS(3,404 B) 모두 **Output은 Location 0 하나뿐**이고 Location 1은 *Input*(varying)이다. 그런데 두 draw의 파이프라인은 color_fmts=97,97 / write_mask=15로 **attachment 1(slot1, RGBA16F)에도 쓰기가 켜져 있다**. 즉 셰이더가 쓰지 않는 attachment에 Vulkan이 *정의되지 않은 값*을 기록(draw64는 blend=1: dst 혼합까지) → Adreno에서 NaN/Inf, lavapipe는 0. Metal은 셰이더가 쓰지 않는 attachment를 변경하지 않음(가정: Metal 동작 근거 기억 기반, 기기 확인 전). 리뷰문의 "Draw63이 slot1을 초기화하지 않았을 수 있다"가 정확히 맞았음.
+**수정(실제 런타임 경로)**: pipeline_build.c — FS SPIR-V에서 Output Location 마스크를 읽어(lagfx_spv_fragment_output_mask; Location 없음/배열·구조체 출력/비 SPIR-V면 "전부 기록"으로 보수 처리), 쓰지 않는 attachment의 colorWriteMask=0·blend 끔. independent_blend 지원 시, ncol>1일 때만. 끄기: LAGFX_UNWRITTEN_OUTPUT_MASK=0. 한 번만 로그 "colour attachment mask … never written".
+**A/B 보강**: LAGFX_COLOR_DONTCARE_LOAD=2(DontCare→CLEAR(0)); 모드=0 off/1 LOAD/2 CLEAR. Henge 시작 화면에 두 진단 체크박스(LOAD, CLEAR 우선), G7CloneBoot env + 부팅 노트 "dontcare_mode=". 로그: "color-load: DontCare attachments are mapped to …".
+**호스트 시험**: 전체 257 OK / 0 실패 / 3 SKIP. 신규: 캡처 draw63 FS로 출력 마스크 =1 확인, 비 SPIR-V 보수 처리, load op 매핑(모드 0/1/2). **미시험**: 이 수정이 Adreno에서 NaN/Inf를 없애는지(기기), 다중 attachment 파이프라인 회귀의 화면 영향(기기). 정확한 완료 판정은 기기에서 pass 28 slot1 NaN/Inf 0 + 화면 개선까지.
+**미해결·미착수**: draw별 중간 출력 캡처, Compute 84건 / mapped 70건 분류, pass 61~71 입력 텍스처 역추적, 우버 F행, framebuffer fetch 배리어 점검.

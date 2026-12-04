@@ -2175,3 +2175,10 @@ export-info: Henge 1c7335b / lagfx b081343, 시스템 드라이버, Adreno 730. 
 
 ## 252. 기기 로그 g7_cboot_1796400990937 (01:16, 305초): 다시 clone-002 (요청한 clone-001 아님)
 Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(origin 기록 없음). variant 4 2건 BUILT, built=16 build_failed=2, draws 129 중 ok 116 / no_pipeline 13, swaps 24, fault 없음, 화면 nonblack_pct=0(검정+포인터), macos_boot 미판정. 게스트 GPU 활동 자체가 매우 적음(draw 129건; clone-001 실행은 8,315건). clone-002는 GPU 활동이 거의 없는 상태로 보이며 variant 4의 화면 효과 판정에는 부적합 → clone-001 재시험 필요.
+
+## 253. Render Replay 실제 실행: 20261205-011630-937 캡처(clone-002, 71 pass)를 lavapipe에서 재생
+도구: `render-replay capture <dump> <out>`(이미 구현됨; pass별 captured/replay PNG + 바이트 비교). **실행 결과**: 71 pass 중 pass 24 / FAIL 11 / SKIP 36(캡처된 post 이미지 없음), 비교한 68,645,712 픽셀 중 1,802,715 차이.
+- **작은 차이(FAIL 5건: pass 2,7,8,13,14)**: 픽셀 1~17개, 최대 오차 0.0039(=1/255) 이하 → 반올림 수준, 렌더 오류로 보지 않음(미확정).
+- **실질 차이(FAIL 6건: pass 28,30,31,33,36,38)**: slot0는 0 차이, **slot1만** 90k~722k 픽셀 차이(worst inf). 캡처본(기기 Adreno 730 출력)의 slot1에는 좌상단 320x384 영역에 NaN/Inf·잡음 값이 있고, lavapipe 재생은 같은 영역이 0. → 최초 기기-재생 불일치 지점은 pass 28 slot1.
+- **검은 화면과의 관계**: 마지막 pass들(61~71)의 slot0는 캡처와 재생이 일치하고 둘 다 검정. 즉 엔진이 받은 명령이 검정을 그리는 것이 기기·재생에서 같이 재현됨 → 이 clone-002 실행의 검은 화면은 렌더 엔진의 마지막 단계 오류라는 증거가 없고, 게스트가 아직 내용을 그리지 않은 쪽과 합치(단정 아님).
+- **미확정**: slot1 잡음이 (a) 기기에서 초기화되지 않은 attachment(loadOp DONT_CARE/LAYOUT_UNDEFINED) 읽기인지, (b) 기기 셰이더 연산 차이인지. 원인 미확정이라 소스 수정은 하지 않음. 한계: 재생은 lavapipe(Adreno 아님), 캡처는 256 draw/128 MiB 제한, clone-002(GPU 활동 적은 실행).

@@ -336,6 +336,8 @@ public final class G7CloneBoot {
 
     public static final class Start {
         public final boolean started; public final String message; public final Run run;
+        /** Set only for a refusal that happened before any VM log existed: the pop-up text, the record file (null = could not be written) and the COW clones that depend on the chosen one. */
+        String popup; File refusalFile; List<String> dependents;
         Start(boolean s, String m, Run r) { started = s; message = m; run = r; }
     }
 
@@ -584,6 +586,36 @@ public final class G7CloneBoot {
     }
 
     private static Start startCore(Spawner sp, G7ExecLauncher.RomFinder roms, boolean enabled, BooleanSupplier g7Live, File nativeLibDir, File extVmDir, File priv, File filesDir, File cloneDir, boolean direct, boolean consent, IntSupplier runnerStatus, int usbMode, int seconds) {
+        final File[] before = filesDir == null ? null : filesDir.listFiles((d, n) -> n.matches("g7_cboot_[0-9]{13}\\.txt"));
+        final int nBefore = before == null ? 0 : before.length;
+        final long nowMs = System.currentTimeMillis();
+        Start st = startCore0(sp, roms, enabled, g7Live, nativeLibDir, extVmDir, priv, filesDir, cloneDir, direct, consent, runnerStatus, usbMode, seconds);
+        if (st.started || st.run != null || filesDir == null) return st;
+        final File[] after = filesDir.listFiles((d, n) -> n.matches("g7_cboot_[0-9]{13}\\.txt"));
+        if ((after == null ? 0 : after.length) > nBefore) return st;   // a VM log was created: that failure is in that log, not a pre-start refusal
+        return withRefusal(st, filesDir, priv, cloneDir, direct, consent, usbMode, seconds, nowMs);
+    }
+
+    /** Records a refusal that happened before any VM log existed (its own file per attempt) and gives the Start the pop-up text. Never changes whether the start was refused. */
+    private static Start withRefusal(Start st, File filesDir, File priv, File cloneDir, boolean direct, boolean consent, int usbMode, int seconds, long nowMs) {
+        List<String> deps = new ArrayList<>();
+        try {
+            if (priv != null && cloneDir != null && !direct) deps = G7Storage.cowDependents(new File(priv, "clones"), cloneDir.getName());
+            else if (priv != null && direct) deps = G7Storage.cowDependents(new File(priv, "clones"), G7Storage.ORIGINAL_BASE);
+        } catch (RuntimeException e) { deps = new ArrayList<>(); }
+        if (deps.size() == 1 && "?".equals(deps.get(0)) && priv != null && !new File(priv, "clones").exists()) deps = new ArrayList<>();
+        String sel = direct ? "(원본 직접 부팅)" : cloneDir == null ? "(지정 없음)" : cloneDir.getName();
+        String kind = direct ? "original" : cloneDir == null ? "none" : G7Storage.isCowDir(cloneDir) ? "cow" : "sparse";
+        String text = G7StartRefusal.text(nowMs, "att-" + nowMs, sel, direct ? "original pair" : sel, kind, G7BootMode.LABELS[Math.max(0, Math.min(G7BootMode.LABELS.length - 1, bootMode))], seconds, usbMode, consent, st.message, deps,
+                G7ExecLauncher.buildLine());
+        File f = G7StartRefusal.write(filesDir, nowMs, text);
+        st.popup = G7StartRefusal.popup(sel, st.message, deps, f != null);
+        st.refusalFile = f;
+        st.dependents = deps;
+        return st;
+    }
+
+        private static Start startCore0(Spawner sp, G7ExecLauncher.RomFinder roms, boolean enabled, BooleanSupplier g7Live, File nativeLibDir, File extVmDir, File priv, File filesDir, File cloneDir, boolean direct, boolean consent, IntSupplier runnerStatus, int usbMode, int seconds) {
         if (!validSeconds(seconds)) return new Start(false, "허용되지 않은 실행 시간 제한이라 시작하지 않았습니다.", null);
         final boolean exactNow = statsExact;   // the log header; lagfxEnv reads the same switch when the process is spawned
         final int peakNow = statsExactPeakMib;   // same: the log header and the environment use this value

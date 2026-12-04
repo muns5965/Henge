@@ -40,6 +40,9 @@ final class G7ClonePicker {
         }
         String made = madeMs > 0 ? G7CloneHistory.fmtDate(madeMs) + " 생성" : null;
         String brief = G7CloneHistory.briefLine(cow, cow ? G7Storage.cowBase(dir) : null, cow ? null : G7Clone.markerSourceState(dir), made, allocated);
+        String warn = "";
+        try { warn = G7StartRefusal.bootNote(cow, cow ? null : G7Storage.cowDependents(new File(priv, "clones"), name)); } catch (RuntimeException e) { warn = ""; }
+        if (!warn.isEmpty()) brief = brief + "\n" + warn;
         return new Row(dir, name, brief, G7CloneHistory.label(filesDir, priv, dir));
     }
 

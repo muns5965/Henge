@@ -274,15 +274,17 @@ public class G7ExecActivity extends Activity {
         cbShare.setOnClickListener(v -> {   // the file on disk, not the Run object: still works after the app was restarted
             G7CloneBoot.Run r = G7CloneBoot.current();
             File f = r != null ? G7ExecLauncher.logFile(getFilesDir(), r.logName()) : null;
-            if (f == null) f = G7CloneBoot.newestCloneLog(getFilesDir());
-            if (f == null) { status.setText("공유할 복제본 부팅 로그 파일이 없습니다(g7_cboot_*.txt 없음)."); return; }
-            try { shareFile(f, "복제본 부팅 로그 공유"); } catch (RuntimeException e) { status.setText("복제본 로그 공유 실패: " + e.getClass().getSimpleName() + " " + e.getMessage()); }
+            if (f == null) f = logToShow();   // the LATEST start attempt (by the time in the file name), not the newest-modified boot log
+            if (f == null) { status.setText("공유할 복제본 부팅 로그 파일이 없습니다(g7_cboot_*.txt, g7_start_refused_*.txt 없음)."); return; }
+            try { shareFile(f, "복제본 부팅 로그 공유"); status.setText("공유: " + logLabel(f)); } catch (RuntimeException e) { status.setText("복제본 로그 공유 실패: " + e.getClass().getSimpleName() + " " + e.getMessage()); }
         });
         cbCopy.setOnClickListener(v -> {
-            String t = G7CloneBoot.readSavedCloneLog(getFilesDir());
+            File lf = logToShow();
+            String t = lf == null ? "" : G7ExecLauncher.readTail(lf, G7CloneBoot.MAX_LOG_BYTES + 8192);
             if (t.isEmpty()) { status.setText("복사할 복제본 부팅 로그가 없습니다(g7_cboot_*.txt 없음 또는 비어 있음)."); return; }
             if (t.length() > 100000) t = t.substring(t.length() - 100000);
-            try { ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("g7 clone boot log", t)); status.setText("복제본 부팅 로그 끝부분 " + t.length() + "자를 복사했습니다(복원 로그 아님)."); }
+            t = "# " + logLabel(lf) + "\n" + t;
+            try { ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("g7 clone boot log", t)); status.setText("복사: " + logLabel(lf) + " (" + t.length() + "자)"); }
             catch (RuntimeException e) { status.setText("복사 실패: " + e.getClass().getSimpleName() + " " + e.getMessage() + " (공유 버튼으로 파일을 보내세요)"); }
         });
         share = new Button(this); share.setText("복원 로그 파일 공유(전체)"); root.addView(share);
@@ -848,6 +850,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.bootEnvExport = false; G7CloneBoot.bootEnvAuto = false;   // the export is clone-only; a flag left over from a clone start must not block or colour a direct start
                     G7CloneBoot.Start st = G7CloneBoot.startDirect(nativeDirRef, extDirRef, privDir, getFilesDir(), ok.isChecked(), runnerSt(), G7CloneBoot.USB_NONE, seconds);
                     status.setText(st.message);
+                    showStartRefused(st, null);
                     if (st.started) { restartPolicy.reset(); restartGen++; restartClone = null; restartPending = false; cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
                 }).show();
     }
@@ -1084,6 +1087,7 @@ public class G7ExecActivity extends Activity {
                     try {
                     G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), clones.get(pick[0]), ok.isChecked() || recFlow, runnerSt(), mode, seconds);
                     status.setText(st.message);
+                    showStartRefused(st, clones.get(pick[0]));
                     if (st.started) {
                         restartPolicy.reset(); restartGen++; restartClone = clones.get(pick[0]); restartUsb = mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode; restartSeconds = seconds; restartPending = false;
                         cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll();
@@ -1265,6 +1269,7 @@ public class G7ExecActivity extends Activity {
         restartPending = false;
         G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), restartClone, true, runnerSt(), restartUsb, restartSeconds);
         status.setText("자동 재시작: " + st.message);
+        showStartRefused(st, null);
         if (st.started) { cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
         else { restartClone = null; cbtn.setEnabled(true); directBtn.setEnabled(true); cbStop.setEnabled(false); }   // the restart did not start: the person can start by hand again
     }
@@ -1373,10 +1378,11 @@ public class G7ExecActivity extends Activity {
         final List<File> bases = G7CloneBoot.listValid(privDir);
         final boolean origOk = G7Clone.validateOriginal(privDir, G7ProbeLauncher.readEcid(privDir)) == null;
         if (bases.isEmpty() && !origOk) { status.setText("기준으로 쓸 복원 완료 설치 쌍도, 검증된 복제본도 없습니다."); autoBootAfterCow = false; return; }
-        final G7ClonePicker.View2 pv = bases.isEmpty() ? null : G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, bases), -1, "선택된 기준 복제본", null);
+        int pre = -1; { String hint = cowBaseHint; cowBaseHint = null; if (hint != null) for (int i = 0; i < bases.size(); i++) if (bases.get(i).getName().equals(hint)) pre = i; }   // set by the refusal dialog: "new COW clone from the base that cannot boot"
+        final G7ClonePicker.View2 pv = bases.isEmpty() ? null : G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, bases), pre, "선택된 기준 복제본", null);
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
         final android.widget.CheckBox useOrig = new android.widget.CheckBox(this);
-        useOrig.setText("복원 완료 설치 쌍을 기준으로 사용 (중간 전체 복제 없음, 권장)"); useOrig.setChecked(origOk); useOrig.setEnabled(origOk); useOrig.setPadding(24, 8, 24, 8);
+        useOrig.setText("복원 완료 설치 쌍을 기준으로 사용 (중간 전체 복제 없음, 권장)"); useOrig.setChecked(origOk && pre < 0); useOrig.setEnabled(origOk); useOrig.setPadding(24, 8, 24, 8);
         if (origOk || bases.isEmpty()) box.addView(useOrig);
         if (pv != null) box.addView(pv.root);
         final TextView note = new TextView(this); note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); note.setPadding(36, 8, 36, 8);
@@ -1419,6 +1425,36 @@ public class G7ExecActivity extends Activity {
 
 
     /** EXPERIMENT (G7RecoveryExp): edits the AUX NVRAM of a COW clone that is still byte-identical to its base, then the user boots that clone normally. Not a Recovery feature; nothing about it is confirmed on a device. */
+    /** The log of the LATEST start attempt: a refusal record when the last attempt was refused, else the newest VM boot log. Judged by the times in the file names. */
+    private File logToShow() {
+        File filesDir = getFilesDir();
+        if (G7StartRefusal.latest(filesDir) == G7StartRefusal.Latest.REFUSED) return G7StartRefusal.newest(filesDir);
+        return G7CloneBoot.newestCloneLog(filesDir);
+    }
+
+    private String logLabel(File f) {
+        long ms = f.getName().matches(G7StartRefusal.REGEX) ? G7StartRefusal.msOf(f.getName()) : G7StartRefusal.cbootMsOf(f.getName());
+        String when = ms > 0 ? new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date(ms)) : null;
+        return G7StartRefusal.label(f.getName(), G7StartRefusal.latest(getFilesDir()), when);
+    }
+
+    private volatile String cowBaseHint;   // one-shot: the base the COW-make dialog preselects (never remembered)
+
+    /** A start that was refused before any VM log existed: say so in a pop-up (the status line alone is easy to miss), and when the chosen clone is the base of COW clones offer the two safe ways on (boot that COW clone, or make a NEW COW clone from this base). Nothing is deleted or changed. */
+    private void showStartRefused(final G7CloneBoot.Start st, final File chosen) {
+        if (st == null || st.started || st.popup == null) return;
+        final List<String> deps = st.dependents == null ? new ArrayList<String>() : st.dependents;
+        final boolean baseCase = chosen != null && !deps.isEmpty() && !deps.contains("?");
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("부팅을 시작하지 않았습니다").setMessage(st.popup + (baseCase ? "\n\n이 복제본의 데이터는 그대로입니다. 아래 방법 중 하나로 부팅할 수 있습니다." : ""));
+        if (baseCase) {
+            final String dep = deps.get(0);
+            b.setPositiveButton(dep + " 부팅(기존 변경사항 유지)", (d, w) -> { cloneToBoot = dep; confirmCloneBoot(); });
+            b.setNeutralButton(chosen.getName() + " 기준 새 COW 만들기", (d, w) -> { cowBaseHint = chosen.getName(); confirmCowMake(); });
+            b.setNegativeButton("취소", null);
+        } else b.setPositiveButton("확인", null);
+        b.show();
+    }
+
     private volatile String cloneToBoot;   // set by a successful Recovery preparation: the clone-boot dialog preselects it (never remembered across app starts)
 
     private void chooseRecoveryRestore() {

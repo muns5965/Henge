@@ -98,6 +98,26 @@ public class G7CowCloneTest {
         G7CloneBootTest.spawned = 0;
         st = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, base, true, none);
         check("boot: the base of a COW clone is NOT started normally", !st.started && G7CloneBootTest.spawned == 0 && st.message.contains("기준"));
+        {   // a refusal BEFORE any VM log: its own record, not a boot log; repeated refusals stay apart; the latest-attempt logic follows the file-name times
+            int cb0 = files.listFiles((d, n) -> n.matches("g7_cboot_[0-9]{13}\\.txt")).length;
+            java.util.List<File> r0 = G7StartRefusal.all(files);
+            check("refusal: the pop-up text, the dependents and the record file are on the Start", st.popup != null && st.popup.contains("clone-005") && st.dependents != null && st.dependents.contains("clone-005") && st.refusalFile != null && st.refusalFile.isFile());
+            String rt = st.refusalFile == null ? "" : new String(java.nio.file.Files.readAllBytes(st.refusalFile.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            check("refusal record names selected clone, kind, seconds, reason, dependents, no runner, no VM log, build", rt.contains("selected_clone=" + base.getName()) && rt.contains("target_kind=sparse") && rt.contains("requested_seconds=") && rt.contains("reason=") && rt.contains("cow_dependents=[clone-005]") && rt.contains("runner_spawned=false") && rt.contains("vm_log_created=false") && rt.contains("build=APK:") && rt.contains("attempt_id=att-"));
+            check("refusal creates NO g7_cboot_* file (newestCloneLog still means a VM was started)", files.listFiles((d, n) -> n.matches("g7_cboot_[0-9]{13}\\.txt")).length == cb0);
+            check("the latest attempt is the refusal, judged by the file-name time", G7StartRefusal.latest(files) == G7StartRefusal.Latest.REFUSED);
+            G7CloneBoot.Start st2 = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, base, true, none);
+            check("a repeated refusal writes a second, separate record (nothing overwritten)", !st2.started && st2.refusalFile != null && !st2.refusalFile.equals(st.refusalFile) && st.refusalFile.isFile() && G7StartRefusal.all(files).size() == r0.size() + 1);
+            G7CloneBoot.Start st3 = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, false, () -> false, lib, ext, priv, files, new File(clones, "clone-005"), true, none);
+            check("a refusal that is not about the base (switch off) is recorded too, with no dependents named for the COW clone", !st3.started && st3.refusalFile != null && st3.popup != null);
+            check("the picker warns for the base and not for the COW clone", G7StartRefusal.bootNote(false, java.util.Arrays.asList("clone-005")).contains("일반 부팅 불가") && G7StartRefusal.bootNote(true, java.util.Arrays.asList("clone-009")).isEmpty() && G7StartRefusal.bootNote(false, new java.util.ArrayList<String>()).isEmpty());
+            G7CloneBootTest.spawned = 0;
+            G7CloneBoot.Start s900 = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, new File(clones, "clone-005"), true, none, G7CloneBoot.USB_NONE, 900);
+            check("the COW clone starts normally with the 900 s limit (900 is a valid choice) and a refusal record is NOT added for a start that began", s900.started && G7CloneBootTest.lastCmd.contains("900") && s900.refusalFile == null && s900.popup == null);
+            if (G7CloneBoot.current() != null) for (int i = 0; i < 600 && !G7CloneBoot.current().finished(); i++) Thread.sleep(10);
+            check("after a real start the latest attempt is the boot log again", G7StartRefusal.latest(files) == G7StartRefusal.Latest.BOOT);
+            G7CloneBootTest.spawned = 0;   // the checks below count spawns from zero
+        }
         G7CloneBoot.bootEnvExport = true;
         st = G7CloneBoot.startWith(G7CloneBootTest.sp(new G7CloneBootTest.Fake("", 0, false)), G7CloneBootTest.ROMS, true, () -> false, lib, ext, priv, files, new File(clones, "clone-005"), true, none);
         G7CloneBoot.bootEnvExport = false;

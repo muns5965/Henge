@@ -57,6 +57,11 @@ public class G7CrashExportTest {
         String tail = m2.get("logs/g7_cboot_1700000000009.txt");
         check("a huge VM log is cut to its last bytes and still ends with the end", tail != null && tail.length() == G7CrashExport.MAX_LOG_BYTES && tail.endsWith("THE-END\n"));
         check("the cut is stated in the info", m2.get("crash-export-info.txt").contains("cut to the last"));
+        check("no refusal recorded: the info says so", m2.get("crash-export-info.txt").contains("start_refusals=0"));
+        java.nio.file.Files.write(new File(d, "g7_start_refused_1700000009000.txt").toPath(), "g7-start-refused v1\nreason=x\n".getBytes());
+        java.nio.file.Files.write(new File(d, "g7_start_refused_1700000009000-1.txt").toPath(), "g7-start-refused v1\nreason=y\n".getBytes());
+        Map<String, String> m3 = read(G7CrashExport.export(d, null, "v", "h", "l", "d", 1700000004000L).zip);
+        check("refusal records go into the ZIP under refused/ and are named in the info as refusals (not crashes)", m3.containsKey("refused/g7_start_refused_1700000009000.txt") && m3.containsKey("refused/g7_start_refused_1700000009000-1.txt") && m3.get("crash-export-info.txt").contains("start_refusals=2") && m3.get("crash-export-info.txt").contains("not crashes"));
         System.out.println(fail == 0 ? "ALL PASS" : fail + " FAILED");
         System.exit(fail == 0 ? 0 : 1);
     }

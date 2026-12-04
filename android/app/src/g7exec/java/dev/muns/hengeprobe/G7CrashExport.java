@@ -19,7 +19,7 @@ import java.util.zip.ZipOutputStream;
  */
 final class G7CrashExport {
     private G7CrashExport() {}
-    static final int MAX_CBOOT = 3;                    // newest VM logs taken
+    static final int MAX_CBOOT = 3, MAX_REFUSED = 10;                    // newest VM logs taken
     static final long MAX_LOG_BYTES = 8L * 1024 * 1024; // one VM log is cut to its LAST 8 MiB (the end is where a death shows)
     static final String PREFIX = "g7_crash_export_";
 
@@ -49,6 +49,9 @@ final class G7CrashExport {
         m.append("native_tombstones=").append(tombs.size()).append(tombs.isEmpty() ? " (none kept: no native crash record had a trace, or the system gave no trace)" : "").append('\n');
         m.append("vm_logs=").append(cboots.size()).append(cboots.isEmpty() ? " (none: a normal boot never started on this install)" : "").append('\n');
         for (File f : cboots) m.append("vm_log_file=").append(f.getName()).append(" bytes=").append(f.length()).append(f.length() > MAX_LOG_BYTES ? " (cut to the last " + MAX_LOG_BYTES + " bytes)" : "").append('\n');
+        List<File> refused = G7StartRefusal.all(filesDir); if (refused.size() > MAX_REFUSED) refused = new ArrayList<>(refused.subList(refused.size() - MAX_REFUSED, refused.size()));
+        m.append("start_refusals=").append(refused.size()).append(refused.isEmpty() ? " (none recorded: no boot request was refused before the VM started)" : " (g7_start_refused_*: the request was refused BEFORE a VM log existed; not crashes)").append('\n');
+        for (File f : refused) m.append("start_refusal_file=").append(f.getName()).append(" bytes=").append(f.length()).append('\n');
         m.append("note=originals are not deleted or changed; a native crash is only visible as a CRASH_NATIVE line in exit-info.txt and, when the system gave one, a tombstone\n");
         G7ExecDumpExport.Tally t = new G7ExecDumpExport.Tally();
         try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip.toPath(), StandardOpenOption.CREATE_NEW))) {
@@ -58,6 +61,7 @@ final class G7CrashExport {
             if (exitInfoText != null && !exitInfoText.isEmpty()) G7ExecDumpExport.put(z, "exit-info.txt", exitInfoText.getBytes(StandardCharsets.UTF_8), t);
             for (File f : tombs) G7ExecDumpExport.putFile(z, "g7exitinfo/" + f.getName(), f, t);
             for (File f : cboots) putTail(z, "logs/" + f.getName(), f, t);
+            for (File f : refused) G7ExecDumpExport.putFile(z, "refused/" + f.getName(), f, t);
             G7ExecDumpExport.put(z, G7ExecDumpExport.MEMBERS, t.text().getBytes(StandardCharsets.UTF_8));
             r.members = 1;
         } catch (IOException | RuntimeException e) {

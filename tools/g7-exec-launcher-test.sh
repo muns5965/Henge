@@ -118,6 +118,8 @@ javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7Cras
 jrun -cp "$O9" dev.muns.hengeprobe.G7CrashExportTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7BuildInfo.java tests/java/G7BuildInfoTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (buildinfo)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7BuildInfoTest || R10=1
+javac -encoding UTF-8 -d "$O9" $X/G7StartRefusal.java tests/java/G7StartRefusalTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (startrefusal)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7StartRefusalTest || R10=1
 # the PASS/ALL PASS lines of a test can be printed although a check failed: a FAIL line anywhere is a failure
 NF=$(grep -c '^FAIL' "$LOG"); [ "$NF" = 0 ] || echo "g7-exec-launcher-test: $NF FAIL line(s) in $LOG"
 mkdir -p "$OUT" 2>/dev/null; cp "$LOG" "$OUT/test-output.log" 2>/dev/null

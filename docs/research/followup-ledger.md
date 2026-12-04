@@ -2172,3 +2172,6 @@ export-info: Henge 1c7335b / lagfx b081343, 시스템 드라이버, Adreno 730. 
 **로그 사실**: variant 4 8건 BUILT(재현), built=55 build_failed=4(우버 쌍 등), draws 3,454 중 ok 3,366 / no_pipeline 88(2.5%), GPU 타임아웃·fault 0, GPU swap 128(clone-001 실행은 840). 시험 시간 제한 종료, macos_boot=not-determined.
 **화면(PNG 직접 확인)**: t60s·t252s 모두 검정 화면 + 좌측 상단 포인터, nonblack_pct=0. 즉 파이프라인 빌드·draw 실행이 늘어도 이 실행(clone-002)에서는 화면이 그려지지 않음. clone-001(00:09) 실행과 부팅 대상이 달라 직접 비교 불가(clone-002 origin 기록 없음).
 **해석 한계**: 검정 화면의 원인(게스트가 아직 그리지 않음 / 렌더 결과 오류 / 다른 clone 상태)은 로그만으로 구분 불가.
+
+## 252. 기기 로그 g7_cboot_1796400990937 (01:16, 305초): 다시 clone-002 (요청한 clone-001 아님)
+Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(origin 기록 없음). variant 4 2건 BUILT, built=16 build_failed=2, draws 129 중 ok 116 / no_pipeline 13, swaps 24, fault 없음, 화면 nonblack_pct=0(검정+포인터), macos_boot 미판정. 게스트 GPU 활동 자체가 매우 적음(draw 129건; clone-001 실행은 8,315건). clone-002는 GPU 활동이 거의 없는 상태로 보이며 variant 4의 화면 효과 판정에는 부적합 → clone-001 재시험 필요.

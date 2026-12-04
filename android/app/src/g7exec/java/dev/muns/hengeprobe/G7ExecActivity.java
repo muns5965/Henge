@@ -1143,8 +1143,8 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
                     G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
                     G7CrashLog.step("BOOT-STEP-02", "dialog settings read");
-                    G7CrashLog.mark("boot start pressed clone=" + bootClone.getName() + " usb=" + mode + " seconds=" + seconds);
-                    final File bootClone = bootClone;
+                    G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
+                    final File bootClone = clones.get(pick[0]);
                     final Runnable startNow = () -> {
                     try {
                     G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), bootClone, ok.isChecked() || recFlow, runnerSt(), mode, seconds);

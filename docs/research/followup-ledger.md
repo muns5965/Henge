@@ -2142,3 +2142,8 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 **Turnip에서 일어난 일(로그 사실)**: 우버 파이프라인(pipe_ref=27, color_format 44, 정점 입력 0, topology_plus1=4)은 **생성 성공**(result 0, -13 없음). 그러나 그 파이프라인으로 첫 pass의 첫 draw(1920x48 타깃, framebuffer_fetch=1, DrawIndexedPrimitives16 idx=6 inst=1)를 그리면 fence가 신호되지 않음: `vk wait: timeout`(2,007 ms) → exec 보류(stamp deferred) → 30초 한도에서 `GPU FAULT (hard timeout)` → 대기 stamp 실패 처리, 이후 새 exec 거부(cq_fault_rejected 4,354건, 패스 12/draw 25에서 정지). 같은 draw 직전에 로그 전체에서 단 한 번 `translate_render_draw_indexed: using dummy_vb placeholder (Stage 20% vertex buffers not wired)`가 찍힘(이 draw가 그 유일한 건). 상관만 확인한 것이며 이 placeholder가 hang의 원인인지, 셰이더 자체(255 KB, 루프 14개)가 원인인지는 미확정. 정체 번들 pipefail_544521050f1079de(exec-failure.txt 포함).
 
 **의미**: 같은 우버 FS가 Qualcomm에서는 생성 단계 -13, Turnip에서는 생성은 되지만 실행에서 GPU hang — 드라이버 컴파일러 버그 하나로만 설명되지 않음(번역 산출물 또는 입력 쪽 가능성 포함). 미확정.
+
+## 247. 기기 로그 g7_cboot_1796396957246(2026-12-05 00:09, 붙여넣기 일부: 약 59~94초, 머리말 없음 → 드라이버·APK 미확인)
+
+**로그에서 읽힌 사실**: GPU fault 없음(cq_hard_timeouts=0, fault=0, vk_wait_timeouts=0, cq_ok=8,595). swap 290회 전부 GPU 내용(unresolved=0, RGBA16F 1920x1080), 표시 상태 pvg_new, 화면에 비검정 픽셀 56,717개(t=90s, 이전 Turnip 실행은 검정). 파이프라인 resolved=56 failed=0, built=46 build_failed=12(t=60s는 4) — 실패 쌍은 (b3ff20df/a08c83bf)와 (636d180b/3213e6a3·8b239e1b·5702c812·937c7b38·8767f728·941a28c1) 계열로 23:44 Qualcomm 실행(build_failed=12)과 같은 모양. draws 11,023 중 ok 8,395, no_pipeline 2,628(24%). framebuffer-fetch 파이프 13개 draw 64건은 이 실행에서 정상 처리(Turnip 실행의 hang과 대비). vbl ticks=0, 입력 0, JIT 전체 flush 5, swap 0, RSS 3.0 GiB.
+**미확인**: 드라이버(헤더 없음; 실패 패턴이 Qualcomm 실행과 같아 시스템 드라이버로 보이나 확정 아님), APK 커밋, lagfx 로그 미수신. 화면 정확성(렌더 결과)은 로그로 판단하지 않음.

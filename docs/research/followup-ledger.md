@@ -2182,3 +2182,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - **실질 차이(FAIL 6건: pass 28,30,31,33,36,38)**: slot0는 0 차이, **slot1만** 90k~722k 픽셀 차이(worst inf). 캡처본(기기 Adreno 730 출력)의 slot1에는 좌상단 320x384 영역에 NaN/Inf·잡음 값이 있고, lavapipe 재생은 같은 영역이 0. → 최초 기기-재생 불일치 지점은 pass 28 slot1.
 - **검은 화면과의 관계**: 마지막 pass들(61~71)의 slot0는 캡처와 재생이 일치하고 둘 다 검정. 즉 엔진이 받은 명령이 검정을 그리는 것이 기기·재생에서 같이 재현됨 → 이 clone-002 실행의 검은 화면은 렌더 엔진의 마지막 단계 오류라는 증거가 없고, 게스트가 아직 내용을 그리지 않은 쪽과 합치(단정 아님).
 - **미확정**: slot1 잡음이 (a) 기기에서 초기화되지 않은 attachment(loadOp DONT_CARE/LAYOUT_UNDEFINED) 읽기인지, (b) 기기 셰이더 연산 차이인지. 원인 미확정이라 소스 수정은 하지 않음. 한계: 재생은 lavapipe(Adreno 아님), 캡처는 256 draw/128 MiB 제한, clone-002(GPU 활동 적은 실행).
+
+## 254. pass 28 slot1 NaN/Inf 조사 (캡처 index.txt + 원본 blob 직접 분석) — 리뷰문 8항목 중 확인된 것
+- **slot1 속성(pass 28)**: ref=110, RGBA16Float(vkfmt 97), 1920x1080, **load=0(DontCare)**, store=Store. 2 draw: draw63(전체화면 quad, blend=0) + draw64(indexed, **blend=1**, 7 바인딩, 샘플 텍스처 img131=BGRA8 전체 캡처 trunc=0). write_mask=15, color_fmts=97,97.
+- **pre/post 이미지(원본 blob)**: pre(img129) 0 픽셀 비영(전부 0, NaN/Inf 0). post(img130)는 좌상단 (0,0)-(319,383)에 비영 90,400px, **NaN/Inf 51,891px**, 그 밖은 0. → 기기에서 이 pass가 해당 영역에 NaN/Inf를 만들었고, 같은 입력의 lavapipe 재생은 0.
+- **리뷰문 가설 정리**: (a) 엔진 mirror의 pre는 0이라 "게스트가 쓴 쓰레기를 읽음"은 아님. (b) 그러나 엔진 mirror와 실제 VkImage는 별개이며, Vulkan loadOp=DONT_CARE + blend(dst 읽기)에서 타일 기반 GPU(Adreno)는 타일을 메모리에서 채우지 않아 dst가 미정의일 수 있음(lavapipe는 0) → **미배제**. (c) 셰이더 half 정밀도 오버플로(relaxed precision) 가능성도 미배제. 샘플러 binding 20 idx -1은 엔진이 default sampler로 처리(arm64_exec_run.c:1322)하므로 replay의 "left unbound" 메모는 무관.
+- **구현(lagfx 7fb495b)**: Metal→Vulkan colour load op 매핑을 color_load_op.h로 분리, 단위시험(Clear/Load 불변, DontCare 기본 불변). 옵트인 A/B 스위치 LAGFX_COLOR_DONTCARE_LOAD=1(DontCare→LOAD; DontCare에서 항상 합법). **기본 OFF — 원인 미확정이라 영구 수정으로 적용하지 않음**(정상 LOAD 불변, 호스트 시험 256 OK/0 실패).
+- **미완**: 이 스위치를 Henge 실행 옵션(G7CloneBoot env)으로 노출하는 연결과 새 APK는 아직 없음 → 기기 A/B(스위치 ON/OFF에서 pass 28 slot1 NaN/Inf 유무) 미실시. Henge 핀은 이 항목으로 갱신하지 않음.
+- **36개 비교 불가 pass**: SKIP 사유는 "no captured post image"(캡처 제한 256 draw/128 MiB, blob trunc=1 13건)로 확인됨. 분류 도구 보강은 미착수.

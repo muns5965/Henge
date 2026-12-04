@@ -2011,3 +2011,10 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - **새로 보인 위험(미확정, 수정 안 함)**: `end_frame`에서 이전 제출이 아직 끝나지 않았을 때 경고 후 `drain_pending`을 부르지만 NOT_READY여도 그대로 진행해 같은 `frame_fence`를 `vkResetFences`하고 다시 제출하며 `pending_cmdbuf`를 덮어쓴다. 이전 제출이 실제로 진행 중이면 Vulkan 사용 규칙 위반(사용 중인 fence 재설정)과 cmdbuf 누수가 된다. 실제로 발생하는지(호출 순서상 대개 begin에서 drain되는지)는 미확인이라 **측정/호스트 재현 전에는 고치지 않는다**. 후보 수정은 NOT_READY일 때 제한 시간 대기 후 진행(정의된 동작)이며, 이는 lagfx 공통 수정(핀 변경 필요)이다.
 - **보고 구분(리뷰 지시, 이후 모든 변경 보고에 적용)**: Henge 공통 / lagfx 공통 / GPU 종속(Qualcomm 등) / Android 전용. 이번 단계(1~233)는 대부분 **Android 전용**(앱 UI·IPSW·복원·COW·기록)이고 Henge 공통·lagfx 공통은 변경 없음(핀 de87c09 유지).
 - **우선순위(리뷰 7항 반영, 변경 없음)**: 일반 macOS 부팅 → GPU 파이프라인 실패 → System/Turnip 실기기 검증 → 복사·Fence·Submit 병목 측정 → AHardwareBuffer 출력(Android 전용 신규) → 복수 GPU 작업 동시 처리 → Qualcomm 타일(연구) → 공통 Vulkan Wrapper(필요 시) → AVF(보류).
+
+## 235. GPU 기능 프로필 실험 (Henge 쪽 연결)
+
+- lagfx b081343: `LAGFX_ARM64_GPU_PROFILE` = default | no_tile | no_imageblock | no_tile_imageblock. ARM64(VMAPPLE) CmdGetDeviceInfo2의 키 0x17(TileShaders)·0x18(ImageBlocks)만 0으로 보고. default는 바이트 동일, 0x21/0x25·Metal 셰이더 버전·x86은 그대로. 호스트 단위 시험 통과.
+- Henge(Android 전용): 시작 대화상자에 "GPU 기능 프로필" 선택(기본값, 기억 안 함). GPU ON/OFF·Vulkan 드라이버 선택과 독립. G7CloneBoot.lagfxEnv가 상속된 값을 지운 뒤 선택한 값만 설정하고 시작 로그 note에 `gpu_profile=`을 남김. lagfx 로그에 실제 반환한 0x17/0x18 값이 기록됨.
+- 미검증: 이 프로필이 macOS의 렌더링 경로를 바꾸는지는 기기 시험 전까지 알 수 없음. 명령을 건너뛰어 화면이 깨지면 성공이 아님.
+- 핀: android-g7lagfx.yml LAGFX_SHA / G7_LAGFX_SHA → b081343.

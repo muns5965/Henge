@@ -119,6 +119,13 @@ public class G7CloneBootTest {
               check("pipe_async ON together with render replay capture says that the option has no effect", G7CloneBoot.lastGpuNote.contains("pipe_async=ON") && G7CloneBoot.lastGpuNote.contains("compiles synchronously")); G7CloneBoot.captureData = oc; G7CloneBoot.gpuExec = og; }
             java.util.Map<String, String> s0 = new java.util.HashMap<>(); s0.put("LAGFX_SPV_SSA", "4"); s0.put("LAGFX_SPV_SSA_MAXPHI", "99"); G7CloneBoot.spvSsa = false; G7CloneBoot.lagfxEnv(s0, cmd);
             check("spv_ssa OFF removes an inherited LAGFX_SPV_SSA / MAXPHI and says OFF", !s0.containsKey("LAGFX_SPV_SSA") && !s0.containsKey("LAGFX_SPV_SSA_MAXPHI") && G7CloneBoot.lastGpuNote.contains("spv_ssa=OFF"));
+            { java.util.Map<String, String> g0 = new java.util.HashMap<>(); g0.put("LAGFX_ARM64_GPU_PROFILE", "no_tile"); G7CloneBoot.gpuProfile = 0; G7CloneBoot.lagfxEnv(g0, cmd);
+              check("gpu profile default removes an inherited LAGFX_ARM64_GPU_PROFILE and says default", !g0.containsKey("LAGFX_ARM64_GPU_PROFILE") && G7CloneBoot.lastGpuNote.contains("gpu_profile=default (unset)"));
+              String[] want = { null, "no_tile", "no_imageblock", "no_tile_imageblock" };
+              for (int gp = 1; gp <= 3; gp++) { java.util.Map<String, String> g = new java.util.HashMap<>(); G7CloneBoot.gpuProfile = gp; G7CloneBoot.lagfxEnv(g, cmd);
+                check("gpu profile " + want[gp] + " sets only LAGFX_ARM64_GPU_PROFILE=" + want[gp] + " and the note says it", want[gp].equals(g.get("LAGFX_ARM64_GPU_PROFILE")) && G7CloneBoot.lastGpuNote.contains("gpu_profile=" + want[gp])); }
+              java.util.Map<String, String> gb = new java.util.HashMap<>(); G7CloneBoot.gpuProfile = 99; G7CloneBoot.lagfxEnv(gb, cmd);
+              check("an out-of-range profile sets nothing", !gb.containsKey("LAGFX_ARM64_GPU_PROFILE")); G7CloneBoot.gpuProfile = 0; }
             java.util.Map<String, String> s1 = new java.util.HashMap<>(); G7CloneBoot.spvSsa = true; G7CloneBoot.lagfxEnv(s1, cmd);
             check("spv_ssa ON sets LAGFX_SPV_SSA=3 and MAXPHI=8 and says ON", "3".equals(s1.get("LAGFX_SPV_SSA")) && "8".equals(s1.get("LAGFX_SPV_SSA_MAXPHI")) && G7CloneBoot.lastGpuNote.contains("spv_ssa=ON")); G7CloneBoot.spvSsa = false; }
           { File dd = Files.createTempDirectory("dd").toFile(); G7CloneBoot.captureData = true;

@@ -212,6 +212,7 @@ static void tablet_tests(void) {
     EXPECT(g_configure(x, 1) == CC_SUCCESS && g_configure(x, 2) == CC_SUCCESS && x->dev[0].configured == 1 && x->dev[1].configured == 1 && x->dev[0].ep_running[KBD_DCI_IN] && x->dev[1].ep_running[TAB_DCI_IN],
            "both devices: Configure Endpoint + SET_CONFIGURATION(1); each has its own interrupt IN endpoint running");
     EXPECT(hv_xhci_tablet_ready(x), "tablet addressed and configured by the guest: ready");
+    { int run = x->dev[1].ep_running[TAB_DCI_IN]; x->dev[1].ep_running[TAB_DCI_IN] = 0; EXPECT(!hv_xhci_tablet_ready(x), "configured but the IN endpoint is not running: not ready"); x->dev[1].ep_running[TAB_DCI_IN] = run; EXPECT(hv_xhci_tablet_ready(x), "IN endpoint running again: ready"); }
     /* HID class requests */
     { EXPECT(g_control(x, 2, 0x21, 11, 0, 0, 0, NULL) == 0 && x->dev[1].protocol == 0, "tablet: SET_PROTOCOL(boot=0) accepted and remembered");
       uint8_t o[4] = {0}; int n = g_control(x, 2, 0xa1, 3, 0, 0, 1, o); EXPECT(n == 1 && o[0] == 0, "tablet: GET_PROTOCOL answers 0 (boot) after SET_PROTOCOL(0)");

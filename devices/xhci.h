@@ -116,7 +116,7 @@ void hv_xhci_poll(HvXhci *x);
 #define HV_XHCI_TAB_RIGHT 2
 #define HV_XHCI_TAB_MIDDLE 4
 int hv_xhci_tablet_present(const HvXhci *x);
-/* 1 when the tablet exists AND the guest has addressed and configured it (it can really receive reports). A present tablet the guest never enumerated is not "ready": the caller keeps using the relative mouse. */
+/* 1 when the tablet exists AND the guest has addressed and configured it AND started its interrupt IN endpoint (it can really receive reports). A present tablet the guest never enumerated is not "ready": the caller keeps using the relative mouse. */
 int hv_xhci_tablet_ready(const HvXhci *x);
 void hv_xhci_tablet_abs(HvXhci *x, int ax, int ay);                    /* move to an absolute position, clamped to 0..0x7fff */
 void hv_xhci_tablet_move_rel(HvXhci *x, int dx, int dy, int dw, int dh);   /* move by dx,dy PIXELS of a dw x dh display from the current position (what the touch closed loop sends; see host/touch_input.h) */

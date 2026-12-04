@@ -1116,9 +1116,15 @@ void hv_vm_key_hid(uint8_t usage, int down) {
    virtio-input mouse gets nothing, so the guest never sees two pointers move. Without the tablet every path below is exactly the virtio one it always was. */
 static int tablet_pointer(void) { return board.usb && hv_xhci_tablet_ready(board.usb); }   /* present AND configured by the guest: a tablet the guest never enumerated would swallow every move, so until it is ready the relative virtio mouse keeps working (the same pointer path as without --usb-tablet) */
 
+/* The pointer path in use. While a button is held the path is LATCHED: the press and the release (and the moves of a drag) go to the same device, even if the tablet becomes ready or stops being ready in between (a press on one device and a release on the other would leave the first button held in the guest). With no button held the path follows tablet_pointer(). */
+static int mid_sent, g_path_tablet;   /* left_sent is declared with the other pointer-queue state above */
+static int use_tablet(void) {
+    if (left_sent || mid_sent) return g_path_tablet;
+    return g_path_tablet = tablet_pointer();
+}
 /* The injector's absolute path (only wired when the USB tablet is the pointer): guest pixel x,y of a dw x dh display -> the tablet's 0..0x7fff space in one report. */
 int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
-    if (!tablet_pointer() || dw < 2 || dh < 2) return 0;
+    if (!use_tablet() || dw < 2 || dh < 2) return 0;
     x = x < 0 ? 0 : x > dw - 1 ? dw - 1 : x;
     y = y < 0 ? 0 : y > dh - 1 ? dh - 1 : y;
     hv_xhci_tablet_abs(board.usb, (int)((long long)x * 0x7fff / (dw - 1)), (int)((long long)y * 0x7fff / (dh - 1)));
@@ -1128,7 +1134,7 @@ int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
 static void move_now(void *ctx) {
     int64_t packed = (int64_t)(intptr_t)ctx;
     int32_t dx = (int32_t)(packed >> 32), dy = (int32_t)packed;
-    if (tablet_pointer()) {
+    if (use_tablet()) {
         uint32_t dw = 0, dh = 0;
         hv_pvg_lite_mode(&dw, &dh);   /* the mode the guest was told: the pixel space of its pointer (hv_vm_pointer) */
         hv_xhci_tablet_move_rel(board.usb, dx, dy, (int)dw, (int)dh);
@@ -1150,8 +1156,9 @@ void hv_vm_mouse_move(int dx, int dy) {
 static void left_update(void) {
     int down = left_user || left_click;
     if (down == left_sent) return;
+    int tab = use_tablet();   /* decided before left_sent changes: a press picks the path, the release uses the same one */
     left_sent = down;
-    if (tablet_pointer()) { hv_xhci_tablet_button(board.usb, 0, down); return; }
+    if (tab) { hv_xhci_tablet_button(board.usb, 0, down); return; }
     HvVinputEvent g[2] = {{HV_EV_KEY, HV_BTN_LEFT, down}, {HV_EV_SYN, 0, 0}};
     hv_virtio_input_send_group(board.mouse, g, 2);
 }
@@ -1174,7 +1181,8 @@ static void button_now(void *ctx) {
             rctrl_hold(&rctrl_click, 0);
         }
     } else if (button == 2) {
-        if (tablet_pointer()) { hv_xhci_tablet_button(board.usb, 2, down); return; }
+        int tab = use_tablet(); mid_sent = down;
+        if (tab) { hv_xhci_tablet_button(board.usb, 2, down); return; }
         HvVinputEvent g[2] = {{HV_EV_KEY, HV_BTN_MIDDLE, down}, {HV_EV_SYN, 0, 0}};
         hv_virtio_input_send_group(board.mouse, g, 2);
     }
@@ -1187,7 +1195,7 @@ void hv_vm_mouse_button(int button, int down) {
 
 /* The guest takes a wheel event as 8 bits: -200 arrives as +56, the wrong way. So big moves go in pieces. */
 static void wheel(uint16_t axis, int amount) {
-    if (tablet_pointer()) {   /* the tablet has a vertical wheel only (QEMU usb-tablet's report); hv_xhci_tablet_wheel clamps one report to +-127 */
+    if (use_tablet()) {   /* the tablet has a vertical wheel only (QEMU usb-tablet's report); hv_xhci_tablet_wheel clamps one report to +-127 */
         if (axis == HV_REL_WHEEL) while (amount) { int piece = amount > 100 ? 100 : amount < -100 ? -100 : amount; hv_xhci_tablet_wheel(board.usb, piece); amount -= piece; }
         return;
     }

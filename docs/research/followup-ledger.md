@@ -2126,3 +2126,9 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 **F 행 해시 정정(내 오류)**: 243에서 F 파일을 해시 42efc320b0621ead(255,588 B 모듈)로 만들었으나, 이 기기의 우버 FS는 **a36dd71adce5424f(260,004 B, FNV-1a64 43df39148c87f489)** 로 다른 모듈이다(기기의 caps_mask에 따른 번역 결과가 호스트 측정과 달랐을 가능성; 원인 미확정). 그대로면 F 행이 기기에서 n/a가 된다. 기기가 실제로 만든 fs.spv(pipefail_411c…)에서 같은 3종을 다시 만들어 a36dd71adce5424f 이름으로 동봉: mergeret 262,764 B / inline-deadfn 398,752 B / mr-inline-deadfn 771,424 B(전부 spirv-val spv1.4 통과, 입력과 다름, sha256은 MANIFEST). 42efc… 파일은 남겨둠. 기기 실행 전.
 
 **화면/VM 쪽(로그 사실만)**: pvg_new 프레임 1,673, GPU swap 90회(RGBA16F 1920x1080) 후 약 30초 명령 정체(gap 30,260ms), 이후 swap #91 mapping=1. vbl ticks=0. 이 실행에서 입력 이벤트는 0(마우스·키보드·태블릿 delivered 0). JIT 전체 flush 6회, swap 0. 원인 추정은 하지 않음.
+
+## 245. 기기 로그 g7_cboot_1796395993738(23:53, 붙여넣기 일부: 76~101초 구간만, 머리말·APK 식별 없음, lagfx 로그·export 미수신)
+
+**로그에서 읽힌 사실만**: 이 실행은 파이프라인 -13이 아니다(g7-gpu-pipe resolved=11 failed=0 built=11 build_failed=0). 대신 GPU 명령 정체 후 fault: t=81s에 passes=12 draws=25 submits=13 submit_pending=1 cq_slow=2 vk_wait_timeouts=1 barrier_timeouts=1 barrier_holds=24,627 held_chan_mask=0x10 held_exec_mask=0xa ch1 pend=240(age 22.8s); t=91s에 cq_hard_timeouts=1 fault=1 cq_fault_completed=3 cq_fault_rejected=38; t=100s에 cq_fault_rejected=4,354, exec_received=774인데 passes=12 draws=25 그대로 → fault 이후 명령이 실행되지 않고 거부됨. swap 29회 전부 unresolved(no mirror surface: no exec ever drew into it), 화면 pvg_black/all-black. 첫 swap은 +74.8s(이전 실행은 +51s에 GPU 내용 있는 swap 90회).
+**기타**: vbl ticks=0(이전과 동일), 입력 이벤트 0, JIT 전체 flush 5, swap 0, RSS 3.0 GiB / peak 4,714 MiB(이전 실행 3.1 GiB).
+**미확인**: 어떤 submit이 끝나지 않았는지, fault가 복구되는지, 원인(드라이버 hang / fence 재사용(234) / 배리어 대기)은 이 로그로 알 수 없음. lagfx 로그의 vk wait/fence/barrier 줄과 export가 필요함. 추정하지 않음.

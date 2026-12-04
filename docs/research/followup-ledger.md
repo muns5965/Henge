@@ -2147,3 +2147,7 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 
 **로그에서 읽힌 사실**: GPU fault 없음(cq_hard_timeouts=0, fault=0, vk_wait_timeouts=0, cq_ok=8,595). swap 290회 전부 GPU 내용(unresolved=0, RGBA16F 1920x1080), 표시 상태 pvg_new, 화면에 비검정 픽셀 56,717개(t=90s, 이전 Turnip 실행은 검정). 파이프라인 resolved=56 failed=0, built=46 build_failed=12(t=60s는 4) — 실패 쌍은 (b3ff20df/a08c83bf)와 (636d180b/3213e6a3·8b239e1b·5702c812·937c7b38·8767f728·941a28c1) 계열로 23:44 Qualcomm 실행(build_failed=12)과 같은 모양. draws 11,023 중 ok 8,395, no_pipeline 2,628(24%). framebuffer-fetch 파이프 13개 draw 64건은 이 실행에서 정상 처리(Turnip 실행의 hang과 대비). vbl ticks=0, 입력 0, JIT 전체 flush 5, swap 0, RSS 3.0 GiB.
 **미확인**: 드라이버(헤더 없음; 실패 패턴이 Qualcomm 실행과 같아 시스템 드라이버로 보이나 확정 아님), APK 커밋, lagfx 로그 미수신. 화면 정확성(렌더 결과)은 로그로 판단하지 않음.
+
+### 247 보정 (00:14 수신: cboot/lagfx 로그/export zip)
+export-info 확인: run_henge_commit=1c7335b, lagfx=b081343(구버전 APK, 8983b2b 이전), run_vk_driver=system(Qualcomm), gpu_exec=ON, pipeline_matrix=ON, 300초 시험 제한 종료(g7-cboot-verdict: 시험 시간 제한). lagfx 로그에 GPU FAULT/hard timeout 없음, vkCreateGraphicsPipelines -13 반복. 즉 Qualcomm 시스템 드라이버 실행은 -13이 나도 fault 없이 끝남(Turnip의 draw hang과 대비). 이 APK에는 F행 파일 없음.
+CI: cc51d85 "Android G7 lagfx APK" 실패 원인 = Maven Central 429(Too Many Requests, jsr305 pom) — 코드 문제 아님. 실패 job 재실행 → 성공(run 47358576432).

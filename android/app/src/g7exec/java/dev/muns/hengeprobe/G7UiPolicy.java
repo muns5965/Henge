@@ -29,15 +29,15 @@ final class G7UiPolicy {
     /** The macOS-restore menu is always on screen. What it OFFERS depends on the install-pair state, NOT on whether the IPSW file exists (IPSW present and restore done are different facts). */
     enum RestoreOffer { NONE_RUNNING, PREPARE_FIRST, START_NEW, RECOVER_ISOLATION, ISOLATE_THEN_NEW, BLOCKED_BY_COW, UNREADABLE }
 
-    /** deps = COW clones using the finished original as base ("?" alone = unreadable listing, which the engine does not treat as a block). */
-    static boolean blockedByCow(java.util.List<String> deps) { return deps != null && !deps.isEmpty() && !(deps.size() == 1 && "?".equals(deps.get(0))); }
+    /** deps = COW clones using the finished original as base ("?" alone with NO clones folder = nothing to protect; "?" with an existing but unreadable clones folder blocks, exactly like the engine: fail closed). */
+    static boolean blockedByCow(java.util.List<String> deps, boolean clonesDirExists) { return deps != null && !deps.isEmpty() && !(deps.size() == 1 && "?".equals(deps.get(0)) && !clonesDirExists); }
 
-    static RestoreOffer restoreOffer(boolean live, PairAction pair, boolean filesReady, java.util.List<String> deps) {
+    static RestoreOffer restoreOffer(boolean live, PairAction pair, boolean filesReady, java.util.List<String> deps, boolean clonesDirExists) {
         if (live) return RestoreOffer.NONE_RUNNING;
         if (pair == PairAction.RECOVER_FIRST) return RestoreOffer.RECOVER_ISOLATION;
         if (pair == PairAction.NONE) return filesReady ? RestoreOffer.START_NEW : RestoreOffer.PREPARE_FIRST;
         if (pair == PairAction.BLOCK_UNKNOWN) return RestoreOffer.UNREADABLE;   // the text says nothing is moved, so no moving action is offered
-        if (pair == PairAction.KEEP_DONE && blockedByCow(deps)) return RestoreOffer.BLOCKED_BY_COW;   // the engine would refuse: not offered at all, the reason is shown
+        if (pair == PairAction.KEEP_DONE && blockedByCow(deps, clonesDirExists)) return RestoreOffer.BLOCKED_BY_COW;   // the engine would refuse: not offered at all, the reason is shown
         return RestoreOffer.ISOLATE_THEN_NEW;   // a done / unfinished / unreadable pair is never overwritten or deleted: it is moved to archives first (the engine refuses while COW clones depend on it)
     }
 

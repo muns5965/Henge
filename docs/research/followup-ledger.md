@@ -1986,3 +1986,9 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - 보관(archives)은 삭제가 아니지만 현재 앱에서 되돌리거나 부팅할 수 없다는 점을 확인 전 안내문에 명시.
 - 상태를 읽을 수 없는 복원본은 안내("아무것도 옮기지 않음")와 정책을 일치시켜 보관·새 복원을 제안하지 않는다(`RestoreOffer.UNREADABLE`).
 - 호스트 시험 3건 추가(`G7UiPolicyTest`). 추가 UI·보조 기능 개발은 리뷰 지시대로 여기서 멈추고, 다음은 기기 확인 후 일반 부팅.
+
+## 232 — 복원 메뉴: COW 의존 목록 "?" 처리 일치 (2879240 리뷰 유지보수 항목)
+
+- 엔진(`G7Isolation.isolate`)은 clones 폴더가 **있는데** 읽을 수 없어 의존 목록이 "?"이면 격리를 거부하고(fail closed), 폴더가 아예 없을 때만 통과시킨다. UI 정책은 "?"만 있으면 무조건 보관을 제안해 어긋나 있었다. `blockedByCow(deps, clonesDirExists)`로 엔진과 같은 판정으로 맞췄다(읽을 수 없는 clones 폴더 → 보관 버튼 없음·이유 표시).
+- 고급 메뉴("기존 설치 쌍 격리")와 복원 메뉴의 보관은 모두 같은 `G7Isolation.isolate`를 호출하므로 COW 보호 정책이 두 경로에 동일하게 적용된다(소스로 확인: G7ExecActivity 129행·1639행). 호스트 시험 1건 추가(`G7UiPolicyTest`).
+- CI: 2879240 엔진(linux-arm64)·IPA는 20분/15분 시점에 취소되어(코드 오류 로그 없음, 66ce0a1에서는 같은 엔진 작업이 성공) 재실행함. APK는 성공.

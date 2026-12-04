@@ -1601,7 +1601,7 @@ public class G7ExecActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 boolean ready = pf != null && pf.ipsw && pf.rom && pf.ecid;
-                final G7UiPolicy.RestoreOffer offer = G7UiPolicy.restoreOffer(live, pa, ready, deps);
+                final G7UiPolicy.RestoreOffer offer = G7UiPolicy.restoreOffer(live, pa, ready, deps, new File(privDir, "clones").exists());
                 String msg = G7UiPolicy.restoreStatus(pa, pf != null && pf.ipsw, pf != null && pf.rom, pf != null && pf.ecid, deps);
                 AlertDialog.Builder db = new AlertDialog.Builder(this).setTitle("macOS 복원").setNegativeButton("닫기", null);
                 switch (offer) {

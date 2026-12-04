@@ -17,22 +17,23 @@ public class G7UiPolicyTest {
         G7UiPolicy.PairAction[] all = G7UiPolicy.PairAction.values();
         boolean done = true;
         for (G7UiPolicy.PairAction p : all) for (boolean ready : new boolean[] {false, true}) {
-            G7UiPolicy.RestoreOffer o = G7UiPolicy.restoreOffer(false, p, ready, null);
+            G7UiPolicy.RestoreOffer o = G7UiPolicy.restoreOffer(false, p, ready, null, true);
             if (p == G7UiPolicy.PairAction.NONE) done &= o == (ready ? G7UiPolicy.RestoreOffer.START_NEW : G7UiPolicy.RestoreOffer.PREPARE_FIRST);
             else if (p == G7UiPolicy.PairAction.RECOVER_FIRST) done &= o == G7UiPolicy.RestoreOffer.RECOVER_ISOLATION;
             else if (p == G7UiPolicy.PairAction.BLOCK_UNKNOWN) done &= o == G7UiPolicy.RestoreOffer.UNREADABLE;
             else done &= o == G7UiPolicy.RestoreOffer.ISOLATE_THEN_NEW;   // same answer with or without the IPSW: the file is not the restore state
-            done &= G7UiPolicy.restoreOffer(true, p, ready, null) == G7UiPolicy.RestoreOffer.NONE_RUNNING;
+            done &= G7UiPolicy.restoreOffer(true, p, ready, null, true) == G7UiPolicy.RestoreOffer.NONE_RUNNING;
         }
         ok(done, "restore menu offer: by pair state (and files only for a fresh start), nothing while a restore runs");
-        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, null) != G7UiPolicy.RestoreOffer.START_NEW, "a finished restore is never started over directly: it is isolated (moved, not deleted) first");
+        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, null, true) != G7UiPolicy.RestoreOffer.START_NEW, "a finished restore is never started over directly: it is isolated (moved, not deleted) first");
         String st = G7UiPolicy.restoreStatus(G7UiPolicy.PairAction.KEEP_DONE, true, true, true, java.util.Arrays.asList("clone-002"));
         ok(st.contains("복원 완료") && st.contains("자동 삭제·덮어쓰기는 하지 않습니다") && st.contains("clone-002") && st.contains("보호"), "status names the finished restore and the protecting COW dependents");
         ok(G7UiPolicy.restoreStatus(G7UiPolicy.PairAction.NONE, false, false, false, null).contains("복원본 없음") && G7UiPolicy.restoreStatus(G7UiPolicy.PairAction.BLOCK_UNKNOWN, true, true, true, new java.util.ArrayList<String>()).contains("읽을 수 없음"), "status for no pair / unreadable pair");
         java.util.List<String> one = java.util.Arrays.asList("clone-002");
-        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, one) == G7UiPolicy.RestoreOffer.BLOCKED_BY_COW, "finished restore with COW dependents: no isolate button, reason shown");
-        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, java.util.Arrays.asList("?")) == G7UiPolicy.RestoreOffer.ISOLATE_THEN_NEW, "an unreadable dependents listing alone is not a block (same as the engine)");
-        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.OFFER_ISOLATE, true, one) == G7UiPolicy.RestoreOffer.ISOLATE_THEN_NEW, "an unfinished pair is not an original base: isolate stays offered");
+        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, one, true) == G7UiPolicy.RestoreOffer.BLOCKED_BY_COW, "finished restore with COW dependents: no isolate button, reason shown");
+        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, java.util.Arrays.asList("?"), false) == G7UiPolicy.RestoreOffer.ISOLATE_THEN_NEW, "no clones folder at all: nothing depends on the original (same as the engine)");
+        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.KEEP_DONE, true, java.util.Arrays.asList("?"), true) == G7UiPolicy.RestoreOffer.BLOCKED_BY_COW, "a clones folder that exists but cannot be read blocks the isolate (fail closed, same as the engine)");
+        ok(G7UiPolicy.restoreOffer(false, G7UiPolicy.PairAction.OFFER_ISOLATE, true, one, true) == G7UiPolicy.RestoreOffer.ISOLATE_THEN_NEW, "an unfinished pair is not an original base: isolate stays offered");
         System.out.println(bad == 0 ? "ALL PASS" : "FAIL: " + bad);
         System.exit(bad == 0 ? 0 : 1);
     }

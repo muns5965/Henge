@@ -20,11 +20,13 @@ Independent Android port using Leviidev/Henge's ARM64 emulation engine, not a QE
 | --- | --- | --- |
 | IPSW restore, iBoot, kernel | Device success reported | Restored clone-004 and clone-005 runs on S26 Ultra |
 | Recovery main screen | Device observed | Dec 4 19:41 run and screenshot |
-| Normal macOS desktop | Not established | Clone-005 enters BaseSystem after R3 NVRAM changes; test normal boot with a fresh COW |
+| Normal macOS desktop | Not established | Clone-005 enters BaseSystem after R3 NVRAM changes; the clone can now clear those settings itself (device test pending), and a fresh COW from 004 remains the cleaner check |
 | ARM64 PVG / Vulkan | Live guest rendering observed | 1920×1080 Recovery; full pixel accuracy and Metal API compatibility unverified |
 | COW clones | Device observed | Read-only base 004, separate AUX/overlay for 005 |
 | Relative mouse | Works with accuracy defect | Cursor feedback stuck at 0,0; estimated arrival |
 | Absolute USB tablet | Implemented; host tests reported | Latest routing and readiness changes not device-tested |
+| Live view controls | Implemented in code | Full-screen live view, zoom/reset, soft keyboard and compact side keyboard exist in the app; this README does not claim device verification of each |
+| Recovery ↔ normal boot on one clone | Implemented; host tests and APK CI | Starting a clone whose NVRAM still holds Recovery variables offers to clear only boot-command / recovery-boot-mode / iboot-failure-reason (backup first); the disk is untouched; not device-tested |
 | Audio and networking | Unverified | Disabled in the cited run |
 
 Code presence, host tests, CI success, device execution and visual correctness are distinct evidence levels. Untested does not mean failed or unimplemented.

@@ -2073,3 +2073,32 @@ ledger 313행(과거)의 "미전환: draw_record, render_encoder, pipeline_build
 - 기존 기기 결과와의 관계: 크기·지역 변수를 줄인 변형은 이미 시험됨(SSA 승격 -23%: 컴파일 36 s·DEVICE_LOST 동일, 후속 52; spirv-opt inline/ssa/local-single-block/scalar/O 변형은 이전 라운드 자산으로 존재). 이번 인라인 변형이 기기에서 어떻게 되는지는 **시험하지 않았음**(자산 파일을 만들었을 뿐 기기에 올리지 않음). 이 호스트 결과는 -13의 원인을 가리키지 않음.
 - 검토안 중 새로 확인된 것: (1) 인라인 차단 원인 = dispatch-loop+조기 반환(14개 함수/597 case) (2) StorageBuffer 포인터 인수는 읽기 전용·별칭 없음 → 인라인 가능한 소형 함수(9·10개)를 인라인하면 포인터 인수가 32→6으로 줄고, 나머지는 dispatch-loop 함수 223·269에 집중 (3) VariablePointers 제거는 함수 223의 구조화 없이는 불가.
 - 하지 않은 것: dispatch-loop 구조화(검토안 5번, 신규 구현), LLVM/Mesa 코드 이식(clean-room 규칙상 코드 복사 없음, 알고리즘 참고만), Strict 모드로 미처리 AIR 함수 목록(1번), 기기 시험. 다음 후보: 함수 223의 dispatch-loop을 구조화 가능한지(블록 92개, case 86개) 호스트에서 먼저 판정.
+
+## 242. 241번 정정 + merge-return 실측 + 오피코드 68/70 오류 수정
+
+**정정(241번 서술의 수정)**
+- "별칭 위험 없음"은 과한 표현이었음. 정확히는 "한 호출 안에서 같은 root 변수를 쓰는 포인터 인수는 발견되지 않았고, 서로 다른 변수가 같은 (DescriptorSet, Binding)을 공유하는 쌍도 발견되지 않았다(다른 root 쌍 166개는 비별칭이 증명된 것이 아님)". 이 모듈의 증거는 거기까지.
+- 인라인 차단 원인 "루프+반환 2개"는 추정(suspect)이었으나 CFG 분석으로 확정: 루프 영역 안에 OpReturn/OpReturnValue이 있는 함수 14개(SPIRV-Tools 인라이너의 HasNoReturnInLoop 조건과 같은 종류). dispatch loop(루프 머리 또는 그 직접 후속에 Switch 대상 3개 이상) 14개, case 597.
+- 오피코드 오류(진단 도구): spv_ptrarg_audit.py가 OpInBoundsPtrAccessChain을 68로 썼으나 SPIRV-Headers 값은 70이고 68은 OpArrayLength. 수정함. 이 모듈에는 OpArrayLength가 0개라 기존 수치(PtrAccessChain 61 등)는 바뀌지 않음.
+- 같은 오류가 lagfx 본체에도 두 곳 있었음(진단 전용, 번역 결과에는 영향 없음): src/vulkan/caps.c:365(Int64 접근 체인 인덱스 카운터가 68을 체인으로 취급하고 70을 놓침), src/vulkan/pipeline_build.c:91(g7-spv-stats의 chain 합계가 65..68 → 65,66,67,70). 둘 다 수정. 번역기·spv_ssa·spv_dce·spv_reflect·spv_lower_int64는 이미 70을 올바르게 썼음(전수 확인). 이 두 곳을 직접 검사하는 전용 시험은 없음(lagfx 전체 시험 254 통과·0 실패·3 건너뜀).
+- 241번 보고의 "UI 확대·전체화면·입력 패널 미착수"는 틀림: 전체 화면 실시간 보기, 확대/초기화, 소프트 키보드, 소형 측면 키보드가 코드에 있음(G7ExecActivity). 기기 검증 여부는 별개로 아직 기록 없음.
+
+**분석 도구 보강(lagfx tools/spv_ptrarg_audit.py)**: 포인터를 OpAccessChain 계열·CopyObject·Bitcast·Phi·Select와 함수 호출을 통해 따라가며 load/store/copy-target/copy-source/atomic-write/atomic-load/array-length/passed-on/stored-as-value/other로 분류, 호출 그래프 고정점으로 "호출을 통한 쓰기"까지 판정, 분류 못 한 사용은 unproven. 반환의 루프 내 위치는 CFG 도달 가능성으로 계산. 시험 8건(오피코드 번호, 호출 경유 쓰기, CopyMemory, Atomic, Select 합류, 같은 root, 실제 모듈 사실).
+- 재산출(실제 fs 255,588 B): 포인터 인수 32 = UniformConstant 15 read-only, StorageBuffer 16 read-only, Function 1 write. 간접 쓰기·합류·분류 불가 0건.
+
+**Strict(미처리 AIR) 확인 [V]**: 같은 번들 vs.bc/fs.bc를 air-pair-translate로 재변환하면 fs.spv가 번들과 바이트 동일(255,588 B). LAGFX_LOG_LEVEL=trace로 버려진 AIR 명령 0건("dropping unhandled" 0), 인식 못 한 호출은 llvm.lifetime.start/end(void 표식) 각 2회뿐. LAGFX_UNDEF_SITES: OpUndef 2,148곳 중 1,874는 shufflevector의 undef 레인, 107+74는 undef/poison 상수, 72는 희소 텍스처 상태 필드(translate_function.c:6388) — 미처리 함수 아님. 변환기에 "Strict 모드"라는 이름의 스위치는 없고, 위 두 환경변수가 그 역할.
+
+**merge-return 실측 [V]** (SPIRV-Tools v2025.1, --preserve-bindings --preserve-interface, 전부 spirv-val vulkan1.2 통과):
+
+| 변형 | 바이트 | 명령 | 함수 | 블록 | 호출 | 다중 반환 함수 | Switch / case | 포인터 인수 | PtrAccessChain | VPSB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 원본 | 255,588 | 13,814 | 56 | 723 | 162 | 14 | 14 / 597 | 32 | 61 | 유지 |
+| 인라인+죽은함수제거 | 393,216 | 20,233 | 14 | 681 | 57 | 14 | 14 / 597 | 6 | 90 | 유지 |
+| merge-return만 | 258,348 | 14,035 | 56 | 765 | 162 | 0 | 28 / 597 | 32 | 61 | 유지 |
+| merge-return+인라인+죽은함수제거 | 761,048 | 41,547 | 1 | 2,138 | 0 | 0 | 116 / 1,673 | 0 | 387 | 유지 |
+| 위 + trim-capabilities | 761,040 | 41,546 | 1 | 2,138 | 0 | 0 | 116 / 1,673 | 0 | 387 | 유지 |
+
+- merge-return은 반환 문제를 실제로 해결함(다중 반환 함수 14→0, 이후 인라인으로 함수 1개·호출 0·포인터 인수 0). 비용: 명령 3배(41.5k), 761 KB, 블록 2,138(-O 변형과 같은 모양). Switch가 28로 늘고(반환 합치기용 추가) 인라인 후 116 / case 1,673.
+- VariablePointersStorageBuffer는 포인터 인수가 0이어도 남음: OpPtrAccessChain 387개가 있고 Element가 상수 0이 아닌 것 381·동적 6(원본도 60·1)이라 OpAccessChain으로 단순 대체 불가. VPSB 제거는 이 구조에서는 불가능하며 spirv-opt --trim-capabilities가 못 지우는 이유도 그것(해당 명령이 존재함).
+- 해석: 인라인 제한은 기존 오픈소스 패스로 풀림(신규 CFG 구조화 엔진 불필요, 지시 7번 충족). 그러나 결과 모듈이 훨씬 커서 Adreno에서 -13이 사라질지는 오히려 불리할 수 있음(이전 기기 결과: 크기를 줄인 변형도 증상 불변, -O 계열은 같은 2,138 블록 형태). **기기 시험 없음. -13 원인 확정 아님.**
+- 다음 후보(미실행): (a) 인라인 없이 merge-return만 적용한 변형(+0.2k 명령)을 기기 행으로, (b) 부분 인라인(소형·값 인수 함수만), (c) 기존 기기 행 결과표와 대조해 크기 가설이 약화됐다는 기록(후속 52)을 재확인.

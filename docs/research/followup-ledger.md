@@ -2167,3 +2167,8 @@ export-info: Henge 1c7335b / lagfx b081343, 시스템 드라이버, Adreno 730. 
 ## 250. 기기 로그 g7_cboot_1796399040109 (Y700 Adreno 730 시스템 드라이버, Henge 6281969 / lagfx af51e3e, 180초): variant 4 첫 기기 검증
 **로그 사실**: variant 4 "BUILT with unread Location inputs removed" 8건(VS 2입력·6명령 제거 6건, FS도 일부 제거 2건) → build_failed 12→4(built 51). draws 8,315 중 ok 8,213, no_pipeline 102(1.2%; 이전 실행은 24%). 남은 no_pipeline은 전부 우버 쌍 b3ff20df/a08c83bf(pso36/pso65). cq_hard_timeouts=0, fault 0, swaps 840. 시험 시간 제한(180초) 종료.
 **해석 한계**: 파이프라인 빌드와 draw 완료는 확인. 화면 정확성(렌더 동등성)은 로그로 판단하지 않음(이미지 별도 확인 필요). 우버 쌍은 여전히 -13(F행 시험 대상).
+
+## 251. 기기 로그 g7_cboot_1796400327701 (Y700 Adreno 730, Henge 6281969 / lagfx af51e3e, clone-002, 300초)
+**로그 사실**: variant 4 8건 BUILT(재현), built=55 build_failed=4(우버 쌍 등), draws 3,454 중 ok 3,366 / no_pipeline 88(2.5%), GPU 타임아웃·fault 0, GPU swap 128(clone-001 실행은 840). 시험 시간 제한 종료, macos_boot=not-determined.
+**화면(PNG 직접 확인)**: t60s·t252s 모두 검정 화면 + 좌측 상단 포인터, nonblack_pct=0. 즉 파이프라인 빌드·draw 실행이 늘어도 이 실행(clone-002)에서는 화면이 그려지지 않음. clone-001(00:09) 실행과 부팅 대상이 달라 직접 비교 불가(clone-002 origin 기록 없음).
+**해석 한계**: 검정 화면의 원인(게스트가 아직 그리지 않음 / 렌더 결과 오류 / 다른 clone 상태)은 로그만으로 구분 불가.

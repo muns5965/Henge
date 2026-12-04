@@ -2160,3 +2160,6 @@ CI: cc51d85 "Android G7 lagfx APK" 실패 원인 = Maven Central 429(Too Many Re
 **호스트 시험**: 전체 255 OK / 0 FAIL / 3 SKIP. 신규: pipeline-fallback-draw-lavapipe에 미사용 입력 2개가 있는 VS(주입 "드라이버"가 거부) → variant 4 빌드 → 원본과 픽셀 동일(legacy+dynamic), 옵트아웃 시 실패 유지. pipe-retry-unit은 래더 격리를 위해 variant 4를 끔.
 **미검증**: Adreno 730 실기기 빌드(-13 해소 여부), 실제 draw 완료/fence/화면 개선, 다른 FS 쌍에서의 성공, 렌더 동등성(기기). 완료 판정은 기기에서 draw 실행·화면 개선·fault 없음까지.
 Henge: android-g7lagfx.yml의 lagfx 핀 8983b2b → af51e3e.
+
+## 249. 로그 g7_cboot_1796398370472 (00:32, 180초): 여전히 구버전 APK
+export-info: Henge 1c7335b / lagfx b081343, 시스템 드라이버, Adreno 730. variant 4(af51e3e) 로그 "BUILT with unread Location inputs" 0건 → 새 APK가 아님. -13 13건, GPU FAULT/hard timeout 없음, 시험 시간 제한 종료. 새 APK(6281969, CI run 47365257412 성공)로 설치 업데이트 후 재시험 필요.

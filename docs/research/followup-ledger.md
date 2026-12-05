@@ -2381,3 +2381,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 로그 사실: 이 실행은 Setup Assistant "시작" 화면(多언어 문구+버튼)까지 그려졌으나(+30s, +60s) 가운데 손 글씨 그래픽이 가로줄로 찢어지고, +271s 프레임은 검정+커서. draw 5947 중 5842 실행, 105 no_pipeline(거대 fs 86f4f2660c20cfb1, -13, PSO 29/64), swap 363, swap_events 0, GPU 명령 공백 30s/97s/110s. 입력 이벤트는 이 실행에서 0건이므로 깨짐은 입력과 무관(키보드/태블릿 이벤트 수치는 로그 요약에서 재확인 필요).
 - 찢어진 글자가 Compute 미실행 때문인지는 미확인(Compute 켜진 새 APK로 확인 필요). 기기 검증 없음.
 - 아직: 샘플러별 unnormalized 처리(현재 커널 내 하나라도 unnormalized면 2D 뷰 전부 level0), 비균일 dispatchThreads, 3840x2160, Compute→Render 동기화, opaque-pointer 가드, 거대 fs -13.
+
+## 285. APK 75d0bc1 정보 + Y700 21:46 로그 (2026-12-05)
+- APK 75d0bc1(lagfx 8454431) Android G7 lagfx APK job 성공(run 47521291877): apk sha256 7d04fd93f84edb40600a820e70515b75e15ec124cdd652ca74da49b856bb80a4, versionCode 29249091, 인증서 eb9cad5e…1fec(이전과 동일), artifact 15933258266 ZIP sha256 46675cefb2e6618ec8aeb858684269c5c25b5d16851175e28e819bde09c193f3. 같은 커밋의 Android engine build는 이 기록 시점 진행 중, IPA 성공.
+- Y700(Lenovo TB320FC, Adreno 730, Vulkan 1.1.128) 21:46 로그: 구 APK 2be0196/lagfx 58d8a55, clone-002, Compute OFF, 일반 부팅. draw 147 중 116 실행, 31 no_pipeline, op_swap 13. 프레임은 검정+커서(+60s, +286s). GPU 명령 15회 제출 후 정체. 실패 PSO 5개 전부 VK_ERROR_UNKNOWN(-13): 거대 fs e4e3546a821b3663(304,584B, vs VfxXgh)에 더해 작은 쌍(vs bff42686ad34ddb5 1,628B + fs 87ecc059…/1,272B, aadcfd7f…/3,208B; vertex attr fmt109/103/97). 즉 -13은 거대 셰이더 한정이 아니며 Y700 드라이버에서는 작은 셰이더도 거절됨. 작은 fs의 SPIR-V 능력은 Float16/Int8/StorageBuffer8·16BitAccess(해당 기능은 장치에 활성). 원인 미확정, 기기 검증 없음.
+- 이 실행은 Compute OFF·구 APK이므로 Compute TEX 수정과 샘플러 경로는 검증하지 못함.

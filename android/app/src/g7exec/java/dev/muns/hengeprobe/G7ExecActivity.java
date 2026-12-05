@@ -1107,10 +1107,9 @@ public class G7ExecActivity extends Activity {
         final boolean cdcWas = opts.getBoolean(KEY_REPLAY, false);   // default OFF; the last value used for a start
         final CheckBox cdc = shortBox("Render Replay 캡처 (LAGFX_ARM64_DUMP_DATA=1)"); cdc.setChecked(cdcWas);
         final TextView cdcState = new TextView(this); cdcState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        final android.widget.EditText cdcFrom = new android.widget.EditText(this);   // capture window start (draw number); empty / 0 = off (library default: the first 256 draws)
-        cdcFrom.setHint("draw 시작 번호 (후반 구간 캡처: 예 250, 비우면 처음부터)"); cdcFrom.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); cdcFrom.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        cdcFrom.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(7) });
-        { int fromWas = opts.getInt(KEY_REPLAY_FROM, 0); if (fromWas > 0) cdcFrom.setText(String.valueOf(fromWas)); }
+        final int[] cdcFromChoices = { 0, 120, 250, 380 };   // capture window start (draw number): 0 = the library default, the first 256 draws; fixed choices only (no typed input)
+        final android.widget.Spinner cdcFrom = new android.widget.Spinner(this); cdcFrom.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] { "캡처 구간: 처음부터 (기본)", "캡처 구간: draw 120번부터", "캡처 구간: draw 250번부터 (후반)", "캡처 구간: draw 380번부터 (끝쪽)" }));
+        { int fromWas = opts.getInt(KEY_REPLAY_FROM, 0); for (int q = 0; q < cdcFromChoices.length; q++) if (cdcFromChoices[q] == fromWas) cdcFrom.setSelection(q); }
         final CheckBox dd = shortBox("그리기별 진단 (G7_DRAW_DIAG)"); dd.setChecked(opts.getBoolean(KEY_DRAW_DIAG, true));   // default ON, independent of Render Replay
         final TextView ddState = new TextView(this); ddState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         final Runnable ddShow = () -> ddState.setText(dd.isChecked() ? "현재: 켜짐 (draw별 요약 로그, 용량 제한, 기본값)" : "현재: 꺼짐 (G7_DRAW_DIAG=0)");
@@ -1171,7 +1170,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.vblExp = G7CloneBoot.VBL_EXP_CHOICES[Math.max(0, Math.min(G7CloneBoot.VBL_EXP_CHOICES.length - 1, vblSp.getSelectedItemPosition()))];
                     G7CloneBoot.displayEvents = de.isChecked();
                     G7CloneBoot.captureData = cdc.isChecked();
-                    int cdcFromVal = 0; try { String ft = cdcFrom.getText().toString().trim(); if (ft.matches("[0-9]{1,7}")) cdcFromVal = Integer.parseInt(ft); } catch (NumberFormatException ignored) { cdcFromVal = 0; }
+                    int cdcFromVal = cdcFromChoices[Math.max(0, Math.min(cdcFromChoices.length - 1, cdcFrom.getSelectedItemPosition()))];
                     G7CloneBoot.captureDrawFrom = cdcFromVal;
                     G7CloneBoot.drawDiag = dd.isChecked();
                     opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();

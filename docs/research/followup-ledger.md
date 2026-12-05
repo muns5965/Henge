@@ -2217,3 +2217,5 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
   - **Replay 8 MiB**: 사실. 1080p RGBA16F=15.8 MiB, 캡처 객체 한도 기본 8 MiB(LAGFX_ARM64_DUMP_DATA_MAX_OBJ) → 546/1080행만 저장. 수정: 기본 32 MiB; render-replay는 잘린 post 이미지를 전체 일치 PASS로 세지 않고 PARTIAL(rc 78)로 분리.
   - **이전 보고 정정**: '마지막 pass 61~71 출력 일치'는 잘린 546행 비교였고(재실행: 전체 PASS 0, PARTIAL 4, FAIL 1(pass 62: 거의 전 픽셀 최대 1 차이), SKIP 6(post 이미지 없음)), 전체 화면 일치의 근거가 아님.
 
+260. **기기 로그 093546-352 (APK 02a0c15, clone-001, Render Replay OFF, 132 s, 사용자 취소)**: Henge 02a0c15·lagfx 42bc3ef(쓰기 마스크 보정 포함) 빌드. 결과: build_failed=0, pipeline_unresolved=12 → no_pipeline 108/615 draw(전부 pso0 none_set: 파이프라인 참조가 해석되지 않은 draw, 컴파일 실패 아님), seg_unsupported=204(전부 compute, OFF), mapped_unsupported=160(전부 site 0, 전부 '422f' + 포맷 541 — 이전 로그와 같은 종류), 화면 출력 단계 도달(30 s 표기), 게스트 화면 정상 여부는 로그로 판정 불가. 이 로그에는 쓰기 마스크 보정이 적용됐는지 보이는 줄이 없었음 → lagfx 9a84824에서 g7-unwritten-mask 줄(마스크 적용 파이프라인/attachment 수) 추가. 이 실행만으로 보정 효과·화면 개선은 판정하지 못함.
+

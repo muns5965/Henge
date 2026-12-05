@@ -2230,3 +2230,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
   - **Viewport/Scissor**: lagfx viewport-default-unit 추가(미설정=렌더 대상 전체, 두 크기, y 뒤집기 유무; 명시 0x0 viewport=EMPTY, 명시 빈 scissor는 별개, 큰 scissor 클램프). 실제 Vulkan 전달값 로그는 아직 없음.
   - **검은 화면 단서(CBOOT 2368~2408)**: +72.5 s~+102.7 s 사이 30.18 s 동안 게스트 GPU 명령이 없다가(g7-gap) 방향키 직후 재개; 재개 후 swap #32~#34가 mapping 1·3·1(RGBA16Float, 간격 전 mapping 10과 다름)에서 일어나고 draw 2건(viewport 미설정=기본값 적용). 최종 표시 mapping은 black. 이 mapping들의 내용(0인지)·생성 경로는 이 로그만으로 미확인.
 
+263. **리뷰(ledger 262) 반영**:
+  - **정정**: ledger 262의 'G7 생략 주장은 로그와 불일치'는 부정확. 정확한 정리: '기존 복원 완료 원본(install-pair/done)이 있었다는 것은 로그·소스와 일치. 이번 작업에서 G7 실제 복원을 실행하지 않았다는 사용자 설명과 모순되지 않으며, 기존 복원 완료 원본을 재사용했을 가능성이 높다. 최초 복원 시점·APK는 미확인(개발은 이와 무관하게 진행).' 메뉴 개선(복원 완료 원본이 유효하면 G7 실제 복원 생략 가능을 상태 안내에 표시)은 검토 항목으로 남김(미구현).
+  - **30 s 공백**: 정적 UI 입력 대기일 수 있어 오류로 단정하지 않음. 
+  - **새 사실(093546-352 로그 직접 확인)**: ① display-policy 전이: swap 1 비검 → 2 검 → … → **swap 30 비검(마지막 비검은 화면) → swap 34 검(키 입력 후 첫 검은 swap)**; swap 31~33은 전이 기록이 없어 비검 유지. ② no_pipeline 108 draw의 시간대(multi_pairs)는 모두 ~0.2–39.8 s로 **키 입력 이후(≥102 s)에는 없음** → Fetch 12건 누락은 방향키 이후 검은 화면(swap 34)의 직접 원인 후보에서 약해짐(그 구간 draw는 이미 본 PSO 조합이라 'new' 로그가 없고 ok였을 가능성이 큼, 확정 아님). ③ 이 실행은 GPU 덤프 OFF라 mapping 1·3의 픽셀·생성 경로는 이 자료로 추적 불가 → swap 32~34 구간을 Render Replay/덤프로 캡처해야 함(LAGFX_ARM64_DUMP_DATA_DRAWS 범위 지정 가능).
+  - **그래픽 시험**: mrt 회귀시험을 BGRA8 + RGBA16Float(S23 로그의 렌더 타깃 포맷), 명시적 기대 바이트(clear (0,0,1,1), FS 색 (1,0,0,1))로 확장, dynamic/legacy 양쪽 통과(lagfx f99a957). 마스크 끄면 실패하는 판별력 유지. 아직 없음: LOAD/STORE 보존, Dynamic-Legacy 결과 비교, 혼합 포맷 fetch, MSAA fetch.
+

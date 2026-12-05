@@ -2344,3 +2344,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 ## 279. 병렬 개발 착수, 96d27db APK 개별 정보 (2026-12-05)
 - APK 96d27db(Run 47487169053)의 개별 정보는 CI 로그(build-info 단계)에서 확인: apk_sha256 0c02d2dcf3aa466075fdd0a4bd5152e4f988d40908b810568ab05d63c0164965, versionCode 29225163, versionName 0.2+96d27db, signing_cert_sha256 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec(이전 Recovery APK와 같은 인증서 = 기존 앱에 덮어쓰기 가능), artifact 일관성 검사 통과. CI는 이미 build-info.txt에 이 값들을 기록하므로 별도 CI 개선은 불필요(이전 '미확인'은 아티팩트 다운로드 차단 때문이었고 로그로 해결).
 - 에이전트 착수(파일 소유권 분리, git 쓰기 금지): A5 구/신 변환기 픽셀 동등성 시험(tests/, examples/ 신규), A2 일반 Compute 실행기 실제 Dispatch(arm64_compute.*와 신규 시험), A6 마우스 포인터 피드백 정지·좌표 오차(host/touch_input.*, input_inject.*). 결과는 도착 후 별도 기록. 이 항목은 착수 기록이며 구현 성과로 세지 않음.
+
+## 280. 부팅 선택 UI 직접화 / 입력 보정 / Compute 실커널 시험 (2026-12-05)
+- 9634236: 부팅 대화상자 자체에서 일반 / Recovery / 기존 NVRAM 그대로를 고르게 변경. 별도 팝업 의존 제거. 팝업이 안 뜬 원인은 여전히 미확정(기기 APK 버전 미확인). 기기 검증 없음.
+- 9634236 CI: APK job 성공(artifact sha256 60d337a1…), 단 "Android engine build"의 G7 INPUT TEST가 실패. 원인: A6의 touch_input.c 변경이 9634236에 섞여 들어갔으나 input_inject.c/시험 변경이 빠져 있었음.
+- ad6b072: 나머지(입력 로그 ESTIMATE 표기, 청크 home, 학습 gain, 재-home, 시험 11건) 반영. 호스트에서 g7-input-test plain+ASan/UBSan 통과. CI 결과는 아래 확인 전.
+- lagfx 647b42b: 실제 S23 compute 커널을 ARM64 세그먼트 실행기로 디스패치하는 시험 추가. dispatch=1 확인. 단 번역된 커널에 OpImageWrite/OpImageSample 없음(정수 텍셀 write 미지원, 루프 안 sample 미방출) → 출력 0/1512 정확. compute_dispatches>0만으로는 성공 아님. sampler table(tag 204) 미해석.
+- A5(스펙 픽셀 동일성 하네스) / A2 / A6 결과는 위와 같음. 기기 시험 없음.

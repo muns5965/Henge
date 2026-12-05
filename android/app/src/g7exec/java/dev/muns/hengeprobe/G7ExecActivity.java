@@ -1196,13 +1196,41 @@ public class G7ExecActivity extends Activity {
                         status.setText("부팅 시작 중 오류가 나 시작하지 않았습니다: " + ex + "\n(자세한 내용: 앱 안 g7_app_crash.txt, 아래 '직전 앱 오류'에도 표시됩니다)");
                     }
                     };
-                    // The same clone must be able to start normally after a Recovery start: leftover Recovery variables in its NVRAM make even a "normal" start enter Recovery.
-                    if (!recFlow && G7RecoveryExp.hasRecoverySettings(bootClone)) askClearRecovery(bootClone, startNow);
+                    // Every start of a clone asks how to boot it (normal / Recovery / as the NVRAM is): leftover Recovery variables make even a "normal" start enter Recovery, and a normal start must not close the Recovery way for good.
+                    if (!recFlow) askBootMode(bootClone, startNow);
                     else startNow.run();
                 }).create();
         wireHelp(dlg);
         dlg.show();
         if (recFlow) dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick();   // one flow: the Recovery dialog already chose the clone and said what is written; the boot dialog's remembered options apply and it starts
+    }
+
+    /** Asked before EVERY clone start (the Recovery experiment flow, which already chose Recovery, skips it). Normal clears the Recovery variables (backup first, only if present); Recovery writes them explicitly (backup first) into THIS clone's 1 MiB NVRAM region with G7RecoveryExp.applyToClone, which works after earlier boots, so the person can go normal -> Recovery -> normal repeatedly; "as is" changes nothing. Never touches the original, the base clone or the disk. Fixed choices, no typed input. */
+    private void askBootMode(final File clone, final Runnable startNow) {
+        final boolean hasRec = G7RecoveryExp.hasRecoverySettings(clone);
+        final String[] items = {"일반 부팅" + (hasRec ? " (Recovery 설정을 먼저 지움)" : ""), "Recovery 부팅 (Recovery 설정을 써서 시작)", "기존 NVRAM 설정 그대로 부팅 (아무것도 바꾸지 않음)", "취소"};
+        final String msg = clone.getName() + " · 현재 NVRAM: " + (hasRec ? "Recovery 시작 값이 들어 있음" : "Recovery 시작 값 없음") + "\n이 복제본의 NVRAM 영역(1 MiB)만 바뀌며, 바꾸기 전에 백업을 만듭니다(되돌리기: '기존 부팅 설정 복원'). 원본·기준 복제본·디스크는 바뀌지 않습니다. 언제든 다음 부팅에서 다시 고를 수 있습니다.";
+        status.setText(msg);   // an AlertDialog with a list shows no message text: the explanation goes to the status line
+        new AlertDialog.Builder(this).setTitle("부팅 방식 선택 — " + clone.getName() + (hasRec ? " (Recovery 값 있음)" : "")).setItems(items, (d, w) -> {
+            if (w == 3) return;
+            if (w == 2) { startNow.run(); return; }
+            if (w == 0 && !hasRec) { startNow.run(); return; }   // normal and nothing to clear: no write, no backup
+            status.setText("NVRAM 백업 후 " + (w == 0 ? "Recovery 설정 해제" : "Recovery 설정 적용") + " 중… (" + clone.getName() + ")");
+            new Thread(() -> {
+                String[] berr = {""};
+                final boolean already = w == 1 && G7RecoveryExp.alreadyApplied(clone, 3);   // a second press: no new backup (it would hold the edited state)
+                final File bak = already ? null : G7RecoveryExp.backupRegion(clone, getFilesDir(), berr);
+                final G7RecoveryExp.Outcome o = already ? new G7RecoveryExp.Outcome(true, "이 복제본에는 이미 Recovery 설정이 있어 다시 쓰지 않고 그대로 부팅합니다.", new java.util.ArrayList<String>())
+                        : bak == null ? new G7RecoveryExp.Outcome(false, "NVRAM 백업을 만들지 못해 바꾸지 않았고 부팅도 하지 않았습니다: " + berr[0], new java.util.ArrayList<String>())
+                        : w == 0 ? G7RecoveryExp.clear(clone) : G7RecoveryExp.applyToClone(clone, 3);
+                if (w == 0 && bak != null) G7RecoveryExp.logClear(new File(getFilesDir(), "g7_recovery_exp.txt"), clone.getName(), bak.getName(), o);
+                else if (w == 1 && !already) G7RecoveryExp.log(new File(getFilesDir(), "g7_recovery_exp.txt"), clone.getName(), "(boot-mode choice)", 3, o);
+                runOnUiThread(() -> {
+                    status.setText((o.ok ? "" : "하지 않았습니다: ") + o.message + (bak != null ? "\n백업: " + bak.getName() : ""));
+                    if (o.ok) startNow.run();
+                });
+            }, "g7-bootmode").start();
+        }).setNegativeButton("취소", null).show();
     }
 
     /** The clone's NVRAM still says "start Recovery" (boot-command=recover / recovery-boot-mode, left by a Recovery experiment). Ask: clear it then boot normally, boot as is, or cancel. Clearing backs the 1 MiB NVRAM region up first and changes only those variables. */

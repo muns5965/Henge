@@ -55,6 +55,22 @@ public class G7RecoveryExpTest {
             G7RecoveryExp.Outcome again = G7RecoveryExp.apply(f1[1], f1[0], 3);
             check("second apply refused (AUX differs from base: reset first)", !again.ok && again.message.contains("초기화"));
 
+            // repeatable both ways: after the AUX diverged from the base (a first apply, as after any boot), the explicit apply still works, clear works, and Recovery can be set again
+            {
+                G7RecoveryExp.Outcome clr = G7RecoveryExp.clear(f1[1]);
+                byte[] ac = Files.readAllBytes(new File(f1[1], "macos_aux.img").toPath());
+                check("normal after Recovery: boot-command and recovery-boot-mode gone, others kept", clr.ok && val(ac, "boot-command") == null && val(ac, "recovery-boot-mode") == null && "AAA:BBB:CCC".equals(val(ac, "boot-volume")));
+                check("hasRecoverySettings false after clear", !G7RecoveryExp.hasRecoverySettings(f1[1]));
+                G7RecoveryExp.Outcome re = G7RecoveryExp.applyToClone(f1[1], 3);
+                byte[] ar = Files.readAllBytes(new File(f1[1], "macos_aux.img").toPath());
+                check("Recovery again after normal (AUX differs from base): R3 variables set again, boot-volume kept", re.ok && "recover".equals(val(ar, "boot-command")) && "iboot".equals(val(ar, "recovery-boot-mode")) && "AAA:BBB:CCC".equals(val(ar, "boot-volume")) && G7RecoveryExp.hasRecoverySettings(f1[1]));
+                check("base AUX still untouched after the repeated transitions", G7BootEnvCompareTest.sha(Files.readAllBytes(new File(f1[0], "macos_aux.img").toPath())).equals(sha0));
+                byte[] ar2 = Arrays.copyOfRange(ar, 0, ar.length);
+                check("repeat: normal -> Recovery -> normal -> Recovery all ok, 3 more generations", G7RecoveryExp.clear(f1[1]).ok && G7RecoveryExp.applyToClone(f1[1], 3).ok && G7RecoveryExp.alreadyApplied(f1[1], 3) && val(Files.readAllBytes(new File(f1[1], "macos_aux.img").toPath()), "boot-command") != null);
+                check("applyToClone only edits the NVRAM region (rest of the AUX identical)", Arrays.equals(Arrays.copyOfRange(ar2, 0, G7NvramWriteTest.HIDDEN + G7NvramWriteTest.GUEST), Arrays.copyOfRange(Files.readAllBytes(new File(f1[1], "macos_aux.img").toPath()), 0, G7NvramWriteTest.HIDDEN + G7NvramWriteTest.GUEST)));
+                check("applyToClone refuses a missing AUX, a bad level and an invalid NVRAM", !G7RecoveryExp.applyToClone(new File(dir.toFile(), "nowhere"), 3).ok && !G7RecoveryExp.applyToClone(f1[1], 99).ok && !G7RecoveryExp.applyToClone(pair(dir, "bad2", new byte[0x20000])[1], 3).ok);
+            }
+
             // R5: all four, boot-volume removed, failure reason added
             File[] f5 = pair(dir, "r5", aux);
             G7RecoveryExp.Outcome o5 = G7RecoveryExp.apply(f5[1], f5[0], 5);

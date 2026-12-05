@@ -131,31 +131,50 @@ public final class G7RecoveryExp {
             if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(baseAux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
             if (aux.getCanonicalFile().equals(baseAux.getCanonicalFile())) return new Outcome(false, "복제본과 기준의 AUX가 같은 파일입니다. 시험하지 않았습니다.", out);
             if (!sameBytes(aux, baseAux)) return new Outcome(false, "이 복제본의 AUX가 기준과 다릅니다(이미 부팅했거나 편집됨). 먼저 'COW 복제본 초기화'를 하세요. 시작 상태가 같아야 결과를 비교할 수 있습니다.", out);
-            byte[] before = G7BootEnvCompare.readRegion(aux);
-            Plan p = plan(before, level);
-            out.addAll(p.lines);
-            if (p.names.length == 0) { out.add("변경 없음(기준선): 이 복제본의 NVRAM은 기준과 같습니다."); return new Outcome(true, LEVELS[level] + ": 변경 없이 기준선으로 준비했습니다.", out); }
-            G7NvramWrite.Result r = G7NvramWrite.editAll(before, p.sections, p.names, p.values);
-            // re-read what would be written, BEFORE writing it
-            G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(r.region));
-            if (act == null || !act.adlerOk || act.generation != r.generation) return new Outcome(false, "편집 결과를 다시 읽어 확인하지 못해 쓰지 않았습니다.", out);
-            for (int i = 0; i < p.names.length; i++) {
-                String v = null; byte[] nm = p.names[i].getBytes(StandardCharsets.ISO_8859_1);
-                for (G7BootEnvCompare.Section s : act.sections) for (G7BootEnvCompare.Entry e : s.entries) if (Arrays.equals(e.name, nm)) v = new String(e.value, StandardCharsets.ISO_8859_1);
-                if (p.values[i] == null ? v != null : !new String(p.values[i], StandardCharsets.ISO_8859_1).equals(v)) return new Outcome(false, "편집 결과에서 " + p.names[i] + " 값이 의도와 달라 쓰지 않았습니다.", out);
-            }
-            out.addAll(G7NvramWrite.diffLines(before, r.region, G7BootEnvCompare.GUEST_START));
-            try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) {
-                f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(r.region);
-            } catch (IOException e) {
-                try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(before); } catch (IOException ignored) { }
-                return new Outcome(false, "쓰는 중 오류: " + e.getMessage() + " (원래 NVRAM 영역을 되돌렸습니다)", out);
-            }
-            out.add("written: generation " + (r.generation - 1) + " -> " + r.generation + ", bank 0x" + Integer.toHexString(r.fromOffset) + " -> 0x" + Integer.toHexString(r.toOffset));
-            return new Outcome(true, LEVELS[level] + ": 이 복제본의 AUX NVRAM을 편집했습니다. 이제 이 복제본을 '일반 부팅'으로 시작하세요.", out);
+            return applyCore(aux, level, out);
         } catch (IOException | RuntimeException e) {
             return new Outcome(false, "준비하지 못했습니다: " + e.getMessage(), out);
         }
+    }
+
+    /** Shared edit of the clone's active NVRAM region: plan -> edit -> re-read check -> write (rolled back on error). Callers have already checked the AUX file; nothing but the NVRAM region is written. */
+    private static Outcome applyCore(File aux, int level, List<String> out) throws IOException {
+        byte[] before = G7BootEnvCompare.readRegion(aux);
+        Plan p = plan(before, level);
+        out.addAll(p.lines);
+        if (p.names.length == 0) { out.add("변경 없음(기준선): 이 복제본의 NVRAM은 기준과 같습니다."); return new Outcome(true, LEVELS[level] + ": 변경 없이 기준선으로 준비했습니다.", out); }
+        G7NvramWrite.Result r = G7NvramWrite.editAll(before, p.sections, p.names, p.values);
+        // re-read what would be written, BEFORE writing it
+        G7BootEnvCompare.Part act = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(r.region));
+        if (act == null || !act.adlerOk || act.generation != r.generation) return new Outcome(false, "편집 결과를 다시 읽어 확인하지 못해 쓰지 않았습니다.", out);
+        for (int i = 0; i < p.names.length; i++) {
+            String v = null; byte[] nm = p.names[i].getBytes(StandardCharsets.ISO_8859_1);
+            for (G7BootEnvCompare.Section s : act.sections) for (G7BootEnvCompare.Entry e : s.entries) if (Arrays.equals(e.name, nm)) v = new String(e.value, StandardCharsets.ISO_8859_1);
+            if (p.values[i] == null ? v != null : !new String(p.values[i], StandardCharsets.ISO_8859_1).equals(v)) return new Outcome(false, "편집 결과에서 " + p.names[i] + " 값이 의도와 달라 쓰지 않았습니다.", out);
+        }
+        out.addAll(G7NvramWrite.diffLines(before, r.region, G7BootEnvCompare.GUEST_START));
+        try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) {
+            f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(r.region);
+        } catch (IOException e) {
+            try (RandomAccessFile f = new RandomAccessFile(aux, "rw")) { f.seek(G7BootEnvCompare.HIDDEN + G7BootEnvCompare.GUEST_START); f.write(before); } catch (IOException ignored) { }
+            return new Outcome(false, "쓰는 중 오류: " + e.getMessage() + " (원래 NVRAM 영역을 되돌렸습니다)", out);
+        }
+        out.add("written: generation " + (r.generation - 1) + " -> " + r.generation + ", bank 0x" + Integer.toHexString(r.fromOffset) + " -> 0x" + Integer.toHexString(r.toOffset));
+        return new Outcome(true, LEVELS[level] + ": 이 복제본의 AUX NVRAM을 편집했습니다. 이제 이 복제본을 '일반 부팅'으로 시작하세요.", out);
+    }
+
+    /** Explicit, repeatable apply: puts the level's NVRAM variables into THIS clone's AUX NVRAM region without requiring its AUX to equal the base's. After a first boot macOS has written the AUX, so apply() refuses (reset first); this lets a clone go normal -> Recovery -> normal -> Recovery any number of times. Only the clone's 1 MiB NVRAM region is written (callers back it up first); the base is never opened. */
+    public static Outcome applyToClone(File cloneDir, int level) {
+        List<String> out = new ArrayList<>();
+        try {
+            if (level < 0 || level >= LEVELS.length) return new Outcome(false, "알 수 없는 단계", out);
+            File aux = new File(cloneDir, "macos_aux.img");
+            if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
+            byte[] cur = G7BootEnvCompare.readRegion(aux);
+            G7BootEnvCompare.Part act0 = G7BootEnvCompare.active(G7BootEnvCompare.findPartitions(cur));
+            if (act0 == null || !act0.adlerOk) return new Outcome(false, "NVRAM이 유효하지 않아 건드리지 않았습니다.", out);
+            return applyCore(aux, level, out);
+        } catch (IOException | RuntimeException e) { return new Outcome(false, "준비하지 못했습니다: " + e.getMessage(), out); }
     }
 
     /** The variables a Recovery preparation (R1..R5) sets: removing them makes the clone start the installed macOS again. boot-volume (deleted by R4/R5) cannot be put back by this: the backup restore does that. */

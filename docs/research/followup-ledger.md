@@ -2427,3 +2427,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 분석(g7_lagfx_1796477570565, hold 요약 52줄): 10 s 창마다 drain 3.1~6.1 s(31~61 %)가 장치 잠금 아래에서 소비됨. 그 안에서 exec_end가 2.4~4.6 s(대부분)이고 write-back 4~5 GB/창. 단일 exec_end 최대 7.9 s(bytes 16.6 MB), 같은 급 5.6 s는 bytes=0. 'vk wait: timeout'은 0건이고 fence 대기 한도는 2 s(LAGFX_GPU_WAIT_MS)이므로 7.9 s는 대기 타임아웃으로 설명되지 않음 → 제출(vkQueueSubmit 큐 락), 대기 사이의 반복, 또는 대기 후 복사/정리(exec_finish) 중 하나. 현재 계측으로는 구분 불가.
 - 구현(계측만, 동작 변경 없음): lagfx 9f899f9aa2d84d14a3165a842b50049604d34cdc — exec_end를 x_submit / x_wait / x_finish로 분할해 hold 요약과 g7-gpu-slow 줄에 노출. 다음 Y700 로그에서 어느 구간이 7.9 s인지 확정되면 그 구간의 락 범위 축소/비동기화를 구현한다(추정으로 먼저 고치지 않음). S26(21:27)은 exec_end 단건 307 ms/33 MB write-back, pipe_fail 843 ms(실패 진단이 락 아래), drain 최대 1 s.
 - 입력(GPT d313110 검토 3건): (a) 절대 작업이 시작되는 같은 주기의 상대 tick도 차단, (b) 재전송 간격을 20→40→80…640 ms로 백오프(2.5 s 동안 최대 약 9회, 시험으로 고정), (c) hv_vm_pointer의 ever_written을 디스플레이 페이지 주소에 묶어 페이지가 바뀌면 초기화. 호스트 시험 test_input_inject PASS(vm.c는 호스트 컴파일 불가, CI 확인). 기기 검증 없음.
+
+## 293. 장치 잠금: 4~5 GB/창 write-back의 출처 확인(Y700 22:32 설정), x_finish 세분 계측
+- 확인(원본 g7_cboot_1796477570565 옵션 줄): 이 실행은 'write-back experiment ON, immediate (LAGFX_ARM64_MAPPED_WRITEBACK=1)'와 'write-back verify ON'으로 돌았음. 즉 4~5 GB/창(mapped_bytes_down 누적 37 GB, written_back 2284회, 평균 약 16 MB/회, pages_skipped=0 = '변하지 않은 페이지 생략'은 없음)은 기본 동작이 아니라 사용자가 고른 즉시(immediate) 실험 모드의 결과. 기본(꺼짐)과 deferred(=swap) 모드는 이 부하가 없거나 줄어듦. 따라서 'exec_end 대부분이 write-back 복사'라는 이전 해석은 이 설정에 한정됨.
+- 한계: 바이트 0인 5.6 s exec_end 건은 write-back으로 설명되지 않음(제출/대기/큐 락 후보 그대로). 확정은 새 계측 로그 필요.
+- pipe_fail 843 ms(S26)/435 ms(Y700): 코드 확인 결과 진단 파일 저장이 아니라 실패하는 드라이버 컴파일 + 값 보존 변형 재시도 자체의 시간. 비동기 빌더가 이미 있으나 이 경로(r->committed 등)에서는 동기 폴백. 1~2회/실행이라 우선순위 낮음, 락 밖 이동은 하지 않음.
+- 구현(계측만): lagfx eaf2a7c48be8856e68e38eb142689cbf7f8d0985 — x_finish의 bytes를 실제 write-back 바이트로 기록(surface xfer + linear/texture download), f_wb/f_hook/f_free 세분, 대기 시간이 지난 뒤 poll 경로의 완료(exec_finish)도 같은 계측. 호스트 시험 272 OK / 0 fail / 3 skip.
+- 중복 write-back 조사: 같은 표면을 exec마다 다시 쓰는 것이 immediate 모드의 정의(주석: swap 모드는 한 프레임의 여러 exec를 한 번의 복사로 합침). 변경 페이지 비교 생략은 비용(게스트 페이지 읽기)이 이득을 넘을지 측정 전이라 구현하지 않음.

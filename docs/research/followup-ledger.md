@@ -2392,3 +2392,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 카운터: draw 291 중 254 실행(draw_captured 254), 37 no_pipeline(-13 PSO 4개: 거대 fs e4e3546a821b3663 / 작은 fs 87ecc05959232c29 1,272B), op_swap 17, compute_segments 0(이 실행에서는 Compute 세그먼트가 발생하지 않아 Compute 경로 미시험), exec 70건, 키보드·태블릿 입력 0건, 종료 사유 time-limit.
 - 같은 기기·같은 APK인데 21:46은 검정(compute 세그먼트 123 unsupported, exec 339), 22:08은 정상 화면(compute 세그먼트 0). 두 실행은 Compute 옵션도 달랐으므로(OFF/ON) 차이의 원인은 미확정. 게스트가 다른 경로를 탄 것일 수 있어 단정하지 않음.
 - 기기 검증 범위: Y700 언어 선택 화면 도달·표시 정상(부분). 이후 진행(입력, 언어 선택 통과)은 이 실행에서 시험하지 않음.
+
+## 287. Y700 22:32 로그: macOS Recovery 화면 도달 (2026-12-05)
+- Y700(TB320FC), APK 75d0bc1/lagfx 8454431, clone-002, 실행 구성 boot_mode=normal, Compute ON(+TEX), usb_tablet=off. 같은 복제본의 AUX NVRAM을 22:08:49에 부팅 대화상자의 Recovery 선택(R3 R1+R2: boot-command, recovery-boot-mode)으로 편집한 뒤 시작한 실행들이다.
+- 로그 사실: 부팅 cmdline에 -rootdmg-ramdisk root-dmg=file:///E486E914-.../boot/BBE5...(rp0, BaseSystem 형태, target_class=basesystem-root-other-uuid). 마지막 프레임(+854s)은 한국어 macOS 복구 화면(Time Machine 복원 / macOS Sequoia 다시 설치 / Safari / 디스크 유틸리티, 계속 버튼, 메뉴 막대, 포인터 표시)을 깨짐 없이 렌더링. 즉 NVRAM 편집 방식 Recovery 진입이 Y700에서 실제로 동작한 것으로 보인다(기기 로그 근거). 같은 복제본 22:08 실행의 '언어 선택' 화면은 Recovery 언어 선택일 가능성이 높으나 확정하지 않음. 21:46(편집 전)은 검정.
+- 카운터: draw 4849 중 4802 실행, 47 no_pipeline(-13: fs e4e3546a821b3663 304,584B / 87ecc059…1,272B / 5fd93a11bb4866d5 1,524B 신규), op_swap 1192, compute_segments 0(Compute 경로는 Recovery 화면까지 한 번도 발동하지 않음, g7-gpu-compute 줄 없음), swap_events 0, GPU fault 0, swap 0MiB.
+- 입력: USB Tablet OFF, 가상 마우스 상대 이동(폐루프/dead reckoning), 게스트 포인터 피드백 (0,0)으로 ESTIMATE. 마지막 프레임의 포인터 위치(약 840,365)와 로그의 마지막 요청 좌표(1266,943)가 달라 정확도는 미검증. 키보드 보고 0건. 복구 화면 항목 선택/계속 클릭이 통했는지는 이 로그로 확정하지 못함.
+- 기기 검증 범위: Y700 Recovery 화면 표시(부분). Recovery 이후 단계(디스크 유틸리티, 설치)는 미시험.

@@ -11,6 +11,7 @@ void hv_touch_init(HvTouch *t, const HvInputSink *sink) {
     t->vw = t->vh = 1; t->dw = 1920; t->dh = 1080;
     t->ev_last_action = -1;
     t->best_dist = 1e9; t->open_len_ms = HV_TOUCH_OPEN_MS;
+    t->gain = 1.0;
 }
 
 void hv_touch_set_view(HvTouch *t, float x, float y, float w, float h) { t->vx = x; t->vy = y; t->vw = w > 1 ? w : 1; t->vh = h > 1 ? h : 1; }
@@ -27,11 +28,36 @@ int hv_touch_follow_display(HvTouch *t, int w, int h) {
     return 1;
 }
 
+/* A gain sample: what the guest's pointer moved (feedback delta) against what we sent since the feedback last changed. Only axes with enough sent, the same direction, and no edge
+   clamp (before or after) count; the sample is the ratio of the summed magnitudes. */
+static void gain_sample(HvTouch *t, int nx, int ny) {
+    double num = 0, den = 0;
+    double ob[2] = {(double)nx - t->last_fb_x, (double)ny - t->last_fb_y}, sd[2] = {t->acc_dx, t->acc_dy};
+    int lo[2] = {t->last_fb_x, t->last_fb_y}, hi[2] = {nx, ny}, dim[2] = {t->dw, t->dh};
+    for (int a = 0; a < 2; a++) {
+        if (fabs(sd[a]) < HV_TOUCH_GAIN_MIN_SENT || ob[a] * sd[a] <= 0) continue;
+        if (lo[a] < 2 || hi[a] < 2 || lo[a] > dim[a] - 3 || hi[a] > dim[a] - 3) continue;   /* clamped at an edge: says nothing about gain */
+        num += fabs(ob[a]); den += fabs(sd[a]);
+    }
+    if (den <= 0) return;
+    double g = num / den;
+    if (g < 0.2 || g > 6.0) return;                    /* not a pointer gain (lag, a jump, a second source) */
+    t->gain = t->gain_n ? 0.6 * t->gain + 0.4 * g : g;
+    t->gain_n++;
+}
+
 void hv_touch_pointer(HvTouch *t, int known, int x, int y) {
     if (known) {
-        if (!t->known || x != t->last_fb_x || y != t->last_fb_y) { t->fb_changed = 1; t->stale = 0; t->nofb_sends = 0; }   /* the feedback moved: it is alive (again) */
+        if (!t->known || x != t->last_fb_x || y != t->last_fb_y) {   /* the feedback moved: it is alive (again) */
+            if (t->known && !t->stale && !t->open_loop && (t->acc_dx || t->acc_dy)) gain_sample(t, x, y);
+            t->acc_dx = t->acc_dy = 0;
+            t->fb_changed = 1; t->stale = 0; t->nofb_sends = 0;
+        }
         t->last_fb_x = x; t->last_fb_y = y;
         t->px = x; t->py = y;
+        /* While the feedback is trusted it is the best reference there is: keep the dead-reckoned pointer on it, so that when the feedback goes away the estimate starts from where the
+           guest really was and not from an old home / an old estimate (moves sent under feedback are not counted in ex, ey). */
+        if (!t->stale && !t->open_loop) { t->ex = x; t->ey = y; t->homed = 1; t->dr_travel = 0; }
     }
     t->known = known;
 }
@@ -74,7 +100,29 @@ static int send_move(HvTouch *t, int dx, int dy, int64_t now) {
     if (!dx && !dy) return 0;
     if (!take_token(t, now)) return 0;
     if (t->sink.mouse_move) t->sink.mouse_move(dx, dy);
-    if (!fb_ok(t)) { t->ex += dx; t->ey += dy; }
+    if (!fb_ok(t)) { t->ex += dx * t->gain; t->ey += dy * t->gain; t->dr_travel += fabs((double)dx) + fabs((double)dy); }
+    else { t->acc_dx += dx; t->acc_dy += dy; }
+    return 1;
+}
+
+/* Homing: drive into the top-left corner with STEP_MAX-sized events and an overshoot (the guest clamps at the edge). All or nothing: when the rate limit cannot take the whole burst
+   it sends nothing and tries again on a later tick, so a half-sent home never leaves an unknown position. Returns 1 when it was sent. */
+static int home_pointer(HvTouch *t, int64_t now) {
+    double g = t->gain < 1.0 ? t->gain : 1.0;
+    double rx = ceil((double)t->dw * HV_TOUCH_HOME_OVERSHOOT_PCT / 100.0 / g), ry = ceil((double)t->dh * HV_TOUCH_HOME_OVERSHOOT_PCT / 100.0 / g);
+    int n = (int)fmax(ceil(rx / HV_TOUCH_STEP_MAX), ceil(ry / HV_TOUCH_STEP_MAX));
+    if (n < 1) n = 1;
+    if (n > HV_TOUCH_RATE_BURST) n = HV_TOUCH_RATE_BURST;
+    if (!t->tok_init) { t->tok_init = 1; t->tokens = HV_TOUCH_RATE_BURST; t->tok_ms = now; }
+    if (now > t->tok_ms) { t->tokens += (double)(now - t->tok_ms) * HV_TOUCH_RATE_HZ / 1000.0; t->tok_ms = now; if (t->tokens > HV_TOUCH_RATE_BURST) t->tokens = HV_TOUCH_RATE_BURST; }
+    if (t->tokens < n) { t->rate_limited++; return 0; }
+    for (int i = 0; i < n; i++) {
+        int dx = (int)fmin(rx, HV_TOUCH_STEP_MAX), dy = (int)fmin(ry, HV_TOUCH_STEP_MAX);
+        rx -= dx; ry -= dy;
+        t->tokens -= 1.0;
+        if ((dx || dy) && t->sink.mouse_move) t->sink.mouse_move(-dx, -dy);
+    }
+    t->ex = 0; t->ey = 0; t->homed = 1; t->dr_travel = 0;
     return 1;
 }
 
@@ -186,8 +234,8 @@ void hv_touch_tick(HvTouch *t, int64_t now) {
     }
     if (t->has_target) {
         if (!fb_ok(t) && !t->homed) {                 /* no feedback: home the pointer to the top-left corner once (in an open-loop episode: at most HV_TOUCH_OPEN_MAX_HOMES times) */
-            if (t->open_loop && t->open_homes >= HV_TOUCH_OPEN_MAX_HOMES) t->homed = 1;   /* no more homing: keep the estimate we have */
-            else if (send_move(t, -t->dw, -t->dh, now)) { t->ex = 0; t->ey = 0; t->homed = 1; if (t->open_loop) t->open_homes++; }
+            if (t->open_loop && t->open_homes >= HV_TOUCH_OPEN_MAX_HOMES) { t->homed = 1; t->dr_travel = 0; }   /* no more homing: keep the estimate we have */
+            else if (home_pointer(t, now)) { if (t->open_loop) t->open_homes++; }
         }
         if (fb_ok(t)) {
             /* one damped step; wait until the guest has shown the effect of the last one (or a short time) */
@@ -214,10 +262,14 @@ void hv_touch_tick(HvTouch *t, int64_t now) {
                 if (send_move(t, dx, dy, now)) { t->fb_changed = 0; t->sent_since_fb = 1; t->last_send_ms = now; t->loop_steps++; }
             }
         } else if (t->homed) {                         /* dead reckoning: all of it at once, in steps */
-            for (int n = 0; n < 40; n++) {
+            double rx = t->tx - t->ex, ry = t->ty - t->ey;
+            if (t->dr_travel > 0 && t->dr_travel + (fabs(rx) + fabs(ry)) / t->gain > HV_TOUCH_REHOME_TRAVEL && (fabs(rx) >= 1.0 || fabs(ry) >= 1.0)) {
+                t->rehomes++; t->homed = 0;            /* too much travel since the last known place: the next tick homes again (unless an open-loop episode has used its home) */
+            } else for (int n = 0; n < 40; n++) {
                 double ex = t->tx - t->ex, ey = t->ty - t->ey;
-                if (fabs(ex) < 1.0 && fabs(ey) < 1.0) break;   /* moves are whole pixels: a half pixel left over is not worth another move (and would flip-flop) */
-                int dx = (int)lround(ex), dy = (int)lround(ey);
+                double half = t->gain * 0.5 > 1.0 ? t->gain * 0.5 : 1.0;   /* one move of dx units lands gain*dx away: no point in chasing less than half of that (it would flip-flop) */
+                if (fabs(ex) < half && fabs(ey) < half) break;
+                int dx = (int)lround(ex / t->gain), dy = (int)lround(ey / t->gain);
                 dx = step_clamp(dx); dy = step_clamp(dy);
                 if (!send_move(t, dx, dy, now)) break;          /* rate limit: the rest stays as error and goes out on a later tick */
             }
@@ -241,4 +293,5 @@ void hv_touch_diag(const HvTouch *t, HvTouchDiag *d) {
     d->drag = t->drag; d->button_held = t->button_held;
     d->open_loop = t->open_loop; d->open_count = t->open_count; d->rate_limited = t->rate_limited; d->loop_steps = t->loop_steps;
     d->tgt_seq = t->tgt_seq; d->tgt_src_x = t->tgt_src_x; d->tgt_src_y = t->tgt_src_y;
+    d->gain = t->gain; d->gain_samples = t->gain_n; d->rehomes = t->rehomes;
 }

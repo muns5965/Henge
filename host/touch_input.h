@@ -5,7 +5,8 @@
    The guest's pointer device is a RELATIVE mouse (virtio-input, host/vm.h hv_vm_mouse_move), and macOS applies pointer acceleration to it, so "move by N" does not land N pixels
    away. A touch screen is absolute. This module turns one into the other with a closed loop: it keeps a target (where the finger is, in guest pixels) and, on every tick, asks the
    guest where its pointer is (hv_vm_pointer, handed in through hv_touch_pointer) and sends a damped fraction of the remaining error. When the guest cannot say where its pointer
-   is (hv_vm_pointer returns -1) it homes the pointer to the top-left corner once and then counts its own moves (dead reckoning, 1:1).
+   is (hv_vm_pointer returns -1, or the feedback is judged frozen) it homes the pointer to the top-left corner (overshooting; the guest clamps) and then counts its own moves scaled by a gain
+   learned while the feedback was alive (dead reckoning; an ESTIMATE, never proof of arrival), homing again when the travel since the last home gets large.
 
    Gestures (times in milliseconds, distances in view pixels; the constants are below):
      touch down            the pointer goes to the finger and follows it
@@ -54,6 +55,14 @@ enum { HV_TOUCH_DOWN = 0, HV_TOUCH_UP = 1, HV_TOUCH_MOVE = 2, HV_TOUCH_CANCEL = 
 #define HV_TOUCH_RATE_HZ 100          /* move events per second, steady state */
 #define HV_TOUCH_RATE_BURST 64        /* at most this many in one go (dead reckoning sends up to 40 steps in one tick) */
 
+/* Dead reckoning (no usable feedback). HOMING drives the pointer into the top-left corner with HV_TOUCH_STEP_MAX-sized events (never one huge event: a guest may cap or mangle a big
+   delta) and HV_TOUCH_HOME_OVERSHOOT_PCT percent of the display size (more when the learned gain is below 1), because the guest clamps at the edge and a surplus costs nothing. The gain
+   (guest pixels moved per unit sent: macOS pointer acceleration) is learned from the feedback while it is alive and used to size dead-reckoned steps; 1.0 until a sample exists.
+   Error cannot be seen without feedback, so the travel since the last home is bounded: before a move that would take it past HV_TOUCH_REHOME_TRAVEL the pointer is homed again. */
+#define HV_TOUCH_HOME_OVERSHOOT_PCT 125
+#define HV_TOUCH_REHOME_TRAVEL 6000   /* sent units since the last home (sum of |dx|+|dy|) */
+#define HV_TOUCH_GAIN_MIN_SENT 8      /* a gain sample needs at least this much sent on an axis since the feedback last changed */
+
 typedef struct HvTouch {
     HvInputSink sink;
     float vx, vy, vw, vh;          /* the rectangle of the view that shows the display */
@@ -90,6 +99,9 @@ typedef struct HvTouch {
     int open_loop, open_homes; int64_t open_since_ms, open_len_ms; unsigned open_count;   /* open-loop episode state; open_len_ms = the length the next episode gets */
     double tokens; int64_t tok_ms; int tok_init; unsigned rate_limited;   /* token bucket for move events; how many moves it refused */
     int tgt_seq; float tgt_src_x, tgt_src_y;   /* how many times the target was set, and the view point that set it last (diagnostics only) */
+    double gain; int gain_n;       /* learned guest pixels per unit sent (1.0 until gain_n > 0) */
+    double acc_dx, acc_dy;         /* sent while the feedback was alive since it last changed (for the gain sample) */
+    double dr_travel; unsigned rehomes;   /* |dx|+|dy| sent since the last home; re-homes done because of it */
 } HvTouch;
 
 void hv_touch_init(HvTouch *t, const HvInputSink *sink);
@@ -122,6 +134,7 @@ typedef struct {
     int open_loop; unsigned open_count, rate_limited; int loop_steps;   /* bounded open loop: in an episode now; episodes so far; moves the rate limit refused; closed-loop steps since the last confirmed arrival */
     int tgt_seq;                 /* number of times the target was set (every call that converts a view point, same point or not; UP, two-finger and ignored events do not). A cancel keeps it. */
     float tgt_src_x, tgt_src_y;  /* the view point the current target was converted from; meaningful only while has_target */
+    double gain; int gain_samples; unsigned rehomes;   /* learned pointer gain (1.0 = none learned), the samples behind it, re-homes caused by accumulated travel */
 } HvTouchDiag;
 void hv_touch_diag(const HvTouch *t, HvTouchDiag *d);
 

@@ -141,7 +141,10 @@ public final class G7CloneBoot {
     /** integ7b T7: independent readback (LAGFX_GPU_READBACK=1) and write-back verify (LAGFX_WB_VERIFY=1) of the library. Default OFF, never remembered, only set when exactly asked (otherwise the variable is removed, never "0"); logged in g7-gpu-options. WB_VERIFY alone does not enable the readback sync. */
     static volatile boolean gpuReadback = false, wbVerify = false, gammaApply = false, msLocalReadForce = false;   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
     static volatile boolean noRasterOrder = false;   // noRasterOrder: LAGFX_VK_NO_RASTER_ORDER=1 (experiment: do not enable VK_EXT/ARM rasterization-order attachment access, so the framebuffer-fetch pipelines are built without the raster-order flag; default OFF, never remembered)
-    static volatile boolean autoLegacyExp = false;   // LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=1 (experiment: VkRenderPass backend when the device has dynamic rendering but no local read; default OFF, never remembered)
+    /** Render path: 0 = automatic (the library picks Legacy VkRenderPass only when the device has dynamic rendering but no local read: default), 1 = keep Dynamic (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0), 2 = force Legacy (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1). Never remembered. */
+    static volatile int renderPath = 0;
+    static final String[] RENDER_PATH_LABELS = {"자동 (기본: Local Read가 없는 GPU만 Legacy)", "Dynamic 유지 (자동 Legacy 끔)", "Legacy 강제"};
+    static volatile boolean autoLegacyExp = false;   // legacy name, unused: the library default is automatic now   // LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=1 (experiment: VkRenderPass backend when the device has dynamic rendering but no local read; default OFF, never remembered)
     static volatile boolean rgb541Exp = false;   // LAGFX_422F_RGB541=1 (experiment: convert '422f' surfaces requested as Metal format 541 to RGB; assumed semantics, no write-back; default OFF, never remembered)
     static volatile boolean computeExp = false;   // computeExp: LAGFX_ARM64_COMPUTE=1 (experiment: run the guest's compute segments; several wire layouts are ASSUMED in the library, default OFF, never remembered; only with GPU exec)
     static volatile boolean pipeChanHold = false;   // pipeChanHold: LAGFX_PIPE_CHAN_HOLD=1 (only with pipeAsync: a channel that waits for its own pipeline compile holds only itself; other channels' execs keep running. Default OFF, never remembered; host-tested with a fake slow compile only, NOT verified on a device)
@@ -230,9 +233,10 @@ public final class G7CloneBoot {
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
         env.remove("LAGFX_ARM64_COMPUTE");   // an inherited value must not switch the experiment on
         if (computeExp && gpuExec) env.put("LAGFX_ARM64_COMPUTE", "1");
-        env.remove("LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ");
-        if (autoLegacyExp && gpuExec) env.put("LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ", "1");
-        note.append("auto_legacy_no_local_read=" + (autoLegacyExp && gpuExec ? "ON" : "OFF") + "; ");
+        env.remove("LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ"); env.remove("LAGFX_VK_FORCE_LEGACY_RENDERPASS");   // inherited values must not choose the path
+        if (gpuExec && renderPath == 1) env.put("LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ", "0");
+        if (gpuExec && renderPath == 2) env.put("LAGFX_VK_FORCE_LEGACY_RENDERPASS", "1");
+        note.append("render_path=" + (!gpuExec ? "n/a (GPU off)" : renderPath == 1 ? "DYNAMIC kept (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0)" : renderPath == 2 ? "LEGACY forced (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1)" : "AUTO (library default: Legacy only without local read)") + "; ");
         env.remove("LAGFX_422F_RGB541");
         if (rgb541Exp && gpuExec) env.put("LAGFX_422F_RGB541", "1");
         note.append("rgb541=" + (rgb541Exp && gpuExec ? "ON (LAGFX_422F_RGB541=1; experiment)" : "OFF") + "; ");

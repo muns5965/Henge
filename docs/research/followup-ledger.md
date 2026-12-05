@@ -2293,3 +2293,12 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 정정(입력): S23 기록에서 key_events=0은 첫 주입 이전 값이었음. 이후 xHCI key_events 4, delivered 4, guest_consumed=yes. G7 확대창 화면 키보드(방향키)는 nativeKey가 아니라 'inject key down' → 러너 stdin → hv_vm_key 경로로, 로그의 INJECT key down code 108(KEY_DOWN)과 같은 경로임(소스 G7ExecActivity.liveKey). 따라서 방향키 입력은 게스트에 전달·소비됨. 키 시점과 GPU 명령 공백 종료(+102.7s)가 겹쳐 게스트 입력 대기 가능성이 있음(인과 미증명). JIT full flush는 총 6회, 공백 후반 22.7초는 flush 없음.
 - 원본 직접 부팅: direct-boot-used.txt 부가 기록과 경고 문구 추가. validateOriginal 불변, 기존 done 원본 유효 유지. 기기 확인 전.
 - 외부 소스(Mesa mesa-26.0.0 Turnip, UniXNU, AdrenoMetal, metal2vulkan) 비교는 실행 환경 승인 절차로 거부됨. 우회하지 않음.
+
+## 272. S26 Adreno 840 장치 손실 분석, Recovery 부팅 선택, 렌더 경로 선택 (2026-12-05)
+- 실행 정정: 13:18·13:22 실행은 S23이 아니라 S26 Ultra(Adreno 840, Turnip a8xx, Mesa 27.0.0-devel). 백엔드는 Dynamic(local_read=1, reason=dynamic_ok). 이 장치 손실은 Legacy 자동 선택과 무관.
+- 최초 정지 지점(로그 18784·23897·69143행): fs SPIR-V 255,588 B / vs 7,628 B(해시 42efc320b0621ead / 832025a0a2babf46, PSO ref 31, MRT BGRA8+RGBA16F, raster_order=1, framebuffer_fetch=1)를 동기 빌드 40.5초, 이 draw를 포함한 exec(1920x48)의 펜스가 신호되지 않음, 다음 제출이 VK_ERROR_DEVICE_LOST. PSO가 직접 원인인지는 미확정.
+- fs.spv 구조(A8): 함수 56개, OpFunctionCall 162, OpLoopMerge 14개(각각 OpSwitch와 짝, 반복 상한 65536) = 상태 기계 디스패치 루프, derivative가 루프 안에 있음, spirv-opt -O로 9.28 MB까지 팽창. lavapipe 파이프라인 생성 약 3.3초 성공(재현 아님).
+- 보호 기능(근본 수정 아님): g7-pso-suspect(기록만), g7-device-lost 요약과 이후 exec 즉시 거절.
+- 근본 개선 후보: AIR→SPIR-V 변환기의 구조화 제어 흐름(A3b 분석 중). Raster Order OFF A/B 시험은 앱의 기존 체크박스로 가능.
+- Recovery: 매 시작마다 일반/Recovery/기존 NVRAM/취소 선택, Recovery는 이미 부팅된 복제본에도 R3를 다시 적용(applyToClone, 백업 후 쓰기, 실패 시 원상 복구). 호스트 시험 통과, 실제 Recovery 화면 진입은 기기 미검증.
+- 렌더 경로: 앱에서 자동(기본)/Dynamic 유지/Legacy 강제 선택 추가(기억 안 함).

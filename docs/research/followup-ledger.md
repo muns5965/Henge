@@ -2285,3 +2285,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - **A8**: 외부 코드 받기·빌드가 자동 승인 검사에서 거부되어 시작 못함(우회하지 않음). 읽기 전용 조사로 Android Turnip 빌드가 `mesa-26.0.0` 태그 고정(`.github/workflows/android-turnip-build.yml`)임은 확인. 업스트림 `tu_cmd_buffer.cc`의 해당 태그 내용은 gitlab robots 차단으로 WebFetch 불가 → A830 패치와의 diff 미실시.
 - **구현**(A1, 4b59f9e): `LAGFX_RES_LIFE=1`일 때 `g7-res-life` 리소스 수명 진단(task/ref/gen/image/format/크기/writer·reader/upload·download 해시/재생성/sampled_before_written). 매핑 표면(msurf) 쪽 해시는 미포함. PSO ref 회귀시험 `pso-ref-preserve-unit`(해석 실패 시 요청 ref 유지) 등록 → 호스트 263 OK. 혼합 MRT fetch/4x MSAA fetch는 기존 `arm64-render-compat-unit`/`arm64-msaa-guest-unit`에 이미 존재(중복 시험 미추가).
 - **구현**(A7, 미커밋→이번 커밋): Henge 캡처 옵션에 "draw 시작 번호" 입력 추가 → `LAGFX_ARM64_DUMP_DATA_DRAWS="<n>-"`, `MAX_TOTAL=256MiB`. 컴파일·화면은 CI/기기 확인 필요.
+
+## 271. 캡처 구간 진단·입력 경로·직접 부팅 표시·S23 Legacy 자동 선택 (2026-12-05)
+- 실제 그래픽 엔진 변경: lagfx 098947d. dynamic rendering은 있고 local read가 없는 GPU(S23 Adreno 740: fetch PSO 12개 미생성, 108 draw 건너뜀)에서 Legacy VkRenderPass를 기본으로 자동 선택(기능 지원 여부로 판단, 기기명 아님). LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0이면 끔. Y700/탭 S8은 이미 Legacy라 변화 없음. 호스트(lavapipe) 시험만 통과, 실제 Adreno 740 미검증.
+- 캡처/진단(화면 개선 아님): cap_window 필드, 캡처 종료 사유와 범위(per_blob_skip/draw_recording_ended/failure), exec_lost 집계, 항상 켜진 g7-exec-census, LAGFX_EXEC_TRACE, swap/pass/ref 선택 캡처.
+- 정정: 캡처 중단 원인은 총량 상한으로 확정되지 않음. 소스상 blob 총량 초과는 그 blob만 건너뛰고 draw 기록은 계속됨. draw 상한(256)은 draw 기록 시점에 소모되지만 index의 cap_draw 줄은 exec가 GPU 완료로 끝날 때 쓰여, 끝나지 않거나 실패한 exec의 draw는 index에 남지 않고 상한만 소모될 수 있음(가정). 보유한 S23 로그는 캡처 카운터가 0이라 캡처 ZIP과 같은 실행의 로그가 아닐 가능성이 있어 캡처율 22.9%/26.1%는 재검증 필요.
+- 정정(입력): S23 기록에서 key_events=0은 첫 주입 이전 값이었음. 이후 xHCI key_events 4, delivered 4, guest_consumed=yes. G7 확대창 화면 키보드(방향키)는 nativeKey가 아니라 'inject key down' → 러너 stdin → hv_vm_key 경로로, 로그의 INJECT key down code 108(KEY_DOWN)과 같은 경로임(소스 G7ExecActivity.liveKey). 따라서 방향키 입력은 게스트에 전달·소비됨. 키 시점과 GPU 명령 공백 종료(+102.7s)가 겹쳐 게스트 입력 대기 가능성이 있음(인과 미증명). JIT full flush는 총 6회, 공백 후반 22.7초는 flush 없음.
+- 원본 직접 부팅: direct-boot-used.txt 부가 기록과 경고 문구 추가. validateOriginal 불변, 기존 done 원본 유효 유지. 기기 확인 전.
+- 외부 소스(Mesa mesa-26.0.0 Turnip, UniXNU, AdrenoMetal, metal2vulkan) 비교는 실행 환경 승인 절차로 거부됨. 우회하지 않음.

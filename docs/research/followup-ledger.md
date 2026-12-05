@@ -2340,3 +2340,7 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - dummy_vb: 번들 상태에서 이 셰이더 쌍은 vertex 입력이 0개(n_vtx_inputs 0)라 256 B 대체 버퍼는 이 쌍에서는 무해. 다른 draw에서도 무해한지는 미확인.
 - 언어 선택 진입은 사용자 관찰 기준. 완료 기준을 '언어 선택 이후 화면 유지·깜빡임 제거'로 둠. 검정 화면 숨기기·이전 화면 유지 방식은 쓰지 않음.
 - APK 96d27db: Run 47487169053 성공, artifact 15919470637 ZIP sha256 386512139b60d92ad5510d57ca5cfce5571a5effb36cb38aef44aa40d0ee1d84. APK 개별 sha·서명 미확인.
+
+## 279. 병렬 개발 착수, 96d27db APK 개별 정보 (2026-12-05)
+- APK 96d27db(Run 47487169053)의 개별 정보는 CI 로그(build-info 단계)에서 확인: apk_sha256 0c02d2dcf3aa466075fdd0a4bd5152e4f988d40908b810568ab05d63c0164965, versionCode 29225163, versionName 0.2+96d27db, signing_cert_sha256 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec(이전 Recovery APK와 같은 인증서 = 기존 앱에 덮어쓰기 가능), artifact 일관성 검사 통과. CI는 이미 build-info.txt에 이 값들을 기록하므로 별도 CI 개선은 불필요(이전 '미확인'은 아티팩트 다운로드 차단 때문이었고 로그로 해결).
+- 에이전트 착수(파일 소유권 분리, git 쓰기 금지): A5 구/신 변환기 픽셀 동등성 시험(tests/, examples/ 신규), A2 일반 Compute 실행기 실제 Dispatch(arm64_compute.*와 신규 시험), A6 마우스 포인터 피드백 정지·좌표 오차(host/touch_input.*, input_inject.*). 결과는 도착 후 별도 기록. 이 항목은 착수 기록이며 구현 성과로 세지 않음.

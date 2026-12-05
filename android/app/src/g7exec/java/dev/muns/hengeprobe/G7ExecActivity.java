@@ -44,7 +44,7 @@ public class G7ExecActivity extends Activity {
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
     private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
-    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button restoreBtn; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
+    private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button restoreBtn, recExpBtn; private LinearLayout storageBox; private Button storageToggle; private TextView cloneHint; private volatile int cloneCountCache = 0, cowCountCache = 0; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
@@ -182,7 +182,7 @@ public class G7ExecActivity extends Activity {
         cowMakeBtn.setOnClickListener(v -> confirmCowMake());
         cowResetBtn = new Button(this); cowResetBtn.setText("저용량 복제본 초기화 (변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
         cowResetBtn.setOnClickListener(v -> confirmCowReset());
-        Button recExpBtn = new Button(this); recExpBtn.setText("macOS 복구 모드 실행 (실험 · 저용량 복제본만)"); root.addView(recExpBtn);
+        recExpBtn = new Button(this); recExpBtn.setText("macOS 복구 모드 실행 (실험 · 저용량 복제본만)"); root.addView(recExpBtn);
         recExpBtn.setOnClickListener(v -> chooseRecoveryExp());
         Button recRestoreBtn = new Button(this); recRestoreBtn.setText("기존 부팅 설정 복원(백업에서 · 이 복제본의 NVRAM만)"); root.addView(recRestoreBtn);
         recRestoreBtn.setOnClickListener(v -> chooseRecoveryRestore());
@@ -343,7 +343,7 @@ public class G7ExecActivity extends Activity {
             stepBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); stepBar.setMax(100); stepBar.setVisibility(View.GONE); card.addView(stepBar);
             isoMain = new Button(this); isoMain.setAllCaps(false); isoMain.setVisibility(View.GONE); card.addView(isoMain);
             isoMain.setOnClickListener(v -> { G7UiPolicy.PairAction a = pairCache; if (a != G7UiPolicy.PairAction.NONE) confirmIsolate(a); });
-            restoreBtn = new Button(this); restoreBtn.setAllCaps(false); restoreBtn.setText("설치 환경 테스트 · 상태 확인"); card.addView(restoreBtn);   // always shown; what it offers depends on the pair state, not on the IPSW file
+            restoreBtn = new Button(this); restoreBtn.setAllCaps(false); restoreBtn.setText("설치 상태 확인"); card.addView(restoreBtn);   // always shown; what it offers depends on the pair state, not on the IPSW file
             restoreBtn.setOnClickListener(v -> openRestoreMenu());
             prepBtn = new Button(this); prepBtn.setAllCaps(false); prepBtn.setText("macOS 설치 파일 다운로드"); card.addView(prepBtn);
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
@@ -356,7 +356,13 @@ public class G7ExecActivity extends Activity {
             java.util.List<View> keep = java.util.Arrays.asList(titleV, status, cloneBar, consent, start, cancel);
             java.util.List<View> move = new ArrayList<>();
             for (int i = 0; i < root.getChildCount(); i++) { View v = root.getChildAt(i); if (!keep.contains(v)) move.add(v); }
-            for (View v : move) { root.removeView(v); adv.addView(v); }
+            // storage management (isolate / delete / usage) is its own fold, separate from the developer diagnostics
+            storageBox = new LinearLayout(this); storageBox.setOrientation(LinearLayout.VERTICAL); storageBox.setVisibility(View.GONE);
+            int sFrom = move.indexOf(isoConsent), sTo = move.indexOf(delClone);
+            java.util.List<View> storageViews = new ArrayList<>();
+            if (sFrom >= 0 && sTo >= sFrom) storageViews.addAll(move.subList(sFrom, sTo + 1));
+            storageViews.add(cowResetBtn);
+            for (View v : move) { root.removeView(v); if (storageViews.contains(v)) storageBox.addView(v); else adv.addView(v); }
             // order on the card: 1 install files (IPSW / ROM / ECID), 2 restore (status / test / new restore), then the real restore button below it (start)
             card.removeView(prepBtn); card.removeView(prepText); card.removeView(prepStop);
             card.addView(prepBtn, card.indexOfChild(restoreBtn)); card.addView(prepText, card.indexOfChild(restoreBtn)); card.addView(prepStop, card.indexOfChild(restoreBtn));
@@ -367,13 +373,19 @@ public class G7ExecActivity extends Activity {
             final float dpc = getResources().getDisplayMetrics().density; cloneCard.setPadding(0, (int) (8 * dpc), 0, (int) (8 * dpc));
             TextView cloneHead = new TextView(this); cloneHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); cloneHead.setText("3. 복제본 관리 (선택 사항 · 원본은 읽기만)"); cloneCard.addView(cloneHead);
             View[] cloneViews = { cloneBtn, cowMakeBtn, cloneFromBtn };
+            cloneHint = new TextView(this); cloneHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); cloneCard.addView(cloneHint);
             for (View cv : cloneViews) { adv.removeView(cv); cloneCard.addView(cv); }
             TextView bootHead = new TextView(this); bootHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); bootHead.setText("4. macOS 실행"); cloneCard.addView(bootHead);
-            View[] bootViews = { cbtn, directBtn, recExpBtn, cbStop };
-            for (View bv : bootViews) { adv.removeView(bv); cloneCard.addView(bv); }
+            card.removeView(autoBootBtn);
+            View[] bootViews = { autoBootBtn, cbtn, directBtn, recExpBtn, cbStop };
+            for (View bv : bootViews) { adv.removeView(bv); storageBox.removeView(bv); cloneCard.addView(bv); }
             root.addView(cloneCard, root.indexOfChild(cancel) + 1);
             advToggle = new Button(this); advToggle.setAllCaps(false);
-            root.addView(advToggle, root.indexOfChild(cloneCard) + 1);
+            storageToggle = new Button(this); storageToggle.setAllCaps(false); storageToggle.setText("저장공간 관리 ▼");
+            storageToggle.setOnClickListener(v -> { boolean o = storageBox.getVisibility() != View.VISIBLE; storageBox.setVisibility(o ? View.VISIBLE : View.GONE); storageToggle.setText(o ? "저장공간 관리 ▲ 접기" : "저장공간 관리 ▼"); });
+            root.addView(storageToggle, root.indexOfChild(cloneCard) + 1);
+            root.addView(storageBox, root.indexOfChild(storageToggle) + 1);
+            root.addView(advToggle, root.indexOfChild(storageBox) + 1);
             root.addView(adv, root.indexOfChild(advToggle) + 1);
             start.setText("macOS 설치 시작");
             advToggle.setOnClickListener(v -> setAdvanced(adv.getVisibility() != View.VISIBLE));
@@ -1463,7 +1475,7 @@ public class G7ExecActivity extends Activity {
             }
             if (k == 0) { autoBootFlow(); return; }   // COW + normal boot: make a COW (original or clone as base), then the boot dialog
             recLevelPre = k == 1 ? 6 : 3;
-            if (G7CowClone.listValid(privDir).isEmpty()) { status.setText("먼저 COW 복제본을 만드세요. 만든 뒤 같은 메뉴에서 다시 고르면 됩니다."); confirmCowMake(); return; }
+            if (G7CowClone.listValid(privDir).isEmpty()) { status.setText("먼저 저용량(COW) 복제본을 만드세요. 만든 뒤 같은 메뉴에서 다시 고르면 됩니다."); confirmCowMake(); return; }
             chooseRecoveryExp();
         }).show();
     }
@@ -1577,7 +1589,7 @@ public class G7ExecActivity extends Activity {
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복원이 실행 중입니다. 끝난 뒤에 하세요."); return; }
         final List<File> cows = G7CowClone.listValid(privDir);
         final List<File> withBackup = new java.util.ArrayList<>(); for (File c : cows) if (G7RecoveryExp.newestBackup(c, getFilesDir()) != null) withBackup.add(c);
-        if (withBackup.isEmpty()) { status.setText("NVRAM 백업이 있는 COW 복제본이 없습니다(백업은 'Recovery 부팅'을 시작할 때 만들어집니다)."); return; }
+        if (withBackup.isEmpty()) { status.setText("NVRAM 백업이 있는 COW 복제본이 없습니다(백업은 'macOS 복구 모드 실행'을 시작할 때 만들어집니다)."); return; }
         final String[] names = new String[withBackup.size()]; for (int i = 0; i < names.length; i++) names[i] = withBackup.get(i).getName() + " · 백업 " + G7RecoveryExp.newestBackup(withBackup.get(i), getFilesDir()).getName();
         new AlertDialog.Builder(this).setTitle("기존 부팅 설정 복원").setItems(names, (d, w) -> {
             final File clone = withBackup.get(w); final File bak = G7RecoveryExp.newestBackup(clone, getFilesDir());
@@ -1602,7 +1614,7 @@ public class G7ExecActivity extends Activity {
     private void chooseRecoveryExp() {
         if (G7CloneBoot.hasLive() || G7CloneProgress.current().running) { status.setText("복제본 부팅 또는 복원이 실행 중입니다. 끝난 뒤에 하세요."); return; }
         final List<File> cows = G7CowClone.listValid(privDir);
-        if (cows.isEmpty()) { status.setText("부팅할 COW 복제본이 없습니다. 먼저 'COW 복제본 만들기'로 기준(예: clone-004)의 복제본을 만드세요."); return; }
+        if (cows.isEmpty()) { status.setText("부팅할 COW 복제본이 없습니다. 먼저 '저용량 복제본 만들기'로 기준(예: clone-004)의 복제본을 만드세요."); return; }
         final String[] bases = new String[cows.size()];
         int pre = cows.size() - 1;   // newest by name unless a clone was just made or prepared
         for (int i = 0; i < cows.size(); i++) {
@@ -1756,7 +1768,7 @@ public class G7ExecActivity extends Activity {
     private void openRestoreMenu() {
         final G7ExecLauncher.Preflight pf = pfCache; final G7UiPolicy.PairAction pa = pairCache;
         G7ExecLauncher.Run r = G7ExecLauncher.current(); final boolean live = r != null && !r.finished();
-        status.setText("복원 상태를 읽는 중…");
+        status.setText("설치 상태를 읽는 중…");
         bg.execute(() -> {
             final java.util.List<String> deps = G7Storage.cowDependents(new File(privDir, "clones"), G7Storage.ORIGINAL_BASE);
             runOnUiThread(() -> {
@@ -1764,11 +1776,11 @@ public class G7ExecActivity extends Activity {
                 boolean ready = pf != null && pf.ipsw && pf.rom && pf.ecid;
                 final G7UiPolicy.RestoreOffer offer = G7UiPolicy.restoreOffer(live, pa, ready, deps, new File(privDir, "clones").exists());
                 String msg = G7UiPolicy.restoreStatus(pa, pf != null && pf.ipsw, pf != null && pf.rom, pf != null && pf.ecid, deps);
-                AlertDialog.Builder db = new AlertDialog.Builder(this).setTitle("macOS 복원").setNegativeButton("닫기", null);
+                AlertDialog.Builder db = new AlertDialog.Builder(this).setTitle("macOS 설치 상태").setNegativeButton("닫기", null);
                 switch (offer) {
                     case NONE_RUNNING: msg += "\n복원이 진행 중입니다. 진행 화면에서 확인하거나 취소할 수 있습니다."; break;
-                    case PREPARE_FIRST: msg += "\n먼저 '설치 파일 준비'로 없는 항목을 준비하세요."; db.setPositiveButton("설치 파일 준비", (d, w) -> confirmPrep()); break;
-                    case START_NEW: msg += "\n새 복원은 설치 디스크·AUX를 만들고 Apple 서버에 요청합니다."; db.setPositiveButton("새 복원…", (d, w) -> confirmNewRestore()); break;
+                    case PREPARE_FIRST: msg += "\n먼저 'macOS 설치 파일 다운로드'로 없는 항목을 준비하세요."; db.setPositiveButton("설치 파일 다운로드", (d, w) -> confirmPrep()); break;
+                    case START_NEW: msg += "\n새 복원은 설치 디스크·AUX를 만들고 Apple 서버에 요청합니다."; db.setPositiveButton("새로 설치…", (d, w) -> confirmNewRestore()); break;
                     case RECOVER_ISOLATION: msg += "\n끝나지 않은 격리를 먼저 복구해야 합니다."; db.setPositiveButton("격리 복구", (d, w) -> confirmIsolate(pa)); break;
                     case BLOCKED_BY_COW: msg += "\n보관(격리)할 수 없습니다: 위 COW 복제본이 이 복원본을 기준으로 쓰고 있어 복원본을 옮기면 복제본이 깨집니다. 새 복원은 그 복제본을 정리한 뒤에만 가능하며, 지금은 아무것도 옮기거나 지우지 않습니다."; break;
                     case UNREADABLE: msg += "\n상태를 읽을 수 없는 복원본은 옮기거나 지우지 않으므로 새 복원도 제안하지 않습니다. 앱 오류·종료 기록을 내보내 확인하세요."; break;
@@ -1783,8 +1795,8 @@ public class G7ExecActivity extends Activity {
     /** Explicit consent for a new restore (its own box, never remembered), then the same start as the advanced button. */
     private void confirmNewRestore() {
         final CheckBox cb = new CheckBox(this); cb.setText("설치 디스크·AUX 생성, 저장소 쓰기, Apple 서버 요청을 포함하는 실제 복원 실행에 동의합니다.");
-        new AlertDialog.Builder(this).setTitle("새 macOS 복원").setView(cb).setNegativeButton("취소", null)
-                .setPositiveButton("복원 시작", (d, w) -> { consent.setChecked(cb.isChecked()); startRestore(); }).show();
+        new AlertDialog.Builder(this).setTitle("새 macOS 설치").setView(cb).setNegativeButton("취소", null)
+                .setPositiveButton("설치 시작", (d, w) -> { consent.setChecked(cb.isChecked()); startRestore(); }).show();
     }
 
     private void confirmIsolate(final G7UiPolicy.PairAction a) {
@@ -2369,6 +2381,7 @@ public class G7ExecActivity extends Activity {
                 boolean have = false; for (String n : G7Isolation.NAMES) if (new File(privDir, n).exists()) have = true;
                 pa = G7UiPolicy.pairAction(have, G7Storage.stateOf(new File(privDir, "g7_state.txt")), G7Isolation.pending(privDir));
                 us = G7Storage.currentPairUsage(privDir, SIZER);
+                cloneCountCache = G7CloneBoot.listValid(privDir).size(); cowCountCache = G7CowClone.listValid(privDir).size();
             } catch (RuntimeException e) { /* the card keeps its last content */ }
             final G7ExecLauncher.Preflight pf2 = pf; final G7UiPolicy.PairAction pa2 = pa; final String us2 = us;
             runOnUiThread(() -> {
@@ -2455,6 +2468,14 @@ public class G7ExecActivity extends Activity {
         if (!pt.contentEquals(prepBtn.getText())) prepBtn.setText(pt);
         int bv = !live && !prepRunning && pairCache == G7UiPolicy.PairAction.KEEP_DONE ? View.VISIBLE : View.GONE;   // step 4 only for a finished install pair
         if (autoBootBtn.getVisibility() != bv) autoBootBtn.setVisibility(bv);
+        // availability by state: creating a clone / running the original needs a finished install pair; running a clone needs a valid one (an existing valid clone stays runnable)
+        boolean idle = !live && !prepRunning && !G7CloneBoot.hasLive() && !G7CloneProgress.current().running;
+        boolean doneOrig = pairCache == G7UiPolicy.PairAction.KEEP_DONE;
+        int nClones = cloneCountCache, nCow = cowCountCache;
+        cloneBtn.setEnabled(idle && doneOrig); cowMakeBtn.setEnabled(idle && (doneOrig || nClones > 0)); cloneFromBtn.setEnabled(idle && nClones > 0);
+        cbtn.setEnabled(idle && (nClones > 0 || nCow > 0)); directBtn.setEnabled(idle && doneOrig); recExpBtn.setEnabled(idle && nCow > 0);
+        String hint = doneOrig ? "" : (nClones > 0 || nCow > 0) ? "설치가 끝난 원본이 없어 새 복제본 만들기와 원본 실행은 사용할 수 없습니다. 기존 복제본은 실행할 수 있습니다." : "macOS 설치가 끝나야 복제본을 만들거나 실행할 수 있습니다.";
+        if (!hint.contentEquals(cloneHint.getText())) { cloneHint.setText(hint); cloneHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE); }
         String t = b.toString();
         if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
         updateRunScreen();
@@ -2640,7 +2661,7 @@ public class G7ExecActivity extends Activity {
         }, "g7-prep").start();
     }
 
-    private void setAdvanced(boolean open) { adv.setVisibility(open ? View.VISIBLE : View.GONE); advToggle.setText(open ? "자세히 보기 / 고급 설정 ▲ 접기" : "자세히 보기 / 고급 설정 ▼"); if (open) showSummary(); }
+    private void setAdvanced(boolean open) { adv.setVisibility(open ? View.VISIBLE : View.GONE); advToggle.setText(open ? "고급 설정 및 진단 ▲ 접기" : "고급 설정 및 진단 ▼"); if (open) showSummary(); }
 
     /** The keyboard / mouse dock exists only while a clone boot runs (never during a restore or when nothing runs). */
     private void updateDock() {

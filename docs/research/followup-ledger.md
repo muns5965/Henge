@@ -2358,3 +2358,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 추가 발견(범용 미스컴파일): `getelementptr %struct, ptr %buf, i64 N, ...` 처럼 구조체 buffer 인자에 0이 아닌 첫 인덱스를 쓰면 첫 인덱스가 조용히 버려져 항상 원소 0을 읽었음(ext[1].left가 ext[0] 읽음). 이제 해당 인자를 { struct[] } Block으로 선언. 렌더(vs/fs)에도 영향이 있을 수 있는 수정이라 실제 화면 영향은 기기 검증 필요.
 - 층별 중복 decoration(OpMemberDecorate 중복) 오류를 전역 dedup으로 수정.
 - 아직: sampler table(tag 204) 미해석(기본 샘플러 사용), 비균일 소스 샘플링과 실제 3840x2160 BGRA 표면은 미검증, 호스트(lavapipe)만 확인, 기기 미검증. 입력/Recovery 항목 변경 없음.
+
+## 282. 구조체 배열 GEP 수정 영향 전수 조사 (2026-12-05)
+- 방법: 수정된 번역기에 로그(g7-gep-structarray)를 넣고 저장소 AIR 234개와 S23/S26 기기 캡처 VS/FS 20개(거대 fs 포함)를 재번역.
+- 결과: 구조체 배열 경로를 타는 셰이더 0개. 즉 이 수정은 기존에 확보된 렌더 셰이더의 출력을 바꾸지 않았고, Y700/S26 화면 깨짐의 원인이라는 증거는 없음. 실제 컴퓨트 커널(VTMTSComputeFunction)만 해당.
+- 정수 shufflevector 수정의 렌더 영향은 이번에 별도 집계하지 않음(미조사).
+- APK 230df62 서명 인증서 SHA-256: eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec (ad6b072와 동일, 덮어쓰기 설치 가능).
+- 아직: tag 204 샘플러 테이블, 비균일 컴퓨트 입력 시험, 후속 렌더패스 연결, 기기 검증.

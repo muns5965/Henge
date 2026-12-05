@@ -143,6 +143,7 @@ public final class G7CloneBoot {
     static volatile boolean noRasterOrder = false;   // noRasterOrder: LAGFX_VK_NO_RASTER_ORDER=1 (experiment: do not enable VK_EXT/ARM rasterization-order attachment access, so the framebuffer-fetch pipelines are built without the raster-order flag; default OFF, never remembered)
     /** Render path: 0 = automatic (the library picks Legacy VkRenderPass only when the device has dynamic rendering but no local read: default), 1 = keep Dynamic (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0), 2 = force Legacy (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1). Never remembered. */
     static volatile int renderPath = 0;
+    static volatile boolean oldDispatch = false;   // LAGFX_DISPATCH_ACYCLIC=0: old state-machine shader lowering for comparison; default OFF, never remembered
     static final String[] RENDER_PATH_LABELS = {"자동 (기본: Local Read가 없는 GPU만 Legacy)", "Dynamic 유지 (자동 Legacy 끔)", "Legacy 강제"};
     static volatile boolean autoLegacyExp = false;   // legacy name, unused: the library default is automatic now   // LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=1 (experiment: VkRenderPass backend when the device has dynamic rendering but no local read; default OFF, never remembered)
     static volatile boolean rgb541Exp = false;   // LAGFX_422F_RGB541=1 (experiment: convert '422f' surfaces requested as Metal format 541 to RGB; assumed semantics, no write-back; default OFF, never remembered)
@@ -241,6 +242,8 @@ public final class G7CloneBoot {
         if (rgb541Exp && gpuExec) env.put("LAGFX_422F_RGB541", "1");
         note.append("rgb541=" + (rgb541Exp && gpuExec ? "ON (LAGFX_422F_RGB541=1; experiment)" : "OFF") + "; ");
         note.append("compute=" + (computeExp && gpuExec ? "ON (LAGFX_ARM64_COMPUTE=1; experiment: some compute record layouts are assumed, not verified on a device)" : computeExp ? "OFF (requested, but GPU exec is OFF: compute needs it)" : "OFF (unset)") + "; ");
+        env.remove("LAGFX_DISPATCH_ACYCLIC"); if (oldDispatch) env.put("LAGFX_DISPATCH_ACYCLIC", "0");
+        note.append("shader_lowering=" + (oldDispatch ? "OLD state machine (LAGFX_DISPATCH_ACYCLIC=0)" : "default (acyclic functions as structured branches)") + "; ");
         env.remove("LAGFX_VK_NO_RASTER_ORDER");   // an inherited value must not switch the experiment on
         if (noRasterOrder) env.put("LAGFX_VK_NO_RASTER_ORDER", "1");
         note.append("raster_order=" + (noRasterOrder ? "OFF (LAGFX_VK_NO_RASTER_ORDER=1; experiment: framebuffer fetch without rasterization-order access, overlapping fragments may read stale values)" : "default (device decides)") + "; ");

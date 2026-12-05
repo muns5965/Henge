@@ -2236,3 +2236,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
   - **새 사실(093546-352 로그 직접 확인)**: ① display-policy 전이: swap 1 비검 → 2 검 → … → **swap 30 비검(마지막 비검은 화면) → swap 34 검(키 입력 후 첫 검은 swap)**; swap 31~33은 전이 기록이 없어 비검 유지. ② no_pipeline 108 draw의 시간대(multi_pairs)는 모두 ~0.2–39.8 s로 **키 입력 이후(≥102 s)에는 없음** → Fetch 12건 누락은 방향키 이후 검은 화면(swap 34)의 직접 원인 후보에서 약해짐(그 구간 draw는 이미 본 PSO 조합이라 'new' 로그가 없고 ok였을 가능성이 큼, 확정 아님). ③ 이 실행은 GPU 덤프 OFF라 mapping 1·3의 픽셀·생성 경로는 이 자료로 추적 불가 → swap 32~34 구간을 Render Replay/덤프로 캡처해야 함(LAGFX_ARM64_DUMP_DATA_DRAWS 범위 지정 가능).
   - **그래픽 시험**: mrt 회귀시험을 BGRA8 + RGBA16Float(S23 로그의 렌더 타깃 포맷), 명시적 기대 바이트(clear (0,0,1,1), FS 색 (1,0,0,1))로 확장, dynamic/legacy 양쪽 통과(lagfx f99a957). 마스크 끄면 실패하는 판별력 유지. 아직 없음: LOAD/STORE 보존, Dynamic-Legacy 결과 비교, 혼합 포맷 fetch, MSAA fetch.
 
+
+## 264 — pass 62 ±1 차이 분류 + Replay SKIP 분류 (lagfx 커밋 위 참조)
+- pass 62 slot0 "1047814/1048320 differ, worst 1"은 **알파 채널만** 다름. RGB는 캡처·재생 모두 546행 전부 0(검은색), 알파는 캡처 1.0 / 재생 0. 원인: load=1이지만 pre 이미지 blob이 캡처되지 않아(pre blob=0) 재생이 0에서 시작. 렌더 오류의 증거 아님(단, RGB 전부 검정이라 이 패스는 판별력도 없음 — 기기에서도 해당 546행은 검정).
+- render-replay: RGB/알파 최대차 분리 보고, 캡처의 비검정 픽셀 수 보고, pre 미캡처 + 알파만 차이 + 전부 검정이면 PARTIAL(78)로 분류.
+- SKIP 20개 분류: 텍스처 포맷 미지원 3(pass 1/4/12), 홀수 pass 39~71 17개는 slot0/1 post 이미지 없음(재생 PNG만).
+- 새로 보임(미조사): pass 28~38 slot1에서 worst inf(캡처 쪽 NaN/Inf 추정) 90400픽셀; pass 2/7/8/13/14 소수 픽셀 1/255 차이(반올림 추정). 후속 분석 대상.

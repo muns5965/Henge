@@ -2467,3 +2467,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 거대 FS(e4e35468, 304,584 B) spirv-opt 실험(tools/spv-opt-experiment.sh): -O 905,384 B(함수 1개로 인라인), -Os 897,540 B, 로컬 SSA+DCE 313,900 B, DCE 304,584 B(변화 없음), 모두 spirv-val 통과 → 도구 최적화는 크기를 줄이지 못함. 기기 판정이 필요한 spirv-reduce 계열은 이미 기기 하네스(G7PipeRepro, VM 없이 번들 재빌드)와 축소 사다리(M0–M22, XN/XG 행 최대 400)로 수행됐고 전부 -13(docs/research/reduce-round2.md, uber-13-host-analysis.md). 새 후보 없음.
 - 정정 수용: Y700의 no_pipeline 47건(1.0%)이 화면에서 맡는 역할은 미확인(RT 960×24 / 783×43 / 800×600 / 480×442 / 1920×24 / 64×64 / 1920×1080 fmt97 pass 63 포함). "주원인이 아니다"는 철회, "draw 비율 1%, 역할 미확인"으로 기록.
 - `90d72dd` APK 성공(run 47541500977, artifact henge-g7-lagfx-test-apk ZIP sha256 9a326f1630df4e0dc5ecccd826352bfc141382822c7a8cbe682148ea98239673).
+
+299. **장치 락(dev_mu) 소스 감사와 단계 설계(검토: GPT, 락 축소 착수 요구)** — 종류: 소스 분석·설계(코드 변경 없음). 문서: docs/research/device-lock-narrowing-design.md.
+- [V] 락 소유: core/machine.c가 self_locked가 아닌 모든 MMIO에 기계 전체 `dev_mu`(비재귀)를 건다. lagfx gfx 창은 self_locked가 아니므로 doorbell 한 번의 drain(exec_end/파이프라인 빌드/write-back 전부)이 dev_mu 안에서 실행되고, 그동안 모든 vCPU의 xHCI/virtio MMIO가 대기한다. CPU0 tick(`tick_locked`)도 dev_mu 안에서 lagfx poll을 호출한다. lagfx 쪽에는 drain/poll/signal을 직렬화하는 자체 mutex가 없다(teardown 가드만).
+- [V] 단순히 doorbell을 dev_mu 밖으로 빼면 안 되는 이유: 라이브러리 콜백(display hook → hv_pvg_lite_command, surface hook, display_cause → signal_display)이 dev_mu로 보호되는 pvg_lite 상태를 만지므로 lagfx_mu→dev_mu와 tick의 dev_mu→lagfx_mu가 교차(교착), dev_mu는 비재귀. pvg_lite.c는 Apple 헤더라 이 호스트에서 빌드 불가 → 락 변경은 기기 실행으로만 검증 가능.
+- [V] 대기 시간 단축은 해법이 아님: exec 대기 중(PENDING)에 들어온 새 exec은 `busy_skipped`로 버려진다(draw 손실).
+- 단계안: 0 계측(완료) → 1 콜백을 자체 락 큐/원자 비트로 분리해 역전 제거 → 2 lagfx_mu + tick trylock + 환경변수(HV_PVG_LAGFX_OWNLOCK, 기본 OFF) → 3 기기에서 dev_waits/입력 지연 비교.
+- 정직한 기대치: write-back OFF 기본 설정에서 측정된 락 보유는 작다(pipe_build 39 ms, pipe_fail 435 ms 1회). 7.7 s/5.6 s exec_end는 immediate write-back 실행이거나 0바이트 장시간 건(단계 분해 미확인). 따라서 1순위는 write-back 모드 선택과 0바이트 장시간 건의 x_submit/x_wait/x_finish 분해이고, 락 축소는 입력 응답성 개선이지 해당 호출을 짧게 하지 못한다.
+- `90d72dd` APK(로그의 aapt2/apksigner 줄): versionCode 29262059, versionName 0.2+90d72dd, 서명 인증서 SHA-256 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec(이전과 동일), ZIP sha256 9a326f16…9673.

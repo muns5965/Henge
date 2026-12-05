@@ -243,10 +243,27 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "^package:" | cut -c1-200
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | grep -i "SHA-256" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ -z "${KEYSTORE_FILE:-}" ]; then echo "::warning::TEST APK signed with a temporary key: it will NOT install over the existing app"; echo "- TEST APK: TEMPORARY key (not installable over the existing app)" >> "$GITHUB_STEP_SUMMARY"; else echo "- TEST APK: signed with the project keystore" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: "Test APK: write build-info.txt (sha256, signing cert, versionCode, commits) and print it"
+        run: |
+          APK=android/app/build/outputs/apk/g7start/app-g7start.apk
+          OUT=android/app/build/outputs/apk/g7start/build-info.txt
+          {
+            echo "apk: app-g7start.apk"
+            echo "apk_sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo "$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E '^package:' | sed -E "s/.*name='([^']*)'.*versionCode='([^']*)'.*versionName='([^']*)'.*/package: \1\nversionCode: \2\nversionName: \3/")"
+            echo "$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | grep -i 'certificate SHA-256' | head -1 | sed -E 's/^Signer #[0-9]+ certificate SHA-256 digest/signing_cert_sha256/')"
+            echo "henge_commit: ${GITHUB_SHA}"
+            echo "lagfx_commit: ${LAGFX_SHA}"
+            echo "actions_run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            if [ -z "${KEYSTORE_FILE:-}" ]; then echo "signing_key: TEMPORARY (will not install over the existing app)"; else echo "signing_key: project keystore"; fi
+          } | tee "$OUT"
+          { echo '```'; cat "$OUT"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: henge-g7-lagfx-test-apk
-          path: android/app/build/outputs/apk/g7start/app-g7start.apk
+          path: |
+            android/app/build/outputs/apk/g7start/app-g7start.apk
+            android/app/build/outputs/apk/g7start/build-info.txt
           retention-days: 30
       - name: Show the start APK's package, versionCode and certificate (only when it is published)
         if: ${{ inputs.publish_start == true }}

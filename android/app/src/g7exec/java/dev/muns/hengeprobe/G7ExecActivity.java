@@ -1029,10 +1029,10 @@ public class G7ExecActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
         });
         final android.widget.Spinner usbSp = new android.widget.Spinner(this); usbSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, um));
-        final android.widget.Spinner bmSp = new android.widget.Spinner(this); bmSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7BootMode.LABELS)); bmSp.setSelection(G7BootMode.NORMAL);   // never remembered; Recovery/auto are listed but unconfirmed (G7BootMode): the start is refused with the reason
-        final TextView bmNote = new TextView(this); bmNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); bmNote.setText(G7BootMode.note(G7BootMode.NORMAL));
+        final android.widget.Spinner bmSp = new android.widget.Spinner(this); bmSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[]{"시작할 때 선택 (일반 / Recovery)"})); bmSp.setSelection(0);   // never remembered; Recovery/auto are listed but unconfirmed (G7BootMode): the start is refused with the reason
+        final TextView bmNote = new TextView(this); bmNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); bmNote.setText("일반 부팅인지 Recovery 부팅인지는 시작 버튼을 누른 뒤 묻습니다. 기억하지 않습니다.");
         bmSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { bmNote.setText(G7BootMode.note(i)); bmNote.setTextColor(G7BootMode.confirmed(i) ? 0xFF555555 : 0xFF9A6700); }
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { }
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
         });
         final android.widget.Spinner limSp = new android.widget.Spinner(this); limSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lm));

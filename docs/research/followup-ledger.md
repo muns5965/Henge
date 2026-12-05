@@ -2315,3 +2315,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 영향: 이 진단은 음수 채널도 비검정으로 셌음(표시는 0으로 clamp). "비검정 99.99%"는 과대. 수정: 음수 채널은 검정 처리(lagfx 69856af). 이전 로그의 비율은 신뢰 불가, 재측정 필요. 실제 화면 정확성 여전히 미확인.
 - 구조화 변환 호스트 비교(S26 pipefail 번들 fs.bc, air-pair-translate): 구 fs 255,588 B / OpLoopMerge 14 / OpSwitch 14 / 13,819줄 → 신 fs 292,332 B / 루프 1 / OpSwitch 1 / 16,584줄(+14%, 크기는 줄지 않음). vs 7,628→8,164 B. spirv-val 둘 다 통과, lavapipe 파이프라인 생성 둘 다 약 3초 성공(구/신). Qualcomm -13과 Turnip hang은 호스트에서 재현 불가, 기기 확인 필요. 픽셀 동등성 미검증.
 - APK f92fbb5: Run 47482223757, artifact 15916773833(henge-g7-lagfx-test-apk) ZIP sha256 abed3db5…f5634(API digest로 확인), lagfx dbf3df6 포함(워크플로 로그), Recovery 8ad99c9 포함(조상 확인). APK 개별 sha/versionCode/인증서는 다운로드 차단으로 미확인.
+
+## 275. 5498f59 CI 확인, 부팅 모드 스피너 정리, 남은 루프 위치 (2026-12-05)
+- CI 직접 확인: 5498f59 Android G7 lagfx APK(run 47483650955) / IPA(47483650953) 성공. ZIP sha256·artifact id는 GPT 보고 값(15917825947, 0aa6e526…bacde53)이며 이 세션에서는 API digest 재확인 전. APK 개별 sha·versionCode·인증서 미확인(다운로드 차단).
+- 정리: 시작 대화상자의 낡은 "부팅 모드" 스피너(Recovery 미확정·사용 불가 항목)를 한 항목 "시작할 때 선택 (일반 / Recovery)"로 대체. 실제 선택은 시작 버튼 후 askBootMode가 담당. G7BootMode.LABELS는 시험·로그 라벨용으로 유지. 소스 규칙 검사 통과, 안드로이드 컴파일은 CI 확인 필요.
+- 신 변환기 fs에 남은 루프 1개: 함수 %223(vec4 반환, 약 1,550줄), OpSwitch 85+ 케이스, 반복 상한 65536. 이름 정보가 없어 AIR 함수명은 미확인. 이 함수의 CFG에 실제 순환이 남아 구조화되지 않은 것으로 추정(미증명). 루프 유지 이유와 픽셀 동등성은 후속 분석.

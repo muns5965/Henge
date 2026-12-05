@@ -158,6 +158,9 @@ int main(void) {
       EXPECT(count("B0v") == 1 && j.abs_mismatch == 1 && j.abs_resent >= 2 && strstr(lg, "clicking anyway (non-strict)"), "never agrees, non-strict: re-sends, then exactly one logged click (resent=%d): %s", j.abs_resent, ev);
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
       EXPECT(count("B0v") == 0 && j.strict_skipped == 1 && strstr(lg, "differs from the target"), "never agrees, strict: no click: %s", ev);
+      /* a stalled guest is not flooded: over the 2.5 s deadline the re-sends back off (20,40,80,... ms) */
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
+      EXPECT(j.abs_resent >= 3 && j.abs_resent <= 9 && count("B0v") == 1, "re-sends back off: %d position reports over the deadline (not ~125)", j.abs_resent);
       /* the re-send itself is refused: no click through the dead tablet; the job continues on the relative loop */
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 1; ab_fail_after = 1; run(&j, 1, 4000); ab_lag = 0; ab_fail_after = -1;
       EXPECT(strstr(lg, "no longer usable") && nmv > 0 && count("B0v") == 1 && count("A(400,300") == 1, "re-send refused: relative fallback (%d moves), one click: %s", nmv, ev);

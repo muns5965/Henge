@@ -1218,7 +1218,8 @@ int hv_vm_pointer(int *x, int *y) {
     if (at == 0xffffffff) return -1;
     /* 0,0 is also what an untouched (zeroed) page reads as: until the guest has reported any other position at least once, 0,0 is "the guest never wrote it", not a real origin, so it is
        not offered as feedback (the pointer then runs on dead reckoning, honestly marked as an estimate). Once a non-zero position was seen, 0,0 is a real top-left again. */
-    static atomic_int ever_written;
+    static atomic_int ever_written; static _Atomic(const void *) ever_page;   /* tied to the display page: a new page (VM / display re-created) starts over */
+    if (atomic_exchange_explicit(&ever_page, (const void *)page, memory_order_relaxed) != (const void *)page) atomic_store_explicit(&ever_written, 0, memory_order_relaxed);
     if (at != 0) atomic_store_explicit(&ever_written, 1, memory_order_relaxed);
     else if (!atomic_load_explicit(&ever_written, memory_order_relaxed)) return -1;
     *x = (int)(at & 0xffff), *y = (int)(at >> 16);

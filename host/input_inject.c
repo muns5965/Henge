@@ -208,7 +208,12 @@ static void finish(HvInject *j) { j->active = 0; j->jobs_done++; }
 
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     hv_touch_pointer(&j->touch, known, px, py);
-    if (!(j->active && j->abs_job)) hv_touch_tick(&j->touch, now);   /* an absolute job owns the pointer: the relative closed loop must not move it */
+    {   /* an absolute job owns the pointer: the relative closed loop must not move it - neither while it runs nor in the cycle that is about to start it */
+        int abs_now = j->active && j->abs_job;
+        int abs_next = !j->active && j->qhead != j->qtail && j->sink.mouse_abs && j->dw > 0 && j->dh > 0 && j->q[j->qhead % HV_INJECT_QUEUE].x >= 0 &&
+                       (j->q[j->qhead % HV_INJECT_QUEUE].kind == J_MOVE || j->q[j->qhead % HV_INJECT_QUEUE].kind == J_CLICK || j->q[j->qhead % HV_INJECT_QUEUE].kind == J_DOWN);
+        if (!abs_now && !abs_next) hv_touch_tick(&j->touch, now);
+    }
     { HvTouchDiag sd; hv_touch_diag(&j->touch, &sd);
       if (sd.stale_count != j->stale_seen) { j->stale_seen = sd.stale_count; say(j, "guest pointer feedback FROZEN at %d,%d (unchanged over %d steps although moves were sent): ignored; the pointer is re-homed to the top-left corner (overshoot, the guest clamps) and then dead-reckoned from there with learned gain %.2f (%d samples; 1.00 = none learned) - arrival is an ESTIMATE, not proven", px, py, HV_TOUCH_STALE_STEPS, sd.gain, sd.gain_samples); } }
     if (j->held_btn && !j->active && j->qhead == j->qtail && now - j->held_ms > HV_INJECT_HELD_MAX_MS) {
@@ -297,7 +302,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     }
     case 2:
         if (j->abs_wait) {
-            if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break;
+            if (now - j->phase_ms < ((int64_t)HV_INJECT_ABS_SETTLE_MS << (j->abs_retry < 5 ? j->abs_retry : 5))) break;   /* 20, 40, 80 ... 640 ms: a stalled guest is not flooded with position reports */
             /* the report is ordered before the button (one FIFO), but the guest may not have moved yet (a stalled device lock can take seconds). With trustworthy guest feedback that disagrees,
                the position is re-sent every settle interval until the arrive deadline; the click only goes once the feedback agrees. Without feedback nothing can be checked (unchanged behaviour). */
             HvTouchDiag ad; hv_touch_diag(&j->touch, &ad);

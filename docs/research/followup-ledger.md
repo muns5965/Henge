@@ -2242,3 +2242,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - render-replay: RGB/알파 최대차 분리 보고, 캡처의 비검정 픽셀 수 보고, pre 미캡처 + 알파만 차이 + 전부 검정이면 PARTIAL(78)로 분류.
 - SKIP 20개 분류: 텍스처 포맷 미지원 3(pass 1/4/12), 홀수 pass 39~71 17개는 slot0/1 post 이미지 없음(재생 PNG만).
 - 새로 보임(미조사): pass 28~38 slot1에서 worst inf(캡처 쪽 NaN/Inf 추정) 90400픽셀; pass 2/7/8/13/14 소수 픽셀 1/255 차이(반올림 추정). 후속 분석 대상.
+
+## 265 — pass 28~38 slot1 NaN/Inf 원시 분석 (lagfx 15a173f)
+- 캡처 post(blob 77, ref 110, load=0 DontCare)를 FP16 원시로 직접 집계: 1,048,576px 중 NaN 51,889px, Inf 2px, 비영 90,400px. 비영 영역은 x<320, y<384(행당 2560바이트)로 한정, 나머지는 0. 값은 무작위(RGBA8로 보면 노이즈), 패턴 0xFFFF/0x00FF 반복 다수. 렌더 결과 모양이 아님.
+- 재생 쪽 NaN/Inf = 0. 따라서 비교 프로그램 오류가 아니라 **캡처(기기 GPU 이미지) 쪽 값**. 5개 패스(28/30/31/33/36) + 38은 NaN 52,096 / Inf 11로 동일 양상.
+- 해석(가설, 기기 확인 전): slot1은 DontCare, 파이프라인 blend 켜짐(blend=1, add) → 기기는 정의되지 않은 목적지 값 위에 합성. lavapipe 재생은 0 초기화라 일치 불가. 미기록(write mask)만의 문제인지, blend 대상 DontCare인지는 slot1 마스크/FS 출력 확인 필요. 이전 LAGFX_COLOR_DONTCARE_LOAD=2(CLEAR 0)가 기기 A/B 후보.
+- 이 쓰레기값이 이후 샘플링되는 리소스라면 NaN 전파로 화면 이상 가능(미확인).
+- render-replay: capture/replay NaN·Inf 픽셀 수, capture-only/replay-only NaN 집계, [FAIL_NONFINITE] 태그 추가. 판정 상위 분류는 유지(FAIL).
+- 나머지 FAIL 5개(pass 2/7/8/13/14)는 worst ≤0.0039(8비트 반올림 수준), 허용오차 분류 후속.

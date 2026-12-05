@@ -41,6 +41,26 @@ public class G7LiveXformTest {
         check(eq(q.viewToGuest(960, 540, 1920, 1080), 960, 540), "source 4K, guest 1920x1080: centre maps to centre");
         // view size change (rotation) keeps working
         q.zoomAt(960, 540, 2); q.setView(1080, 1920); check(q.ready() && q.viewToGuest(540, 960, 1920, 1080) != null, "view resized while zoomed");
+        // 9 guest points (corners, edge midpoints, centre): draw position -> touch -> guest pixel must give the same pixel, in landscape / portrait / zoomed / panned views, 1920x1080 and 640x1136 sources
+        {
+            int[][] views = { {2400, 1080}, {1080, 2400}, {1920, 1080}, {1600, 2560} };
+            int[][] srcs = { {1920, 1080}, {640, 1136} };
+            double[] zooms = { 1.0, 2.0, 4.0 };
+            int bad = 0, n = 0;
+            for (int[] vw : views) for (int[] sz : srcs) for (double z : zooms) for (int pan = 0; pan < 2; pan++) {
+                G7LiveXform x = new G7LiveXform(); x.setView(vw[0], vw[1]); x.setSource(sz[0], sz[1]);
+                x.zoomAt(vw[0] / 2.0, vw[1] / 2.0, z); if (pan == 1) x.pan(-37, 53);
+                int gw = sz[0], gh = sz[1];
+                int[] xs = { 0, gw / 2, gw - 1 }, ys = { 0, gh / 2, gh - 1 };
+                for (int gx : xs) for (int gy : ys) {
+                    double vx = x.left() + (gx + 0.5) / gw * (gw * x.scale()), vy = x.top() + (gy + 0.5) / gh * (gh * x.scale());
+                    if (vx < 0 || vy < 0 || vx >= vw[0] || vy >= vw[1]) continue;   // that guest point is panned / zoomed out of the view: not touchable
+                    int[] back = x.viewToGuest(vx, vy, gw, gh); n++;
+                    if (back == null || back[0] != gx || back[1] != gy) { bad++; System.out.println("  mismatch view " + vw[0] + "x" + vw[1] + " src " + gw + "x" + gh + " zoom " + z + " pan " + pan + " guest " + gx + "," + gy + " -> " + (back == null ? "null" : back[0] + "," + back[1])); }
+                }
+            }
+            check(n > 100 && bad == 0, "9 guest points round-trip exactly through draw position and touch inverse (" + n + " touchable points checked, " + bad + " off)");
+        }
         // keys of the soft keyboard
         check("a".equals(G7InputMap.charToChord('a')) && "shift+a".equals(G7InputMap.charToChord('A')) && "space".equals(G7InputMap.charToChord(' ')) && "shift+1".equals(G7InputMap.charToChord('!')), "chars: letters, shift, space, symbols");
         check(G7InputMap.charToChord('한') == null, "a Hangul character has no key: null");

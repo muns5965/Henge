@@ -1087,7 +1087,7 @@ public class G7ExecActivity extends Activity {
         bea.setChecked(true);
         final CheckBox bec = shortBox("부팅 환경 내보내기 (--boot-env-export, 기본 꺼짐, 기억 안 함; 가상 머신을 만들지 않고 복제본의 디스크·AUX를 읽기 전용으로 열어 GPT 파티션, APFS 볼륨(이름·UUID·역할), Preboot/Recovery 항목 이름, NVRAM 변수 이름·길이와 시스템 구역 원시 바이트, LocalPolicy 파일 이름·sha256을 'g7-bootenv:' 줄로 이 실행 로그에 기록하고 끝남. 아무것도 쓰지 않으며 ECID는 기록하지 않음. 복제본 전용, 부팅하지 않음. 두 복제본의 로그를 tools/g7-bootenv-compare.py로 비교)"); bec.setChecked(false);
         final CheckBox xic = shortBox("xHCI 이벤트를 인터럽터 0으로 (--xhci-intr-zero, 기본 꺼짐, 기억 안 함; QEMU vmapple의 conditional-intr-mapping과 같은 동작: macOS가 이벤트 링 1·2를 지정해도 모든 xHCI 이벤트를 링 0으로 보냄. 키보드 입력이 게스트에 안 닿는 원인 후보에 대한 실험이며 효과는 미검증)"); xic.setChecked(false);   // default OFF, not remembered
-        final CheckBox utc = shortBox("USB 태블릿 포인터 (--usb-tablet, 기본 꺼짐, 기억 안 함; xHCI 두 번째 포트에 절대 좌표 USB 태블릿(QEMU usb-tablet 형식)을 추가하고, 켜면 포인터 입력을 virtio 마우스 대신 이 태블릿으로 보냄. 끄면 지금까지와 같음. USB 모드(A~E) 선택과 관계없이 동작하며, macOS가 태블릿을 인식하기 전에는 기존 상대 마우스가 그대로 쓰입니다. 효과는 미검증)"); utc.setChecked(false);   // default OFF, not remembered
+        final CheckBox utc = shortBox("USB 태블릿 포인터 (--usb-tablet, 기본 켜짐, 마지막 선택을 기억; xHCI 두 번째 포트에 절대 좌표 USB 태블릿(QEMU usb-tablet 형식)을 추가하고, 켜면 포인터 입력을 virtio 마우스 대신 이 태블릿으로 보냄. 끄면 지금까지와 같음. USB 모드(A~E) 선택과 관계없이 동작하며, macOS가 태블릿을 인식하기 전에는 기존 상대 마우스가 그대로 쓰입니다. 효과는 미검증)"); utc.setChecked(opts.getBoolean(KEY_USB_TABLET, true));   // default ON and remembered (the last value used for a start): the USB tablet is the absolute pointer; until the guest has configured it the relative virtio mouse is used as before
         final CheckBox ffc = shortBox("빠른 화면 게시 (--shm-frame-ms 33 + --frame-file-auto-ms 250, 기본 꺼짐=100/1000ms, 기억 안 함; 실시간 전체 화면용: 공유 메모리로 약 30 FPS를 시도하고 안 되면 파일로 되돌아갑니다. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
         final CheckBox shc = shortBox("화면 이력 저장(진단) (--screen-history-dir, 기본 꺼짐, 기억 안 함: 화면이 바뀔 때 480x270 그림을 1초에 한 장 이하·60장·32 MiB까지 저장하고 로그 내보내기 ZIP에 넣습니다. 어떤 화면인지는 사람이 그림으로 판단합니다)");
         final CheckBox fcc = shortBox("단계별 프레임 캡처(진단) (--frame-capture-dir, 기본 꺼짐, 기억 안 함: 같은 순간의 PVG 표면 원본(RGBA16Float)과 BGRA8 변환본, 앱이 받는 공유 프레임, boot_args 프레임버퍼를 swap/mapping 번호·해상도·stride·SHA-256과 함께 저장합니다. 처음 PVG 출력, 경로·해상도 전환, 화면 내용이 크게 바뀔 때 자동으로, 또는 아래 \"지금 캡처\" 버튼으로 최대 8세트/400 MiB까지. Vulkan 렌더 직후 이미지(A)와 게스트 write-back(B)은 libapplegfx-vulkan 쪽이라 이 빌드에서는 \"미수집\"으로 표시됩니다. 로그 내보내기 ZIP의 frame_capture/ 폴더에 들어갑니다.)"); fcc.setChecked(false);
@@ -1178,6 +1178,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.captureDrawFrom = cdcFromVal;
                     G7CloneBoot.drawDiag = dd.isChecked();
                     opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
+                    opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).apply();
                     opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).putInt(KEY_REPLAY_FROM, G7CloneBoot.captureDrawFrom).apply();
                     G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
                     File xd = getExternalFilesDir(null);
@@ -1256,7 +1257,7 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
-    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
+    static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
@@ -1326,6 +1327,7 @@ public class G7ExecActivity extends Activity {
         };
         final Runnable reset = () -> {
             for (CheckBox c : all) c.setChecked(false);
+            screen[4].setChecked(true);   // utc: the USB tablet default is ON
             dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
         };

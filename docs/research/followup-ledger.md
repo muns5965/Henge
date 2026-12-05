@@ -2272,3 +2272,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - GPU 완료→write-back→swap 순서(소스 확인): `arm64_resources.c`의 swap write-back은 전용 swap copy 커맨드버퍼+`sw_fence`, fence 신호 후에만 `owed` 해제·`swap_flushed` 집계(1956~1963). S23 로그 `g7-gpu-run`: swap_events=0 / swap_flushed=0, mapped_written_back=293 → S23 실행에서는 지연 swap 경로가 사용되지 않고 exec 완료 경로로 write-back됨. 순서 오류 증거는 없고(미시험), swap 34 직전 write-back 시점과 GPU 완료 시점의 대조는 후속.
 - Ref 수명 진단(제안 항목: generation, image/memory handle, layout, last writer/reader, upload/readback hash, retirement fence)은 설계만, 미구현.
 - metal2vulkan-air 독립 파서, Turnip 패치 빌드, A740 재현 프로그램 9종은 미착수(외부 소스 필요/기기 필요).
+
+## 269 — 자원 수명 진단(LAGFX_RES_LIFE) / PSO ref 회귀 시험 / fetch 시험 현황 (lagfx 4b59f9e)
+- **구현**: `LAGFX_RES_LIFE=1`이면 주기 진단에 `g7-res-life` 줄(최대 16개, 샘플 많은 순): task, ref, generation, image 핸들, format, 크기, writer(횟수·마지막 exec), reader(횟수·마지막 exec), upload/download(횟수·4 KiB FNV 해시), 재생성 횟수, `sampled_before_written`. 기본 꺼짐. 아직 없는 것: layout, 메모리 핸들, submission/fence 필드.
+- **PSO ref 회귀 시험**: `pso-ref-preserve-unit`(해석 실패해도 pso=요청 ref, 해석 성공 시 기존 동작) meson 등록, 통과.
+- **fetch 시험 현황(신규 작성 대신 기존 확인)**: BGRA8+RGBA16F 혼합 MRT fetch는 `arm64-render-compat-unit`(명시 값 검증, legacy 강제 실행 포함), 4x MSAA fetch(BGRA8·RGBA16F, 샘플별 값, 음성 대조)는 `arm64-msaa-guest-unit`(dynamic·legacy 모두)이 이미 검증. 새 시험은 만들지 않음(중복). 프로세스 간 legacy==dynamic 바이트 동등 비교 자체는 아직 없음.
+- 호스트 시험: 263 OK / 0 fail / 3 SKIP. 기기 검증 없음.

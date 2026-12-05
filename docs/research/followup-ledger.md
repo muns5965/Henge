@@ -2219,3 +2219,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 
 260. **기기 로그 093546-352 (APK 02a0c15, clone-001, Render Replay OFF, 132 s, 사용자 취소)**: Henge 02a0c15·lagfx 42bc3ef(쓰기 마스크 보정 포함) 빌드. 결과: build_failed=0, pipeline_unresolved=12 → no_pipeline 108/615 draw(전부 pso0 none_set: 파이프라인 참조가 해석되지 않은 draw, 컴파일 실패 아님), seg_unsupported=204(전부 compute, OFF), mapped_unsupported=160(전부 site 0, 전부 '422f' + 포맷 541 — 이전 로그와 같은 종류), 화면 출력 단계 도달(30 s 표기), 게스트 화면 정상 여부는 로그로 판정 불가. 이 로그에는 쓰기 마스크 보정이 적용됐는지 보이는 줄이 없었음 → lagfx 9a84824에서 g7-unwritten-mask 줄(마스크 적용 파이프라인/attachment 수) 추가. 이 실행만으로 보정 효과·화면 개선은 판정하지 못함.
 
+261. **리뷰 2건(S23 Ultra, Adreno 740, 093546-352) 검증·반영**: 이 로그의 기기는 SM-S918N(Adreno 740, Vulkan 1.3.128) — 이전 Y700(Adreno 730) 로그와 다른 기기.
+  - **fbfetch 12건**: 확인(LAGFX 31568행 'framebuffer-fetch pipeline not built (no_local_read)'). 앞서 ledger 260의 '컴파일 실패 아님, 참조 미해석' 설명은 부정확했음: 108 draw의 실제 원인은 이 12개 Fetch PSO가 Local Read 부재로 만들어지지 않은 것(pso0 표기는 진단상 참조 소실). 소스 확인: Legacy VkRenderPass 백엔드에는 입력 첨부(GENERAL 레이아웃, 겹치는 primitive 분할) 기반 fetch가 이미 구현돼 있으나 백엔드는 'Dynamic Rendering 유무'로만 선택되어 S23이 사각지대였음. 수정: lagfx bbbe1eb에 opt-in `LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=1`(Dynamic Rendering 있고 Local Read 없을 때 Legacy 선택; 정책 단위시험 추가, 호스트 259/0). 기본 OFF인 이유: 모든 draw의 기록 방식이 바뀌고 Legacy는 lavapipe에서만 검증됨. Henge 진단 옵션으로 노출. 효과(108건 감소, 화면)는 기기 미확인.
+  - **-13 4건**: 확인·이전 작업과 일치(변형 4=M22로 복구 4/4, build_failed=0의 이유). 리뷰 표의 write mask 15 0 15 15는 덤프 기록 그대로이며 '마스크만으로 해결 안 됨'은 맞음(-13은 M22로 해결). M22 출력 정확성(미읽기 입력 제거가 의미를 바꾸지 않는지)은 호스트 시험 draw 동등성으로만 검증됨, 실기기 픽셀은 미확인.
+  - **Viewport 0x0 의혹**: 코드로 반박 — 게스트가 설정하지 않으면(m_vp_set=false) lagfx_vk_region_to_vk가 렌더 대상 전체 크기를 기본값으로 쓴다(draw_record.c:67). 로그의 0x0은 '게스트가 설정 안 함' 진단값. 실제 Vulkan 전달값 기록과 단위시험은 아직 없음(미완).
+

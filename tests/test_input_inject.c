@@ -14,7 +14,8 @@ static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)n
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
 static int nmv;
 static int abs_present = 1;
-static int ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); if (!abs_present) return 0; rec(b); gx = x; gy = y; return 1; }
+static int ab_lag;   /* >0: the simulated guest ignores that many position reports (it has not moved yet) */
+static int ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); if (!abs_present) return 0; rec(b); if (ab_lag > 0) { ab_lag--; return 1; } gx = x; gy = y; return 1; }
 static void mv(int dx, int dy) { nmv++; gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%lld", b, d ? 'v' : '^', gx, gy, (long long)T); rec(s); }
 static void lgf(void *c, const char *l) { (void)c; if (strlen(lg) + strlen(l) + 2 >= sizeof lg) return; strcat(lg, l); strcat(lg, "\n"); }
@@ -144,10 +145,22 @@ int main(void) {
     { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; char big[64];
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m);
       hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 3000);
-      EXPECT(count("A(") == 0 && count("B0v") == 0 && strstr(lg, "strict") != NULL, "strict on: no absolute shortcut and no click without guest-confirmed arrival: %s", ev);
+      EXPECT(count("A(400,300") == 1 && count("B0v") == 1 && !strstr(lg, "NOT clicking"), "strict on + tablet: the absolute path is still used (the report is the position of record), one click: %s", ev);
+      /* strict on, no tablet: the relative loop still refuses an unconfirmed click */
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m);
+      hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 3000);
+      EXPECT(count("B0v") == 0 && strstr(lg, "NOT clicking"), "strict on, no tablet: relative loop, no unconfirmed click: %s", ev);
+      abs_present = 1;
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m);
       hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 3000);
       EXPECT(count("A(") == 0 && count("B0v") == 1 && nmv > 0 && strstr(lg, "no USB tablet usable now") && !strstr(lg, "USB tablet button report"), "no tablet present: the relative closed loop is used (%d moves), the log says so: %s", nmv, ev);
+      /* absolute path + trustworthy guest feedback that disagrees: the position report is sent once more, then the click goes ahead; agreeing feedback -> no resend; no feedback -> no resend */
+      abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 1; run(&j, 1, 400); ab_lag = 0;
+      EXPECT(j.abs_resent == 1 && count("A(400,300") == 2 && count("B0v") == 1 && strstr(lg, "position report sent again"), "abs + disagreeing feedback: one resend, one click (resent=%d): %s", j.abs_resent, ev);
+      abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = 400; gy = 300; ab_lag = 1; run(&j, 1, 400); ab_lag = 0;
+      EXPECT(j.abs_resent == 0 && count("A(400,300") == 1 && count("B0v") == 1, "abs + agreeing feedback: no resend: %s", ev);
+      abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 400);
+      EXPECT(j.abs_resent == 0 && count("A(400,300") == 1 && count("B0v") == 1, "abs + no feedback: no resend, one click: %s", ev);
       abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 300);
       EXPECT(strstr(lg, "USB tablet button report queued") && !strstr(lg, "virtio-input"), "abs click: the log names the USB tablet, not virtio-input");
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "down 10 10", T, m, sizeof m); run(&j, 0, 100);

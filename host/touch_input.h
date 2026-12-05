@@ -140,5 +140,7 @@ void hv_touch_diag(const HvTouch *t, HvTouchDiag *d);
 
 /* Releases anything held (the button, nothing else is held): call when the view goes away or the machine stops. */
 void hv_touch_release_all(HvTouch *t);
+/* drop the pending relative aim (no button change): used when an absolute pointer device takes over a move, so the closed loop cannot add its own movement on top */
+void hv_touch_clear_target(HvTouch *t);
 
 #endif

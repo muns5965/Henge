@@ -150,6 +150,8 @@ void hv_touch_release_all(HvTouch *t) {
     reset_gesture(t);
 }
 
+void hv_touch_clear_target(HvTouch *t) { t->has_target = 0; }
+
 static int find(HvTouch *t, int id) { for (int i = 0; i < t->nptr; i++) if (t->p[i].id == id) return i; return -1; }
 
 static void avg(const HvTouch *t, float *x, float *y) { *x = (t->p[0].x + t->p[1].x) / 2; *y = (t->p[0].y + t->p[1].y) / 2; }

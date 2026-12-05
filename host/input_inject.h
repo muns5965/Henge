@@ -27,6 +27,7 @@
 #define HV_INJECT_KEY_MS 40
 #define HV_INJECT_DOUBLE_GAP_MS 150
 #define HV_INJECT_ABS_SETTLE_MS 20   /* absolute pointer: wait this long between the position report and the button, so the guest has the position first */
+#define HV_INJECT_ABS_TOL_PX 6   /* absolute pointer: trustworthy guest feedback farther than this (guest px) from the target after the settle time -> the position report is sent once more before the button */
 #define HV_INJECT_HELD_MAX_MS 20000   /* a left button held by "down" with no command for this long is released (the app died or lost the finger) */
 
 typedef struct { int kind; int x, y; int count; uint16_t codes[HV_INJECT_STEPS]; int ncodes; char text[40]; } HvInjectJob;
@@ -36,7 +37,7 @@ typedef struct HvInject {
     HvTouch touch;                     /* moves the pointer; its own sink is the same */
     void (*log)(void *ctx, const char *line); void *log_ctx;
     HvInjectJob q[HV_INJECT_QUEUE]; int qhead, qtail;
-    HvInjectJob cur; int active, phase, clicks_done; int64_t phase_ms, start_ms; int held_btn; int64_t held_ms; int abs_moves, abs_wait, abs_job, abs_denied; int arrive_confirmed; int strict; int strict_skipped; int held_key[HV_INJECT_STEPS]; int dw, dh;
+    HvInjectJob cur; int active, phase, clicks_done; int64_t phase_ms, start_ms; int held_btn; int64_t held_ms; int abs_moves, abs_retry, abs_resent, abs_mismatch, abs_wait, abs_job, abs_denied; int arrive_confirmed; int strict; int strict_skipped; int held_key[HV_INJECT_STEPS]; int dw, dh;
     /* counters (what this module itself called, NOT what the guest did) */
     uint64_t jobs_done, keys_down, keys_up, btn_down, btn_up, refused;
     /* input paths: set by the runner from the machine it really built (default both 1). A path that is 0 makes key / click / dclick answer -2 (REJECTED) and nothing is queued or counted as sent. */

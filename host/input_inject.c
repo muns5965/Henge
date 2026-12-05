@@ -217,12 +217,13 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     }
     if (!j->active) {
         if (j->qhead == j->qtail) return;
-        j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now; j->abs_job = 0; j->abs_denied = 0;
+        j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now; j->abs_job = 0; j->abs_denied = 0; j->abs_retry = 0;
         say(j, "start: %s (guest pointer feedback %s)", j->cur.text, known ? "known" : "NOT available, dead reckoning");
     }
     HvInjectJob *c = &j->cur;
-    if (j->sink.mouse_abs && !j->strict && !j->abs_denied && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
+    if (j->sink.mouse_abs && !j->abs_denied && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
         /* an absolute pointer device (USB tablet): one position report is the whole move; no closed loop, no arrival wait */
+        hv_touch_clear_target(&j->touch);   /* the relative closed loop must not add its own movement on top of the absolute report */
         if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { j->abs_denied = 1; say(j, "no USB tablet usable now (absent, or the guest has not configured it yet): this job uses the relative closed loop"); }
         else {
         j->abs_moves++; j->abs_job = 1;
@@ -295,7 +296,25 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         break;
     }
     case 2:
-        if (j->abs_wait) { if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break; j->abs_wait = 0; }
+        if (j->abs_wait) {
+            if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break;
+            /* the report is ordered before the button (one FIFO), but the guest may not have moved yet: when its own feedback is trustworthy and disagrees, send the position once more and wait again */
+            HvTouchDiag ad; hv_touch_diag(&j->touch, &ad);
+            if (ad.pointer_confirmed && !ad.feedback_stale && c->x >= 0 && j->dw > 0) {
+                int tw = j->gw > 0 ? j->gw : j->dw, th = j->gh > 0 ? j->gh : j->dh;
+                double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
+                if (fabs(ad.pointer_x - tx) > HV_INJECT_ABS_TOL_PX || fabs(ad.pointer_y - ty) > HV_INJECT_ABS_TOL_PX) {
+                    if (!j->abs_retry && now - j->start_ms < HV_INJECT_ARRIVE_MS) {
+                        j->abs_retry = 1; j->abs_resent++;
+                        say(j, "absolute pointer: guest feedback %.0f,%.0f is not at target %.0f,%.0f after %d ms: position report sent again", ad.pointer_x, ad.pointer_y, tx, ty, HV_INJECT_ABS_SETTLE_MS);
+                        j->sink.mouse_abs(c->x, c->y, j->dw, j->dh); j->phase_ms = now; break;
+                    }
+                    j->abs_mismatch++;
+                    say(j, "absolute pointer: guest feedback %.0f,%.0f still differs from target %.0f,%.0f: clicking anyway (the tablet report is the position of record)", ad.pointer_x, ad.pointer_y, tx, ty);
+                }
+            }
+            j->abs_wait = 0;
+        }
         if (c->kind == J_DOWN && j->held_btn) { say(j, "down: the button is already held"); finish(j); break; }
         if (j->sink.mouse_button) j->sink.mouse_button(0, 1);
         report_pos(j, "at_button_down", now);

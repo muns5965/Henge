@@ -58,6 +58,7 @@ public class G7ExecActivity extends Activity {
     // file checks (preflight with the ROM check, storage sizes, summary) run on this one worker thread, never on the screen thread; results are posted back
     private final java.util.concurrent.ExecutorService bg = java.util.concurrent.Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "g7-ui-bg"); t.setDaemon(true); return t; });
     private final java.util.concurrent.atomic.AtomicBoolean stepsBusy = new java.util.concurrent.atomic.AtomicBoolean(); private volatile boolean stepsAgain;
+    private volatile boolean originValidCache = false;   // G7Clone.validateOriginal() == null: the install pair's FILES (not just the state flag) are consistent, so the G7 restore can be skipped
     private volatile G7ExecLauncher.Preflight pfCache; private volatile G7UiPolicy.PairAction pairCache = G7UiPolicy.PairAction.NONE; private volatile String usageCache = ""; private Button isoMain; private ScrollView svMain; private LinearLayout runScreen; private TextView runTitle, runStages; private android.widget.ProgressBar runBar; private boolean runScreenWanted; private String runShown = "";   // the restore screen is a display layer over the same activity: the run/stop logic is untouched
     private LinearLayout archiveBox;
     private final List<CheckBox> archiveBoxes = new ArrayList<>();
@@ -2384,6 +2385,7 @@ public class G7ExecActivity extends Activity {
                 pa = G7UiPolicy.pairAction(have, G7Storage.stateOf(new File(privDir, "g7_state.txt")), G7Isolation.pending(privDir));
                 us = G7Storage.currentPairUsage(privDir, SIZER);
                 cloneCountCache = G7CloneBoot.listValid(privDir).size(); cowCountCache = G7CowClone.listValid(privDir).size();
+                try { File cp = privDir.getCanonicalFile(); originValidCache = pa == G7UiPolicy.PairAction.KEEP_DONE && G7Clone.validateOriginal(cp, G7ProbeLauncher.readEcid(cp)) == null; } catch (IOException | RuntimeException e) { originValidCache = false; }
             } catch (RuntimeException e) { /* the card keeps its last content */ }
             final G7ExecLauncher.Preflight pf2 = pf; final G7UiPolicy.PairAction pa2 = pa; final String us2 = us;
             runOnUiThread(() -> {
@@ -2478,6 +2480,7 @@ public class G7ExecActivity extends Activity {
         cbtn.setEnabled(idle && (nClones > 0 || nCow > 0)); directBtn.setEnabled(idle && doneOrig); recExpBtn.setEnabled(idle && nCow > 0);
         String hint = doneOrig ? "" : (nClones > 0 || nCow > 0) ? "설치가 끝난 원본이 없어 새 복제본 만들기와 원본 실행은 사용할 수 없습니다. 기존 복제본은 실행할 수 있습니다." : "macOS 설치가 끝나야 복제본을 만들거나 실행할 수 있습니다.";
         if (!hint.contentEquals(cloneHint.getText())) { cloneHint.setText(hint); cloneHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE); }
+        if (!live && originValidCache) b.append("\n유효한 설치 원본이 있어 G7 실제 복원을 건너뛸 수 있습니다");
         String t = b.toString();
         if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
         updateRunScreen();

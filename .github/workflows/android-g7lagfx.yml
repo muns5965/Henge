@@ -47,7 +47,7 @@ on:
 env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
-  LAGFX_SHA: bbbe1eb39bc0055c47f5ead7a5ee8536ccd14a75
+  LAGFX_SHA: d3423adfee5c43f661529aee665db36fbbaf87aa
   ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
@@ -224,7 +224,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           G7_HENGE_SHA: ${{ github.sha }}
-          G7_LAGFX_SHA: bbbe1eb39bc0055c47f5ead7a5ee8536ccd14a75
+          G7_LAGFX_SHA: d3423adfee5c43f661529aee665db36fbbaf87aa
           G7_RUN_ID: ${{ github.run_id }}
         run: |
           export G7_BUILD_TIME="$(date -u +'%Y-%m-%d %H:%M')"
@@ -258,6 +258,25 @@ jobs:
             if [ -z "${KEYSTORE_FILE:-}" ]; then echo "signing_key: TEMPORARY (will not install over the existing app)"; else echo "signing_key: project keystore"; fi
           } | tee "$OUT"
           { echo '```'; cat "$OUT"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: "Test APK: recompute from the built APK and compare with build-info.txt (artifact consistency)"
+        run: |
+          APK=android/app/build/outputs/apk/g7start/app-g7start.apk
+          INFO=android/app/build/outputs/apk/g7start/build-info.txt
+          AAPT2="$ANDROID_HOME/build-tools/34.0.0/aapt2"; APKSIGNER="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          get() { grep -E "^$1: " "$INFO" | head -1 | sed -E "s/^$1: //"; }
+          fail=0
+          cmp1() { if [ "$2" = "$3" ] && [ -n "$2" ]; then echo "ok   $1 = $2"; else echo "::error::MISMATCH $1: build-info='$2' recomputed='$3'"; fail=1; fi; }
+          BADGE="$("$AAPT2" dump badging "$APK" | grep -E '^package:' | head -1)"
+          cmp1 apk_sha256 "$(get apk_sha256)" "$(sha256sum "$APK" | cut -d' ' -f1)"
+          cmp1 package "$(get package)" "$(echo "$BADGE" | sed -E "s/.*name='([^']*)'.*/\1/")"
+          cmp1 versionCode "$(get versionCode)" "$(echo "$BADGE" | sed -E "s/.*versionCode='([^']*)'.*/\1/")"
+          cmp1 versionName "$(get versionName)" "$(echo "$BADGE" | sed -E "s/.*versionName='([^']*)'.*/\1/")"
+          CERT="$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'certificate SHA-256' | head -1 | sed -E 's/.*digest: *//')"
+          cmp1 signing_cert_sha256 "$(get signing_cert_sha256 | sed -E 's/^: *//; s/^digest: *//')" "$CERT"
+          cmp1 henge_commit "$(get henge_commit)" "${GITHUB_SHA}"
+          cmp1 lagfx_commit "$(get lagfx_commit)" "${LAGFX_SHA}"
+          [ "$fail" = 0 ] || exit 1
+          echo "artifact consistency OK (build-info.txt matches the APK that is uploaded)" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: henge-g7-lagfx-test-apk

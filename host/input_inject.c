@@ -208,7 +208,7 @@ static void finish(HvInject *j) { j->active = 0; j->jobs_done++; }
 
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     hv_touch_pointer(&j->touch, known, px, py);
-    hv_touch_tick(&j->touch, now);
+    if (!(j->active && j->abs_job)) hv_touch_tick(&j->touch, now);   /* an absolute job owns the pointer: the relative closed loop must not move it */
     { HvTouchDiag sd; hv_touch_diag(&j->touch, &sd);
       if (sd.stale_count != j->stale_seen) { j->stale_seen = sd.stale_count; say(j, "guest pointer feedback FROZEN at %d,%d (unchanged over %d steps although moves were sent): ignored; the pointer is re-homed to the top-left corner (overshoot, the guest clamps) and then dead-reckoned from there with learned gain %.2f (%d samples; 1.00 = none learned) - arrival is an ESTIMATE, not proven", px, py, HV_TOUCH_STALE_STEPS, sd.gain, sd.gain_samples); } }
     if (j->held_btn && !j->active && j->qhead == j->qtail && now - j->held_ms > HV_INJECT_HELD_MAX_MS) {
@@ -298,19 +298,31 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     case 2:
         if (j->abs_wait) {
             if (now - j->phase_ms < HV_INJECT_ABS_SETTLE_MS) break;
-            /* the report is ordered before the button (one FIFO), but the guest may not have moved yet: when its own feedback is trustworthy and disagrees, send the position once more and wait again */
+            /* the report is ordered before the button (one FIFO), but the guest may not have moved yet (a stalled device lock can take seconds). With trustworthy guest feedback that disagrees,
+               the position is re-sent every settle interval until the arrive deadline; the click only goes once the feedback agrees. Without feedback nothing can be checked (unchanged behaviour). */
             HvTouchDiag ad; hv_touch_diag(&j->touch, &ad);
-            if (ad.pointer_confirmed && !ad.feedback_stale && c->x >= 0 && j->dw > 0) {
+            if (c->x >= 0 && j->dw > 0) {
+                int trusted = ad.pointer_confirmed && !ad.feedback_stale;
                 int tw = j->gw > 0 ? j->gw : j->dw, th = j->gh > 0 ? j->gh : j->dh;
                 double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
-                if (fabs(ad.pointer_x - tx) > HV_INJECT_ABS_TOL_PX || fabs(ad.pointer_y - ty) > HV_INJECT_ABS_TOL_PX) {
-                    if (!j->abs_retry && now - j->start_ms < HV_INJECT_ARRIVE_MS) {
-                        j->abs_retry = 1; j->abs_resent++;
-                        say(j, "absolute pointer: guest feedback %.0f,%.0f is not at target %.0f,%.0f after %d ms: position report sent again", ad.pointer_x, ad.pointer_y, tx, ty, HV_INJECT_ABS_SETTLE_MS);
-                        j->sink.mouse_abs(c->x, c->y, j->dw, j->dh); j->phase_ms = now; break;
+                int agree = trusted && fabs(ad.pointer_x - tx) <= HV_INJECT_ABS_TOL_PX && fabs(ad.pointer_y - ty) <= HV_INJECT_ABS_TOL_PX;
+                if (j->strict && !agree) {   /* strict means the same for both devices: no click without guest-confirmed arrival */
+                    if (now - j->start_ms < HV_INJECT_ARRIVE_MS) {
+                        if (trusted) { j->abs_retry++; j->abs_resent++; if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { say(j, "STRICT: USB tablet gone while re-sending the position: NOT clicking"); j->strict_skipped++; finish(j); break; } }
+                        j->phase_ms = now; break;
+                    }
+                    say(j, "STRICT: guest-confirmed arrival not seen within %d ms (%s): NOT clicking", HV_INJECT_ARRIVE_MS, trusted ? "feedback differs from the target" : "no trustworthy feedback");
+                    j->strict_skipped++; finish(j); break;
+                }
+                if (trusted && !agree) {
+                    if (now - j->start_ms < HV_INJECT_ARRIVE_MS) {
+                        j->abs_retry++; j->abs_resent++;
+                        say(j, "absolute pointer: guest feedback %.0f,%.0f is not at target %.0f,%.0f: position report sent again (#%d)", ad.pointer_x, ad.pointer_y, tx, ty, j->abs_retry);
+                        if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { j->abs_denied = 1; j->abs_job = 0; j->abs_wait = 0; j->phase = 0; j->phase_ms = now; say(j, "USB tablet no longer usable: this job falls back to the relative closed loop"); break; }
+                        j->phase_ms = now; break;
                     }
                     j->abs_mismatch++;
-                    say(j, "absolute pointer: guest feedback %.0f,%.0f still differs from target %.0f,%.0f: clicking anyway (the tablet report is the position of record)", ad.pointer_x, ad.pointer_y, tx, ty);
+                    say(j, "absolute pointer: guest feedback %.0f,%.0f still differs from target %.0f,%.0f after %d ms and %d re-sends: clicking anyway (non-strict)", ad.pointer_x, ad.pointer_y, tx, ty, HV_INJECT_ARRIVE_MS, j->abs_retry);
                 }
             }
             j->abs_wait = 0;

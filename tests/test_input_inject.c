@@ -14,8 +14,9 @@ static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)n
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
 static int nmv;
 static int abs_present = 1;
+static int ab_fail_after = -1;   /* >=0: the tablet refuses once this many reports were taken */
 static int ab_lag;   /* >0: the simulated guest ignores that many position reports (it has not moved yet) */
-static int ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); if (!abs_present) return 0; rec(b); if (ab_lag > 0) { ab_lag--; return 1; } gx = x; gy = y; return 1; }
+static int ab(int x, int y, int dw, int dh) { char b[64]; snprintf(b, sizeof b, "A(%d,%d,%dx%d)@%lld", x, y, dw, dh, (long long)T); if (!abs_present) return 0; if (ab_fail_after == 0) return 0; if (ab_fail_after > 0) ab_fail_after--; rec(b); if (ab_lag > 0) { ab_lag--; return 1; } gx = x; gy = y; return 1; }
 static void mv(int dx, int dy) { nmv++; gx += dx; gy += dy; if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > gw - 1) gx = gw - 1; if (gy > gh - 1) gy = gh - 1; }
 static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%lld", b, d ? 'v' : '^', gx, gy, (long long)T); rec(s); }
 static void lgf(void *c, const char *l) { (void)c; if (strlen(lg) + strlen(l) + 2 >= sizeof lg) return; strcat(lg, l); strcat(lg, "\n"); }
@@ -145,7 +146,25 @@ int main(void) {
     { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; char big[64];
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m);
       hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 3000);
-      EXPECT(count("A(400,300") == 1 && count("B0v") == 1 && !strstr(lg, "NOT clicking"), "strict on + tablet: the absolute path is still used (the report is the position of record), one click: %s", ev);
+      EXPECT(count("B0v") == 0 && strstr(lg, "STRICT:") && j.strict_skipped == 1, "strict on + tablet + no guest feedback: nothing proves arrival, no click: %s", ev);
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m);
+      hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 3000);
+      EXPECT(count("A(400,300") == 1 && count("B0v") == 1 && j.strict_skipped == 0, "strict on + tablet + feedback agreeing: the absolute path clicks once: %s", ev);
+      /* slow guest: feedback agrees only after 3 reports were swallowed -> re-sent until it does, ONE click, none before agreement */
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 3; run(&j, 1, 3000); ab_lag = 0;
+      EXPECT(j.abs_resent == 3 && count("A(400,300") == 4 && count("B0v") == 1 && strstr(lg, "(#3)") && j.abs_mismatch == 0, "slow guest: 3 re-sends, one click after agreement (resent=%d): %s", j.abs_resent, ev);
+      /* the guest never agrees: non-strict clicks once after the deadline and says so; strict does not click */
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
+      EXPECT(count("B0v") == 1 && j.abs_mismatch == 1 && j.abs_resent >= 2 && strstr(lg, "clicking anyway (non-strict)"), "never agrees, non-strict: re-sends, then exactly one logged click (resent=%d): %s", j.abs_resent, ev);
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
+      EXPECT(count("B0v") == 0 && j.strict_skipped == 1 && strstr(lg, "differs from the target"), "never agrees, strict: no click: %s", ev);
+      /* the re-send itself is refused: no click through the dead tablet; the job continues on the relative loop */
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 1; ab_fail_after = 1; run(&j, 1, 4000); ab_lag = 0; ab_fail_after = -1;
+      EXPECT(strstr(lg, "no longer usable") && nmv > 0 && count("B0v") == 1 && count("A(400,300") == 1, "re-send refused: relative fallback (%d moves), one click: %s", nmv, ev);
+      /* an absolute job: the relative loop must not move the pointer meanwhile (stale aim from an earlier relative job) */
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 2; run(&j, 1, 2000); ab_lag = 0;
+      EXPECT(nmv == 0, "absolute job: no relative move during it (%d): %s", nmv, ev);
+      abs_present = 1;
       /* strict on, no tablet: the relative loop still refuses an unconfirmed click */
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m);
       hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 3000);

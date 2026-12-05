@@ -2197,3 +2197,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 **A/B 보강**: LAGFX_COLOR_DONTCARE_LOAD=2(DontCare→CLEAR(0)); 모드=0 off/1 LOAD/2 CLEAR. Henge 시작 화면에 두 진단 체크박스(LOAD, CLEAR 우선), G7CloneBoot env + 부팅 노트 "dontcare_mode=". 로그: "color-load: DontCare attachments are mapped to …".
 **호스트 시험**: 전체 257 OK / 0 실패 / 3 SKIP. 신규: 캡처 draw63 FS로 출력 마스크 =1 확인, 비 SPIR-V 보수 처리, load op 매핑(모드 0/1/2). **미시험**: 이 수정이 Adreno에서 NaN/Inf를 없애는지(기기), 다중 attachment 파이프라인 회귀의 화면 영향(기기). 정확한 완료 판정은 기기에서 pass 28 slot1 NaN/Inf 0 + 화면 개선까지.
 **미해결·미착수**: draw별 중간 출력 캡처, Compute 84건 / mapped 70건 분류, pass 61~71 입력 텍스처 역추적, 우버 F행, framebuffer fetch 배리어 점검.
+
+## 256. 리뷰 반영: 출력 마스크 보강 + 실제 2-attachment 렌더 회귀시험 + 기기 A/B 옵션 (lagfx 42bc3ef)
+**정정**: 255의 "직접 원인 확정"은 과함 — 정확히는 *셰이더가 쓰지 않는 attachment에 쓰기가 켜져 있다는 결함을 소스로 확인*했고, Adreno에서 NaN/Inf가 실제로 사라지는지는 기기 확인 전. "Metal은 미출력 attachment를 변경하지 않는다"는 가정은 검증 전(Apple 예제는 출력하지 않는 attachment의 쓰기를 명시적으로 끔) → 이 수정은 "쓰지 않는 attachment는 쓰지 않는다"로 해석되며, Metal이 다른 값을 기록하는 경우는 기기/Metal 기준 대조 필요.
+**보강(pipeline_build.c)**: 선택된 FS entry point의 interface에 있는 Output만 분석; Component 데코레이션·변수/Location/타입 테이블 한도 초과·배열/구조체 출력·entry 없음이면 분석 포기(= 아무것도 마스크하지 않음)로 보수 처리; 선언 기반이며 OpStore를 따라가지 않는 한계를 헤더에 명시. 집계 카운터 4종(마스크된 파이프라인 수·attachment 수·independentBlend 부재로 미적용 수·분석 포기 수); 로그는 처음 8건.
+**회귀시험(신규 mrt-unwritten-output-lavapipe)**: 실제 두 attachment draw(legacy render pass와 dynamic rendering 각각, blend 끔/켬): Location 0만 쓰는 FS → attachment 0에 삼각형·attachment 1은 전 픽셀 clear 색 유지, 두 출력 FS → attachment 1에도 삼각형, 출력 attachment 0은 동일. **수정 없이(LAGFX_UNWRITTEN_OUTPUT_MASK=0) 실행하면 attachment 1이 덮어써져 시험이 실패(판별력 확인)** — lavapipe도 미정의 값을 기록한다는 뜻(앞선 재생에서 0으로 보인 것은 우연한 값).
+**호스트 시험**: 261개 중 258 OK / 0 실패 / 3 SKIP.
+**기기 A/B 옵션(Henge)**: 시작 화면 진단 체크박스 "쓰지 않는 attachment의 쓰기 마스크 보정 끄기"(같은 APK에서 수정 전/후 비교), 부팅 노트 `unwritten_output_mask=`. 핀 42bc3ef.
+**미완**: 기기에서 NaN/Inf 수와 화면 비교(clone-002 동일 캡처 조건 + clone-001), DONT_CARE/LOAD/CLEAR 3조건 비교, independentBlend 없는 기기 대응(미적용 상태 유지, 카운터만).

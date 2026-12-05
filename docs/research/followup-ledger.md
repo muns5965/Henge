@@ -2365,3 +2365,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 정수 shufflevector 수정의 렌더 영향은 이번에 별도 집계하지 않음(미조사).
 - APK 230df62 서명 인증서 SHA-256: eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec (ad6b072와 동일, 덮어쓰기 설치 가능).
 - 아직: tag 204 샘플러 테이블, 비균일 컴퓨트 입력 시험, 후속 렌더패스 연결, 기기 검증.
+
+## 283. 샘플러 테이블(tag 204) 적용 / 정수 shufflevector 조사 / S26 21:13 로그 (2026-12-05)
+- lagfx 58d8a55: Compute 실행기가 tag 204 샘플러 테이블을 Metal sampler index별로 해석해 VkSampler를 만들어 적용(상태별 캐시 16, unnormalized면 level0 뷰). 항목 없음/읽기 실패/캐시 가득이면 기본 샘플러로 대체하고 카운터만 증가(로그 줄 없음). 테이블 모양·tag-3 payload·상태 비트 위치는 모두 추정이며 기기 미검증.
+- 시험(호스트 lavapipe): 실제 VTMTS 커널, 비균일 소스(그라디언트/체커/단일 밝은 점/테두리/해시), nearest·linear × clamp/repeat/mirror, 픽셀 좌표, 2x2 그룹·dispatchThreads 64x32, 3840x8 행(16KiB 초과 pitch, 패딩 독 바이트) 31건이 CPU 기준과 전 텍셀 일치(허용 ±3). 샘플러 적용을 끄면 27건 실패해 시험이 실제로 상태를 검증함. 전체 272 OK / 0 fail / 3 skip.
+- 한계: 3840x2160이 아니라 3840x8. 비균일 dispatchThreads 48x32는 거부(skip_nonuniform). lavapipe가 3840 폭 정규화 linear를 텍셀 중심에서 이웃 텍셀로 돌려주는 현상을 관찰(실행기 문제로 보이나 미분리) → 시험은 1/4 텍셀 오프셋 사용. min≠mag 필터, LOD clamp, anisotropy, border, compare 샘플러 미시험. samp_binds=2인 이유 미조사. air2spv 변경은 불필요(unnormalized는 네이티브 샘플러로 처리; 실제 GPU 드라이버가 implicit LOD + unnormalized를 허용하는지는 미확인).
+- A5 시험 추가: 구조체 배열 GEP / 정수 shufflevector lavapipe 시험과 픽스처. 정수 shufflevector 수정은 번역 가능한 AIR 214개에서 SPIR-V 바이트 동일(렌더 출력 변화 없음). opaque pointer 형태의 구조체 buffer 인자는 여전히 조용히 잘못된 코드를 만들 수 있음(미수정).
+- S26 21:13 로그(APK 230df62, clone-005): 일반 부팅. 렌더 draw 596 중 492 실행, 104 no_pipeline(거대 fs 해시 86f4f2660c20cfb1이 시스템 드라이버에서 VK_ERROR_UNKNOWN -13, 매트릭스 M0–M21 전부 실패). op_swap=31이 보고된 줄도 있어 swap 카운터가 시점별로 0 / 31로 나뉨 — 추가 확인 필요. swap_events=0, db_nonzero=0, compute_dispatches=0. 마지막 표면 프레임은 검정. 언어 선택 도달 여부는 프레임상 미확인.
+- 기기 검증 없음. Henge는 lagfx 58d8a55로 핀 변경(APK 재빌드 필요).

@@ -2386,3 +2386,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - APK 75d0bc1(lagfx 8454431) Android G7 lagfx APK job 성공(run 47521291877): apk sha256 7d04fd93f84edb40600a820e70515b75e15ec124cdd652ca74da49b856bb80a4, versionCode 29249091, 인증서 eb9cad5e…1fec(이전과 동일), artifact 15933258266 ZIP sha256 46675cefb2e6618ec8aeb858684269c5c25b5d16851175e28e819bde09c193f3. 같은 커밋의 Android engine build는 이 기록 시점 진행 중, IPA 성공.
 - Y700(Lenovo TB320FC, Adreno 730, Vulkan 1.1.128) 21:46 로그: 구 APK 2be0196/lagfx 58d8a55, clone-002, Compute OFF, 일반 부팅. draw 147 중 116 실행, 31 no_pipeline, op_swap 13. 프레임은 검정+커서(+60s, +286s). GPU 명령 15회 제출 후 정체. 실패 PSO 5개 전부 VK_ERROR_UNKNOWN(-13): 거대 fs e4e3546a821b3663(304,584B, vs VfxXgh)에 더해 작은 쌍(vs bff42686ad34ddb5 1,628B + fs 87ecc059…/1,272B, aadcfd7f…/3,208B; vertex attr fmt109/103/97). 즉 -13은 거대 셰이더 한정이 아니며 Y700 드라이버에서는 작은 셰이더도 거절됨. 작은 fs의 SPIR-V 능력은 Float16/Int8/StorageBuffer8·16BitAccess(해당 기능은 장치에 활성). 원인 미확정, 기기 검증 없음.
 - 이 실행은 Compute OFF·구 APK이므로 Compute TEX 수정과 샘플러 경로는 검증하지 못함.
+
+## 286. Y700 22:08 로그: 언어 선택 화면 정상 출력 (2026-12-05)
+- Y700(TB320FC, Adreno 730), 구 APK 2be0196/lagfx 58d8a55, clone-002, 일반 부팅, Compute 체크 ON(TEX 미연결 빌드), 300초 시간 제한. 마지막 프레임(+261s)과 캡처 프레임들에서 macOS 언어 선택 화면(글로브, 언어 목록, 화살표 버튼)이 깨짐 없이 렌더링됨. 프레임 분류는 +60s 부근부터 many-colors(25% 비검정). 21:46 같은 기기 실행은 검정이었음.
+- 카운터: draw 291 중 254 실행(draw_captured 254), 37 no_pipeline(-13 PSO 4개: 거대 fs e4e3546a821b3663 / 작은 fs 87ecc05959232c29 1,272B), op_swap 17, compute_segments 0(이 실행에서는 Compute 세그먼트가 발생하지 않아 Compute 경로 미시험), exec 70건, 키보드·태블릿 입력 0건, 종료 사유 time-limit.
+- 같은 기기·같은 APK인데 21:46은 검정(compute 세그먼트 123 unsupported, exec 339), 22:08은 정상 화면(compute 세그먼트 0). 두 실행은 Compute 옵션도 달랐으므로(OFF/ON) 차이의 원인은 미확정. 게스트가 다른 경로를 탄 것일 수 있어 단정하지 않음.
+- 기기 검증 범위: Y700 언어 선택 화면 도달·표시 정상(부분). 이후 진행(입력, 언어 선택 통과)은 이 실행에서 시험하지 않음.

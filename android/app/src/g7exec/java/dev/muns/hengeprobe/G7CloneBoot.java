@@ -285,7 +285,6 @@ public final class G7CloneBoot {
                 java.nio.file.Files.createDirectories(runDir.getParentFile().toPath());
                 java.nio.file.Files.createDirectory(runDir.toPath());   // must be NEW: an existing folder is an error, never reused
                 env.put("LAGFX_ARM64_DUMP", "1");
-                env.put("LAGFX_RUN_ID", runDir.getName());   // same id in the dump index, g7-capture-window and g7-exec-census: proves logs and dump come from one run
                 env.put("LAGFX_ARM64_DUMP_DIR", runDir.getPath());
                 if (captureData && gpuExec) { env.put("LAGFX_ARM64_DUMP_DATA", "1"); note.append("render_replay=ON (LAGFX_ARM64_DUMP_DATA=1, library caps: 256 draws / 128 MiB); ");
                     if (captureDrawFrom > 0) { env.put("LAGFX_ARM64_DUMP_DATA_DRAWS", captureDrawFrom + "-"); env.put("LAGFX_ARM64_DUMP_DATA_MAX_TOTAL", "268435456"); note.append("capture_draw_from=").append(captureDrawFrom).append(" (LAGFX_ARM64_DUMP_DATA_DRAWS=").append(captureDrawFrom).append("-, total cap 256 MiB); "); } }

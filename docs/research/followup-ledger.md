@@ -2250,3 +2250,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 이 쓰레기값이 이후 샘플링되는 리소스라면 NaN 전파로 화면 이상 가능(미확인).
 - render-replay: capture/replay NaN·Inf 픽셀 수, capture-only/replay-only NaN 집계, [FAIL_NONFINITE] 태그 추가. 판정 상위 분류는 유지(FAIL).
 - 나머지 FAIL 5개(pass 2/7/8/13/14)는 worst ≤0.0039(8비트 반올림 수준), 허용오차 분류 후속.
+
+## 266 — Ref 110 전파 추적 / ref 99 정정 / NaN 재현 시험 (lagfx 위 커밋)
+- 병렬 분석 2건(읽기 전용) 수행. **Ref 110 후속 사용**: 캡처 범위(pass 1~71)에서 ref 110(및 pass 28~38 slot1의 ref 113/122/80/106)은 `cap_att slot=1 load=0`으로만 등장, use=tex/cap_bind/mapped/디스플레이 mapping(1,3,10) 어디에서도 읽히지 않음 → 이 캡처 범위에서는 쓰기 전용. NaN이 swap 34 검은 화면의 직접 원인이라는 증거 없음(우선순위 하향). pass 71 이후 사용은 캡처 한도로 미확인. (ref 106은 gen 330의 242x137 BGRA8과 gen 505+ 의 1920x1080 RGBA16F slot1이 서로 다른 리소스임.)
+- **ref 99 정정**: 이전 "compute 의존성" 가설은 근거 없음. ref 99는 RGBA8 1920x1080 렌더 attachment(pass 22 slot0, load=1, 생성 tag 0x7ec000)이고 compute 출력도 mapped 입력도 아님. pass 22의 draw(pipe_ref 13)는 pre/post 모두 전체 0 → 그 draw가 검정만 출력. 이후 pass 22~70(24건)이 이 텍스처를 샘플링하는데 blob 75 전부 0. 즉 검정은 pass 22 draw의 입력(맵드 표면 등) 쪽에서 시작했을 가능성(미확인). compute 세그먼트 204개는 ref와 연결되지 않음. 422f/541은 `arm64_resources.c` 127–140/703–736, 의미는 가정, 렌더 pass가 541을 샘플링하는지는 캡처에 근거 없음.
+- **blend 기본값 발견**: `pipeline_build.c`는 `blend_set==0`이면 정책 기본으로 premultiplied src-over(blendEnable=TRUE, dst=1-srcA)를 켬. 디코딩된 draw(blend_set=1)에는 해당 없음. 캡처 pass 28 draw 1은 blend=0, draw 2는 blend=1(rgb src=1 dst=7 op=0; enum 해석은 미검증).
+- **호스트 시험 확장** (mrt-unwritten-output-lavapipe): FP16 NaN clear 후 (a) 1출력 FS(slot1 마스크) → 전 픽셀 NaN 유지(NAN-03), (b) 2출력 + blend 끔 → 삼각형은 덮어써 유한(NAN-02/08), (c) 2출력 + src_alpha/1-src_alpha blend → 삼각형 NaN 유지, dst NaN*0=NaN 전파(NAN-01). Legacy·Dynamic 모두 동일. DontCare 값 자체는 단정하지 않음.
+- 아직: pass 28 slot1 FS Location 출력/Write Mask 확인(ref 97 `TimgA2Xhfcu_Isrc`는 air-translate가 라이브러리 번들을 열지 못함 st=-4), pass 22 draw 입력 추적.

@@ -268,9 +268,9 @@ jobs:
           cmp1() { if [ "$2" = "$3" ] && [ -n "$2" ]; then echo "ok   $1 = $2"; else echo "::error::MISMATCH $1: build-info='$2' recomputed='$3'"; fail=1; fi; }
           BADGE="$("$AAPT2" dump badging "$APK" | grep -E '^package:' | head -1)"
           cmp1 apk_sha256 "$(get apk_sha256)" "$(sha256sum "$APK" | cut -d' ' -f1)"
-          cmp1 package "$(get package)" "$(echo "$BADGE" | sed -E "s/.*name='([^']*)'.*/\1/")"
-          cmp1 versionCode "$(get versionCode)" "$(echo "$BADGE" | sed -E "s/.*versionCode='([^']*)'.*/\1/")"
-          cmp1 versionName "$(get versionName)" "$(echo "$BADGE" | sed -E "s/.*versionName='([^']*)'.*/\1/")"
+          cmp1 package "$(get package)" "$(echo "$BADGE" | sed -E "s/^package: name='([^']*)'.*/\1/")"
+          cmp1 versionCode "$(get versionCode)" "$(echo "$BADGE" | sed -E "s/.* versionCode='([^']*)'.*/\1/")"
+          cmp1 versionName "$(get versionName)" "$(echo "$BADGE" | sed -E "s/.* versionName='([^']*)'.*/\1/")"
           CERT="$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'certificate SHA-256' | head -1 | sed -E 's/.*digest: *//')"
           cmp1 signing_cert_sha256 "$(get signing_cert_sha256 | sed -E 's/^: *//; s/^digest: *//')" "$CERT"
           cmp1 henge_commit "$(get henge_commit)" "${GITHUB_SHA}"

@@ -1201,7 +1201,14 @@ public class G7ExecActivity extends Activity {
                     }
                     };
                     // Every start of a clone asks how to boot it (normal / Recovery / as the NVRAM is): leftover Recovery variables make even a "normal" start enter Recovery, and a normal start must not close the Recovery way for good.
-                    if (!recFlow) askBootMode(bootClone, startNow);
+                    if (!recFlow) {
+                        G7CrashLog.step("BOOT-STEP-03", "boot-mode choice asked clone=" + bootClone.getName());
+                        try { askBootMode(bootClone, startNow); }
+                        catch (RuntimeException | Error ex) {   // the choice must never be skipped silently: show why and do NOT start
+                            G7CrashLog.record(Thread.currentThread().getName(), ex);
+                            status.setText("부팅 방식 선택창을 열지 못해 시작하지 않았습니다(일반/Recovery를 고를 수 없는 상태로 부팅하지 않기 위해): " + ex);
+                        }
+                    }
                     else startNow.run();
                 }).create();
         wireHelp(dlg);
@@ -1216,6 +1223,7 @@ public class G7ExecActivity extends Activity {
         final String msg = clone.getName() + " · 현재 NVRAM: " + (hasRec ? "Recovery 시작 값이 들어 있음" : "Recovery 시작 값 없음") + "\n이 복제본의 NVRAM 영역(1 MiB)만 바뀌며, 바꾸기 전에 백업을 만듭니다(되돌리기: '기존 부팅 설정 복원'). 원본·기준 복제본·디스크는 바뀌지 않습니다. 언제든 다음 부팅에서 다시 고를 수 있습니다.";
         status.setText(msg);   // an AlertDialog with a list shows no message text: the explanation goes to the status line
         new AlertDialog.Builder(this).setTitle("부팅 방식 선택 — " + clone.getName() + (hasRec ? " (Recovery 값 있음)" : "")).setItems(items, (d, w) -> {
+            G7CrashLog.step("BOOT-STEP-04", "boot-mode choice=" + (w == 0 ? "normal" : w == 1 ? "recovery" : w == 2 ? "as-is" : "cancel") + " clone=" + clone.getName());
             if (w == 3) return;
             if (w == 2) { startNow.run(); return; }
             if (w == 0 && !hasRec) { startNow.run(); return; }   // normal and nothing to clear: no write, no backup

@@ -2257,3 +2257,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - **blend 기본값 발견**: `pipeline_build.c`는 `blend_set==0`이면 정책 기본으로 premultiplied src-over(blendEnable=TRUE, dst=1-srcA)를 켬. 디코딩된 draw(blend_set=1)에는 해당 없음. 캡처 pass 28 draw 1은 blend=0, draw 2는 blend=1(rgb src=1 dst=7 op=0; enum 해석은 미검증).
 - **호스트 시험 확장** (mrt-unwritten-output-lavapipe): FP16 NaN clear 후 (a) 1출력 FS(slot1 마스크) → 전 픽셀 NaN 유지(NAN-03), (b) 2출력 + blend 끔 → 삼각형은 덮어써 유한(NAN-02/08), (c) 2출력 + src_alpha/1-src_alpha blend → 삼각형 NaN 유지, dst NaN*0=NaN 전파(NAN-01). Legacy·Dynamic 모두 동일. DontCare 값 자체는 단정하지 않음.
 - 아직: pass 28 slot1 FS Location 출력/Write Mask 확인(ref 97 `TimgA2Xhfcu_Isrc`는 air-translate가 라이브러리 번들을 열지 못함 st=-4), pass 22 draw 입력 추적.
+
+## 267 — pass 22 / ref 99 정정, 병렬 구현(A3·A7), 셰이더 ref 97 (lagfx f99f0aa, Henge e2fac85)
+- **pass 22**: draw 1개(pipe 13 `SimpleColorFragment`, 6정점 전체화면), attr0(색)=(0,0,0,0), attr1(위치)=전체 화면. blend 꺼짐, write mask 15, 입력 텍스처 없음 → 게스트의 투명 검정 전체 채우기이며 입력 리소스 오류·정점 퇴화·마스크 문제가 아님.
+- **ref 99 샘플 pass는 24가 아니라 22개**(정정). 샘플되는 ref 99 blob 75는 전부 0. pass 28 이후 draw n=64(pipe 98 `TimgA2Xhfcu_Isrc`)의 FS 바인딩은 이미지 1개(ref 99)+샘플러 2개(19=samp 22, 20=idx -1)뿐. idx -1은 `arm64_exec_run.c:1324`에서 셰이더 inline 샘플러(기본 샘플러)로 바인딩되어 미바인딩 아님. 캡처에는 blit 레코드가 없고 ref 99에 쓰는 pass는 pass 22 하나뿐 → ref 99에 내용을 채우는 다른 경로(Blit/compute/pass 71 이후)가 있는지가 다음 확인점.
+- 캡처의 pass 28~70 slot0 post 행은 RGB 0, 알파 1(546행 한도). 어떤 pass도 비검정을 내지 않음. 데스크톱 mapped 표면(ref 90 3840x2160 등)을 샘플하는 pass는 이 캡처에서 못 찾음(미확인).
+- **ref 97 FS(`TimgA2Xhfcu_Isrc`)**: SPIR-V Output 변수 1개(Location 0), Location 1 OpStore 0건 → slot1은 이 FS가 쓰지 않음. 직전 st=-4는 번들 입력 오류이며 `examples/dump-translate`(metallib 함수 추출)로 우회 가능. pipe 13 FS(`SimpleColorFragment`)는 캡처에 saved_size=0이라 바이트 없음.
+- **PSO ref 보존 구현**(A3, f99f0aa): `set_pipeline`(tag 116)이 해석 실패 시 요청 ref를 버려 `pso0`로 합쳐지던 문제. `pipe_req_ref` 추가, dd_report/cap draw_enter에 요청 ref 사용. 새 단위 시험은 아직 없음(L3, L4 미충족).
+- **CI 개선 구현**(A7, e2fac85): lagfx pin 2곳 d3423ad로 갱신, APK에서 sha256·package·versionCode·versionName·서명인증서·henge/lagfx 커밋을 재계산해 build-info와 비교(불일치 시 실패)하는 단계, G7 생략 안내(유효 원본 파일 검증 `validateOriginal` 기반). CI 실행 중, 결과 미확인. 인증서 줄 추출은 처음 도는 것이라 오탐 가능.

@@ -128,7 +128,7 @@ public class G7ExecActivity extends Activity {
         isoConsent.setText("기존 설치 쌍(디스크·AUX·AUX 원본 복사·상태 파일)을 archives 폴더로 옮기는 데 동의합니다. 이름만 바꾸며 삭제·덮어쓰기·복사는 하지 않습니다.");
         isoConsent.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         root.addView(isoConsent);
-        isolate = new Button(this); isolate.setText("기존 설치 쌍 격리 / 끝나지 않은 격리 복구"); isolate.setEnabled(false); root.addView(isolate);
+        isolate = new Button(this); isolate.setText("기존 설치본 보관 / 끝나지 않은 보관 복구"); isolate.setEnabled(false); root.addView(isolate);
         isoConsent.setOnCheckedChangeListener((v, on) -> isolate.setEnabled(on));
         isolate.setOnClickListener(v -> {
             final java.util.function.IntSupplier st = () -> G7ExecLauncher.runnerStatus(android.os.Process.myPid(), getFilesDir());   // evaluated inside the start lock
@@ -174,22 +174,22 @@ public class G7ExecActivity extends Activity {
         delCur.setOnClickListener(v -> confirmDeleteCurrent());
         delClone = new Button(this); delClone.setText("복제본 하나 삭제(vm/clones/, 설치 쌍은 그대로)"); root.addView(delClone);
         delClone.setOnClickListener(v -> confirmDeleteClone());
-        cloneBtn = new Button(this); cloneBtn.setText("설치 쌍 희소 복제본 만들기(원본은 읽기만)"); root.addView(cloneBtn);
+        cloneBtn = new Button(this); cloneBtn.setText("macOS 복제본 만들기 (독립 실행본 · 원본은 읽기만)"); root.addView(cloneBtn);
         cloneBtn.setOnClickListener(v -> confirmClone());
-        cloneFromBtn = new Button(this); cloneFromBtn.setText("기존 복제본에서 복제본 만들기(그 복제본은 읽기만)"); root.addView(cloneFromBtn);
+        cloneFromBtn = new Button(this); cloneFromBtn.setText("기존 복제본 복사 (그 복제본은 읽기만)"); root.addView(cloneFromBtn);
         cloneFromBtn.setOnClickListener(v -> confirmCloneFrom());
-        cowMakeBtn = new Button(this); cowMakeBtn.setText("COW 복제본 만들기(기준 복제본 선택 · 디스크 복사 없음)"); root.addView(cowMakeBtn);
+        cowMakeBtn = new Button(this); cowMakeBtn.setText("저용량 복제본 만들기 (COW · 디스크 복사 없음)"); root.addView(cowMakeBtn);
         cowMakeBtn.setOnClickListener(v -> confirmCowMake());
-        cowResetBtn = new Button(this); cowResetBtn.setText("COW 복제본 초기화(변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
+        cowResetBtn = new Button(this); cowResetBtn.setText("저용량 복제본 초기화 (변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
         cowResetBtn.setOnClickListener(v -> confirmCowReset());
-        Button recExpBtn = new Button(this); recExpBtn.setText("Recovery 부팅 (실험 · COW 복제본만)"); root.addView(recExpBtn);
+        Button recExpBtn = new Button(this); recExpBtn.setText("macOS 복구 모드 실행 (실험 · 저용량 복제본만)"); root.addView(recExpBtn);
         recExpBtn.setOnClickListener(v -> chooseRecoveryExp());
         Button recRestoreBtn = new Button(this); recRestoreBtn.setText("기존 부팅 설정 복원(백업에서 · 이 복제본의 NVRAM만)"); root.addView(recRestoreBtn);
         recRestoreBtn.setOnClickListener(v -> chooseRecoveryRestore());
         add(root, "[복제본 부팅] 검증된 복제본(vm/clones/)을 설치 단계가 아닌 일반 부팅으로 시험합니다. 이 복제본의 디스크·AUX만 쓰며 원본 설치 쌍은 사용하지 않습니다(최대 15분, 취소 가능). 화면이 나왔는지는 이 앱에서 '화면 프레임 수'와 부팅 단계 추정으로만 보입니다(실측 아님).", 13);
-        cbtn = new Button(this); cbtn.setText("복제본 부팅 시작"); root.addView(cbtn);
-        directBtn = new Button(this); directBtn.setText("원본 직접 부팅 (복제 없음 · 원본에 기록)"); root.addView(directBtn);
-        cbStop = new Button(this); cbStop.setText("복제본 부팅 중지"); cbStop.setEnabled(false); root.addView(cbStop);
+        cbtn = new Button(this); cbtn.setText("복제본 실행"); root.addView(cbtn);
+        directBtn = new Button(this); directBtn.setText("원본 macOS 실행 (복제 없음 · 원본에 기록)"); root.addView(directBtn);
+        cbStop = new Button(this); cbStop.setText("복제본 실행 중지"); cbStop.setEnabled(false); root.addView(cbStop);
         cbShare = new Button(this); cbShare.setText("복제본 부팅 로그 공유(전체 파일)"); root.addView(cbShare);
         cbLagfx = new Button(this); cbLagfx.setText("lagfx(GPU) 로그 공유(전체 파일)"); root.addView(cbLagfx);
         cbLagfx.setOnClickListener(v -> {   // the lagfx log NAMED by the newest run log (g7-lagfx-log:), never the newest lagfx file; no file for that run = an error text, not another run's log
@@ -343,13 +343,13 @@ public class G7ExecActivity extends Activity {
             stepBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); stepBar.setMax(100); stepBar.setVisibility(View.GONE); card.addView(stepBar);
             isoMain = new Button(this); isoMain.setAllCaps(false); isoMain.setVisibility(View.GONE); card.addView(isoMain);
             isoMain.setOnClickListener(v -> { G7UiPolicy.PairAction a = pairCache; if (a != G7UiPolicy.PairAction.NONE) confirmIsolate(a); });
-            restoreBtn = new Button(this); restoreBtn.setAllCaps(false); restoreBtn.setText("macOS 복원 · 상태 확인 / 새 복원"); card.addView(restoreBtn);   // always shown; what it offers depends on the pair state, not on the IPSW file
+            restoreBtn = new Button(this); restoreBtn.setAllCaps(false); restoreBtn.setText("설치 환경 테스트 · 상태 확인"); card.addView(restoreBtn);   // always shown; what it offers depends on the pair state, not on the IPSW file
             restoreBtn.setOnClickListener(v -> openRestoreMenu());
-            prepBtn = new Button(this); prepBtn.setAllCaps(false); prepBtn.setText("설치 파일 준비 (IPSW · ROM · ECID)"); card.addView(prepBtn);
+            prepBtn = new Button(this); prepBtn.setAllCaps(false); prepBtn.setText("macOS 설치 파일 다운로드"); card.addView(prepBtn);
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
             prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
             prepBtn.setOnClickListener(v -> confirmPrep());
-            autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 부팅"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
+            autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 실행"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
             autoBootBtn.setOnClickListener(v -> chooseBootMode());
             prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); prepStop.setEnabled(false); });
             adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
@@ -357,11 +357,25 @@ public class G7ExecActivity extends Activity {
             java.util.List<View> move = new ArrayList<>();
             for (int i = 0; i < root.getChildCount(); i++) { View v = root.getChildAt(i); if (!keep.contains(v)) move.add(v); }
             for (View v : move) { root.removeView(v); adv.addView(v); }
+            // order on the card: 1 install files (IPSW / ROM / ECID), 2 restore (status / test / new restore), then the real restore button below it (start)
+            card.removeView(prepBtn); card.removeView(prepText); card.removeView(prepStop);
+            card.addView(prepBtn, card.indexOfChild(restoreBtn)); card.addView(prepText, card.indexOfChild(restoreBtn)); card.addView(prepStop, card.indexOfChild(restoreBtn));
             root.addView(card, root.indexOfChild(titleV) + 1);
+            // 3 clone + boot stay on the main screen right under the restore buttons (the same views and listeners, pulled back out of the fold): sparse clone, COW clone, clone from a clone, then normal / Recovery boot.
+            // Storage management, deletion, quarantine and the developer diagnostics stay under the fold.
+            LinearLayout cloneCard = new LinearLayout(this); cloneCard.setOrientation(LinearLayout.VERTICAL);
+            final float dpc = getResources().getDisplayMetrics().density; cloneCard.setPadding(0, (int) (8 * dpc), 0, (int) (8 * dpc));
+            TextView cloneHead = new TextView(this); cloneHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); cloneHead.setText("3. 복제본 관리 (선택 사항 · 원본은 읽기만)"); cloneCard.addView(cloneHead);
+            View[] cloneViews = { cloneBtn, cowMakeBtn, cloneFromBtn };
+            for (View cv : cloneViews) { adv.removeView(cv); cloneCard.addView(cv); }
+            TextView bootHead = new TextView(this); bootHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); bootHead.setText("4. macOS 실행"); cloneCard.addView(bootHead);
+            View[] bootViews = { cbtn, directBtn, recExpBtn, cbStop };
+            for (View bv : bootViews) { adv.removeView(bv); cloneCard.addView(bv); }
+            root.addView(cloneCard, root.indexOfChild(cancel) + 1);
             advToggle = new Button(this); advToggle.setAllCaps(false);
-            root.addView(advToggle, root.indexOfChild(cancel) + 1);
+            root.addView(advToggle, root.indexOfChild(cloneCard) + 1);
             root.addView(adv, root.indexOfChild(advToggle) + 1);
-            start.setText("macOS 복원 시작");
+            start.setText("macOS 설치 시작");
             advToggle.setOnClickListener(v -> setAdvanced(adv.getVisibility() != View.VISIBLE));
             setAdvanced(false);
             if (descV == null || ipswV == null) throw new IllegalStateException();   // (both are folded into adv above; kept referenced so a future edit cannot lose them silently)
@@ -1715,8 +1729,7 @@ public class G7ExecActivity extends Activity {
         String st = G7Storage.stateOf(new File(privDir, "g7_state.txt"));
         if (!G7UiPolicy.openBootMenu(r.finished(), r.exitCode(), st, bootMenuHandled == r)) return;
         bootMenuHandled = r; runScreenWanted = false; updateRunScreen();
-        setAdvanced(true);
-        status.setText("복원이 끝났습니다(state=done). 부팅 메뉴로 이동했습니다: 먼저 '복제본 만들기'로 복제본을 만든 뒤 '복제본 부팅 시작'을 누르세요(원본 직접 부팅은 원본을 바꿉니다).");
+        status.setText("복원이 끝났습니다(state=done). 아래 '복제본 관리'에서 복제본을 만든 뒤 '복제본 실행'을 누르세요(복제본은 선택 사항이며, 원본 직접 부팅은 원본을 바꿉니다).");
         cbtn.post(() -> cbtn.requestRectangleOnScreen(new android.graphics.Rect(0, 0, cbtn.getWidth(), cbtn.getHeight()), false));
         showSummary(); refreshStorage();
     }
@@ -2438,7 +2451,7 @@ public class G7ExecActivity extends Activity {
         boolean missing = !(pf.ipsw && pf.rom && pf.ecid);
         int pv = !prepRunning && !live ? View.VISIBLE : View.GONE;   // always shown (state and connection choice); only hidden while a preparation or a run is going
         if (prepBtn.getVisibility() != pv) prepBtn.setVisibility(pv);
-        String pt = missing ? "설치 파일 준비 (IPSW · ROM · ECID)" : "설치 파일 상태 · IPSW 다운로드 설정 (모두 준비됨)";
+        String pt = missing ? "macOS 설치 파일 다운로드" : "설치 파일 상태 · 다운로드 설정 (모두 준비됨)";
         if (!pt.contentEquals(prepBtn.getText())) prepBtn.setText(pt);
         int bv = !live && !prepRunning && pairCache == G7UiPolicy.PairAction.KEEP_DONE ? View.VISIBLE : View.GONE;   // step 4 only for a finished install pair
         if (autoBootBtn.getVisibility() != bv) autoBootBtn.setVisibility(bv);

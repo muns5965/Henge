@@ -2302,3 +2302,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 근본 개선 후보: AIR→SPIR-V 변환기의 구조화 제어 흐름(A3b 분석 중). Raster Order OFF A/B 시험은 앱의 기존 체크박스로 가능.
 - Recovery: 매 시작마다 일반/Recovery/기존 NVRAM/취소 선택, Recovery는 이미 부팅된 복제본에도 R3를 다시 적용(applyToClone, 백업 후 쓰기, 실패 시 원상 복구). 호스트 시험 통과, 실제 Recovery 화면 진입은 기기 미검증.
 - 렌더 경로: 앱에서 자동(기본)/Dynamic 유지/Legacy 강제 선택 추가(기억 안 함).
+
+## 273. S26 시스템 드라이버 실행(13:45:43) 분석 (2026-12-05)
+- 실행 조건: run_vk_driver=system(Qualcomm, Adreno 840, api 1.4.295), 백엔드 Dynamic(dynamic_ok), 번역기 git 098947d(구조화 변환 이전 빌드), 300초 제한 종료.
+- 결과: execs 13,848, draws 46,884 실행 / 66 skip(no_pipeline), 스왑 1,050 전부 resolve·write-back, submit_failed 0, 장치 손실 0, 느린 파이프라인 없음.
+- 정정(중요): 이전에 "시스템 드라이버에서는 같은 셰이더가 정상"이라 본 해석은 틀림. skip 66 draw는 전부 vs 832025a0a2babf46 / fs 42efc320b0621ead(255,588 B, Turnip에서 hang한 바로 그 fs)이며, Qualcomm 드라이버는 이 파이프라인을 vkCreateGraphicsPipelines -13(VK_ERROR_UNKNOWN)으로 즉시 거절함(pipefail 번들 4개, PSO ref 28/67, color fmt 44/97). 즉 두 드라이버 모두 이 fs를 그리지 못함: Turnip=hang→DEVICE_LOST, Qualcomm=빌드 실패→skip. 원인은 드라이버 한쪽 문제가 아니라 이 셰이더(상태 기계 루프 14개, 25만 바이트)가 공통 엔진 쪽 문제일 가능성이 큼(미증명).
+- 화면: GPU 이미지(mapping 12, 1920x1080 RGBA16F) 비검정 99.99%, 첫 픽셀이 매 스왑 동일(raw 66ae66ae66ae003c ≈ 1.2e3)이고 최대값 43392 등 비정상적으로 큼 → HDR 정상값이 아니라 잘못 계산된 출력일 가능성. 실제 화면 정확성은 미확인. boot-fb 640x1136 불변.
+- 미해결: seg_unsupported 255(전부 compute), create_image 실패 0, 이 fs 대상 구조화(acyclic) 변환 효과는 새 APK로 재시험 필요.

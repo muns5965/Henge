@@ -198,8 +198,8 @@ static void report_pos(HvInject *j, const char *tag, int64_t now) {
     double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
     if (c->x < 0) { tx = d.target_x; ty = d.target_y; }
     j->pos_lines++;
-    say(j, "INPUT-POS %s: path=%s requested_in_app_picture=%d,%d app_picture=%dx%d guest_space=%dx%d target_in_guest_space=%.0f,%.0f guest_pointer=%s%d,%d error=%s%.0f,%.0f feedback=%s%s%s after_ms=%lld",
-        tag, j->abs_job ? "absolute(USB tablet, one report)" : "relative(closed loop/dead reckoning)", c->x, c->y, j->dw, j->dh, j->gw > 0 ? j->gw : 0, j->gw > 0 ? j->gh : 0, tx, ty,
+    say(j, "INPUT-POS %s: path=%s gain=%.2f requested_in_app_picture=%d,%d app_picture=%dx%d guest_space=%dx%d target_in_guest_space=%.0f,%.0f guest_pointer=%s%d,%d error=%s%.0f,%.0f feedback=%s%s%s after_ms=%lld",
+        tag, j->abs_job ? "absolute(USB tablet, one report)" : "relative(closed loop/dead reckoning)", d.gain, c->x, c->y, j->dw, j->dh, j->gw > 0 ? j->gw : 0, j->gw > 0 ? j->gh : 0, tx, ty,
         d.pointer_confirmed ? "" : "ESTIMATE(guest did not say) ", (int)lround(d.pointer_x), (int)lround(d.pointer_y), d.pointer_confirmed ? "" : "ESTIMATE ", d.pointer_x - tx, d.pointer_y - ty,
         d.pointer_confirmed ? "confirmed" : "not-confirmed", d.feedback_stale ? ",FROZEN" : "", d.open_loop ? ",open-loop" : "", (long long)(now - j->start_ms));
 }
@@ -210,7 +210,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     hv_touch_pointer(&j->touch, known, px, py);
     hv_touch_tick(&j->touch, now);
     { HvTouchDiag sd; hv_touch_diag(&j->touch, &sd);
-      if (sd.stale_count != j->stale_seen) { j->stale_seen = sd.stale_count; say(j, "guest pointer feedback FROZEN at %d,%d (unchanged over %d steps although moves were sent): ignored, dead reckoning from here (arrival is an ESTIMATE, not proven)", px, py, HV_TOUCH_STALE_STEPS); } }
+      if (sd.stale_count != j->stale_seen) { j->stale_seen = sd.stale_count; say(j, "guest pointer feedback FROZEN at %d,%d (unchanged over %d steps although moves were sent): ignored; the pointer is re-homed to the top-left corner (overshoot, the guest clamps) and then dead-reckoned from there with learned gain %.2f (%d samples; 1.00 = none learned) - arrival is an ESTIMATE, not proven", px, py, HV_TOUCH_STALE_STEPS, sd.gain, sd.gain_samples); } }
     if (j->held_btn && !j->active && j->qhead == j->qtail && now - j->held_ms > HV_INJECT_HELD_MAX_MS) {
         if (j->sink.mouse_button) j->sink.mouse_button(0, 0);
         j->held_btn = 0; j->btn_up++; say(j, "stuck-button guard: no command for %d ms while the left button was held: released", HV_INJECT_HELD_MAX_MS);
@@ -255,7 +255,8 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
             say(j, "target guest %d,%d set (closed loop on the pointer), no button", c->x, c->y);
             j->phase = 1; j->phase_ms = now;
         } else if (arrived(j, &mx, &my)) {
-            say(j, "pointer arrived at %.0f,%.0f (%s)", mx, my, j->arrive_confirmed ? "confirmed by the guest's pointer feedback" : "ESTIMATE ONLY: dead reckoning");
+            if (j->arrive_confirmed) say(j, "pointer arrived at %.0f,%.0f (confirmed by the guest's pointer feedback)", mx, my);
+            else say(j, "pointer ESTIMATED at %.0f,%.0f (ESTIMATE ONLY: host dead reckoning, not an arrival: the guest has not confirmed it)", mx, my);
             report_pos(j, "move_done", now);
             finish(j);
         } else if (now - j->phase_ms >= HV_INJECT_ARRIVE_MS) {
@@ -286,7 +287,8 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
                 finish(j);
                 break;
             }
-            if (ok) say(j, "pointer arrived at %.0f,%.0f (%s)", ex, ey, j->arrive_confirmed ? "confirmed by the guest's pointer feedback" : "ESTIMATE ONLY: dead reckoning, no guest pointer feedback seen, so guest arrival is NOT proven");
+            if (ok && j->arrive_confirmed) say(j, "pointer arrived at %.0f,%.0f (confirmed by the guest's pointer feedback)", ex, ey);
+            else if (ok) say(j, "pointer ESTIMATED at %.0f,%.0f (ESTIMATE ONLY: dead reckoning, no usable guest pointer feedback, so guest arrival is NOT proven): clicking on the estimate", ex, ey);
             else say(j, "pointer did NOT arrive within %d ms (now %.0f,%.0f): clicking anyway", HV_INJECT_ARRIVE_MS, ex, ey);
             j->phase = 2;
         }

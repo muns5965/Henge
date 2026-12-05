@@ -60,7 +60,7 @@ int main(void) {
     fresh(&j); hv_inject_command(&j, "move 1500 800", T, m, sizeof m);
     nmv = 0; for (int i = 0; i < 20000 / 5; i++) { hv_inject_tick(&j, 1, 0, 0, T); T += 5; }
     EXPECT(nmv > 0 && nmv <= 40 && strstr(lg, "FROZEN") != NULL && j.touch.stale == 1, "feedback frozen at 0,0 for 20 s: %d move calls (bounded; the old loop made ~400), feedback judged frozen", nmv);
-    EXPECT(strstr(lg, "arrived at 1500,800") != NULL && strstr(lg, "ESTIMATE ONLY") != NULL, "the job still finishes, by dead reckoning, and says ESTIMATE ONLY");
+    EXPECT(strstr(lg, "ESTIMATED at 1500,800") != NULL && strstr(lg, "ESTIMATE ONLY") != NULL && !strstr(lg, "arrived at"), "the job still finishes, by dead reckoning, says ESTIMATE ONLY and never says arrived");
     /* a feedback that does change is never judged frozen */
     fresh(&j); hv_inject_command(&j, "move 960 540", T, m, sizeof m); run(&j, 1, 3000);
     EXPECT(j.touch.stale == 0 && j.touch.stale_count == 0 && strstr(lg, "FROZEN") == NULL && strstr(lg, "confirmed by the guest") != NULL, "a live feedback (moves with our steps): closed loop kept, never judged frozen");

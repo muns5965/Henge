@@ -2224,3 +2224,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
   - **-13 4건**: 확인·이전 작업과 일치(변형 4=M22로 복구 4/4, build_failed=0의 이유). 리뷰 표의 write mask 15 0 15 15는 덤프 기록 그대로이며 '마스크만으로 해결 안 됨'은 맞음(-13은 M22로 해결). M22 출력 정확성(미읽기 입력 제거가 의미를 바꾸지 않는지)은 호스트 시험 draw 동등성으로만 검증됨, 실기기 픽셀은 미확인.
   - **Viewport 0x0 의혹**: 코드로 반박 — 게스트가 설정하지 않으면(m_vp_set=false) lagfx_vk_region_to_vk가 렌더 대상 전체 크기를 기본값으로 쓴다(draw_record.c:67). 로그의 0x0은 '게스트가 설정 안 함' 진단값. 실제 Vulkan 전달값 기록과 단위시험은 아직 없음(미완).
 
+262. **리뷰(백엔드 선택·G7 생략 부팅) 검토**:
+  - **G7 생략 주장은 로그와 맞지 않음**: S23 실행 로그의 clone-001은 'install-pair/done'에서 복사(원본 state=done, 복제본 state=done, 둘이 일치). state=done은 앱의 복원 실행기(runner)가 쓰는 값뿐이라(G7ExecLauncher/G7Storage) '실제 복원이 끝난 쌍'이 이 기기 저장소에 있었다는 뜻이다. 그 복원이 언제 어느 APK에서 있었는지는 이번 자료에 없고(S23 복원 로그 미보유), 사용자가 '복원 테스트'로 부른 버튼은 상태 대화상자(디스크를 쓰지 않음)다. → G7 단계 생략이 아니라 '이전에 끝난 복원 재사용'이 소스·로그와 일치. 사용자 확인 필요(질문: S23에서 G7 실제 복원을 언제 했는지).
+  - **Legacy fetch 기존 시험**: 'arm64 exec render, legacy render pass forced'(lavapipe+검증층)가 fetch 두 draw 상호 읽기, 겹치는 primitive 한 draw의 분할(fbf_split) 후 '두 번째 fragment가 첫 번째 쓰기를 읽음' 픽셀 단언을 이미 수행한다(두 백엔드). 한계: lavapipe는 순서대로 실행하므로 실제 GPU의 겹침 순서 보장은 증명하지 못함(분할 카운터로만 고정). RGBA8/RGBA16F 혼합, LOAD/STORE 보존, Dynamic-Legacy 결과 직접 비교 시험은 없음(미작성).
+  - **Viewport/Scissor**: lagfx viewport-default-unit 추가(미설정=렌더 대상 전체, 두 크기, y 뒤집기 유무; 명시 0x0 viewport=EMPTY, 명시 빈 scissor는 별개, 큰 scissor 클램프). 실제 Vulkan 전달값 로그는 아직 없음.
+  - **검은 화면 단서(CBOOT 2368~2408)**: +72.5 s~+102.7 s 사이 30.18 s 동안 게스트 GPU 명령이 없다가(g7-gap) 방향키 직후 재개; 재개 후 swap #32~#34가 mapping 1·3·1(RGBA16Float, 간격 전 mapping 10과 다름)에서 일어나고 draw 2건(viewport 미설정=기본값 적용). 최종 표시 mapping은 black. 이 mapping들의 내용(0인지)·생성 경로는 이 로그만으로 미확인.
+

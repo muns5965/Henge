@@ -2351,3 +2351,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - ad6b072: 나머지(입력 로그 ESTIMATE 표기, 청크 home, 학습 gain, 재-home, 시험 11건) 반영. 호스트에서 g7-input-test plain+ASan/UBSan 통과. CI 결과는 아래 확인 전.
 - lagfx 647b42b: 실제 S23 compute 커널을 ARM64 세그먼트 실행기로 디스패치하는 시험 추가. dispatch=1 확인. 단 번역된 커널에 OpImageWrite/OpImageSample 없음(정수 텍셀 write 미지원, 루프 안 sample 미방출) → 출력 0/1512 정확. compute_dispatches>0만으로는 성공 아님. sampler table(tag 204) 미해석.
 - A5(스펙 픽셀 동일성 하네스) / A2 / A6 결과는 위와 같음. 기기 시험 없음.
+
+## 281. Compute 실커널 출력 일치 (lagfx b2fb80d, 2026-12-05)
+- 실제 S23 VTMTSComputeFunction을 ARM64 세그먼트 실행기로 lavapipe에서 실행: 기대 1512 텍셀 중 1512 일치(이전 0), 영역 밖 변경 0, spirv-val 통과. 시험은 기본 strict(LAGFX_TEST_ALLOW_GAP=1일 때만 이전 동작).
+- 원인 4건 수정(air2spv): (1) 정수 텍셀 write 미처리 → uint/sint 저장 이미지 + 정확한 성분 타입, (2) <N x i32> shufflevector를 float로 타입 → uint, (3) air.pack.unorm4x8 미지원 → GLSL PackUnorm4x8, (4) compute 단계 sample이 ImplicitLod(유효하지 않음) → Lod 0 명시.
+- 추가 발견(범용 미스컴파일): `getelementptr %struct, ptr %buf, i64 N, ...` 처럼 구조체 buffer 인자에 0이 아닌 첫 인덱스를 쓰면 첫 인덱스가 조용히 버려져 항상 원소 0을 읽었음(ext[1].left가 ext[0] 읽음). 이제 해당 인자를 { struct[] } Block으로 선언. 렌더(vs/fs)에도 영향이 있을 수 있는 수정이라 실제 화면 영향은 기기 검증 필요.
+- 층별 중복 decoration(OpMemberDecorate 중복) 오류를 전역 dedup으로 수정.
+- 아직: sampler table(tag 204) 미해석(기본 샘플러 사용), 비균일 소스 샘플링과 실제 3840x2160 BGRA 표면은 미검증, 호스트(lavapipe)만 확인, 기기 미검증. 입력/Recovery 항목 변경 없음.

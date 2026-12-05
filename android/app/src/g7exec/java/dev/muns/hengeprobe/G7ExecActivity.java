@@ -1107,6 +1107,10 @@ public class G7ExecActivity extends Activity {
         final boolean cdcWas = opts.getBoolean(KEY_REPLAY, false);   // default OFF; the last value used for a start
         final CheckBox cdc = shortBox("Render Replay 캡처 (LAGFX_ARM64_DUMP_DATA=1)"); cdc.setChecked(cdcWas);
         final TextView cdcState = new TextView(this); cdcState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        final android.widget.EditText cdcFrom = new android.widget.EditText(this);   // capture window start (draw number); empty / 0 = off (library default: the first 256 draws)
+        cdcFrom.setHint("draw 시작 번호 (후반 구간 캡처: 예 250, 비우면 처음부터)"); cdcFrom.setInputType(android.text.InputType.TYPE_CLASS_NUMBER); cdcFrom.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cdcFrom.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(7) });
+        { int fromWas = opts.getInt(KEY_REPLAY_FROM, 0); if (fromWas > 0) cdcFrom.setText(String.valueOf(fromWas)); }
         final CheckBox dd = shortBox("그리기별 진단 (G7_DRAW_DIAG)"); dd.setChecked(opts.getBoolean(KEY_DRAW_DIAG, true));   // default ON, independent of Render Replay
         final TextView ddState = new TextView(this); ddState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         final Runnable ddShow = () -> ddState.setText(dd.isChecked() ? "현재: 켜짐 (draw별 요약 로그, 용량 제한, 기본값)" : "현재: 꺼짐 (G7_DRAW_DIAG=0)");
@@ -1118,7 +1122,7 @@ public class G7ExecActivity extends Activity {
         box.addView(labelRow("화면 갱신 속도 (10fps 초과를 고르면 아래 '빠른 화면 게시' 설정보다 우선)", fpsSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
-        box.addView(y541); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState);
+        box.addView(y541); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState); box.addView(cdcFrom);
         box.addView(jrc);
         box.addView(sectionLabel("GPU 기능 프로필 (실험, 기본값, 기억 안 함)"));
         final android.widget.Spinner gpSp = new android.widget.Spinner(this); gpSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.GPU_PROFILE_LABEL)); gpSp.setSelection(0); box.addView(gpSp);
@@ -1167,9 +1171,11 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.vblExp = G7CloneBoot.VBL_EXP_CHOICES[Math.max(0, Math.min(G7CloneBoot.VBL_EXP_CHOICES.length - 1, vblSp.getSelectedItemPosition()))];
                     G7CloneBoot.displayEvents = de.isChecked();
                     G7CloneBoot.captureData = cdc.isChecked();
+                    int cdcFromVal = 0; try { String ft = cdcFrom.getText().toString().trim(); if (ft.matches("[0-9]{1,7}")) cdcFromVal = Integer.parseInt(ft); } catch (NumberFormatException ignored) { cdcFromVal = 0; }
+                    G7CloneBoot.captureDrawFrom = cdcFromVal;
                     G7CloneBoot.drawDiag = dd.isChecked();
                     opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
-                    opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).apply();
+                    opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).putInt(KEY_REPLAY_FROM, G7CloneBoot.captureDrawFrom).apply();
                     G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
                     File xd = getExternalFilesDir(null);
                     G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
@@ -1221,7 +1227,7 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
-    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
+    static final String OPTS_PREFS = "g7exec_boot_options", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }

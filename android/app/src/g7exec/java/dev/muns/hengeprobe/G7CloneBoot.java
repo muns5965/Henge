@@ -178,6 +178,7 @@ public final class G7CloneBoot {
     static final String[] GPU_PROFILE_LABEL = { "기본값 (Tile Shader·Imageblock 지원이라고 보고)", "Tile Shader 미지원 보고", "Imageblock 미지원 보고", "Tile Shader + Imageblock 미지원 보고" };
     static volatile int gpuProfile = 0;
     static volatile boolean spvSsa = false;   // spvSsa: LAGFX_SPV_SSA=3 + LAGFX_SPV_SSA_MAXPHI=8 (experiment: promote the shader's Function variables to SSA values; default OFF, never remembered)   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
+    static volatile int captureDrawFrom = 0;   // LAGFX_ARM64_DUMP_DATA_DRAWS="<n>-" (capture only from draw n on, 256 MiB total); 0 = off (library default: the first 256 draws)
     static volatile boolean captureData = false;   // LAGFX_ARM64_DUMP_DATA=1 (Render Replay capture: buffers/textures/attachments of up to 256 draws, 128 MiB total; needs the dump + GPU execution)
     /** Per-draw diagnostics of the library (G7_DRAW_DIAG; not an HV_ name, so the runner's scrub leaves it alone). Default ON: the library's own default is on, the dialog always sends an explicit 1 or 0. Independent of captureData (Render Replay). */
     static volatile boolean drawDiag = true;
@@ -213,7 +214,7 @@ public final class G7CloneBoot {
         final boolean exact = statsExact;   // read once for the note, the environment and run-info.txt
         note.append("jit_exact=" + statsExactText(exact) + "; ");
         note.append("build henge=" + G7ExecLauncher.HENGE_SHA + " lagfx=" + G7ExecLauncher.LAGFX_SHA + "; ");   // ties every log to the exact commits (integration-APK traceability)
-        env.remove("LAGFX_ARM64_EXEC"); env.remove("LAGFX_AIR_CAPTURE_DIR"); env.remove("LAGFX_VK_LEGACY_RENDERPASS_GPU"); env.remove("LAGFX_ARM64_MAPPED_WRITEBACK"); env.remove("HV_PVG_DISPLAY_EVENTS"); env.remove("G7_PVG_DISPLAY_EVENTS"); env.remove("LAGFX_ARM64_DUMP_DATA"); env.remove("G7_DRAW_DIAG"); env.remove("G7_FB0"); env.remove("LAGFX_VBL_EXP"); env.remove("LAGFX_PIPELINE_MATRIX"); env.remove("LAGFX_WB_VERIFY"); env.remove("LAGFX_GPU_READBACK"); env.remove("G7_STATS_EXACT"); env.remove("G7_STATS_EXACT_PEAK_MIB"); env.remove("HV_STATS_EXACT"); env.remove("HV_STATS_EXACT_PEAK_MIB");   // never inherit these from the parent environment: the start dialog alone decides
+        env.remove("LAGFX_ARM64_EXEC"); env.remove("LAGFX_AIR_CAPTURE_DIR"); env.remove("LAGFX_VK_LEGACY_RENDERPASS_GPU"); env.remove("LAGFX_ARM64_MAPPED_WRITEBACK"); env.remove("HV_PVG_DISPLAY_EVENTS"); env.remove("G7_PVG_DISPLAY_EVENTS"); env.remove("LAGFX_ARM64_DUMP_DATA"); env.remove("LAGFX_ARM64_DUMP_DATA_DRAWS"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_TOTAL"); env.remove("G7_DRAW_DIAG"); env.remove("G7_FB0"); env.remove("LAGFX_VBL_EXP"); env.remove("LAGFX_PIPELINE_MATRIX"); env.remove("LAGFX_WB_VERIFY"); env.remove("LAGFX_GPU_READBACK"); env.remove("G7_STATS_EXACT"); env.remove("G7_STATS_EXACT_PEAK_MIB"); env.remove("HV_STATS_EXACT"); env.remove("HV_STATS_EXACT_PEAK_MIB");   // never inherit these from the parent environment: the start dialog alone decides
         if (exact) {   // the only place it is set; absent (not "0") when OFF
             env.put("G7_STATS_EXACT", STATS_EXACT_VALUE);
             int pk = statsExactPeakMib;   // one validated value; unlimited (0) = the variable stays unset
@@ -285,7 +286,8 @@ public final class G7CloneBoot {
                 java.nio.file.Files.createDirectory(runDir.toPath());   // must be NEW: an existing folder is an error, never reused
                 env.put("LAGFX_ARM64_DUMP", "1");
                 env.put("LAGFX_ARM64_DUMP_DIR", runDir.getPath());
-                if (captureData && gpuExec) { env.put("LAGFX_ARM64_DUMP_DATA", "1"); note.append("render_replay=ON (LAGFX_ARM64_DUMP_DATA=1, library caps: 256 draws / 128 MiB); "); }
+                if (captureData && gpuExec) { env.put("LAGFX_ARM64_DUMP_DATA", "1"); note.append("render_replay=ON (LAGFX_ARM64_DUMP_DATA=1, library caps: 256 draws / 128 MiB); ");
+                    if (captureDrawFrom > 0) { env.put("LAGFX_ARM64_DUMP_DATA_DRAWS", captureDrawFrom + "-"); env.put("LAGFX_ARM64_DUMP_DATA_MAX_TOTAL", "268435456"); note.append("capture_draw_from=").append(captureDrawFrom).append(" (LAGFX_ARM64_DUMP_DATA_DRAWS=").append(captureDrawFrom).append("-, total cap 256 MiB); "); } }
                 try {   // ties this dump to its lagfx log and to the build (the export reads it; older dumps have none and are matched by time)
                     String info = "run_id=" + runDir.getName().substring(4) + "\nlagfx_log=" + lagfxLog.getName() + "\nvm_log=" + vmLogName + "\ngpu_exec=" + gpuExec + "\njit_mb=" + jitArg + "\njit_exact=" + (exact ? "ON" : "OFF") + "\njit_exact_peak_mib=" + (exact ? statsExactPeakName(statsExactPeakMib) : "n/a") + "\nhenge_commit=" + G7ExecLauncher.HENGE_SHA + "\nlagfx_commit=" + G7ExecLauncher.LAGFX_SHA + "\n" + (rid != null ? rid.infoLines().substring(rid.infoLines().indexOf('\n') + 1) : "");
                     java.nio.file.Files.write(new File(runDir, G7ExecDumpExport.INFO).toPath(), info.getBytes(java.nio.charset.StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW);

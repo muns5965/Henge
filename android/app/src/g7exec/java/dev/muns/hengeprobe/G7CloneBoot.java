@@ -594,7 +594,13 @@ public final class G7CloneBoot {
     }
     static Start startDirectWith(Spawner sp, G7ExecLauncher.RomFinder roms, boolean enabled, BooleanSupplier g7Live, File nativeLibDir, File extVmDir, File priv, File filesDir, boolean directConsent, IntSupplier runnerStatus, int usbMode, int seconds) {
         if (usbMode == USB_AUTOBOOT_FIX) return new Start(false, "E 모드(auto-boot 켜기)는 원본 직접 부팅에서 허용되지 않습니다. 시작하지 않았습니다.", null);
-        return startCore(sp, roms, enabled, g7Live, nativeLibDir, extVmDir, priv, filesDir, null, true, directConsent, runnerStatus, usbMode, seconds);
+        Start st = startCore(sp, roms, enabled, g7Live, nativeLibDir, extVmDir, priv, filesDir, null, true, directConsent, runnerStatus, usbMode, seconds);
+        if (st.started) {   // the original may now be modified: leave a side note (never affects validity, never blocks the start)
+            String info;
+            try { info = G7ExecLauncher.buildLine(); } catch (RuntimeException | Error e) { info = "?"; }
+            G7Clone.writeDirectBootMarker(priv, info);
+        }
+        return st;
     }
 
     private static Start startCore(Spawner sp, G7ExecLauncher.RomFinder roms, boolean enabled, BooleanSupplier g7Live, File nativeLibDir, File extVmDir, File priv, File filesDir, File cloneDir, boolean direct, boolean consent, IntSupplier runnerStatus, int usbMode, int seconds) {

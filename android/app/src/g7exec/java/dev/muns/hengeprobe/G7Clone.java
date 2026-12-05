@@ -37,6 +37,30 @@ public final class G7Clone {
     static final String[] MEMBERS = {"macos_disk.img", "macos_aux.img", "macos_aux.initial"};   // the last one is optional; g7_state.txt (state word and the ECID TAG, not the ECID) is copied byte for byte as well
     static final int CHUNK = 1 << 20;
     static final String MARKER = "clone_state.txt";
+    /** Side marker only: records that the ORIGINAL was booted directly (and so may have changed). Never read by validateOriginal; never deleted. */
+    static final String DIRECT_MARKER = "direct-boot-used.txt";
+
+    static boolean hasDirectBootMarker(File priv) { return priv != null && new File(priv, DIRECT_MARKER).isFile(); }
+
+    /** Best effort, temp + rename. Returns false on any failure; callers must not let a failure block or change anything. */
+    static boolean writeDirectBootMarker(File priv, String info) {
+        if (priv == null || !priv.isDirectory()) return false;
+        File tmp = new File(priv, DIRECT_MARKER + ".tmp");
+        try {
+            Files.deleteIfExists(tmp.toPath());
+            String text = "direct_boot_at=" + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date()) + "\nepoch_ms=" + System.currentTimeMillis() + "\napp=" + info + "\n";
+            try (FileChannel c = FileChannel.open(tmp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                ByteBuffer bb = ByteBuffer.wrap(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                while (bb.hasRemaining()) c.write(bb);
+                c.force(true);
+            }
+            Files.move(tmp.toPath(), new File(priv, DIRECT_MARKER).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            try { Files.deleteIfExists(tmp.toPath()); } catch (IOException | RuntimeException ignored) {}
+            return false;
+        }
+    }
 
     /** The data extents [start, end) of a file, in order, whole file. Throws IOException("sparse-unsupported") when the file system cannot tell holes from data. */
     public interface Extents { List<long[]> data(File f, long size) throws IOException; }

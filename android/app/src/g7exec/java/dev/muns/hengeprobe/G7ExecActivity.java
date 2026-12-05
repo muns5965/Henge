@@ -927,7 +927,7 @@ public class G7ExecActivity extends Activity {
         final android.widget.Spinner limSp = new android.widget.Spinner(this); limSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lm));
         limSp.setSelection(indexOfSeconds(G7CloneBoot.RUN_SECONDS));   // default stays 15 min (RUN_SECONDS)
         final TextView info = new TextView(this); info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        info.setText("복원이 끝난 원본 디스크·AUX(state=done)를 복사본 없이 그대로 부팅합니다. macOS는 일반 부팅에서도 디스크와 AUX에 기록하므로, 이 실행은 원본을 바꿉니다. 되돌릴 깨끗한 복사본은 없습니다(저장공간이 부족한 기기용). 같은 시간에 다른 실행·복제·복원은 시작되지 않고, 러너가 파일을 잠가 두 번째 실행도 막습니다. 아직 검증되지 않은 기능입니다.");
+        info.setText("복원이 끝난 원본 디스크·AUX(state=done)를 복사본 없이 그대로 부팅합니다. macOS는 일반 부팅에서도 디스크와 AUX에 기록하므로, 이 실행은 원본을 바꿉니다. 되돌릴 깨끗한 복사본은 없습니다(저장공간이 부족한 기기용). 같은 시간에 다른 실행·복제·복원은 시작되지 않고, 러너가 파일을 잠가 두 번째 실행도 막습니다. 아직 검증되지 않은 기능입니다. 직접 부팅을 한 뒤에도 원본의 \"완료\" 표시는 그대로 남지만 내용은 바뀌어 있을 수 있으므로, 시험은 복제본으로 하는 편이 안전합니다.");
         final CheckBox ok = shortBox("원본 디스크·AUX에 기록되고 되돌릴 복사본이 없다는 점을 이해하고 동의합니다");
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); int pad = (int) (8 * getResources().getDisplayMetrics().density); box.setPadding(pad * 2, pad, pad * 2, pad);
         box.addView(info); box.addView(labelRow("실행 시간", limSp)); box.addView(ok);
@@ -2486,6 +2486,7 @@ public class G7ExecActivity extends Activity {
         String hint = doneOrig ? "" : (nClones > 0 || nCow > 0) ? "설치가 끝난 원본이 없어 새 복제본 만들기와 원본 실행은 사용할 수 없습니다. 기존 복제본은 실행할 수 있습니다." : "macOS 설치가 끝나야 복제본을 만들거나 실행할 수 있습니다.";
         if (!hint.contentEquals(cloneHint.getText())) { cloneHint.setText(hint); cloneHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE); }
         if (!live && originValidCache) b.append("\n유효한 설치 원본이 있어 G7 실제 복원을 건너뛸 수 있습니다");
+        if (!live && G7Clone.hasDirectBootMarker(privDir)) b.append("\n원본을 직접 실행한 기록이 있습니다 (원본이 변경되었을 수 있음). 시험은 복제본 사용을 권장합니다");
         String t = b.toString();
         if (!t.equals(stepsShown)) { stepsShown = t; stepsText.setText(t); }
         updateRunScreen();

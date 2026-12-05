@@ -2309,3 +2309,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 정정(중요): 이전에 "시스템 드라이버에서는 같은 셰이더가 정상"이라 본 해석은 틀림. skip 66 draw는 전부 vs 832025a0a2babf46 / fs 42efc320b0621ead(255,588 B, Turnip에서 hang한 바로 그 fs)이며, Qualcomm 드라이버는 이 파이프라인을 vkCreateGraphicsPipelines -13(VK_ERROR_UNKNOWN)으로 즉시 거절함(pipefail 번들 4개, PSO ref 28/67, color fmt 44/97). 즉 두 드라이버 모두 이 fs를 그리지 못함: Turnip=hang→DEVICE_LOST, Qualcomm=빌드 실패→skip. 원인은 드라이버 한쪽 문제가 아니라 이 셰이더(상태 기계 루프 14개, 25만 바이트)가 공통 엔진 쪽 문제일 가능성이 큼(미증명).
 - 화면: GPU 이미지(mapping 12, 1920x1080 RGBA16F) 비검정 99.99%, 첫 픽셀이 매 스왑 동일(raw 66ae66ae66ae003c ≈ 1.2e3)이고 최대값 43392 등 비정상적으로 큼 → HDR 정상값이 아니라 잘못 계산된 출력일 가능성. 실제 화면 정확성은 미확인. boot-fb 640x1136 불변.
 - 미해결: seg_unsupported 255(전부 compute), create_image 실패 0, 이 fs 대상 구조화(acyclic) 변환 효과는 새 APK로 재시험 필요.
+
+## 274. GPT 검토(273) 반영: FP16 해석 정정, 구조화 변환 호스트 비교 (2026-12-05)
+- FP16 정정(GPT 지적 맞음): g7-gpu-image의 raw는 메모리 바이트 순서 출력. raw=66ae66ae66ae003c → R=G=B=0xAE66≈-0.0999756, A=0x3C00=1.0. 273의 "약 1.2e3"은 u64로 잘못 읽은 것(철회). 최대값 43392(raw …794c…)는 실제 FP16 값(0x794C)이며 B 채널.
+- 영향: 이 진단은 음수 채널도 비검정으로 셌음(표시는 0으로 clamp). "비검정 99.99%"는 과대. 수정: 음수 채널은 검정 처리(lagfx 69856af). 이전 로그의 비율은 신뢰 불가, 재측정 필요. 실제 화면 정확성 여전히 미확인.
+- 구조화 변환 호스트 비교(S26 pipefail 번들 fs.bc, air-pair-translate): 구 fs 255,588 B / OpLoopMerge 14 / OpSwitch 14 / 13,819줄 → 신 fs 292,332 B / 루프 1 / OpSwitch 1 / 16,584줄(+14%, 크기는 줄지 않음). vs 7,628→8,164 B. spirv-val 둘 다 통과, lavapipe 파이프라인 생성 둘 다 약 3초 성공(구/신). Qualcomm -13과 Turnip hang은 호스트에서 재현 불가, 기기 확인 필요. 픽셀 동등성 미검증.
+- APK f92fbb5: Run 47482223757, artifact 15916773833(henge-g7-lagfx-test-apk) ZIP sha256 abed3db5…f5634(API digest로 확인), lagfx dbf3df6 포함(워크플로 로그), Recovery 8ad99c9 포함(조상 확인). APK 개별 sha/versionCode/인증서는 다운로드 차단으로 미확인.

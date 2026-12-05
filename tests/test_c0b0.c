@@ -272,8 +272,8 @@ static void test_touch_basic(void) {
     hv_touch_event(&t, HV_TOUCH_DOWN, 0, 500, 250, 0);
     hv_touch_tick(&t, 1);
     long sx = 0, sy = 0; for (int i = 0; i < nev; i++) if (ev[i].type == 'm') { sx += ev[i].a; sy += ev[i].b; }
-    CHECK(ev[0].type == 'm' && ev[0].a == -2000 && ev[0].b == -1000, "the pointer is homed to the corner first: %d %d", ev[0].a, ev[0].b);
-    CHECK(sx == -2000 + 1000 && sy == -1000 + 500, "dead reckoning ends at the finger (sum %ld %ld)", sx, sy);
+    CHECK(ev[0].type == 'm' && ev[0].a == -200 && ev[0].b == -200, "the pointer is homed to the corner first (200-unit chunks, 125%% of the display): %d %d", ev[0].a, ev[0].b);
+    CHECK(sx == -2500 + 1000 && sy == -1250 + 500, "dead reckoning ends at the finger (sum %ld %ld)", sx, sy);
     hv_touch_event(&t, HV_TOUCH_UP, 0, 500, 250, 100);
     hv_touch_tick(&t, 101);
     CHECK(count('b', 0, 1) == 1 && count('b', 0, 0) == 1, "one left click");
@@ -301,8 +301,8 @@ static void test_touch_basic(void) {
     hv_touch_event(&t, HV_TOUCH_MOVE, 0, 300, 200, 30); hv_touch_tick(&t, 31);
     hv_touch_event(&t, HV_TOUCH_UP, 0, 300, 200, 60); hv_touch_tick(&t, 61);
     sx = 0; sy = 0; for (int i = 0; i < nev; i++) if (ev[i].type == 'm') { sx += ev[i].a; sy += ev[i].b; }
-    CHECK(sx == -2000 + 600, "the pointer followed to guest x=600 (sum %ld)", sx);
-    CHECK(sy == -1000 + 400, "and to guest y=400 (sum %ld)", sy);
+    CHECK(sx == -2500 + 600, "the pointer followed to guest x=600 (sum %ld)", sx);
+    CHECK(sy == -1250 + 400, "and to guest y=400 (sum %ld)", sy);
     CHECK(count('b', ANY, ANY) == 0, "a drag of the finger is not a click");
     /* a tiny wobble inside the slop is still a tap */
     fresh(&t);
@@ -315,10 +315,10 @@ static void test_touch_basic(void) {
     hv_touch_set_view(&t, 100, 50, 800, 400);
     hv_touch_event(&t, HV_TOUCH_DOWN, 0, 100, 50, 0); hv_touch_tick(&t, 1);
     sx = 0; sy = 0; for (int i = 0; i < nev; i++) if (ev[i].type == 'm') { sx += ev[i].a; sy += ev[i].b; }
-    CHECK(sx == -2000 && sy == -1000, "the top-left of the content is guest (0,0): sum %ld %ld", sx, sy);
+    CHECK(sx == -2500 && sy == -1250, "the top-left of the content is guest (0,0): sum %ld %ld", sx, sy);
     hv_touch_event(&t, HV_TOUCH_MOVE, 0, 5000, 5000, 20); hv_touch_tick(&t, 21);
     sx = 0; sy = 0; for (int i = 0; i < nev; i++) if (ev[i].type == 'm') { sx += ev[i].a; sy += ev[i].b; }
-    CHECK(sx == -2000 + 1999 && sy == -1000 + 999, "a touch far outside is clamped to the last guest pixel: sum %ld %ld", sx, sy);
+    CHECK(sx == -2500 + 1999 && sy == -1250 + 999, "a touch far outside is clamped to the last guest pixel: sum %ld %ld", sx, sy);
 }
 
 static void test_touch_drag_scroll(void) {
@@ -582,7 +582,7 @@ static void test_touch_loop(void) {
         hv_touch_event(&t, HV_TOUCH_DOWN, 0, 500, 250, 0); hv_touch_tick(&t, 1);
         hv_touch_pointer(&t, 0, 0, 0);
         hv_touch_event(&t, HV_TOUCH_MOVE, 0, 600, 250, 40); hv_touch_tick(&t, 41); hv_touch_tick(&t, 60);
-        CHECK(count('m', -2000, -1000) == 1, "homing happens once when the pointer becomes unknown");
+        { long sx2 = 0; int homes = 0; for (int i = 0; i < nev; i++) if (ev[i].type == 'm') { sx2 += ev[i].a; if (ev[i].a <= -200 && ev[i].b <= -200) homes++; } CHECK(homes == 0, "no homing when the last feedback was a real position (%d)", homes); CHECK(sx2 > 0, "and the pointer still moves toward the finger (sum %ld)", sx2); }
     }
 }
 

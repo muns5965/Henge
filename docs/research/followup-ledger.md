@@ -2399,3 +2399,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 카운터: draw 4849 중 4802 실행, 47 no_pipeline(-13: fs e4e3546a821b3663 304,584B / 87ecc059…1,272B / 5fd93a11bb4866d5 1,524B 신규), op_swap 1192, compute_segments 0(Compute 경로는 Recovery 화면까지 한 번도 발동하지 않음, g7-gpu-compute 줄 없음), swap_events 0, GPU fault 0, swap 0MiB.
 - 입력: USB Tablet OFF, 가상 마우스 상대 이동(폐루프/dead reckoning), 게스트 포인터 피드백 (0,0)으로 ESTIMATE. 마지막 프레임의 포인터 위치(약 840,365)와 로그의 마지막 요청 좌표(1266,943)가 달라 정확도는 미검증. 키보드 보고 0건. 복구 화면 항목 선택/계속 클릭이 통했는지는 이 로그로 확정하지 못함.
 - 기기 검증 범위: Y700 Recovery 화면 표시(부분). Recovery 이후 단계(디스크 유틸리티, 설치)는 미시험.
+
+## 288. 287 정정: 키보드 입력, 집계 시점, 성능 수치 (2026-12-05)
+- 정정(원본 cboot 직접 확인): 287의 "키보드 보고 0건"은 로그 끝 붙여넣기(약 590초 시점)만 보고 쓴 오류. 실행 전체의 최종 xhci-input 줄은 key_events=80, delivered=80, kbd_events=80, guest_consumed=yes. INJECT-CMD key는 down 21, tab 10, enter 6, right 2(합 39, GPT는 40으로 집계; 나머지 1건 종류는 미확인), 마우스 up 4. HID 리포트 80건은 모두 게스트 USB 드라이버가 소비. 단 드라이버 소비는 앱(복구 화면)이 동작했다는 증거가 아님.
+- 입력 위치: INPUT-POS move_done 128건(이동 명령 기준)/좌표 기록 138건 모두 feedback=not-confirmed, 게스트 포인터 피드백 (0,0) 고정, PVG 커서 op 0. USB Tablet OFF라 상대 마우스(dead reckoning)였고 위치 정확도는 미검증.
+- 집계 시점: 최종 draw 4849 / 실행 4802 / 누락 47(=99.03%), swap 1192는 lagfx 종료 집계. cboot의 중간 집계(draw 3442 등)와 혼용 금지. 최종 누락 47건은 전부 vs b3ff20df / fs a08c83bf 쌍(거대 셰이더). 작은 셰이더의 최초 생성 실패는 우회 후 최종 누락과 별개로 취급.
+- 성능(원본 wd 줄): dev_lock 최대 14,159ms·누적 952,041ms(스레드 합계), cpu_sync 최대 7,967ms. GPU 명령 공백 최대 약 130s, 둘째 약 55s(GPT 집계, 이 세션에서는 last_command_age 100~120s대 값만 직접 확인). 원인은 미조사.
+- 실행 머리말의 boot_mode=normal은 사용자의 부팅 모드 선택이 아니라 러너 실행 모드이고, 실제 게스트 대상은 recovery-stages의 cmdline/rp0(BaseSystem)로 판단해야 함.
+- GPT 주장 중 이 세션에서 직접 확인하지 못한 것: S23 Recovery 디스크 유틸리티 실행 성공(사용자 확인 가능성), Y700 22:08 로그의 rp0 BaseSystem(22:08 로그는 이 세션에 없음, 22:32는 확인).

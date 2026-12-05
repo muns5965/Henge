@@ -226,17 +226,39 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         say(j, "start: %s (guest pointer feedback %s)", j->cur.text, known ? "known" : "NOT available, dead reckoning");
     }
     HvInjectJob *c = &j->cur;
-    if (j->sink.mouse_abs && !j->abs_denied && j->dw > 0 && j->dh > 0 && c->x >= 0 && (c->kind == J_MOVE || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
+    if (j->sink.mouse_abs && !j->abs_denied && j->dw > 0 && j->dh > 0 && c->x >= 0 && ((c->kind == J_MOVE && j->phase == 0) || ((c->kind == J_CLICK || c->kind == J_DOWN) && j->phase == 0))) {
         /* an absolute pointer device (USB tablet): one position report is the whole move; no closed loop, no arrival wait */
         hv_touch_clear_target(&j->touch);   /* the relative closed loop must not add its own movement on top of the absolute report */
         if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { j->abs_denied = 1; say(j, "no USB tablet usable now (absent, or the guest has not configured it yet): this job uses the relative closed loop"); }
         else {
         j->abs_moves++; j->abs_job = 1;
-        if (c->kind == J_MOVE) { report_pos(j, "move_done", now); finish(j); return; }
+        if (c->kind == J_MOVE) {
+            /* the report only queued the position: the guest has not had time to move its pointer, so a feedback line read now (after_ms=0) says nothing about arrival. Log it as "move_sent" and judge the move after the settle time. */
+            report_pos(j, "move_sent", now);
+            j->phase = 3; j->phase_ms = now;
+            return;
+        }
         say(j, "absolute pointer at guest %d,%d (one report, no closed loop)", c->x, c->y);
         j->phase = 2; j->phase_ms = now; j->abs_wait = 1;
         return;
         }
+    }
+    if (j->abs_job && c->kind == J_MOVE && j->phase == 3) {   /* absolute move: judged after the settle time, with the same re-send rule as a click (backoff, checked return, deadline) */
+        if (now - j->phase_ms < ((int64_t)HV_INJECT_ABS_SETTLE_MS << (j->abs_retry < 5 ? j->abs_retry : 5))) return;
+        HvTouchDiag md; hv_touch_diag(&j->touch, &md);
+        int tw = j->gw > 0 ? j->gw : j->dw, th = j->gh > 0 ? j->gh : j->dh;
+        double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
+        int trusted = md.pointer_confirmed && !md.feedback_stale;
+        int agree = trusted && fabs(md.pointer_x - tx) <= HV_INJECT_ABS_TOL_PX && fabs(md.pointer_y - ty) <= HV_INJECT_ABS_TOL_PX;
+        if (trusted && !agree && now - j->start_ms < HV_INJECT_ARRIVE_MS) {
+            j->abs_retry++; j->abs_resent++;
+            say(j, "absolute move: guest feedback %.0f,%.0f is not at target %.0f,%.0f: position report sent again (#%d)", md.pointer_x, md.pointer_y, tx, ty, j->abs_retry);
+            if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { say(j, "USB tablet no longer usable: the move is dropped"); finish(j); return; }
+            j->phase_ms = now; return;
+        }
+        if (trusted && !agree) j->abs_mismatch++;
+        report_pos(j, agree ? "move_done" : (trusted ? "move_done_MISMATCH" : "move_done_unverified"), now);
+        finish(j); return;
     }
     if (c->kind == J_UP) {
         if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; say(j, "button left UP (drag end)"); }

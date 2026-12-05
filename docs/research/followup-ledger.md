@@ -2434,3 +2434,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - pipe_fail 843 ms(S26)/435 ms(Y700): 코드 확인 결과 진단 파일 저장이 아니라 실패하는 드라이버 컴파일 + 값 보존 변형 재시도 자체의 시간. 비동기 빌더가 이미 있으나 이 경로(r->committed 등)에서는 동기 폴백. 1~2회/실행이라 우선순위 낮음, 락 밖 이동은 하지 않음.
 - 구현(계측만): lagfx eaf2a7c48be8856e68e38eb142689cbf7f8d0985 — x_finish의 bytes를 실제 write-back 바이트로 기록(surface xfer + linear/texture download), f_wb/f_hook/f_free 세분, 대기 시간이 지난 뒤 poll 경로의 완료(exec_finish)도 같은 계측. 호스트 시험 272 OK / 0 fail / 3 skip.
 - 중복 write-back 조사: 같은 표면을 exec마다 다시 쓰는 것이 immediate 모드의 정의(주석: swap 모드는 한 프레임의 여러 exec를 한 번의 복사로 합침). 변경 페이지 비교 생략은 비용(게스트 페이지 읽기)이 이득을 넘을지 측정 전이라 구현하지 않음.
+
+## 294. write-back verify 독립화, 절대 이동의 '도착' 판정, lagfx skip 3건 사유, 제출 파일 대조
+- write-back verify: 이전에는 write-back 모드 1/2이면 체크박스와 무관하게 LAGFX_WB_VERIFY=1을 강제했음(S23 d313110 로그 'wb_verify_requested=OFF / effective=ON / reason=immediate_writeback'이 이것). verify는 읽기 전용·최대 8회 비교·10 s 간격이라 성능 원인은 아니지만, 설정 표시와 실제 적용이 달랐고 모드 간 비교에 섞일 수 있었음. 이제 verify는 자기 체크박스로만 켜짐; 노트 reason도 체크박스 기준만. G7CloneBootTest 갱신, g7-exec-launcher-test 통과(G7CLONEBOOT OK).
+- 입력: 절대 이동(move)이 위치 보고와 같은 주기에 'move_done after_ms=0'으로 기록되던 문제 수정. 이제 'move_sent'로 기록하고 설정 시간 뒤 판정해 move_done / move_done_MISMATCH / move_done_unverified로 구분하며, 신뢰 가능한 피드백이 다르면 백오프 재전송. 시험 test_input_inject PASS(move 4건 추가). S23 로그의 '이동 99건 중 0건 일치, (4,4) 9건'에서 앞쪽 상당수가 이 즉시 판독 때문이었을 가능성이 있으나, S23 원본 로그를 받지 못해 숫자는 직접 확인하지 못함(GPT 집계 인용).
+- lagfx skip 3건 사유(meson 로그): triangle .air.bc fixture 없음(2건: triangle-extract-only로 재생성 필요), 캡처된 macOS .air.bc 없음(captured-metallibs 필요), spirv-val 없음. 코드 결함이 아니라 환경/자료 부재이며, 이 때문에 해당 경로는 이 호스트에서 검증되지 않음.
+- 제출 APK 대조: 올려준 henge-g7-lagfx-test-apk.zip은 0.2+0d9e967(versionCode 29256870, lagfx 9f899f9)로 ZIP sha256 aa478f22…fcff1 = 이전 보고와 일치, build-info의 apk_sha256 3242dadc…442d·인증서 eb9cad5e…fec 기록 확인. bd49055(29258046)가 아님에 주의. apksigner가 없어 서명 자체는 이 환경에서 독립 확인하지 못함(v2/v3 서명이라 META-INF 인증서 파일 없음).

@@ -234,6 +234,8 @@ public final class G7CloneBoot {
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
         env.remove("LAGFX_ARM64_COMPUTE");   // an inherited value must not switch the experiment on
         if (computeExp && gpuExec) env.put("LAGFX_ARM64_COMPUTE", "1");
+        env.remove("LAGFX_ARM64_COMPUTE_TEX");   // texture / sampler / storage-image kernels: without it the S23/S26 VTMTSComputeFunction (2 textures + 1 sampler) is refused (pipe_failed=204 on the 21:27 S26 run)
+        if (computeExp && gpuExec) env.put("LAGFX_ARM64_COMPUTE_TEX", "1");
         env.remove("LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ"); env.remove("LAGFX_VK_FORCE_LEGACY_RENDERPASS");   // inherited values must not choose the path
         if (gpuExec && renderPath == 1) env.put("LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ", "0");
         if (gpuExec && renderPath == 2) env.put("LAGFX_VK_FORCE_LEGACY_RENDERPASS", "1");
@@ -241,7 +243,7 @@ public final class G7CloneBoot {
         env.remove("LAGFX_422F_RGB541");
         if (rgb541Exp && gpuExec) env.put("LAGFX_422F_RGB541", "1");
         note.append("rgb541=" + (rgb541Exp && gpuExec ? "ON (LAGFX_422F_RGB541=1; experiment)" : "OFF") + "; ");
-        note.append("compute=" + (computeExp && gpuExec ? "ON (LAGFX_ARM64_COMPUTE=1; experiment: some compute record layouts are assumed, not verified on a device)" : computeExp ? "OFF (requested, but GPU exec is OFF: compute needs it)" : "OFF (unset)") + "; ");
+        note.append("compute=" + (computeExp && gpuExec ? "ON (LAGFX_ARM64_COMPUTE=1 + LAGFX_ARM64_COMPUTE_TEX=1; experiment: some compute record layouts are assumed, not verified on a device)" : computeExp ? "OFF (requested, but GPU exec is OFF: compute needs it)" : "OFF (unset)") + "; ");
         env.remove("LAGFX_DISPATCH_ACYCLIC"); if (oldDispatch) env.put("LAGFX_DISPATCH_ACYCLIC", "0");
         note.append("shader_lowering=" + (oldDispatch ? "OLD state machine (LAGFX_DISPATCH_ACYCLIC=0)" : "default (acyclic functions as structured branches)") + "; ");
         env.remove("LAGFX_VK_NO_RASTER_ORDER");   // an inherited value must not switch the experiment on

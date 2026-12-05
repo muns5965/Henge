@@ -2373,3 +2373,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - A5 시험 추가: 구조체 배열 GEP / 정수 shufflevector lavapipe 시험과 픽스처. 정수 shufflevector 수정은 번역 가능한 AIR 214개에서 SPIR-V 바이트 동일(렌더 출력 변화 없음). opaque pointer 형태의 구조체 buffer 인자는 여전히 조용히 잘못된 코드를 만들 수 있음(미수정).
 - S26 21:13 로그(APK 230df62, clone-005): 일반 부팅. 렌더 draw 596 중 492 실행, 104 no_pipeline(거대 fs 해시 86f4f2660c20cfb1이 시스템 드라이버에서 VK_ERROR_UNKNOWN -13, 매트릭스 M0–M21 전부 실패). op_swap=31이 보고된 줄도 있어 swap 카운터가 시점별로 0 / 31로 나뉨 — 추가 확인 필요. swap_events=0, db_nonzero=0, compute_dispatches=0. 마지막 표면 프레임은 검정. 언어 선택 도달 여부는 프레임상 미확인.
 - 기기 검증 없음. Henge는 lagfx 58d8a55로 핀 변경(APK 재빌드 필요).
+
+## 284. S26 21:27 로그: Compute 옵션 연결 누락 수정 (2026-12-05)
+- 21:27 실행(APK 230df62, lagfx b2fb80d, clone-005, S26 SM-S948N, 시스템 드라이버, Compute 체크 ON): VTMTSComputeFunction 세그먼트 204 → pipes=0 pipe_failed=204 dispatches=0. 원인은 소스 확인: 체크박스가 LAGFX_ARM64_COMPUTE=1만 설정하고, 텍스처/샘플러/저장 이미지 커널은 LAGFX_ARM64_COMPUTE_TEX=1이 추가로 필요(arm64_compute.c kernel_get). 사용자 설정 문제 아님.
+- 수정(구현, 호스트 시험): G7CloneBoot가 Compute 체크 하나로 두 변수를 함께 설정, OFF/GPU 실행 OFF면 두 변수 모두 제거, 실행 머리말에 COMPUTE_TEX=1 표기. G7CloneBootTest 보강, g7-exec-launcher-test 통과.
+- lagfx 8454431: 거절된 커널마다 사유 로그(g7-gpu-compute-reject, compute_tex ON/OFF, 최대 16줄), 샘플러 카운터를 기기 로그 줄(g7-gpu-compute-sampler)로 출력, 샘플러 캐시 16→64. 272 OK / 0 fail / 3 skip.
+- 로그 사실: 이 실행은 Setup Assistant "시작" 화면(多언어 문구+버튼)까지 그려졌으나(+30s, +60s) 가운데 손 글씨 그래픽이 가로줄로 찢어지고, +271s 프레임은 검정+커서. draw 5947 중 5842 실행, 105 no_pipeline(거대 fs 86f4f2660c20cfb1, -13, PSO 29/64), swap 363, swap_events 0, GPU 명령 공백 30s/97s/110s. 입력 이벤트는 이 실행에서 0건이므로 깨짐은 입력과 무관(키보드/태블릿 이벤트 수치는 로그 요약에서 재확인 필요).
+- 찢어진 글자가 Compute 미실행 때문인지는 미확인(Compute 켜진 새 APK로 확인 필요). 기기 검증 없음.
+- 아직: 샘플러별 unnormalized 처리(현재 커널 내 하나라도 unnormalized면 2D 뷰 전부 level0), 비균일 dispatchThreads, 3840x2160, Compute→Render 동기화, opaque-pointer 가드, 거대 fs -13.

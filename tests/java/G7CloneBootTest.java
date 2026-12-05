@@ -66,9 +66,9 @@ public class G7CloneBootTest {
           }
           { java.util.List<String> cmd = java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r");
             { java.util.Map<String, String> c0 = new java.util.HashMap<>(); c0.put("LAGFX_ARM64_COMPUTE", "1"); boolean og = G7CloneBoot.gpuExec; G7CloneBoot.computeExp = false; G7CloneBoot.gpuExec = true; G7CloneBoot.lagfxEnv(c0, cmd);
-              check("compute OFF removes an inherited LAGFX_ARM64_COMPUTE", !c0.containsKey("LAGFX_ARM64_COMPUTE") && G7CloneBoot.lastGpuNote.contains("compute=OFF (unset)"));
+              check("compute OFF removes an inherited LAGFX_ARM64_COMPUTE", !c0.containsKey("LAGFX_ARM64_COMPUTE") && !c0.containsKey("LAGFX_ARM64_COMPUTE_TEX") && G7CloneBoot.lastGpuNote.contains("compute=OFF (unset)"));
               java.util.Map<String, String> c1 = new java.util.HashMap<>(); G7CloneBoot.computeExp = true; G7CloneBoot.lagfxEnv(c1, cmd);
-              check("compute ON with GPU exec sets LAGFX_ARM64_COMPUTE=1 and says assumed layouts", "1".equals(c1.get("LAGFX_ARM64_COMPUTE")) && G7CloneBoot.lastGpuNote.contains("compute=ON") && G7CloneBoot.lastGpuNote.contains("assumed"));
+              check("compute ON with GPU exec sets LAGFX_ARM64_COMPUTE=1 and says assumed layouts", "1".equals(c1.get("LAGFX_ARM64_COMPUTE")) && "1".equals(c1.get("LAGFX_ARM64_COMPUTE_TEX")) && G7CloneBoot.lastGpuNote.contains("compute=ON") && G7CloneBoot.lastGpuNote.contains("assumed"));
               java.util.Map<String, String> c2 = new java.util.HashMap<>(); G7CloneBoot.gpuExec = false; G7CloneBoot.lagfxEnv(c2, cmd);
               check("compute requested without GPU exec is not set and says why", !c2.containsKey("LAGFX_ARM64_COMPUTE") && G7CloneBoot.lastGpuNote.contains("GPU exec is OFF"));
               java.util.Map<String, String> r0 = new java.util.HashMap<>(); r0.put("LAGFX_VK_NO_RASTER_ORDER", "1"); G7CloneBoot.noRasterOrder = false; G7CloneBoot.lagfxEnv(r0, cmd);

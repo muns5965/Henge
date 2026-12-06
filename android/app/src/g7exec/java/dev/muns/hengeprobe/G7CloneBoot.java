@@ -27,6 +27,9 @@ public final class G7CloneBoot {
     static final String LIB_NAME = "libg7cloneboot.so";
     /** The Mesa Turnip variant of the same runner (tools/lagfx-clone-build.sh TURNIP=1): every Vulkan call goes to libvulkan_freedreno.so through libadrenotools. A separate binary, so the normal runner and the S26 path are untouched. */
     static final String LIB_NAME_TU = "libg7cloneboot_tu.so";
+    /** The GUEST-NETWORK build of the same runner (tools/lagfx-clone-build.sh NET_PREFIX=...): user-mode NAT through libslirp, DNS through the system resolver; the guest network is ON only in this binary. Chosen on the start dialog (never remembered, default OFF). System Vulkan driver only: there is no Turnip build of it, so ON together with Turnip is refused (never silently dropped). */
+    static final String LIB_NAME_NET = "libg7cloneboot_net.so";
+    static volatile boolean guestNet = false;
     /** Chosen on the start dialog (never remembered, default OFF = the system driver). ON starts LIB_NAME_TU; if Turnip cannot load, the run stops and says so: there is NO fallback to the system driver. */
     static volatile int vkDriver = 0;
     /** Start-dialog choices of the Vulkan driver, index = vkDriver. 0 = the system (Qualcomm) driver; 1 = Mesa 26.0.0 Turnip for Adreno 6xx/7xx (Tab S8); 2 = Mesa main + A8xx stack for Adreno 8xx (S26 Ultra, experimental). */
@@ -96,7 +99,7 @@ public final class G7CloneBoot {
     static String statsExactText(boolean on) { return on ? "ON (G7_STATS_EXACT=" + STATS_EXACT_VALUE + ", " + statsExactCapacityText(statsExactPeakMib) + ")" : "OFF"; }
     /** One line at the top of the run log: which engine diagnostics are on in this run (the engine's own --stats lines every 10 s are always on in the clone runner). */
     static String engineDiagLine(boolean exact) {
-        return "g7-engine-diag: stats_lines=ON (every 10 s, always); exact_seen_set=" + statsExactText(exact) + "; draw_diag=" + (drawDiag ? "ON" : "OFF") + "; fb0=" + (fb0 ? "ON" : "OFF") + "; display_events=" + (displayEvents ? "ON" : "OFF")
+        return "g7-engine-diag: stats_lines=ON (every 10 s, always); exact_seen_set=" + statsExactText(exact) + "; draw_diag=" + (drawDiag ? "ON" : "OFF") + "; fb0=" + (fb0 ? "ON" : "OFF") + "; display_events=" + (displayEvents ? "ON" : "OFF") + "; guest_net=" + (guestNet ? "ON(user-mode NAT)" : "OFF")
                 + "; vbl_exp=" + (validVblExp(vblExp) ? vblExp : "?") + "; gpu_exec=" + (gpuExec ? "ON" : "OFF") + "; gpu_dump=" + (gpuDumpDir != null ? "ON" : "OFF") + "; render_replay=" + (captureData ? "REQUESTED" : "OFF") + "\n";
     }
     static final String LOG_PREFIX = "g7_cboot_", LOG_SUFFIX = ".txt";
@@ -667,6 +670,9 @@ public final class G7CloneBoot {
             final int vkd = vkDriver;   // one read: the check, the command line and the log use this value
             if (vkd < 0 || (vkd >= VK_DRIVER_FILES.length && vkd != VK_EXTERNAL)) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
             final boolean tu = vkd != 0;
+            final boolean net = guestNet;   // one read
+            if (net && tu) return new Start(false, "게스트 인터넷은 아직 기본(Qualcomm) 드라이버에서만 지원합니다. Turnip과 함께 켜면 시작하지 않습니다(조용히 끄지 않음).", null);
+            if (net && !new File(nativeLibDir, LIB_NAME_NET).isFile()) return new Start(false, "게스트 인터넷 실행 파일(" + LIB_NAME_NET + ")이 이 빌드에 없어 시작하지 않았습니다. 인터넷 없이 시작하지 않았습니다.", null);
             if (tu) { String mf = missingTurnipFile(nativeLibDir, vkd); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
             File rom = roms.find(extVmDir, priv);
             long ecid = G7ProbeLauncher.readEcid(priv);
@@ -691,7 +697,7 @@ public final class G7CloneBoot {
             try { logOut = Files.newOutputStream(log.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE); }
             catch (IOException e) { return new Start(false, "로그 파일을 열지 못해 시작하지 않았습니다.", null); }
             List<String> cmd = new ArrayList<>();
-            cmd.add(new File(nativeLibDir, tu ? LIB_NAME_TU : LIB_NAME).getPath());
+            cmd.add(new File(nativeLibDir, tu ? LIB_NAME_TU : net ? LIB_NAME_NET : LIB_NAME).getPath());
             cmd.add("--shm"); cmd.add(new File(filesDir, "g7_cloneboot.shm").getPath());
             cmd.add("--rom"); cmd.add(rom.getPath());
             if (direct) cmd.add("--direct"); else { cmd.add(cow ? "--cow-clone-dir" : "--clone-dir"); cmd.add(cdir.getPath()); }

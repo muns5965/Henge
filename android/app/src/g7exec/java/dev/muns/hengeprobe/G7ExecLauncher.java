@@ -492,8 +492,9 @@ public final class G7ExecLauncher {
 
     /** The clone-boot runner (G7CloneBoot.LIB_NAME) counts as a runner too: a live one must block copying, isolating and deleting after the app itself was restarted and its in-memory state is gone. */
     static final String CLONEBOOT_LIB_NAME = "libg7cloneboot.so";
+    static final String CLONEBOOT_NET_LIB_NAME = "libg7cloneboot_net.so";   // the guest-network variant counts as a runner too
     static final String CLONEBOOT_TU_LIB_NAME = "libg7cloneboot_tu.so";   // the Mesa Turnip variant counts as a runner too
-    static boolean isRunnerPath(String p) { return p.equals(LIB_NAME) || p.endsWith("/" + LIB_NAME) || p.equals(CLONEBOOT_LIB_NAME) || p.endsWith("/" + CLONEBOOT_LIB_NAME) || p.equals(CLONEBOOT_TU_LIB_NAME) || p.endsWith("/" + CLONEBOOT_TU_LIB_NAME); }
+    static boolean isRunnerPath(String p) { return p.equals(LIB_NAME) || p.endsWith("/" + LIB_NAME) || p.equals(CLONEBOOT_LIB_NAME) || p.endsWith("/" + CLONEBOOT_LIB_NAME) || p.equals(CLONEBOOT_NET_LIB_NAME) || p.endsWith("/" + CLONEBOOT_NET_LIB_NAME) || p.equals(CLONEBOOT_TU_LIB_NAME) || p.endsWith("/" + CLONEBOOT_TU_LIB_NAME); }
 
     public static String summary(File filesDir, File privVmDir) {
         String ps = pairState(privVmDir);

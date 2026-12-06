@@ -153,14 +153,17 @@ jobs:
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           NDK_ROOT="$NDK_ROOT" tools/android-slirp-deps-build.sh build-slirp-work "$GITHUB_WORKSPACE/slirp-prefix" 2>&1 | tee slirp-build.log | grep -E '^(src|==|OK|FAILED)'
           # the same runner source, built with -DHV_GUEST_NET (network switched ON through hv_runner_allow_guest_net), host/net_slirp.c (-DHV_NET_NO_FWD), host/dns_proxy.c (-DHV_DNS_GAI), real net stubs; own static check
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net
+          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" EXTRA_LDFLAGS="-Wl,-Map=$GITHUB_WORKSPACE/runner-net.map -Wl,--cref" NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net
           cp build-lagfx-clone-net/ui_runner_vm_clone android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot_net.so
           "$T/llvm-readelf" -d android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot_net.so | grep NEEDED
           echo "--- imports that matter (network / process start) in the net runner:"; "$T/llvm-nm" -D --undefined-only build-lagfx-clone-net/ui_runner_vm_clone | grep -E ' (socket|connect|bind|listen|accept|getaddrinfo|fork|vfork|exec[a-z]*|system|popen|dlopen|posix_spawn[p]?|socketpair)(@.*)?$' | tee net-imports.txt || true
           # WHO calls the process-start / listening imports? (disassembly of the not-stripped binary: function -> imported function). Evidence for the report, not a gate.
           "$T/llvm-objdump" -d --no-show-raw-insn build-lagfx-clone-net/ui_runner_vm_clone > net-disasm.txt; grep -m4 -E "<(accept|bind|fork)[@>]" net-disasm.txt || true; awk '/^[0-9a-f]+ <.*>:$/{fn=$2} /(bl|b)[[:space:]]+(0x)?[0-9a-f]+ <(fork|vfork|execv|execve|execvp|posix_spawn|posix_spawnp|listen|accept|accept4|bind|socketpair|getaddrinfo)(@[A-Za-z_]+)?>/{match($0,/<[a-z_0-9]+/); print substr($0,RSTART+1,RLENGTH-1) " <- " fn}' | sort | uniq > net-callers.txt || true
+          # linker cross-reference: for each interesting symbol, which object files (archive members) reference it. Static evidence (what is LINKED and who refers to it), not proof of what runs.
+          awk 'BEGIN{n["fork"]=1;n["vfork"]=1;n["execv"]=1;n["execve"]=1;n["execvp"]=1;n["posix_spawn"]=1;n["posix_spawnp"]=1;n["listen"]=1;n["accept"]=1;n["accept4"]=1;n["bind"]=1;n["socketpair"]=1;n["getaddrinfo"]=1} /^[^ \t]/{cur=($1 in n)?$1:""; if(cur!="") print "## " cur; next} cur!=""{print "   " $0}' runner-net.map | cut -c1-200 > net-cref.txt || true
+          echo "--- linker cross-reference (symbol -> referencing objects):"; head -120 net-cref.txt
           echo "--- callers of fork/exec/spawn/listen/accept/bind/socketpair/getaddrinfo:"; cat net-callers.txt
-          { echo "- guest-network runner (libg7cloneboot_net.so): libslirp+glib static, user-mode NAT only, static net check passed, NOT run"; echo '```'; cat net-imports.txt; echo "--- callers"; cat net-callers.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "- guest-network runner (libg7cloneboot_net.so): libslirp+glib static, user-mode NAT only, static net check passed, NOT run"; echo '```'; cat net-imports.txt; echo "--- cross-reference"; head -80 net-cref.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Build libadrenotools (pinned, shared) and the Turnip clone-boot runner (link + static check; NOT run)
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"

@@ -155,7 +155,7 @@ jobs:
           CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net
           cp build-lagfx-clone-net/ui_runner_vm_clone android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot_net.so
           "$T/llvm-readelf" -d android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot_net.so | grep NEEDED
-          echo "--- imports that matter (network / process start) in the net runner:"; "$T/llvm-nm" -D --undefined-only build-lagfx-clone-net/ui_runner_vm_clone | grep -E ' (socket|connect|bind|listen|accept|getaddrinfo|fork|vfork|exec[a-z]*|system|popen|dlopen|posix_spawn[p]?|socketpair)$' | tee net-imports.txt || true
+          echo "--- imports that matter (network / process start) in the net runner:"; "$T/llvm-nm" -D --undefined-only build-lagfx-clone-net/ui_runner_vm_clone | grep -E ' (socket|connect|bind|listen|accept|getaddrinfo|fork|vfork|exec[a-z]*|system|popen|dlopen|posix_spawn[p]?|socketpair)(@.*)?$' | tee net-imports.txt || true
           { echo "- guest-network runner (libg7cloneboot_net.so): libslirp+glib static, user-mode NAT only, static net check passed, NOT run"; echo '```'; cat net-imports.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Build libadrenotools (pinned, shared) and the Turnip clone-boot runner (link + static check; NOT run)
         run: |

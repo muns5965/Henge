@@ -44,7 +44,9 @@ x=$(echo "$SYMS" | grep -Ei -e ' [A-Za-z] [A-Za-z_0-9]*(tss_|irecv|idevice|libus
 # 3
 if strings "$B" | grep -q 'HV-TEST-FAKE-MACHINE'; then bad "the test-only fake machine is in this binary"; fi
 for w in clone-dir ecid-dir; do strings "$B" | grep -q -- "--$w" || bad "this binary must name --$w (its whole point); it does not"; done
-x=$(strings "$B" | grep -E -- '--(ecid|seed|disk|aux)($|[^-a-z])' | head -5); [ -z "$x" ] || { bad "the binary names --ecid/--seed/--disk/--aux: the ECID and the storage paths must not be options"; echo "$x" | cut -c1-200; }
+# static glib's gtestutils (pulled in by g_assert paths) carries its own "--seed" option text; those exact three strings are accepted ONLY together with glib's own help line, everything else with these names still fails
+glibseed=0; strings "$B" | grep -qF -- '--seed=SEEDSTRING' && glibseed=1
+x=$(strings "$B" | grep -E -- '--(ecid|seed|disk|aux)($|[^-a-z])' | { if [ $glibseed = 1 ]; then grep -vE -- '^[[:space:]]*--seed(=|=SEEDSTRING[[:space:]].*)?$'; else cat; fi; } | head -5); [ -z "$x" ] || { bad "the binary names --ecid/--seed/--disk/--aux: the ECID and the storage paths must not be options"; echo "$x" | cut -c1-200; }
 if strings "$B" | grep -Eq -- '--(installer|net|ipsw|readonly|no-readonly|write|rw|dfu)\b'; then bad "the binary names an option that would loosen a setting this binary does not touch"; fi
 # 4
 if command -v "$READELF" >/dev/null 2>&1; then

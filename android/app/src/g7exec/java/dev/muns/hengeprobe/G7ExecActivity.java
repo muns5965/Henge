@@ -819,6 +819,7 @@ public class G7ExecActivity extends Activity {
             boolean have0 = false; for (String n : G7Isolation.NAMES) if (new File(privDir, n).isFile()) have0 = true;
             final boolean have = have0;
             final String usage = G7Storage.currentPairUsage(privDir, SIZER);
+            final String measured = G7Storage.usageSummary(privDir, SIZER, free);
             final long recl = G7Storage.reclaimable(privDir, SIZER); final boolean reclExact = G7Storage.reclaimableExact(privDir, SIZER);
             final List<G7Storage.Item> items = G7Storage.list(privDir, SIZER);
             runOnUiThread(() -> {
@@ -828,6 +829,7 @@ public class G7ExecActivity extends Activity {
                 t.append("\n지울 수 있는 격리본·복제본: ").append(reclExact ? "" : "최소 ").append(G7Storage.fmt(recl)).append(reclExact ? "" : " (일부 크기를 측정하지 못함)");
                 archiveBox.removeAllViews(); archiveBoxes.clear(); forceBoxes.clear();
                 t.append("\n격리된 설치 파일: ").append(items.isEmpty() ? "없음" : items.size() + "개");
+                t.append("\n").append(measured);
                 storageInfo.setText(t);
                 for (G7Storage.Item it : items) {
                     CheckBox c = new CheckBox(this);
@@ -2556,7 +2558,8 @@ public class G7ExecActivity extends Activity {
         final G7ExecLauncher.Preflight pf0 = pfCache;
         if (pf0 != null && pf0.pending) { status.setText("격리 작업이 끝나지 않은 상태라 IPSW 작업을 하지 않았습니다. 복구를 먼저 끝내세요."); return; }   // NOT !clean: a restored install pair is the normal case here
         final long need = 16814137790L + 1073741824L;
-        if (redownload && privDir.getUsableSpace() < need) { status.setText(String.format(java.util.Locale.US, "다시 받으려면 여유 공간이 약 %.1f GiB 필요합니다(지금 %.1f GiB). 기존 파일은 그대로입니다.", need / 1073741824.0, privDir.getUsableSpace() / 1073741824.0)); return; }
+        final String lowWarn = redownload ? G7Storage.lowSpaceWarning(need, privDir.getUsableSpace()) : null;
+        if (lowWarn != null) { status.setText(lowWarn + " 기존 파일은 그대로입니다."); return; }
         prepRunning = true; prepCancel = false;
         prepBtn.setVisibility(View.GONE); prepText.setVisibility(View.VISIBLE); prepStop.setVisibility(View.VISIBLE); prepStop.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

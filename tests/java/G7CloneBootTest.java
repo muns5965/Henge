@@ -34,6 +34,7 @@ public class G7CloneBootTest {
 
     public static void main(String[] x) throws Exception {
         // performance options: defaults are the old behaviour (2 vCPU, whole-surface write-back); the library log level default is info, trace only on request
+        check("disk I/O default is the earlier per-segment path; only 0/1 valid", "0".equals(G7CloneBoot.diskVectored) && G7CloneBoot.validDiskVectored("0") && G7CloneBoot.validDiskVectored("1") && !G7CloneBoot.validDiskVectored("2") && !G7CloneBoot.validDiskVectored(null));
         check("perf option defaults", G7CloneBoot.cpus == 2 && "info".equals(G7CloneBoot.logLevel) && "0".equals(G7CloneBoot.wbDirty));
         check("perf option validators", G7CloneBoot.validCpus(2) && G7CloneBoot.validCpus(4) && !G7CloneBoot.validCpus(3) && !G7CloneBoot.validCpus(6) && G7CloneBoot.validLogLevel("trace") && !G7CloneBoot.validLogLevel("debug") && G7CloneBoot.validWbDirty("2") && !G7CloneBoot.validWbDirty("3"));
 
@@ -347,7 +348,7 @@ public class G7CloneBootTest {
         for (int secs : new int[]{900, 1800, 3600, 0}) {
             Fake tf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
             G7CloneBoot.Start ts = G7CloneBoot.startWith(sp(tf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0, secs);
-            check("run time " + secs + " s (0 = no limit) reaches the command line, the rest of the command is unchanged", ts.started && String.join(" ", lastCmd).contains("--seconds " + secs + " ") && String.join(" ", lastCmd).contains("--usb-mode 0") && String.join(" ", lastCmd).contains("--ram-mb 2048 --cpus 2 --jit-mb 256")); waitDone(ts.run);
+            check("run time " + secs + " s (0 = no limit) reaches the command line, the rest of the command is unchanged", ts.started && String.join(" ", lastCmd).contains("--seconds " + secs + " ") && String.join(" ", lastCmd).contains("--usb-mode 0") && String.join(" ", lastCmd).contains("--ram-mb 2048 --cpus 2 --disk-vectored 0 --jit-mb 256")); waitDone(ts.run);
         }
         // JIT size (research/g7-hjit2): default 64 unchanged; every member of the set reaches the command line and the log header; anything else is refused before a process exists
         check("JIT size default is 256 and the choice set is exactly {64,128,256,384,512,768}", G7CloneBoot.jitMb == 256 && java.util.Arrays.equals(G7CloneBoot.JIT_MB_CHOICES, new int[]{64, 128, 256, 384, 512, 768}));
@@ -358,7 +359,7 @@ public class G7CloneBootTest {
             G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_DEFAULT;
             String jc = String.join(" ", lastCmd); waitDone(js.run);
             String jl = new String(Files.readAllBytes(G7ExecLauncher.logFile(files, js.run.logName()).toPath()), StandardCharsets.UTF_8);
-            check("jit " + jm + " MiB: command has --jit-mb " + jm + " exactly once, the rest unchanged, the run log header says so", js.started && jc.contains("--ram-mb 2048 --cpus 2 --jit-mb " + jm + " --usb-mode 0") && jc.split("--jit-mb").length == 2 && jl.contains("g7-jit-config: jit_mb=" + jm + (jm == 256 ? " (default)" : " (chosen")));
+            check("jit " + jm + " MiB: command has --jit-mb " + jm + " exactly once, the rest unchanged, the run log header says so", js.started && jc.contains("--ram-mb 2048 --cpus 2 --disk-vectored 0 --jit-mb " + jm + " --usb-mode 0") && jc.split("--jit-mb").length == 2 && jl.contains("g7-jit-config: jit_mb=" + jm + (jm == 256 ? " (default)" : " (chosen")));
         }
         int beforeJit = spawned;
         boolean jitBad = false;
@@ -383,7 +384,7 @@ public class G7CloneBootTest {
           Fake xf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
           G7CloneBoot.statsExact = true; G7CloneBoot.Start xs = G7CloneBoot.startWith(sp(xf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0, 0); G7CloneBoot.statsExact = false; waitDone(xs.run);
           String xl = new String(Files.readAllBytes(G7ExecLauncher.logFile(files, xs.run.logName()).toPath()), StandardCharsets.UTF_8);
-          check("exact ON: the log header says jit_exact=ON in g7-jit-config and lists the engine diagnostics; the command line is unchanged (no new option)", xs.started && xl.contains(" jit_exact=ON") && xl.contains("g7-engine-diag: stats_lines=ON") && xl.contains("exact_seen_set=ON") && String.join(" ", lastCmd).contains("--ram-mb 2048 --cpus 2 --jit-mb 256 --usb-mode 0") && !String.join(" ", lastCmd).contains("exact"));
+          check("exact ON: the log header says jit_exact=ON in g7-jit-config and lists the engine diagnostics; the command line is unchanged (no new option)", xs.started && xl.contains(" jit_exact=ON") && xl.contains("g7-engine-diag: stats_lines=ON") && xl.contains("exact_seen_set=ON") && String.join(" ", lastCmd).contains("--ram-mb 2048 --cpus 2 --disk-vectored 0 --jit-mb 256 --usb-mode 0") && !String.join(" ", lastCmd).contains("exact"));
           Fake xg = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
           G7CloneBoot.Start xo = G7CloneBoot.startWith(sp(xg), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0, 0); waitDone(xo.run);
           String xl0 = new String(Files.readAllBytes(G7ExecLauncher.logFile(files, xo.run.logName()).toPath()), StandardCharsets.UTF_8);

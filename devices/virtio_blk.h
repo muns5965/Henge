@@ -52,6 +52,8 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
 void hv_virtio_blk_poll(HvVirtioBlk *b);
 /* Choose the host I/O shape per request (default: HV_BLK_VECTORED_DEFAULT, or the HV_BLK_VECTORED env at create). Set while the disk is idle. */
 void hv_virtio_blk_set_vectored(HvVirtioBlk *b, int on);
+/* Process-wide choice for disks created after the call (0 = per-segment path, 1 = vectored, -1 = leave the compiled default). Call before the machine exists. */
+void hv_virtio_blk_set_default_vectored(int on);
 /* Tests: wait for the worker to finish everything submitted, then publish it. */
 void hv_virtio_blk_drain(HvVirtioBlk *b);
 /* After CPUs stop: finish submitted DMA and join workers before disk flush/free. */

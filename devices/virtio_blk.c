@@ -90,6 +90,9 @@ static int blk_io(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t o
 }
 
 void hv_virtio_blk_set_vectored(HvVirtioBlk *b, int on) { if (b) b->vectored = on != 0; }
+/* Process-wide choice for disks created AFTER this call (-1 = none: the compiled default / HV_BLK_VECTORED env applies). The runners call it once from their --disk-vectored option before the machine exists; never while a disk is serving requests. */
+static int g_vectored_choice = -1;
+void hv_virtio_blk_set_default_vectored(int on) { g_vectored_choice = on < 0 ? -1 : (on != 0); }
 
 static uint32_t readable(const HvVirtqElem *e) {
     uint32_t n = 0;
@@ -372,7 +375,8 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
     v->notify = notify;
     b->disk = disk;
     b->vectored = HV_BLK_VECTORED_DEFAULT;
-    if (getenv("HV_BLK_VECTORED")) b->vectored = atoi(getenv("HV_BLK_VECTORED")) != 0;   /* dev/test only: the runners scrub HV_* before the machine exists, so there the compiled default applies */
+    if (getenv("HV_BLK_VECTORED")) b->vectored = atoi(getenv("HV_BLK_VECTORED")) != 0;
+    if (g_vectored_choice >= 0) b->vectored = g_vectored_choice;   /* the runner's explicit --disk-vectored wins (the runners scrub HV_*) */   /* dev/test only: the runners scrub HV_* before the machine exists, so there the compiled default applies */
     b->ring = calloc(HV_VBLK_RING, sizeof *b->ring);
     pthread_mutex_init(&b->mu, NULL);
     pthread_cond_init(&b->cv, NULL);

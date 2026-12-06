@@ -12,7 +12,7 @@
    Output: the same status lines as the installed runner, plus memory lines from read-only procfs: g7-process once at start, g7-mem-stage at each big start-up allocation, g7-mem every 10 s, g7-mem-pss on the first sample and then about every 100 s, "FRAME" lines on the stdin word "frame" (a downsampled copy of what the machine shows
    and a pixel-statistics class: an estimate), and a final VERDICT line that separates "the machine stopped (confirmed)" from "macOS booted" (never claimed here).
    host/ui_runner_vm_installed.c is unchanged: it still boots read-only.
-   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF) --xhci-intr-zero (default OFF) --usb-tablet (default OFF) --boot-env-export (default OFF: read-only export of the clone's boot environment as 'g7-bootenv:' lines, NO machine is created, see host/g7_bootenv.h; clone only, not with --direct)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
+   Arguments: --shm PATH --rom F --clone-dir D --ecid-dir D  [--ram-mb N (2048) --cpus N (2) --disk-vectored 0|1 (0) --jit-mb N (64) --seconds N --stop-wait-ms N --usb-mode 0|1|2 (0) --boot-mode normal (normal; recovery/auto are listed but UNCONFIRMED and refused) --nvram-capture (default OFF) --xhci-intr-zero (default OFF) --usb-tablet (default OFF) --boot-env-export (default OFF: read-only export of the clone's boot environment as 'g7-bootenv:' lines, NO machine is created, see host/g7_bootenv.h; clone only, not with --direct)]. Stdin: "quit" stops, "status" prints one status line, "frame" prints one FRAME line.
    Exit codes: 0 stopped and confirmed; 1 settings refused or machine not made; 2 bad arguments; 3 stop not confirmed. Output lines start with "ui_runner_vm_clone". */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -48,6 +48,7 @@
 #include "xhci.h"
 #include "virtio_input.h"
 #include "g7_mem.h"
+#include "virtio_blk.h"
 #include "hv_lockstat.h"
 #include "g7_lat.h"
 #include "g7_diag.h"
@@ -496,6 +497,7 @@ int main(int argc, char **argv) {
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL, *cow_dir = NULL; HvClone cl; HvCowClone cc; int is_cow = 0;
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
+    int disk_vectored = 0;   /* DEFAULT 0 (earlier per-segment path) until the vectored path is verified on a device */
     long ram_mb = 2048, cpus = 2, jit_mb = 256, seconds = 0, stop_wait_ms = 5000, usb_mode = 0, frame_auto_ms = 0, shm_frame_ms = 100; unsigned sh_ms = 0, sh_max = 0;   /* usb_mode: 0 = A none, 1 = B device port only, 2 = C port + enumeration (the same two flags host/ui_runner_vm.c sets) */
     
     for (int i = 1; i < argc; i++) {
@@ -523,11 +525,16 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--nvram-capture")) g_nvram_capture = 1;   /* default OFF: one-shot capture of NVRAM variable names+lengths seen in aux requests (host/g7_nvram.h g7nv_chrp_scan); changes nothing */
         else if (!strcmp(argv[i], "--ram-mb") && more) ram_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--cpus") && more) cpus = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--disk-vectored") && more) {   /* 0 = one host I/O per descriptor segment (earlier path), 1 = one vectored host I/O per guest request; chosen here, before the machine exists, never changed while it runs */
+            const char *dv = argv[++i];
+            if (!strcmp(dv, "0")) disk_vectored = 0; else if (!strcmp(dv, "1")) disk_vectored = 1;
+            else { fprintf(stderr, "ui_runner_vm_clone: --disk-vectored takes 0 or 1\n"); return 2; }
+        }
         else if (!strcmp(argv[i], "--jit-mb") && more) jit_mb = atol(argv[++i]);
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --disk-vectored --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir)\n", argv[i]);
             return 2;
         }
     }
@@ -620,6 +627,7 @@ int main(int argc, char **argv) {
     }
     if (g_boot_env_auto) boot_env_auto_phase("before", "", cl.disk_fd, cl.aux_fd, cl.real, rom, ecid);   /* read-only; the machine does not exist yet */
     HvVmConfig cfg;
+    hv_virtio_blk_set_default_vectored(disk_vectored);
     hv_runner_make_config(&cfg, rom, cl.disk, cl.aux, (uint64_t)(ram_mb < 0 ? 0 : ram_mb), (int)cpus, (size_t)(jit_mb < 0 ? 0 : jit_mb));
     /* [this binary's whole point, reviewed and explicitly approved] hv_runner_make_config leaves these at 0/0
        (host/runner_vm_core.c is unchanged); this binary alone sets them, after every other guarantee that

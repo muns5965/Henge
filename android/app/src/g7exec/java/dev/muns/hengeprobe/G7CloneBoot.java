@@ -68,6 +68,10 @@ public final class G7CloneBoot {
     /** LAGFX_WB_DIRTY: 0 = whole-surface write-back (every earlier build), 1 = dirty-row bands (experiment), 2 = verify only (full copies, counts what mode 1 would save and any violation). */
     public static final String[] WB_DIRTY_CHOICES = {"0", "1", "2"};
     static volatile String wbDirty = "0";
+    /** --disk-vectored: "0" = one host I/O per descriptor segment (earlier path, DEFAULT until the vectored path is verified on a device), "1" = one vectored host I/O per guest request. Chosen at VM start; the runner never changes it while the VM runs. */
+    public static final String[] DISK_VEC_CHOICES = {"0", "1"};
+    static volatile String diskVectored = "0";
+    static boolean validDiskVectored(String v) { for (String c : DISK_VEC_CHOICES) if (c.equals(v)) return true; return false; }
     static boolean validWbDirty(String v) { for (String c : WB_DIRTY_CHOICES) if (c.equals(v)) return true; return false; }
     /** Test hook (no Intent input exists in this build): a one-line marker file "jit_mb" next to vm_ecid.txt, e.g. adb shell run-as <pkg> sh -c 'echo 256 > files/vm/jit_mb' (same folder as nvram_preseed). It only PRESELECTS the dialog's spinner; the person still starts the run. Missing, unreadable, larger than 16 bytes, a link, or a value outside JIT_MB_CHOICES = JIT_MB_DEFAULT (256). */
     public static int readJitMarker(File priv) {
@@ -734,7 +738,7 @@ public final class G7CloneBoot {
             if (direct) cmd.add("--direct"); else { cmd.add(cow ? "--cow-clone-dir" : "--clone-dir"); cmd.add(cdir.getPath()); }
             cmd.add("--ecid-dir"); cmd.add(pdir.getPath());   // plain canonical paths: the runner refuses anything else
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
-            cmd.add("--ram-mb"); cmd.add(String.valueOf(RAM_MB)); cmd.add("--cpus"); cmd.add(String.valueOf(validCpus(cpus) ? cpus : CPUS)); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
+            cmd.add("--ram-mb"); cmd.add(String.valueOf(RAM_MB)); cmd.add("--cpus"); cmd.add(String.valueOf(validCpus(cpus) ? cpus : CPUS)); cmd.add("--disk-vectored"); cmd.add(validDiskVectored(diskVectored) ? diskVectored : "0"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (screenHistory) { cmd.add("--screen-history-dir"); cmd.add(new File(filesDir, "g7_screen_history_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }
@@ -781,7 +785,7 @@ public final class G7CloneBoot {
                 run.put("g7-gpu-options: " + lastGpuNote + "\n", true);
                 run.put("g7-run-config: " + lastRunConfig + "\n", true);
                 run.put("g7-lagfx-log: " + (lastLagfxLogName.isEmpty() ? "(none: this runner build gets no LAGFX_LOG_FILE)" : lastLagfxLogName) + " (the GPU log of this run)\n", true);
-                run.put("g7-perf-config: vcpus=" + (validCpus(cpus) ? cpus : CPUS) + " lagfx_log_level=" + (validLogLevel(logLevel) ? logLevel : "info") + " wb_dirty=" + (validWbDirty(wbDirty) ? wbDirty : "0") + "\n", true);
+                run.put("g7-perf-config: vcpus=" + (validCpus(cpus) ? cpus : CPUS) + " lagfx_log_level=" + (validLogLevel(logLevel) ? logLevel : "info") + " wb_dirty=" + (validWbDirty(wbDirty) ? wbDirty : "0") + " disk_vectored=" + (validDiskVectored(diskVectored) ? diskVectored : "0") + "\n", true);
                 run.put("g7-jit-config: jit_mb=" + jit + (jit == JIT_MB_DEFAULT ? " (default)" : " (chosen on the start dialog; runner --jit-mb " + jit + ")") + " jit_exact=" + (exact ? "ON" : "OFF") + " jit_exact_peak_mib=" + (exact ? statsExactPeakName(peakNow) : "n/a") + "\n", true);
                 run.put(engineDiagLine(exact), true);
                 String line;

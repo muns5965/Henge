@@ -10,6 +10,8 @@
 
 #ifndef HV_STUBS_REAL_NET   /* the guest-network build links host/net_slirp.c instead of these */
 uint64_t hv_net_tx_frames, hv_net_rx_frames;
+uint64_t hv_net_tx_bytes, hv_net_rx_bytes;   /* stay 0: no network here */
+int hv_net_counters_live(void) { return 0; }   /* no guest network in this build: the perf byte/frame fields are null */
 
 void hv_net_set_share_socket(const char *path) { (void)path; }
 int hv_net_attach(HvMachine *m, HvVirtioNet *n) {

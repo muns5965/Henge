@@ -152,15 +152,17 @@ __thread uint64_t hv_mmio_diag_pc;
 
 void hv_dev_lock_cls(HvMachine *m, int cls) {
     if (pthread_mutex_trylock(&m->dev_mu) == 0) { hv_lk_acquired(cls, 0, 0); return; }
-    uint64_t t0 = m->stats_interval ? mach_absolute_time() : 0;
+    uint64_t t0 = mach_absolute_time();   /* the contended path only (the lock was just found held): one clock read next to a blocking lock */
     uint64_t l0 = hv_lk_on() ? hv_lk_now() : 0;
     uint64_t wd0 = hv_wd_begin_c(HV_WD_DEVLOCK);   /* diagnostic timing only: the contended path */
     pthread_mutex_lock(&m->dev_mu);
     hv_wd_end_c(HV_WD_DEVLOCK, wd0);
+    uint64_t dt = mach_absolute_time() - t0;
     if (m->stats_interval) {
         m->stats.dev_waits++;
-        m->stats.dev_wait_ticks += mach_absolute_time() - t0;
+        m->stats.dev_wait_ticks += dt;
     }
+    if (hv_self && hv_self->pc_state) { HvVcpuPerf *vp = &hv_self->pc_state->perf; HV_VPERF_ADD(vp->devlock_n, 1); HV_VPERF_ADD(vp->devlock_ticks, dt); }   /* waits of vCPU threads only */
     hv_lk_acquired(cls, 1, l0 ? hv_lk_now() - l0 : 0);
 }
 
@@ -283,7 +285,7 @@ void hv_cpu_process_requests(HvCpu *cpu) {
 void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
     HvPerCpu *t = target->pc_state, *s = self ? self->pc_state : NULL;
     HvMachine *mm = target->m;
-    uint64_t t0 = mm->stats_interval ? mach_absolute_time() : 0;
+    uint64_t t0 = mach_absolute_time();   /* was only read with --stats; the sync path already spins/sleeps, one clock read is small next to it */
     uint64_t wd0 = hv_wd_begin_c(HV_WD_SYNC);   /* diagnostic timing only */
     if (s) {
         __atomic_store_n(&s->tlb_live, 0, __ATOMIC_SEQ_CST); /* others need not wait for this one meanwhile */
@@ -310,10 +312,12 @@ void hv_cpu_sync(HvCpu *self, HvCpu *target, uint64_t seq) {
         __atomic_store_n(&s->tlb_live, 1, __ATOMIC_SEQ_CST);
         hv_cpu_process_requests(self); /* anything that came in while we were not live */
     }
+    uint64_t sdt = mach_absolute_time() - t0;
     if (mm->stats_interval) {
         mm->stats.syncs++;
-        mm->stats.sync_ticks += mach_absolute_time() - t0;
+        mm->stats.sync_ticks += sdt;
     }
+    if (self && self->pc_state) { HV_VPERF_ADD(self->pc_state->perf.sync_n, 1); HV_VPERF_ADD(self->pc_state->perf.sync_ticks, sdt); }
 }
 
 void hv_big_lock(HvMachine *m) {

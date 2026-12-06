@@ -55,6 +55,12 @@ static Timer timers[MAX_TIMERS];
 static struct pollfd pfds[MAX_POLL];
 static int npfd;
 uint64_t hv_net_tx_frames, hv_net_rx_frames;
+/* g7 perf (host/g7_perf.h): bytes at the same boundary the frame counters are taken at. tx = what the guest's virtio-net handed to the host (Ethernet frame bytes as given to transmit(), without the
+   12-byte virtio-net header; frames the DNS proxy answers or that did not fit the queue are counted too: they crossed the boundary), rx = what was actually delivered into the guest's receive buffers
+   (hv_virtio_net_receive returned success). Relaxed atomic adds (the frame counters are bumped the same way), read by the perf sampler. */
+uint64_t hv_net_tx_bytes, hv_net_rx_bytes;
+/* 1 once hv_net_attach() has succeeded: the counters above are then live (the non-network build links stubs_portable.c, where this is always 0). */
+int hv_net_counters_live(void) { return __atomic_load_n(&net, __ATOMIC_RELAXED) != NULL; }
 
 static char share_socket[256];
 
@@ -249,7 +255,8 @@ static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
 /* CPU thread: the guest sent a frame. */
 static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
     (void)opaque;
-    hv_net_tx_frames++;
+    __atomic_fetch_add(&hv_net_tx_frames, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&hv_net_tx_bytes, len, __ATOMIC_RELAXED);
     log_frame("tx", frame, len);
     if (hv_dns_proxy_take(frame, len, dns_send)) return;
     if (push(&to_host, frame, len)) {
@@ -267,7 +274,8 @@ void hv_net_poll(void) {
         pthread_mutex_unlock(&to_guest.mu);
         if (!f.data) return;
         if (!hv_virtio_net_receive(net, f.data, f.len)) return; /* no buffer posted yet: try again later */
-        hv_net_rx_frames++;
+        __atomic_fetch_add(&hv_net_rx_frames, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&hv_net_rx_bytes, f.len, __ATOMIC_RELAXED);
         pthread_mutex_lock(&to_guest.mu);
         to_guest.head++;
         pthread_mutex_unlock(&to_guest.mu);

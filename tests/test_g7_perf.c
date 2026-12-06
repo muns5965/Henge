@@ -112,12 +112,18 @@ int main(void) {
     CHECK(count_char(hdr, hl, ',') + 1 == ncols, "header has %zu columns (5 lead + %d fields + %d interval columns)", ncols, G7PF_N, ncum);
     CHECK(!strncmp(hdr, "schema,seq,final,elapsed_ms,interval_ms,vcpu_blocks_dispatched,vcpu_blocks_dispatched_d,vcpu_wfi_count,", 100), "header starts with the fixed lead columns and the first fields");
     /* pinned: any change of the column set or order must be a deliberate schema change (bump G7PERF_SCHEMA, update these values) */
-    CHECK(G7PERF_SCHEMA == 2 && fnv(hdr) == 0xe71fdfa3f0e6fc46ull && G7PF_N == 159, "header hash %016llx fields %d is the pinned schema 2", (unsigned long long)fnv(hdr), G7PF_N);
+    CHECK(G7PERF_SCHEMA == 2 && fnv(hdr) == 0x5f8fe6a4feb0838eull && G7PF_N == 191, "header hash %016llx fields %d is the pinned schema 2", (unsigned long long)fnv(hdr), G7PF_N);
     { /* schema 2 only APPENDED columns: the header up to the last schema-1 column, closed with the newline, is byte for byte the schema-1 header (hash pinned from before) */
       const char *cut = strstr(hdr, "frame_copy_narrow_d,"); char old1[G7PERF_BUF / 2];
       size_t n1 = cut ? (size_t)(cut - hdr) + strlen("frame_copy_narrow_d") : 0;
       memcpy(old1, hdr, n1); old1[n1] = '\n'; old1[n1 + 1] = 0;
       CHECK(cut && fnv(old1) == 0x40dfc451e2f83214ull && fid("frame_copy_narrow") == 136 && fid("gpu_submit_n") == 137, "the first 137 fields and their order are exactly the schema-1 header (old rows stay readable, new columns only at the end)"); }
+    /* append-only (P1): the 137 fields of the first 4f2ef72 header keep their positions; the per-vCPU fields (4 x 8) come after them, and the eight fields of a vCPU are consecutive in the fixed order the runner relies on */
+    CHECK(fid("frame_copy_narrow") == 136 && fid("vcpu0_run_cpu_ns") == 159 && fid("vcpu3_tlbi_sync_ns") == 190, "per-vCPU fields are appended after the 137 earlier fields");
+    { static const char *sfx[8] = {"run_cpu_ns", "blocks", "wfi_count", "wfi_ns", "devlock_waits", "devlock_wait_ns", "tlbi_sync_count", "tlbi_sync_ns"}; int bad = 0;
+      for (int c = 0; c < G7PERF_MAXCPU; c++) for (int k = 0; k < 8; k++) { char nm[64]; snprintf(nm, sizeof nm, "vcpu%d_%s", c, sfx[k]); if (fid(nm) != fid("vcpu0_run_cpu_ns") + c * 8 + k) bad++; }
+      CHECK(!bad, "vcpuN fields are consecutive in the order the runner fills them"); }
+    CHECK(fid("net_tx_bytes") >= 0 && fid("net_rx_bytes") >= 0 && g7perf_def[fid("net_tx_bytes")].cum && g7perf_def[fid("net_rx_bytes")].cum && !strcmp(g7perf_def[fid("net_rx_bytes")].unit, "bytes"), "net bytes are cumulative byte counters (the _d column is the bytes of the interval)");
     CHECK(fid("wb_saving_predicted_ppm") >= 0 && g7perf_def[fid("wb_saving_predicted_ppm")].kind == 'p', "the predicted saving is marked predicted");
     CHECK(g7perf_def[fid("wb_saving_actual_ppm")].kind == 'm' && g7perf_def[fid("disk_root_guest_requests")].kind == 'c' && g7perf_def[fid("mem_rss_kb")].kind == 'm', "kinds: actual saving / counter / measured");
     { int bad = 0; for (int i = 0; i < G7PF_N; i++) { if (!g7perf_def[i].name[0] || !g7perf_def[i].unit[0] || (g7perf_def[i].kind != 'c' && g7perf_def[i].kind != 'm' && g7perf_def[i].kind != 'p')) bad++; for (int j = 0; j < i; j++) if (!strcmp(g7perf_def[i].name, g7perf_def[j].name)) bad++; }
@@ -277,6 +283,28 @@ int main(void) {
       }
       CHECK(bad_json == 0 && ok_trials == trials, "SIGKILL at random moments (%d runs): the JSON on disk was complete and valid every time (%d bad)", trials, bad_json);
       CHECK(bad_csv == 0, "SIGKILL: the CSV keeps its header and every complete row has the full column count (%d bad)", bad_csv); }
+
+    /* ---- per-thread CPU time from /proc/self/task (g7perf_thread_cpu_ns), against a fake tree ---- */
+    { char root[64]; snprintf(root, sizeof root, "/tmp/g7perf_tt_%d", (int)getpid()); char c[1200];
+      snprintf(c, sizeof c, "mkdir -p %s/101 %s/102 %s/103 %s/104 && printf '123456789 55 7\\n' > %s/101/schedstat && printf '0 0 0\\n' > %s/102/schedstat && printf 'junk\\n' > %s/103/schedstat && printf '8 (hv (vcpu) 1) S 1 1 1 0 -1 4194560 10 0 0 0 100 100 0 0 20 0 5 0 1 2 3\\n' > %s/103/stat", root, root, root, root, root, root, root, root);
+      if (system(c)) {}
+      uint64_t ns = 0;
+      CHECK(g7perf_thread_cpu_ns(root, 101, &ns) && ns == 123456789ull, "schedstat: first field is the CPU ns (%llu)", (unsigned long long)ns);
+      ns = 0; int r2 = g7perf_thread_cpu_ns(root, 102, &ns);   /* schedstat reads 0 0 0: a valid zero is a valid reading (the thread has not run) */
+      CHECK(r2 && ns == 0, "a schedstat of 0 is a reading of 0 ns, not a fallback (%llu)", (unsigned long long)ns);
+      ns = 0; int r3 = g7perf_thread_cpu_ns(root, 103, &ns); long hz = sysconf(_SC_CLK_TCK);
+      CHECK(r3 && ns == (uint64_t)(200ull * 1000000000ull / (uint64_t)hz), "unparsable schedstat falls back to utime+stime of stat in clock ticks (%llu ns)", (unsigned long long)ns);
+      ns = 99; CHECK(!g7perf_thread_cpu_ns(root, 104, &ns) && ns == 99, "no file: not available, value untouched");
+      CHECK(!g7perf_thread_cpu_ns(root, 0, &ns) && !g7perf_thread_cpu_ns(root, -5, &ns) && !g7perf_thread_cpu_ns(root, 999, &ns), "tid 0 / negative / missing: not available");
+      /* (103's comm is "hv (vcpu) 1": a ')' and spaces in it must not shift utime/stime; fields restart after the LAST ')') */
+      snprintf(c, sizeof c, "rm -rf %s", root); if (system(c)) {} }
+#if defined(__linux__)
+    { /* the real kernel: this process's own main thread has run (we are using CPU) */
+      uint64_t ns = 0; int ok = g7perf_thread_cpu_ns("/proc/self/task", (int)getpid(), &ns);
+      volatile uint64_t x = 0; for (uint64_t i = 0; i < 20000000ull; i++) x += i;
+      uint64_t ns2 = 0; int ok2 = g7perf_thread_cpu_ns("/proc/self/task", (int)getpid(), &ns2);
+      CHECK(ok && ok2 && ns2 >= ns, "real /proc/self/task/<pid>: CPU time readable and monotonic (%llu -> %llu ns)", (unsigned long long)ns, (unsigned long long)ns2); }
+#endif
 
     { char c[300]; snprintf(c, sizeof c, "rm -rf /tmp/g7perf_*_%d", (int)getpid()); if (system(c)) {} }
     printf(g_fail ? "G7PERF FAILED\n" : "G7PERF OK\n");

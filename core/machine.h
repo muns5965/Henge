@@ -168,6 +168,16 @@ typedef struct HvTlbStash {
     HvTlbEntry *ent;
 } HvTlbStash;
 
+/* g7 perf (host/g7_perf.h): per-vCPU counters. Each one is written ONLY by its own vCPU thread (so it is exact, unlike the shared HvStats fields, which several threads bump without a lock and
+   which may lose increments) with a relaxed load + add + store (no locked instruction); the runner's perf sampler reads them with relaxed loads. Ticks are 1/24 MHz host ticks. */
+typedef struct HvVcpuPerf {
+    uint64_t wfi_n, wfi_ticks;           /* WFI exits and the ticks spent asleep in them (including the wait to take the big lock back) */
+    uint64_t devlock_n, devlock_ticks;   /* device-lock acquisitions that had to wait for another holder, and the ticks waited */
+    uint64_t sync_n, sync_ticks;         /* TLBI acks this vCPU waited for, and the ticks waited */
+    int32_t tid;                         /* Linux thread id of the vCPU thread (0: not started / not Linux), for /proc/self/task/<tid>/schedstat */
+} HvVcpuPerf;
+#define HV_VPERF_ADD(field, v) __atomic_store_n(&(field), __atomic_load_n(&(field), __ATOMIC_RELAXED) + (v), __ATOMIC_RELAXED)
+
 typedef struct HvPerCpu {
     /* Interrupt lines into this CPU, driven by the GIC. First and together:
        translated code reads both with one load (HvCpu.lines_ptr). */
@@ -222,6 +232,7 @@ typedef struct HvPerCpu {
     uint32_t ijc_seq;            /* odd while it checks a block's mapping in its TLB and caches it (hv_ijc_fill_checked) */
     HvTlbStash stash[HV_STASHES];
     uint64_t stash_clock;
+    HvVcpuPerf perf;         /* appended: see HvVcpuPerf */
 } HvPerCpu;
 
 #define HV_REQ_TLB_ALL 1u   /* drop the whole TLB and branch cache */

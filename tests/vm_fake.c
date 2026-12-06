@@ -22,6 +22,8 @@
 const char *const hv_test_fake_machine_marker = "HV-TEST-FAKE-MACHINE";
 
 uint64_t hv_net_tx_frames, hv_net_rx_frames;
+uint64_t hv_net_tx_bytes, hv_net_rx_bytes;
+int hv_net_counters_live(void) { return 0; }
 
 static HvVmapple g_board;
 /* A zeroed stand-in for the real USB device port object. Never dereferenced: host/ui_runner_vm.c only tests

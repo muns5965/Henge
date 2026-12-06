@@ -2510,3 +2510,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 이전 시도(objdump 호출자 목록)는 PLT 호출이 이름으로 안 잡혀 빈 결과였음: 방법을 링커 맵으로 교체.
 - 형식 9 이력 확인(lagfx): 보정(`VK_FORMAT_B8G8R8A8_UNORM`, "CA pool colors are BGRA-ordered; R8G8B8A8 rendered blue UI as red")은 이 포크의 가져오기(import) 커밋 ba64016에 이미 들어 있었고, 관찰 근거(로그, 이미지)는 이 저장소에 없음. 공개 Metal 정의로 형식 9(UChar4Normalized)는 RGBA 순서이므로 현재 기본은 Metal과 다름. 근거 없이 바꾸지 않고 `LAGFX_VERTEX_FMT9=rgba` 실험 스위치(기본 동작 불변)를 추가, 호스트 시험으로 두 설정의 출력값을 고정(lavapipe: 기본 (30,20,10,40), rgba (10,20,30,40)). 형식 3(UChar4)은 UINT로 매핑되어 시험에서 정수 값이 그대로 나옴을 확인; float 선언과의 불일치 여부는 별도 확인 필요(미완).
 - 브랜치 분리: `research/g7-graphics`(lagfx 59d416f 고정, 형식 9 실험 체크박스), 네트워크 기준은 `research/g7-integ-apk`(lagfx 7ba23b1, 3bfa271 계열). 그래픽 브랜치 APK: Henge 2fedbbe, versionCode 29303525, APK SHA-256 3ebdc337780817aeb11a04bb5cfafb3da92a6c351a7ec5aa903b598ba6d7a26a, 아티팩트 21.3 MB, run 47605395575.
+
+305. **형식 3(UChar4) 셰이더 입력 형 불일치 수정 + 반영에 스칼라 종류 추가(검토: GPT, 2fedbbe 수용 후 지시)** — 종류: 기능 코드(lagfx) + 호스트 시험. 기기 영상 시험: 없음.
+- 원인 가설(코드로 확인): Metal은 가져온 속성을 셰이더가 선언한 형으로 변환(UChar4를 float4로 읽으면 1.0,2.0,.. 값). 기존 표는 형식 3을 항상 R8G8B8A8_UINT로 매핑하고, 반영(`lagfx_spv_reflect_vertex_inputs`)은 컴포넌트 수만 알려서 float 입력에 정수 클래스 형식이 붙을 수 있었음(Vulkan에서 정의되지 않은 조합). 실제 AIR 셰이더가 float로 선언하는 사례가 기기 덤프에 있는지는 아직 확인하지 못함.
+- 수정(lagfx 8633456): 반영이 입력의 선언 스칼라 종류(float/uint/sint)를 보고, float 입력이 R8G8B8A8_UINT를 받으면 R8G8B8A8_USCALED로 바꿈. 종류를 모르면(0) 변경 없음(기존 번들·캡처와 동일 동작). 부수 수정: 정수 스칼라 입력이 4 컴포넌트로 기본 처리되던 것을 1 컴포넌트로.
+- 시험: `vertex-input-unknown-fmt-unit`에 매핑 4건 + 반영 4건 추가, 전체 276개 중 273 통과/3 건너뜀/실패 0(호스트 lavapipe 환경, 이번 변경 전후 동일 항목).
+- 한계: 캡처 번들 직렬화 형식(`pipeline_bundle`)에는 새 필드를 넣지 않음(리플레이에서 종류는 모름 = 변경 없음). USCALED 정점 형식은 Vulkan에서 선택 사항이므로 기기별 지원은 Adreno/Tab S8/Y700에서 확인 필요.
+- 그래픽 브랜치 APK(research/g7-graphics): Henge fd256e5, lagfx 8633456, versionCode 29311531, APK SHA-256 88a434aedbe292d40e9da89698eab786d888dc73b117041fa4885e3e90493ee6, run 47616185580.
+- 검토 대응 기록: 하위 에이전트 실행 도구(Agent)는 이 세션에 있으나 사용자가 요청하지 않은 위임은 하지 않는 방침이라 순차 진행. 병행을 원하면 사용자가 명시해야 함. 두 APK의 versionCode 역전은 네트워크 브랜치를 새로 빌드하면 더 큰 값이 나오는 구조이고(빌드 번호 기반), 기존 설치를 지우지 않고 높은 쪽으로 덮어쓰기만 하면 데이터가 유지됨: 시험은 그래픽 APK 하나로 통합해 진행 가능(이 APK도 같은 네트워크 코드).

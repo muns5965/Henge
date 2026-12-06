@@ -39,6 +39,19 @@
     X(lk_##c##_contended, C, 1, count, "device-lock statistics are off (HV_LOCK_STATS=0)") \
     X(lk_##c##_hold_max_ns, M, 0, ns, "device-lock statistics are off (HV_LOCK_STATS=0)") \
     X(lk_##c##_wait_max_ns, M, 0, ns, "device-lock statistics are off (HV_LOCK_STATS=0)")
+/* Per vCPU (index 0..G7PERF_MAXCPU-1, the runner accepts 1..4). All empty/null for a vCPU that does not exist in this run. Written only by the vCPU's own thread (exact), except run_cpu_ns which is the OS's
+   CPU time of that thread. wait/sleep time is NOT part of run_cpu_ns: run_cpu_ns + wfi_ns + devlock_wait_ns + tlbi_sync_ns are separate slices of a thread's life that need not add up to wall time
+   (the rest is the big-lock queue, page faults, preemption and so on; none of that is measured per vCPU). */
+#define G7PERF_VCPU(X, n) \
+    X(vcpu##n##_run_cpu_ns, M, 1, ns, "vCPU " #n " does not exist, or its thread id is unknown (not Linux / not started) or /proc/self/task/<tid>/{schedstat,stat} is not readable") \
+    X(vcpu##n##_blocks, C, 1, count, "vCPU " #n " does not exist in this run") \
+    X(vcpu##n##_wfi_count, C, 1, count, "vCPU " #n " does not exist in this run") \
+    X(vcpu##n##_wfi_ns, M, 1, ns, "vCPU " #n " does not exist in this run") \
+    X(vcpu##n##_devlock_waits, C, 1, count, "vCPU " #n " does not exist in this run") \
+    X(vcpu##n##_devlock_wait_ns, M, 1, ns, "vCPU " #n " does not exist in this run") \
+    X(vcpu##n##_tlbi_sync_count, C, 1, count, "vCPU " #n " does not exist in this run") \
+    X(vcpu##n##_tlbi_sync_ns, M, 1, ns, "vCPU " #n " does not exist in this run")
+#define G7PERF_MAXCPU 4
 #define G7PERF_DISK(X, d) \
     X(d##_guest_requests, C, 1, count, "this disk has no virtio-blk device") \
     X(d##_guest_segments, C, 1, count, "this disk has no virtio-blk device") \
@@ -64,7 +77,7 @@
     X(vcpu_tlbi_sync_count, C, 1, count, "no machine") \
     X(vcpu_tlbi_sync_ns, M, 1, ns, "no machine") \
     X(vcpu_translate_ns, M, 1, ns, "no machine") \
-    X(vcpu_run_ns, M, 1, ns, "per-vCPU thread run time is not collected: the vCPU threads carry no name, so /proc/self/task cannot tell them from the other threads; see proc_cpu_*_ns for the whole process") \
+    X(vcpu_run_ns, M, 1, ns, "the vCPU threads' CPU time is not readable (see vcpuN_run_cpu_ns); it is the SUM of the vCPUs' own CPU time, set only when every vCPU of the run could be read") \
     X(proc_cpu_user_ns, M, 1, ns, "getrusage failed") \
     X(proc_cpu_sys_ns, M, 1, ns, "getrusage failed") \
     X(proc_majflt, C, 1, count, "getrusage failed") \
@@ -88,10 +101,10 @@
     X(wb_saving_actual_ppm, M, 0, ppm, "needs wb_actual_bytes and wb_full_equiv_bytes (saving = 1 - actual/full_equiv, in parts per million)") \
     X(wb_saving_predicted_ppm, P, 0, ppm, "only LAGFX_WB_DIRTY=2 predicts (PREDICTED, not an actual saving); needs wb_predicted_bytes and wb_full_equiv_bytes") \
     G7PERF_DISK(X, disk_root) G7PERF_DISK(X, disk_aux) \
-    X(net_tx_frames, C, 1, count, "no counter") \
-    X(net_rx_frames, C, 1, count, "no counter") \
-    X(net_tx_bytes, C, 1, bytes, "the network layer keeps frame counts only, no byte counter") \
-    X(net_rx_bytes, C, 1, bytes, "the network layer keeps frame counts only, no byte counter") \
+    X(net_tx_frames, C, 1, count, "this runner build has no guest network (no libslirp), or the guest network was not attached") \
+    X(net_rx_frames, C, 1, count, "this runner build has no guest network (no libslirp), or the guest network was not attached") \
+    X(net_tx_bytes, C, 1, bytes, "this runner build has no guest network (no libslirp), or the guest network was not attached") \
+    X(net_rx_bytes, C, 1, bytes, "this runner build has no guest network (no libslirp), or the guest network was not attached") \
     X(mem_rss_kb, M, 0, kb, "/proc/self/status VmRSS not readable") \
     X(mem_swap_kb, M, 0, kb, "/proc/self/status VmSwap not readable") \
     X(mem_peak_rss_kb, M, 0, kb, "/proc/self/status VmHWM not readable") \
@@ -101,7 +114,8 @@
     X(frames_from_pvg_surface, C, 1, count, "no runner") \
     X(frame_copy_staged, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)") \
     X(frame_copy_inlock, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)") \
-    X(frame_copy_narrow, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)")
+    X(frame_copy_narrow, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)") \
+    G7PERF_VCPU(X, 0) G7PERF_VCPU(X, 1) G7PERF_VCPU(X, 2) G7PERF_VCPU(X, 3)
 
 enum {
 #define X(id, k, cum, unit, why) G7PF_##id,
@@ -134,6 +148,39 @@ static inline void g7perf_derive(G7PerfSample *s) {
         g7perf_set(s, G7PF_wb_saving_actual_ppm, (uint64_t)(((unsigned __int128)(full - s->v[G7PF_wb_actual_bytes]) * 1000000u) / full));
     if (s->has[G7PF_wb_dirty_mode] && s->v[G7PF_wb_dirty_mode] == 2 && s->has[G7PF_wb_predicted_bytes] && s->v[G7PF_wb_predicted_bytes] <= full)
         g7perf_set(s, G7PF_wb_saving_predicted_ppm, (uint64_t)(((unsigned __int128)(full - s->v[G7PF_wb_predicted_bytes]) * 1000000u) / full));
+}
+
+/* ---- one thread's CPU time from /proc ---- */
+/* CPU ns of thread <tid> of this process: the first field of /proc/self/task/<tid>/schedstat (ns on a CPU; needs CONFIG_SCHED_INFO, absent on some kernels), else utime+stime of
+   /proc/self/task/<tid>/stat in clock ticks (sysconf(_SC_CLK_TCK), usually 10 ms resolution) converted to ns. `root` is "/proc/self/task" (a test passes a fake tree). Returns 1 and *ns, or 0
+   with nothing set (tid <= 0, file missing / unparsable: the thread ended, or not Linux). One open+read+close each, on the caller's thread, once per interval. */
+static inline int g7perf_thread_cpu_ns(const char *root, int tid, uint64_t *ns) {
+    char path[300], buf[1024];
+    if (tid <= 0) return 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (snprintf(path, sizeof path, "%s/%d/%s", root, tid, pass ? "stat" : "schedstat") >= (int)sizeof path) return 0;
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        ssize_t n = read(fd, buf, sizeof buf - 1);
+        close(fd);
+        if (n <= 0) continue;
+        buf[n] = 0;
+        if (!pass) {
+            char *e; unsigned long long v = strtoull(buf, &e, 10);
+            if (e != buf && (*e == ' ' || *e == '\n')) { *ns = v; return 1; }
+        } else {
+            char *rp = strrchr(buf, ')');   /* the comm field may hold spaces and ')' : fields restart after the LAST ')' */
+            if (!rp) continue;
+            unsigned long long ut, st; char st_c;
+            /* state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime */
+            if (sscanf(rp + 1, " %c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &st_c, &ut, &st) != 3) continue;
+            long hz = sysconf(_SC_CLK_TCK);
+            if (hz <= 0) continue;
+            *ns = (uint64_t)(((unsigned __int128)(ut + st) * 1000000000u) / (uint64_t)hz);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* ---- text output ---- */

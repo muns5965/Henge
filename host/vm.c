@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1   /* pthread_setname_np (vCPU thread names) on glibc */
+#endif
 #include <errno.h>
 #include "vm.h"
 #include "pvg_lite.h"
@@ -897,9 +900,21 @@ void hv_vm_cpu_qos(void) {
 #endif /* no scheduling class off Apple yet: which cores the guest's CPUs should use is a device question */
 }
 
+/* The vCPU threads carry a name ("hv-vcpuN", at most 15 characters) so a thread listing / /proc/self/task/<tid>/comm tells them from the other threads. Linux/Android only; elsewhere the name is left alone. */
+static void hv_vm_name_vcpu_thread(unsigned index) {
+#if defined(__linux__)
+    char nm[16];
+    snprintf(nm, sizeof nm, "hv-vcpu%u", index);
+    (void)pthread_setname_np(pthread_self(), nm);
+#else
+    (void)index;
+#endif
+}
+
 /* CPUs 1 and up: run whenever PSCI CPU_ON starts them; the machine stops with CPU 0. */
 static void *secondary_thread(void *arg) {
     HvCpu *c = arg;
+    hv_vm_name_vcpu_thread(c->index);
     hv_vm_cpu_qos();
     int r = hv_run(c);
     if (!__atomic_load_n(&c->halted, __ATOMIC_ACQUIRE))
@@ -988,6 +1003,7 @@ int hv_vm_quiesce(void) {
 
 static void *cpu0_thread(void *unused) {
     (void)unused;
+    hv_vm_name_vcpu_thread(0);
     hv_vm_cpu_qos();
     int r = hv_vm_run_cpu0();
     /* When the other threads or the disk workers could not be stopped, nothing says the writes the guest was told had completed all reached the file: the flush is NOT run (and not

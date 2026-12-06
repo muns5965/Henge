@@ -1,7 +1,7 @@
 #ifndef HENGEVM_G7_PERF_RUNNER_H
 #define HENGEVM_G7_PERF_RUNNER_H
 /* The reading side of host/g7_perf.h for host/ui_runner_vm_clone.c: copies the counters the engine, the devices and the OS already keep into a G7PerfSample. READ-ONLY: it takes no lock, starts no
-   thread, makes no system call except one getrusage(), and changes nothing the machine does. A reading that is not available is simply not set (CSV empty / JSON null).
+   thread, makes no system call except one getrusage() and, per vCPU, an open/read/close of /proc/self/task/<tid>/schedstat (stat as fallback), and changes nothing the machine does. A reading that is not available is simply not set (CSV empty / JSON null).
    Included by the runner only (it needs the machine and board types); the file writing and formatting live in host/g7_perf.h. */
 #include <sys/resource.h>
 
@@ -12,7 +12,8 @@
 #include "runner_vm_core.h"
 #include "vm.h"
 
-extern uint64_t hv_net_tx_frames, hv_net_rx_frames;
+extern uint64_t hv_net_tx_frames, hv_net_rx_frames, hv_net_tx_bytes, hv_net_rx_bytes;
+extern int hv_net_counters_live(void);   /* host/net_slirp.c (guest-network build) or host/stubs_portable.c (0) */
 
 /* The engine's tick is 1/24 MHz (host/platform.h): ns = ticks * 125 / 3. */
 static inline uint64_t g7perf_ticks_ns(uint64_t t) { return (uint64_t)(((unsigned __int128)t * 125u) / 3u); }
@@ -34,16 +35,39 @@ static inline void g7perf_kb(G7PerfSample *s, int id, uint64_t kb) { if (kb != H
 static void g7perf_collect(G7PerfSample *s, const HvG7Mem *m, const HvRunnerStats *rs) {
     g7perf_clear(s);
     HvMachine *mc = hv_vm_machine();
-    if (mc) {   /* HvStats are plain counters bumped by the vCPU threads without a lock: a read may be a little behind and a concurrent increment may even be lost; they are counters, not exact totals */
+    if (mc) {
+        /* Per vCPU (core/machine.h HvVcpuPerf): each counter is written only by its own vCPU thread, so these are exact (relaxed loads here). The machine-wide vcpu_* fields below are their SUMS over the
+           vCPUs of this run; they used to be taken from HvStats, whose fields several threads bump without a lock (increments can be lost) and which the device-lock / TLBI-sync counters filled only with
+           --stats. HvStats is used here only for translate_ticks (a relaxed atomic add in the translator). Device-lock waits are those of vCPU threads (a device thread that waits is not a vCPU). */
         const HvStats *st = &mc->stats;
-        g7perf_set(s, G7PF_vcpu_blocks_dispatched, st->blocks);
-        g7perf_set(s, G7PF_vcpu_wfi_count, st->wfi);
-        g7perf_set(s, G7PF_vcpu_wfi_ns, g7perf_ticks_ns(st->wfi_ticks));
-        g7perf_set(s, G7PF_vcpu_devlock_waits, st->dev_waits);
-        g7perf_set(s, G7PF_vcpu_devlock_wait_ns, g7perf_ticks_ns(st->dev_wait_ticks));
-        g7perf_set(s, G7PF_vcpu_tlbi_sync_count, st->syncs);
-        g7perf_set(s, G7PF_vcpu_tlbi_sync_ns, g7perf_ticks_ns(st->sync_ticks));
-        g7perf_set(s, G7PF_vcpu_translate_ns, g7perf_ticks_ns(st->translate_ticks));
+        uint64_t sum_blocks = 0, sum_wfi_n = 0, sum_wfi_t = 0, sum_dl_n = 0, sum_dl_t = 0, sum_sy_n = 0, sum_sy_t = 0, sum_run = 0;
+        int nc = mc->ncpus > 0 ? mc->ncpus : 0, all_run = nc > 0;
+        if (nc > HV_MAX_CPUS) nc = HV_MAX_CPUS;
+        for (int i = 0; i < nc; i++) {
+            const HvVcpuPerf *vp = &mc->percpu[i].perf;
+            uint64_t blocks = mc->cpus[i] ? __atomic_load_n(&mc->cpus[i]->icount, __ATOMIC_RELAXED) : 0;   /* blocks the dispatcher entered: a plain ++ by the vCPU's own thread */
+            uint64_t wn = __atomic_load_n(&vp->wfi_n, __ATOMIC_RELAXED), wt = g7perf_ticks_ns(__atomic_load_n(&vp->wfi_ticks, __ATOMIC_RELAXED));
+            uint64_t dn = __atomic_load_n(&vp->devlock_n, __ATOMIC_RELAXED), dt = g7perf_ticks_ns(__atomic_load_n(&vp->devlock_ticks, __ATOMIC_RELAXED));
+            uint64_t sn = __atomic_load_n(&vp->sync_n, __ATOMIC_RELAXED), sy = g7perf_ticks_ns(__atomic_load_n(&vp->sync_ticks, __ATOMIC_RELAXED));
+            sum_blocks += blocks; sum_wfi_n += wn; sum_wfi_t += wt; sum_dl_n += dn; sum_dl_t += dt; sum_sy_n += sn; sum_sy_t += sy;
+            uint64_t run = 0;
+            int have_run = g7perf_thread_cpu_ns("/proc/self/task", (int)__atomic_load_n(&vp->tid, __ATOMIC_RELAXED), &run);
+            if (have_run) sum_run += run; else all_run = 0;
+            if (i >= G7PERF_MAXCPU) continue;   /* the runner accepts 1..4 vCPUs; the table has four */
+            static const int first[G7PERF_MAXCPU] = { G7PF_vcpu0_run_cpu_ns, G7PF_vcpu1_run_cpu_ns, G7PF_vcpu2_run_cpu_ns, G7PF_vcpu3_run_cpu_ns };
+            int f = first[i];   /* the eight fields of a vCPU are consecutive: run_cpu_ns, blocks, wfi_count, wfi_ns, devlock_waits, devlock_wait_ns, tlbi_sync_count, tlbi_sync_ns */
+            if (have_run) g7perf_set(s, f + 0, run);
+            g7perf_set(s, f + 1, blocks); g7perf_set(s, f + 2, wn); g7perf_set(s, f + 3, wt);
+            g7perf_set(s, f + 4, dn); g7perf_set(s, f + 5, dt); g7perf_set(s, f + 6, sn); g7perf_set(s, f + 7, sy);
+        }
+        if (nc > 0) {
+            g7perf_set(s, G7PF_vcpu_blocks_dispatched, sum_blocks);
+            g7perf_set(s, G7PF_vcpu_wfi_count, sum_wfi_n); g7perf_set(s, G7PF_vcpu_wfi_ns, sum_wfi_t);
+            g7perf_set(s, G7PF_vcpu_devlock_waits, sum_dl_n); g7perf_set(s, G7PF_vcpu_devlock_wait_ns, sum_dl_t);
+            g7perf_set(s, G7PF_vcpu_tlbi_sync_count, sum_sy_n); g7perf_set(s, G7PF_vcpu_tlbi_sync_ns, sum_sy_t);
+            if (all_run) g7perf_set(s, G7PF_vcpu_run_ns, sum_run);
+        }
+        g7perf_set(s, G7PF_vcpu_translate_ns, g7perf_ticks_ns(__atomic_load_n(&st->translate_ticks, __ATOMIC_RELAXED)));   /* all vCPUs together (no per-vCPU translate time exists) */
     }
     struct rusage ru;
     if (getrusage(RUSAGE_SELF, &ru) == 0) {
@@ -79,7 +103,10 @@ static void g7perf_collect(G7PerfSample *s, const HvG7Mem *m, const HvRunnerStat
             g7perf_set(s, G7PF_frame_copy_narrow, hv_pvg_lite_live_narrow_count(bd->pvg));
         }
     }
-    g7perf_set(s, G7PF_net_tx_frames, hv_net_tx_frames); g7perf_set(s, G7PF_net_rx_frames, hv_net_rx_frames);
+    if (hv_net_counters_live()) {   /* the guest-network build with the network attached; the default build links stubs where this is 0 and the four fields stay null */
+        g7perf_set(s, G7PF_net_tx_frames, __atomic_load_n(&hv_net_tx_frames, __ATOMIC_RELAXED)); g7perf_set(s, G7PF_net_rx_frames, __atomic_load_n(&hv_net_rx_frames, __ATOMIC_RELAXED));
+        g7perf_set(s, G7PF_net_tx_bytes, __atomic_load_n(&hv_net_tx_bytes, __ATOMIC_RELAXED)); g7perf_set(s, G7PF_net_rx_bytes, __atomic_load_n(&hv_net_rx_bytes, __ATOMIC_RELAXED));
+    }
     if (m) {
         g7perf_kb(s, G7PF_mem_rss_kb, m->rss_kb); g7perf_kb(s, G7PF_mem_swap_kb, m->swap_kb);
         g7perf_kb(s, G7PF_mem_peak_rss_kb, m->peak_kb); g7perf_kb(s, G7PF_sys_mem_available_kb, m->avail_kb);

@@ -12,5 +12,8 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n);
 void hv_net_poll(void);
 
 extern uint64_t hv_net_tx_frames, hv_net_rx_frames;
+extern uint64_t hv_net_tx_bytes, hv_net_rx_bytes;   /* see net_slirp.c */
+/* 1 when the guest network is attached (the counters are live), 0 in a build without it. */
+int hv_net_counters_live(void);
 
 #endif

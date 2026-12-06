@@ -8,6 +8,9 @@
 #include <dlfcn.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 
 #include "exception.h"
 #include "jitstats.h"
@@ -611,7 +614,9 @@ static int wait_for_interrupt(HvCpu *cpu) {
     unpark(cpu);
     hv_big_lock(m);
     m->stats.wfi++;
-    m->stats.wfi_ticks += mach_absolute_time() - t0;
+    uint64_t wfi_dt = mach_absolute_time() - t0;
+    m->stats.wfi_ticks += wfi_dt;
+    HV_VPERF_ADD(p->perf.wfi_n, 1); HV_VPERF_ADD(p->perf.wfi_ticks, wfi_dt);   /* per-vCPU, exact: the clock reads are the ones already here */
     m->tick(m, cpu);
     return 0;
 }
@@ -1109,6 +1114,9 @@ static int run_loop(HvCpu *cpu, int one) {
     uint32_t chain_flags = 0;
     uint32_t last_reason = HV_EXIT_BRANCH;
     hv_self = cpu;
+#if defined(__linux__)
+    __atomic_store_n(&cpu->pc_state->perf.tid, (int32_t)syscall(SYS_gettid), __ATOMIC_RELAXED);   /* once per run: lets the perf sampler read this thread's CPU time from /proc */
+#endif
     unpark(cpu);
     for (;;) {
         if (__atomic_load_n(&m->flush_pending, __ATOMIC_SEQ_CST) || __atomic_load_n(&m->stw_active, __ATOMIC_SEQ_CST)) {

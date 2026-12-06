@@ -20,11 +20,14 @@ Written by the runner when started with `--perf-dir D` (the app always passes on
 
 ## Counter width, wraparound and conditional fields
 
-- Cumulative counters are 64-bit unsigned. At 1 GB/s a byte counter takes
-  about 584 years to wrap, so no wraparound handling is implemented; a value
-  that decreases between two samples means the counter was reset (new run or
-  perf-dir reopened), not a wrap. Interval columns are computed as
-  `cur - prev` and are reported as null if `cur < prev`.
+- Cumulative counters are 64-bit unsigned (about 584 years to wrap at 1 GB/s; a 32-bit byte counter at 500 MB/s would wrap in 8.6 s, which is why
+  none is used). Wraparound is NOT reconstructed.
+- **Decrease policy.** A VM restart is a new runner process, so its first row has no previous sample and no interval cells (baseline). Inside one process
+  nothing resets a perf counter, so a decrease between two reads is a *discontinuity*, never silently a "reset": the interval cell is empty (never an unsigned
+  underflow), `g7perf_tick` counts it (`G7Perf.discont`) and logs `g7-perf: counter discontinuity ...`, and the new read becomes the baseline.
+  Vectors (tests/test_g7_perf.c, section 3a): 100->150 = 50; 150->150 = 0; 150->20 = empty + discontinuity; 150->missing = empty; missing->150 = empty (baseline);
+  near-max->small = empty + discontinuity; 0->0 = 0.
+- This policy is for perf statistics only. GPU completion stamps and command/ring indexes have their own wrap rules in the guest protocol and are not covered here.
 - 32-bit sources (if any appear later) must be widened by the producer before
   they reach the CSV; the consumer does not unwrap.
 - Conditional fields: a column is valid only when its `valid` bit in the
@@ -35,5 +38,5 @@ Written by the runner when started with `--perf-dir D` (the app always passes on
   not count rows.
 - Snapshot reads are lock-free and per-field relaxed, so one row is
   approximate, not point-in-time.
-- Known test gap: wraparound/reset behaviour and the per-option valid-field
-  table are documented here but not yet covered by a dedicated regression test.
+- Test coverage: the decrease-policy vectors above are covered (78 checks, plain and ASan/UBSan). The no-lagfx and WB mode 1/2 valid-field cases were already covered.
+  Not covered: a dedicated check that the dynamic-rendering (framebuffer-cache) fields are null, because that needs the library on that backend.

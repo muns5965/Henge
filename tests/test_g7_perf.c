@@ -163,6 +163,29 @@ int main(void) {
     g7perf_clear(&w); g7perf_set(&w, G7PF_wb_full_equiv_bytes, UINT64_MAX); g7perf_set(&w, G7PF_wb_actual_bytes, UINT64_MAX / 2); g7perf_derive(&w);
     CHECK(w.has[G7PF_wb_saving_actual_ppm] && w.v[G7PF_wb_saving_actual_ppm] >= 499999 && w.v[G7PF_wb_saving_actual_ppm] <= 500001, "64-bit byte counts do not overflow the ppm arithmetic");
 
+    /* ---- 3a. interval policy vectors (docs/perf-contract.md "decrease policy") ---- */
+    { const int f = fid("vcpu_blocks_dispatched"), fn = fid("vcpu_wfi_count");
+      struct { int ph, cur_has, prev_has; uint64_t pv, cv; int want_d; uint64_t d; int want_disc; const char *what; } V[] = {
+        {0, 1, 1, 100, 150, 1, 50, 0, "normal increase 100 -> 150: interval 50"},
+        {1, 1, 1, 150, 150, 1, 0, 0, "no change 150 -> 150: interval 0 (a real zero)"},
+        {2, 1, 1, 150, 20, 0, 0, 1, "decrease 150 -> 20 in one run: empty interval, counted as a discontinuity"},
+        {3, 0, 1, 150, 0, 0, 0, 0, "150 -> missing: empty interval, not a discontinuity"},
+        {4, 1, 0, 0, 150, 0, 0, 0, "missing -> 150: first valid read is a baseline, empty interval"},
+        {5, 1, 1, 0xFFFFFFFFFFFFFFF0ull, 5, 0, 0, 1, "near-max -> small (wrap not supported): empty interval, no huge underflow value"},
+        {6, 1, 1, 0, 0, 1, 0, 0, "0 -> 0: interval 0"},
+      };
+      for (size_t k = 0; k < sizeof V / sizeof V[0]; k++) {
+          G7PerfSample a = mk(0), b = mk(0);
+          a.has[f] = (uint8_t)V[k].prev_has; a.v[f] = V[k].pv; b.has[f] = (uint8_t)V[k].cur_has; b.v[f] = V[k].cv;
+          a.has[fn] = b.has[fn] = 0;
+          uint64_t d = 12345; int got = g7perf_delta(&b, &a, f, &d);
+          int disc = g7perf_discontinuities(&b, &a);
+          CHECK(got == V[k].want_d && (!got || d == V[k].d) && disc == V[k].want_disc, "vector %d: %s", V[k].ph, V[k].what);
+      }
+      G7PerfSample a = mk(0), b = mk(0);
+      CHECK(g7perf_discontinuities(&b, NULL) == 0 && g7perf_discontinuities(NULL, &a) == 0, "no previous sample (first row after a VM restart = a new process): no discontinuity, empty intervals");
+      /* a restart is a new G7Perf with have_prev == 0: the first row has no interval cells at all (checked in section 3: "first row has no interval values") */
+    }
     /* ---- 3b. the GPU library snapshot -> sample (host/g7_perf.h g7perf_set_lagfx) ---- */
     { HvPvgLagfxPerf lp; memset(&lp, 0, sizeof lp);
       G7PerfSample g; g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);

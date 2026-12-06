@@ -286,6 +286,13 @@ static inline int g7perf_delta(const G7PerfSample *cur, const G7PerfSample *prev
     *d = cur->v[i] - prev->v[i];
     return 1;
 }
+/* Number of cumulative fields that are present in both reads but went BACKWARDS. Within one runner process nothing resets a perf counter (a VM restart is a new process, a new first row with no
+   previous sample), so a decrease here is a discontinuity, not a reset: its interval cell is already empty (g7perf_delta); the tick counts it and logs it, and the new read becomes the baseline. */
+static inline int g7perf_discontinuities(const G7PerfSample *cur, const G7PerfSample *prev) {
+    int n = 0; if (!cur || !prev) return 0;
+    for (int i = 0; i < G7PF_N; i++) if (g7perf_def[i].cum && cur->has[i] && prev->has[i] && cur->v[i] < prev->v[i]) n++;
+    return n;
+}
 static inline size_t g7perf_csv_row(char *buf, size_t cap, uint32_t seq, int final, uint64_t elapsed_ms, uint64_t interval_ms, const G7PerfSample *cur, const G7PerfSample *prev) {
     size_t o = 0;
     g7perf_append(buf, cap, &o, "%d,%u,%d,%llu,%llu", G7PERF_SCHEMA, (unsigned)seq, final ? 1 : 0, (unsigned long long)elapsed_ms, (unsigned long long)interval_ms);
@@ -368,7 +375,7 @@ typedef struct {
     uint64_t t0_ms, last_ms, started_unix_ms;
     int have_prev;
     G7PerfSample prev;
-    uint32_t seq, errors;
+    uint32_t seq, errors, discont;
 } G7Perf;
 
 /* Opens (creating the folder if needed) the CSV for appending and writes the header when the file is new or empty. An existing file whose first line is a different header is moved aside
@@ -413,6 +420,7 @@ static inline int g7perf_tick(G7Perf *p, uint64_t mono_ms, const G7PerfSample *c
     size_t jl = g7perf_json(p->jsonbuf, G7PERF_BUF, &m, cur, p->have_prev ? &p->prev : NULL);
     if (!jl || g7perf_write_atomic(p->json, p->jsonbuf, jl) != 0) bad = 1;
     p->errors += (uint32_t)bad;
+    if (p->have_prev) { int dn = g7perf_discontinuities(cur, &p->prev); if (dn) { p->discont += (uint32_t)dn; fprintf(stderr, "g7-perf: counter discontinuity in %d field(s) at seq %u (interval cells left empty, new baseline)\n", dn, (unsigned)p->seq); } }
     p->prev = *cur; p->have_prev = 1; p->last_ms = mono_ms; p->seq++;
     return bad ? -1 : 0;
 }

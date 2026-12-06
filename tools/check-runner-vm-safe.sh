@@ -63,8 +63,20 @@ n=$(grep -cE "$asg" $R); [ "$n" = 0 ] || bad "$R assigns a safety field ($n line
 for want in 'c->readonly_storage = 1;' 'c->no_net = 1;' 'c->installer = 0;' 'c->ecid = 0; c->seed = 0;'; do
   n=$(grep -cF "$want" $C); [ "$n" = 1 ] || bad "$C: '$want' must appear exactly once (found $n)"
 done
-n=$(grep -E "$asg" $C | grep -vF -e 'c->readonly_storage = 1;' -e 'c->no_net = 1;' -e 'c->installer = 0;' -e 'c->ecid = 0; c->seed = 0;' | wc -l)
-[ "$n" = 0 ] || { bad "$C assigns a safety field somewhere else:"; grep -E "$asg" $C | grep -vF -e 'c->readonly_storage = 1;' -e 'c->no_net = 1;' -e 'c->installer = 0;' -e 'c->ecid = 0; c->seed = 0;'; }
+# The ONE other assignment allowed is the guest-network variant's switch, pinned to this exact line, exactly once, and only inside #ifdef HV_GUEST_NET
+# (the network runner builds are checked by tools/check-runner-vm-*-net-safe.sh). This build must not contain or call it.
+NETL='void hv_runner_allow_guest_net(HvVmConfig *c) { c->no_net = 0; }'
+n=$(grep -cF "$NETL" $C); [ "$n" = 1 ] || bad "$C: the guest-network switch line must appear exactly once (found $n)"
+ln=$(grep -nF "$NETL" $C | head -1 | cut -d: -f1)
+if [ -n "$ln" ]; then
+  [ "$(sed -n "$((ln-1))p" $C)" = '#ifdef HV_GUEST_NET' ] && [ "$(sed -n "$((ln+1))p" $C)" = '#endif' ] || bad "$C: the guest-network switch must sit alone inside #ifdef HV_GUEST_NET ... #endif"
+fi
+n=$(grep -c 'hv_runner_allow_guest_net' $R); [ "$n" = 0 ] || bad "$R names the guest-network switch (this build has no network)"
+if echo "$SYMS" | grep -q 'hv_runner_allow_guest_net'; then bad "the guest-network switch is in this binary"; fi
+# whole-line match (leading blanks ignored): a line that merely CONTAINS an allowed assignment is not allowed
+okl=$(printf '%s\n' 'c->readonly_storage = 1;' 'c->no_net = 1;' 'c->installer = 0;' 'c->ecid = 0; c->seed = 0;' "$NETL")
+extra=$(grep -E "$asg" $C | sed 's/^[[:space:]]*//' | grep -vxF -f <(printf '%s\n' "$okl"))
+[ -z "$extra" ] || { bad "$C assigns a safety field somewhere else:"; echo "$extra"; }
 n=$(grep -c 'memset(c, 0, sizeof \*c);' $C); [ "$n" = 1 ] || bad "$C: the structure must be zeroed first, once (found $n)"
 # 6
 n=$(grep -c 'hv_vm_create(' $R); [ "$n" = 1 ] || bad "$R: exactly one hv_vm_create call expected (found $n)"

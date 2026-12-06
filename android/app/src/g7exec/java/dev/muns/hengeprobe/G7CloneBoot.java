@@ -32,6 +32,8 @@ public final class G7CloneBoot {
     /** The same runner with the guest network AND Mesa Turnip (every Vulkan call through libadrenotools); chosen when the network checkbox is ON and a Turnip driver is selected. */
     static final String LIB_NAME_NET_TU = "libg7cloneboot_net_tu.so";
     static volatile boolean guestNet = false;
+    /** The runner binary for a Vulkan-driver choice (tu = Turnip) and the guest-internet switch: four fixed names, no other combination exists. */
+    static String runnerName(boolean tu, boolean net) { return tu ? (net ? LIB_NAME_NET_TU : LIB_NAME_TU) : net ? LIB_NAME_NET : LIB_NAME; }
     /** LAGFX_VERTEX_FMT9=rgba: MTLVertexFormat 9 (UChar4Normalized) in Metal order (R8G8B8A8) instead of the library default B8G8R8A8; a device experiment to see which one the screen needs. Never remembered, default OFF. */
     static volatile boolean fmt9Rgba = false;
     /** Chosen on the start dialog (never remembered, default OFF = the system driver). ON starts LIB_NAME_TU; if Turnip cannot load, the run stops and says so: there is NO fallback to the system driver. */
@@ -677,7 +679,7 @@ public final class G7CloneBoot {
             if (vkd < 0 || (vkd >= VK_DRIVER_FILES.length && vkd != VK_EXTERNAL)) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
             final boolean tu = vkd != 0;
             final boolean net = guestNet;   // one read
-            final String exeName = tu ? (net ? LIB_NAME_NET_TU : LIB_NAME_TU) : net ? LIB_NAME_NET : LIB_NAME;
+            final String exeName = runnerName(tu, net);
             if (net && !new File(nativeLibDir, net && tu ? LIB_NAME_NET_TU : LIB_NAME_NET).isFile()) return new Start(false, "게스트 인터넷 실행 파일(" + LIB_NAME_NET + ")이 이 빌드에 없어 시작하지 않았습니다. 인터넷 없이 시작하지 않았습니다.", null);
             if (tu) { String mf = missingTurnipFile(nativeLibDir, vkd, net ? LIB_NAME_NET_TU : LIB_NAME_TU); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
             File rom = roms.find(extVmDir, priv);

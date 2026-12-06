@@ -1337,13 +1337,15 @@ public class G7ExecActivity extends Activity {
             dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
         };
+        // the presets are about screen / GPU diagnostics: they keep the user's guest-internet choice (only "기본값으로 되돌리기" turns it off)
+        final Runnable presetReset = () -> { boolean net = gncRef.isChecked(); reset.run(); gncRef.setChecked(net); };
         final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.HORIZONTAL);
         final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
         final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
-        presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { reset.run(); refresh.run(); }));
-        presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { reset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
-        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { reset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
-        presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { reset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { presetReset.run(); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
+        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { presetReset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
         final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
         final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });
         dev.setOnClickListener(v -> refresh.run());

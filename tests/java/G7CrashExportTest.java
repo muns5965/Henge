@@ -50,6 +50,18 @@ public class G7CrashExportTest {
         check("a second export the same millisecond gets another name, the first is untouched", G7CrashExport.export(d, null, "v", "h", "l", "d", 1700000002000L).zip.getName().endsWith("-2.zip") && r1.zip.isFile());
         check("the originals are unchanged", java.util.Arrays.equals(before, Files.readAllBytes(new File(d, G7CrashLog.FILE).toPath())) && new File(d, "g7_cboot_1700000000001.txt").isFile());
         check("the export name is one the log provider hands out", G7ExecLauncher.logFile(d, r1.zip.getName()) != null && G7ExecLauncher.logFile(d, "g7_crash_export_12.zip") == null);
+        // 2b) the runner's independent perf files (g7_perf_<stamp>/g7_perf.csv + g7_perf_summary.json): the newest three folders are taken, byte for byte, the .tmp of an interrupted rewrite is not, nothing is deleted
+        for (int i = 1; i <= 4; i++) {
+            File pd = new File(d, "g7_perf_" + (1700000000000L + i)); pd.mkdirs();
+            Files.write(new File(pd, "g7_perf.csv").toPath(), ("schema,seq\n1," + i + "\n").getBytes(StandardCharsets.UTF_8));
+            if (i != 3) Files.write(new File(pd, "g7_perf_summary.json").toPath(), ("{\"seq\": " + i + "}\n").getBytes(StandardCharsets.UTF_8));
+            if (i == 4) Files.write(new File(pd, "g7_perf_summary.json.tmp").toPath(), "{\"seq\": 9".getBytes(StandardCharsets.UTF_8));
+        }
+        Files.write(new File(d, "g7_perf_1700000000009").toPath(), "a file, not a folder".getBytes(StandardCharsets.UTF_8));
+        Map<String, String> mp = read(G7CrashExport.export(d, null, "v", "h", "l", "d", 1700000002500L).zip);
+        check("perf: the 3 newest perf folders are in the ZIP, the oldest is not", mp.containsKey("perf/g7_perf_1700000000004/g7_perf.csv") && mp.containsKey("perf/g7_perf_1700000000002/g7_perf.csv") && !mp.containsKey("perf/g7_perf_1700000000001/g7_perf.csv"));
+        check("perf: file contents are byte for byte, the .tmp is not taken, a folder without a summary is listed as MISSING (not invented)", "{\"seq\": 4}\n".equals(mp.get("perf/g7_perf_1700000000004/g7_perf_summary.json")) && !mp.containsKey("perf/g7_perf_1700000000004/g7_perf_summary.json.tmp") && !mp.containsKey("perf/g7_perf_1700000000003/g7_perf_summary.json") && mp.get("crash-export-info.txt").contains("perf_file=g7_perf_1700000000003/g7_perf_summary.json MISSING") && mp.get("crash-export-info.txt").contains("perf_dirs=3"));
+        check("perf: nothing was deleted or changed", new File(d, "g7_perf_1700000000001/g7_perf.csv").isFile() && new File(d, "g7_perf_1700000000004/g7_perf_summary.json.tmp").isFile());
         // 3) a huge VM log is cut to its tail
         File big = new File(d, "g7_cboot_1700000000009.txt");
         try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(big, "rw")) { f.setLength(G7CrashExport.MAX_LOG_BYTES + 100); f.seek(G7CrashExport.MAX_LOG_BYTES + 92); f.write("THE-END\n".getBytes(StandardCharsets.UTF_8)); }

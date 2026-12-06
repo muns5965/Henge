@@ -349,6 +349,16 @@ public class G7CloneBootTest {
             G7CloneBoot.Start ts = G7CloneBoot.startWith(sp(tf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0, secs);
             check("run time " + secs + " s (0 = no limit) reaches the command line, the rest of the command is unchanged", ts.started && String.join(" ", lastCmd).contains("--seconds " + secs + " ") && String.join(" ", lastCmd).contains("--usb-mode 0") && String.join(" ", lastCmd).contains("--ram-mb 2048 --cpus 2 --jit-mb 256")); waitDone(ts.run);
         }
+        {   // --perf-dir: the independent performance files of the run (host/g7_perf.h) are always requested, in a folder named after the run's own stamp, next to the VM log; no other option is changed
+            Fake pf = new Fake("ui_runner_vm_clone RESULT: stopped, confirmed (time limit), ignored input lines 0\n", 0, false);
+            G7CloneBoot.Start ps = G7CloneBoot.startWith(sp(pf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0, 0);
+            java.util.List<String> pc0 = new java.util.ArrayList<>(lastCmd); String pcs = String.join(" ", pc0); waitDone(ps.run);
+            int pi = pc0.indexOf("--perf-dir");
+            String stamp = ps.started ? ps.run.logName().substring("g7_cboot_".length(), ps.run.logName().length() - ".txt".length()) : "";
+            check("--perf-dir is on the command line exactly once, followed by <files>/g7_perf_<the run's stamp>", ps.started && pi > 0 && pi + 1 < pc0.size() && pcs.split("--perf-dir").length == 2 && pc0.get(pi + 1).equals(new File(files, "g7_perf_" + stamp).getPath()) && stamp.matches("[0-9]{13}"));
+            check("--perf-dir comes after the unchanged core options (--ram-mb 2048 --cpus 2 --jit-mb 256 --usb-mode 0) and does not replace any of them", pcs.contains("--ram-mb 2048 --cpus 2 --jit-mb 256 --usb-mode 0 --perf-dir ") && pcs.contains("--ecid-dir") && pcs.contains("--boot-mode normal") && !pcs.contains("--screen-history-dir") && !pcs.contains("--frame-capture-dir"));
+            check("the folder name pattern is the one G7CrashExport collects", G7CrashExport.newestPerfDirs(files, 5).size() >= 0 && G7RunId.perfDirName(1700000000123L).equals("g7_perf_1700000000123") && "g7_perf_1700000000123".matches("g7_perf_[0-9]{13}"));
+        }
         // JIT size (research/g7-hjit2): default 64 unchanged; every member of the set reaches the command line and the log header; anything else is refused before a process exists
         check("JIT size default is 256 and the choice set is exactly {64,128,256,384,512,768}", G7CloneBoot.jitMb == 256 && java.util.Arrays.equals(G7CloneBoot.JIT_MB_CHOICES, new int[]{64, 128, 256, 384, 512, 768}));
         for (int jm : G7CloneBoot.JIT_MB_CHOICES) {

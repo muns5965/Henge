@@ -34,8 +34,12 @@ final class G7RunId {
     static String stamp(long ms) { return String.format("%013d", ms); }
     static String cbootName(long ms) { return "g7_cboot_" + stamp(ms) + ".txt"; }
     static String lagfxName(long ms) { return "g7_lagfx_" + stamp(ms) + ".txt"; }
+    /** The folder of the runner's independent performance files (--perf-dir): g7_perf.csv and g7_perf_summary.json. Same 13-digit stamp as the VM log of the run. */
+    static String perfDirName(long ms) { return PERF_PREFIX + stamp(ms); }
+    static final String PERF_PREFIX = "g7_perf_";
     String cbootName() { return cbootName(ms); }
     String lagfxName() { return lagfxName(ms); }
+    String perfDirName() { return perfDirName(ms); }
     String dumpFolderName() { return "run-" + id; }
 
     /** The first line of the VM log. */

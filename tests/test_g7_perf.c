@@ -1,0 +1,241 @@
+/* Host test of host/g7_perf.h (the independent perf CSV + JSON files of the clone runner): the fixed CSV header, empty/null for unavailable fields, interval columns, the derived
+   write-back saving (actual vs PREDICTED), whole-file atomic rewrite seen from a concurrent reader, a writer killed with SIGKILL at random moments leaving a valid JSON and whole CSV rows,
+   an older file with another header being moved aside (never deleted). Same header the runner includes; no engine needed. */
+#define _GNU_SOURCE
+#include "../host/g7_perf.h"
+
+#include <dirent.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <time.h>
+
+static int g_fail;
+#define CHECK(c, ...) do { if (c) printf("PASS "); else { printf("FAIL "); g_fail++; } printf(__VA_ARGS__); printf("\n"); } while (0)
+
+/* ---- a small strict JSON validator (objects, arrays, strings, numbers, true/false/null) ---- */
+typedef struct { const char *p, *e; int depth; } Js;
+static void ws(Js *j) { while (j->p < j->e && (*j->p == ' ' || *j->p == '\n' || *j->p == '\t' || *j->p == '\r')) j->p++; }
+static int jval(Js *j);
+static int jstr(Js *j) {
+    if (j->p >= j->e || *j->p != '"') return 0;
+    j->p++;
+    while (j->p < j->e && *j->p != '"') { if ((unsigned char)*j->p < 0x20) return 0; if (*j->p == '\\') { j->p++; if (j->p >= j->e || !strchr("\"\\/bfnrtu", *j->p)) return 0; } j->p++; }
+    if (j->p >= j->e) return 0;
+    j->p++; return 1;
+}
+static int jnum(Js *j) {
+    const char *s = j->p;
+    if (j->p < j->e && *j->p == '-') j->p++;
+    if (j->p >= j->e || *j->p < '0' || *j->p > '9') return 0;
+    while (j->p < j->e && *j->p >= '0' && *j->p <= '9') j->p++;
+    return j->p > s;
+}
+static int jlit(Js *j, const char *w) { size_t n = strlen(w); if ((size_t)(j->e - j->p) < n || memcmp(j->p, w, n)) return 0; j->p += n; return 1; }
+static int jval(Js *j) {
+    ws(j);
+    if (j->p >= j->e || ++j->depth > 20) return 0;
+    int ok = 0;
+    char c = *j->p;
+    if (c == '{') {
+        j->p++; ws(j);
+        if (j->p < j->e && *j->p == '}') { j->p++; ok = 1; }
+        else for (;;) {
+            ws(j); if (!jstr(j)) break; ws(j);
+            if (j->p >= j->e || *j->p != ':') break;
+            j->p++;
+            if (!jval(j)) break;
+            ws(j);
+            if (j->p < j->e && *j->p == ',') { j->p++; continue; }
+            if (j->p < j->e && *j->p == '}') { j->p++; ok = 1; }
+            break;
+        }
+    } else if (c == '[') {
+        j->p++; ws(j);
+        if (j->p < j->e && *j->p == ']') { j->p++; ok = 1; }
+        else for (;;) {
+            if (!jval(j)) break;
+            ws(j);
+            if (j->p < j->e && *j->p == ',') { j->p++; continue; }
+            if (j->p < j->e && *j->p == ']') { j->p++; ok = 1; }
+            break;
+        }
+    } else if (c == '"') ok = jstr(j);
+    else if (c == 't') ok = jlit(j, "true");
+    else if (c == 'f') ok = jlit(j, "false");
+    else if (c == 'n') ok = jlit(j, "null");
+    else ok = jnum(j);
+    j->depth--;
+    return ok;
+}
+static int json_valid(const char *s, size_t n) { Js j = {s, s + n, 0}; if (!jval(&j)) return 0; ws(&j); return j.p == j.e; }
+
+static char *slurp(const char *path, size_t *n) {
+    FILE *f = fopen(path, "rb"); if (!f) return NULL;
+    size_t cap = 1 << 16, len = 0; char *b = malloc(cap + 1);
+    for (;;) { size_t r = fread(b + len, 1, cap - len, f); len += r; if (len < cap) break; cap *= 2; b = realloc(b, cap + 1); }
+    fclose(f); b[len] = 0; if (n) *n = len; return b;
+}
+static size_t count_char(const char *s, size_t n, char c) { size_t k = 0; for (size_t i = 0; i < n; i++) k += s[i] == c; return k; }
+static uint64_t fnv(const char *s) { uint64_t h = 1469598103934665603ull; for (; *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ull; } return h; }
+static int fid(const char *name) { for (int i = 0; i < G7PF_N; i++) if (!strcmp(g7perf_def[i].name, name)) return i; return -1; }
+
+/* the n-th (0-based) comma separated cell of a line */
+static void cell(const char *line, int idx, char *out, size_t cap) {
+    const char *p = line;
+    for (int i = 0; i < idx; i++) { p = strchr(p, ','); if (!p) { out[0] = 0; return; } p++; }
+    size_t k = 0; while (p[k] && p[k] != ',' && p[k] != '\n' && k + 1 < cap) { out[k] = p[k]; k++; }
+    out[k] = 0;
+}
+static int col_of(const char *hdr, const char *name) {
+    char c[128];
+    for (int i = 0; i < 1000; i++) { cell(hdr, i, c, sizeof c); if (!c[0]) return -1; if (!strcmp(c, name)) return i; }
+    return -1;
+}
+
+static G7PerfSample mk(uint64_t base) {
+    G7PerfSample s; g7perf_clear(&s);
+    for (int i = 0; i < G7PF_N; i++) if (i % 3 != 1) g7perf_set(&s, i, base + (uint64_t)i * 7);   /* every third field missing */
+    return s;
+}
+
+static char g_dir[256];
+static void mkd(const char *tag) { snprintf(g_dir, sizeof g_dir, "/tmp/g7perf_%s_%d", tag, (int)getpid()); char c[300]; snprintf(c, sizeof c, "rm -rf %s", g_dir); if (system(c)) {} }
+static void path(char *o, size_t cap, const char *leaf) { snprintf(o, cap, "%s/%s", g_dir, leaf); }
+
+int main(void) {
+    /* ---- 1. the header is fixed ---- */
+    char hdr[G7PERF_BUF / 2];
+    size_t hl = g7perf_csv_header(hdr, sizeof hdr);
+    int ncum = 0; for (int i = 0; i < G7PF_N; i++) ncum += g7perf_def[i].cum;
+    size_t ncols = 5 + (size_t)G7PF_N + (size_t)ncum;
+    CHECK(hl > 0 && hdr[hl - 1] == '\n' && count_char(hdr, hl, '\n') == 1, "header is one line");
+    CHECK(count_char(hdr, hl, ',') + 1 == ncols, "header has %zu columns (5 lead + %d fields + %d interval columns)", ncols, G7PF_N, ncum);
+    CHECK(!strncmp(hdr, "schema,seq,final,elapsed_ms,interval_ms,vcpu_blocks_dispatched,vcpu_blocks_dispatched_d,vcpu_wfi_count,", 100), "header starts with the fixed lead columns and the first fields");
+    /* pinned: any change of the column set or order must be a deliberate schema change (bump G7PERF_SCHEMA, update this value) */
+    CHECK(G7PERF_SCHEMA == 1 && fnv(hdr) == 0x40dfc451e2f83214ull && G7PF_N == 137, "header hash %016llx fields %d is the pinned schema 1", (unsigned long long)fnv(hdr), G7PF_N);
+    CHECK(fid("wb_saving_predicted_ppm") >= 0 && g7perf_def[fid("wb_saving_predicted_ppm")].kind == 'p', "the predicted saving is marked predicted");
+    CHECK(g7perf_def[fid("wb_saving_actual_ppm")].kind == 'm' && g7perf_def[fid("disk_root_guest_requests")].kind == 'c' && g7perf_def[fid("mem_rss_kb")].kind == 'm', "kinds: actual saving / counter / measured");
+    { int bad = 0; for (int i = 0; i < G7PF_N; i++) { if (!g7perf_def[i].name[0] || !g7perf_def[i].unit[0] || (g7perf_def[i].kind != 'c' && g7perf_def[i].kind != 'm' && g7perf_def[i].kind != 'p')) bad++; for (int j = 0; j < i; j++) if (!strcmp(g7perf_def[i].name, g7perf_def[j].name)) bad++; }
+      CHECK(!bad, "every field has a name, a unit, one of three kinds, and a unique name"); }
+    CHECK(fid("disk_root_guest_requests") >= 0 && fid("disk_root_guest_segments") >= 0 && fid("disk_root_host_syscalls") >= 0 && fid("disk_root_disk_write_calls") >= 0, "guest requests / guest segments / host syscalls / disk write calls are separate fields");
+
+    /* ---- 2. rows: empty for missing, deltas ---- */
+    G7PerfSample a = mk(1000), b = mk(5000);
+    b.v[fid("vcpu_wfi_count")] = 3;   /* went backwards (1000 + 7*2 = 1014 -> 3) */
+    b.has[fid("vcpu_wfi_ns")] = 0;    /* missing now */
+    char row[G7PERF_BUF], col[64];
+    size_t rl = g7perf_csv_row(row, sizeof row, 1, 0, 10000, 10000, &b, &a);
+    CHECK(rl > 0 && row[rl - 1] == '\n' && count_char(row, rl, ',') + 1 == ncols, "a row has exactly the header's column count");
+    int c_blk = col_of(hdr, "vcpu_blocks_dispatched"), c_blkd = col_of(hdr, "vcpu_blocks_dispatched_d"), c_wc = col_of(hdr, "vcpu_wfi_count_d"), c_wn = col_of(hdr, "vcpu_wfi_ns"), c_wnd = col_of(hdr, "vcpu_wfi_ns_d");
+    cell(row, c_blk, col, sizeof col); CHECK(!strcmp(col, "5000"), "value column = the reading (%s)", col);
+    cell(row, c_blkd, col, sizeof col); CHECK(!strcmp(col, "4000"), "interval column = this - previous (%s)", col);
+    cell(row, c_wc, col, sizeof col); CHECK(col[0] == 0, "a counter that went backwards gives an EMPTY interval, not a wrapped number");
+    cell(row, c_wn, col, sizeof col); CHECK(col[0] == 0, "a missing value is an empty cell, not 0");
+    cell(row, c_wnd, col, sizeof col); CHECK(col[0] == 0, "no interval when the current read is missing");
+    cell(row, 1, col, sizeof col); CHECK(!strcmp(col, "1"), "seq");
+    rl = g7perf_csv_row(row, sizeof row, 0, 0, 0, 0, &a, NULL);
+    cell(row, col_of(hdr, "vcpu_blocks_dispatched_d"), col, sizeof col); CHECK(col[0] == 0, "first row has no interval values");
+    { int nonempty = 0; for (int i = 0; i < G7PF_N; i++) if (a.has[i]) nonempty++; int cnt = 0; char cc[64]; for (size_t i = 5; i < ncols; i++) { cell(row, (int)i, cc, sizeof cc); if (cc[0]) cnt++; } CHECK(cnt == nonempty, "first row: exactly the %d available fields are filled (%d cells)", nonempty, cnt); }
+
+    /* ---- 3. derived write-back saving: actual vs PREDICTED ---- */
+    G7PerfSample w; g7perf_clear(&w);
+    g7perf_set(&w, G7PF_wb_full_equiv_bytes, 1000000); g7perf_set(&w, G7PF_wb_actual_bytes, 250000); g7perf_set(&w, G7PF_wb_dirty_mode, 1); g7perf_derive(&w);
+    CHECK(w.has[G7PF_wb_saving_actual_ppm] && w.v[G7PF_wb_saving_actual_ppm] == 750000 && !w.has[G7PF_wb_saving_predicted_ppm], "mode 1: actual saving = 1 - 250000/1000000 = 750000 ppm, nothing predicted");
+    g7perf_clear(&w); g7perf_set(&w, G7PF_wb_full_equiv_bytes, 1000000); g7perf_set(&w, G7PF_wb_actual_bytes, 1000000); g7perf_set(&w, G7PF_wb_predicted_bytes, 400000); g7perf_set(&w, G7PF_wb_dirty_mode, 2); g7perf_derive(&w);
+    CHECK(w.v[G7PF_wb_saving_actual_ppm] == 0 && w.has[G7PF_wb_saving_actual_ppm] && w.has[G7PF_wb_saving_predicted_ppm] && w.v[G7PF_wb_saving_predicted_ppm] == 600000, "mode 2: the ACTUAL saving is 0 (everything is copied), the PREDICTED one 600000 ppm");
+    g7perf_clear(&w); g7perf_set(&w, G7PF_wb_full_equiv_bytes, 1000000); g7perf_set(&w, G7PF_wb_actual_bytes, 1000000); g7perf_set(&w, G7PF_wb_predicted_bytes, 400000); g7perf_set(&w, G7PF_wb_dirty_mode, 0); g7perf_derive(&w);
+    CHECK(!w.has[G7PF_wb_saving_predicted_ppm], "a prediction is never reported outside mode 2");
+    g7perf_clear(&w); g7perf_set(&w, G7PF_wb_actual_bytes, 5); g7perf_derive(&w);
+    CHECK(!w.has[G7PF_wb_saving_actual_ppm], "no full-equivalent bytes: no saving");
+    g7perf_clear(&w); g7perf_set(&w, G7PF_wb_full_equiv_bytes, 100); g7perf_set(&w, G7PF_wb_actual_bytes, 200); g7perf_derive(&w);
+    CHECK(!w.has[G7PF_wb_saving_actual_ppm], "actual > full is inconsistent: no saving is made up");
+    g7perf_clear(&w); g7perf_set(&w, G7PF_wb_full_equiv_bytes, UINT64_MAX); g7perf_set(&w, G7PF_wb_actual_bytes, UINT64_MAX / 2); g7perf_derive(&w);
+    CHECK(w.has[G7PF_wb_saving_actual_ppm] && w.v[G7PF_wb_saving_actual_ppm] >= 499999 && w.v[G7PF_wb_saving_actual_ppm] <= 500001, "64-bit byte counts do not overflow the ppm arithmetic");
+
+    /* ---- 4. JSON ---- */
+    static char js[G7PERF_BUF];
+    G7PerfMeta mt = {3, 0, NULL, 30000, 10000, 1700000000000ull, 4242, 0};
+    size_t jl = g7perf_json(js, sizeof js, &mt, &b, &a);
+    CHECK(jl > 0 && json_valid(js, jl), "summary is valid JSON (%zu bytes)", jl);
+    CHECK(strstr(js, "\"final\": false") && strstr(js, "\"stop_kind\": null"), "not final: final=false, stop_kind=null");
+    { char *p = strstr(js, "\"vcpu_wfi_ns\""); CHECK(p && strstr(p, "\"value\": null") && strstr(p, "\"value\": null") < strstr(p, "}") && strstr(p, "\"reason\":") && strstr(p, "\"reason\":") < strstr(p, "}"), "an unavailable field is value null with a reason"); }
+    { char *p = strstr(js, "\"vcpu_blocks_dispatched\""); CHECK(p && strstr(p, "\"value\": 5000") && strstr(p, "\"interval\": 4000") && strstr(p, "\"kind\": \"counter\""), "counter: value, interval and kind"); }
+    { char *p = strstr(js, "\"wb_saving_predicted_ppm\""); CHECK(p && strstr(p, "\"kind\": \"predicted\""), "predicted kind is stated in the JSON"); }
+    { G7PerfSample e; g7perf_clear(&e); mt.final = 1; mt.stop_kind = "time-limit \"x\"\\"; jl = g7perf_json(js, sizeof js, &mt, &e, NULL);
+      CHECK(jl > 0 && json_valid(js, jl) && strstr(js, "\"final\": true") && strstr(js, "\"stop_kind\": \"time-limit \\\"x\\\"\\\\\""), "an all-null sample with an awkward stop_kind is still valid JSON, escaped");
+      int nulls = 0; for (const char *q = js; (q = strstr(q, "\"value\": null")); q++) nulls++; CHECK(nulls == G7PF_N, "all %d fields are null in an empty sample (not 0)", G7PF_N);
+      CHECK(!strstr(js, "\"value\": 0"), "an empty sample contains no 0 value"); }
+
+    /* ---- 5. files: open, header once, append, atomic rewrite, no leftovers ---- */
+    mkd("a");
+    char nested[300]; snprintf(nested, sizeof nested, "%s/deep/er", g_dir);
+    G7Perf p; int rc = g7perf_open(&p, nested, 1000, 1700000000000ull);
+    CHECK(rc == 0 && p.on, "open creates the nested folder (rc %d errno %d)", rc, rc ? errno : 0);
+    for (int i = 0; i < 3; i++) { G7PerfSample s = mk(100 * (uint64_t)(i + 1)); rc = g7perf_tick(&p, 1000 + 10000 * (uint64_t)(i + 1), &s, i == 2, i == 2 ? "requested-quit" : NULL); if (rc) break; }
+    CHECK(rc == 0, "three ticks written");
+    g7perf_close(&p);
+    { char f[400], jf[400], tf[400]; snprintf(f, sizeof f, "%s/g7_perf.csv", nested); snprintf(jf, sizeof jf, "%s/g7_perf_summary.json", nested); snprintf(tf, sizeof tf, "%s/g7_perf_summary.json.tmp", nested);
+      size_t n; char *t = slurp(f, &n);
+      CHECK(t && count_char(t, n, '\n') == 4 && !strncmp(t, hdr, hl), "CSV: header + 3 rows, header first");
+      CHECK(t && !strncmp(strchr(strchr(t, '\n') + 1, '\n') - 0, "\n", 1), "(row boundary)");
+      char *l2 = t ? strchr(t, '\n') + 1 : NULL; char *l3 = l2 ? strchr(l2, '\n') + 1 : NULL; char *l4 = l3 ? strchr(l3, '\n') + 1 : NULL;
+      CHECK(l2 && !strncmp(l2, "1,0,0,10000,10000,", 18) && l3 && !strncmp(l3, "1,1,0,20000,10000,", 18) && l4 && !strncmp(l4, "1,2,1,30000,10000,", 18) , "rows: seq 0,1,2; final only on the last; elapsed/interval in ms");
+      free(t);
+      char *j = slurp(jf, &n); CHECK(j && json_valid(j, n) && strstr(j, "\"seq\": 2") && strstr(j, "\"final\": true") && strstr(j, "\"stop_kind\": \"requested-quit\""), "JSON holds the last (final) sample");
+      free(j);
+      CHECK(access(tf, F_OK) != 0, "no .tmp file is left behind"); }
+    /* reopen: same header -> appended, not rewritten */
+    rc = g7perf_open(&p, nested, 2000, 1700000100000ull);
+    { G7PerfSample s = mk(1); g7perf_tick(&p, 2000, &s, 0, NULL); } g7perf_close(&p);
+    { char f[400]; snprintf(f, sizeof f, "%s/g7_perf.csv", nested); size_t n; char *t = slurp(f, &n);
+      size_t hdrs = 0; for (const char *q = t; (q = strstr(q, "schema,seq,")); q++) hdrs++;
+      CHECK(rc == 0 && count_char(t, n, 10) == 5 && hdrs == 1, "reopen with the same header appends one row and does not repeat the header"); free(t); }
+    /* another header: moved aside, never deleted */
+    { char f[400]; snprintf(f, sizeof f, "%s/g7_perf.csv", nested); FILE *o = fopen(f, "wb"); fputs("old,columns\n1,2\n", o); fclose(o); }
+    rc = g7perf_open(&p, nested, 3000, 1700000200000ull); g7perf_close(&p);
+    { char f[400], old[480]; snprintf(f, sizeof f, "%s/g7_perf.csv", nested); snprintf(old, sizeof old, "%s/g7_perf.1700000200.old.csv", nested); size_t n, n2; char *t = slurp(f, &n), *u = slurp(old, &n2);
+      CHECK(rc == 0 && t && !strncmp(t, hdr, hl) && u && !strcmp(u, "old,columns\n1,2\n"), "an older file with another header is moved aside intact, a fresh one starts with the current header"); free(t); free(u); }
+    { G7Perf q; char bad[700]; snprintf(bad, sizeof bad, "%s/g7_perf.csv/x", nested);
+      CHECK(g7perf_open(&q, bad, 0, 0) != 0 && !q.on, "a folder that cannot be made returns an error and stays off"); CHECK(g7perf_tick(&q, 1, &a, 0, NULL) != 0, "a tick on an off object does nothing and says so"); }
+
+    /* ---- 6. the rewrite is atomic for a concurrent reader ---- */
+    mkd("b");
+    { rc = g7perf_open(&p, g_dir, 0, 1); G7PerfSample s0 = mk(1); g7perf_tick(&p, 1, &s0, 0, NULL);
+      pid_t w = fork();
+      if (w == 0) { for (int i = 1; i < 3000; i++) { G7PerfSample s = mk((uint64_t)i * 11); if (i % 2) s.has[fid("mem_rss_kb")] = 0; g7perf_tick(&p, 1 + (uint64_t)i * 10, &s, 0, NULL); } _exit(0); }
+      char jf[400]; path(jf, sizeof jf, "g7_perf_summary.json");
+      int reads = 0, badj = 0, back = 0; long last = -1;
+      for (;;) {
+          size_t n; char *j = slurp(jf, &n);
+          if (j) { reads++; if (!json_valid(j, n)) badj++; char *q = strstr(j, "\"seq\": "); long sq = q ? atol(q + 7) : -2; if (sq < last) back++; last = sq; free(j); }
+          int st; if (waitpid(w, &st, WNOHANG) == w) break;
+      }
+      CHECK(reads > 20 && badj == 0 && back == 0, "a reader racing 3000 rewrites saw %d complete JSON files, %d broken, %d going back in seq", reads, badj, back);
+      g7perf_close(&p); }
+
+    /* ---- 7. kill the writer at random moments ---- */
+    { int bad_json = 0, bad_csv = 0, trials = 12, ok_trials = 0; srand(12345);
+      for (int t = 0; t < trials; t++) {
+          mkd("k");
+          pid_t w = fork();
+          if (w == 0) { G7Perf q; if (g7perf_open(&q, g_dir, 0, 1)) _exit(3); for (int i = 0;; i++) { G7PerfSample s = mk((uint64_t)i); g7perf_tick(&q, (uint64_t)i * 10, &s, 0, NULL); } }
+          char jf[400], cf[400]; path(jf, sizeof jf, "g7_perf_summary.json"); path(cf, sizeof cf, "g7_perf.csv");
+          for (int k = 0; k < 2000 && access(jf, F_OK) != 0; k++) usleep(500);   /* the first complete JSON exists */
+          usleep((useconds_t)(rand() % 20000));
+          kill(w, SIGKILL); int st; waitpid(w, &st, 0);
+          size_t n; char *j = slurp(jf, &n);
+          if (!j || !json_valid(j, n)) bad_json++; else ok_trials++;
+          free(j);
+          char *c = slurp(cf, &n);
+          if (!c || strncmp(c, hdr, hl)) bad_csv++;
+          else { /* every complete line has the header's column count; a trailing line without '\n' (cut by the kill) is ignored */
+              const char *line = c + hl; while (1) { const char *e = memchr(line, '\n', (size_t)(c + n - line)); if (!e) break; if (count_char(line, (size_t)(e - line), ',') + 1 != ncols) { bad_csv++; break; } line = e + 1; } }
+          free(c);
+      }
+      CHECK(bad_json == 0 && ok_trials == trials, "SIGKILL at random moments (%d runs): the JSON on disk was complete and valid every time (%d bad)", trials, bad_json);
+      CHECK(bad_csv == 0, "SIGKILL: the CSV keeps its header and every complete row has the full column count (%d bad)", bad_csv); }
+
+    { char c[300]; snprintf(c, sizeof c, "rm -rf /tmp/g7perf_*_%d", (int)getpid()); if (system(c)) {} }
+    printf(g_fail ? "G7PERF FAILED\n" : "G7PERF OK\n");
+    return g_fail ? 1 : 0;
+}

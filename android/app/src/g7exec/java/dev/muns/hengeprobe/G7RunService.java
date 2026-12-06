@@ -77,16 +77,30 @@ public final class G7RunService extends Service {
     public static boolean start(Context c) {
         try {
             Intent i = new Intent(c, G7RunService.class);
+            G7CrashLog.step("SVC-request", "startForegroundService about to be called, sdk " + Build.VERSION.SDK_INT);
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+            G7CrashLog.step("SVC-request-returned", "the system accepted the request (this is not yet a running service)");
             return true;
-        } catch (RuntimeException e) { return false; }
+        } catch (RuntimeException e) { G7CrashLog.record(Thread.currentThread().getName(), e); G7CrashLog.step("SVC-request-refused", e.getClass().getSimpleName() + " " + e.getMessage()); return false; }
     }
 
     public static void stop(Context c) {
         try { c.stopService(new Intent(c, G7RunService.class)); } catch (RuntimeException ignored) { }
     }
 
+    @Override public void onCreate() {
+        G7CrashLog.step("SVC-onCreate", "enter");
+        super.onCreate();
+        G7CrashLog.step("SVC-onCreate-done", "return");
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        G7CrashLog.step("SVC-onTaskRemoved", "the app was removed from the recent list");
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        G7CrashLog.step("SVC-onStartCommand", "enter startId=" + startId + " sdk " + Build.VERSION.SDK_INT);
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Henge 실행", NotificationManager.IMPORTANCE_LOW));
         Intent open = new Intent(this, G7ExecActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -94,12 +108,14 @@ public final class G7RunService extends Service {
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
         Notification n = nb.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Henge 실행 중")
                 .setContentText("앱이 백그라운드로 가도 실행이 느려지지 않게 유지합니다.").setContentIntent(pi).setOngoing(true).build();
+        G7CrashLog.step("SVC-startForeground", "about to be called (notification channel created)");
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTE_ID, n);
             foreground = true; ACTIVE = true;
+            G7CrashLog.step("SVC-startForeground-returned", "foreground service active");
             note("foreground service active (type specialUse, sdk " + Build.VERSION.SDK_INT + ")");
-        } catch (RuntimeException e) { note("foreground service FAILED: " + e.getClass().getSimpleName() + " " + e.getMessage()); stopSelf(); return START_NOT_STICKY; }
+        } catch (RuntimeException e) { G7CrashLog.record(Thread.currentThread().getName(), e); G7CrashLog.step("SVC-startForeground-FAILED", e.getClass().getSimpleName() + " " + e.getMessage()); note("foreground service FAILED: " + e.getClass().getSimpleName() + " " + e.getMessage()); stopSelf(); return START_NOT_STICKY; }
         if (lock == null) {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
@@ -109,6 +125,7 @@ public final class G7RunService extends Service {
             }
         }
         LOCK_HELD = lock != null && lock.isHeld();
+        G7CrashLog.step("SVC-ready", "wakelock_held=" + (LOCK_HELD ? 1 : 0));
         note("wakelock " + (lock != null && lock.isHeld() ? "held (max " + LOCK_MAX_MS / 3600_000L + " h, renewed while a run is live)" : "NOT held"));
         handler.removeCallbacks(poll);
         idleMs = 0;
@@ -130,6 +147,7 @@ public final class G7RunService extends Service {
     };
 
     @Override public void onDestroy() {
+        G7CrashLog.step("SVC-onDestroy", "enter");
         handler.removeCallbacks(poll);
         ACTIVE = false; LOCK_HELD = false;
         boolean was = lock != null && lock.isHeld();

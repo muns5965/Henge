@@ -1399,7 +1399,7 @@ public class G7ExecActivity extends Activity {
 
     /** The restore run gets the same protection as a clone boot (foreground service + partial wake lock); the outcome of the request goes into the restore log. */
     private void startRestoreService() {
-        G7CrashLog.step("BOOT-STEP-05", "foreground service start requested");
+        G7CrashLog.step("BOOT-STEP-05", "RESTORE run started (not a clone boot: clone boots write BOOT-STEP-03/04/06 and a g7_cboot log); foreground service start requested");
         boolean ok = G7RunService.start(this);
         G7ExecLauncher.Run r = G7ExecLauncher.current();
         if (r != null) r.note("g7-service: restore service start requested, accepted by the system=" + ok);
@@ -1409,6 +1409,7 @@ public class G7ExecActivity extends Activity {
             G7ExecLauncher.Run x = G7ExecLauncher.current();
             boolean on = G7RunService.isActive(), lk = G7RunService.lockHeld();
             if (x != null && !x.finished()) x.note("g7-service: after 3 s: foreground_active=" + (on ? 1 : 0) + " wakelock_held=" + (lk ? 1 : 0));
+            G7CrashLog.step("SVC-after-3s", "foreground_active=" + (on ? 1 : 0) + " wakelock_held=" + (lk ? 1 : 0) + (on ? "" : " TIMEOUT: onStartCommand did not reach startForeground within 3 s"));
             if (!on || !lk) status.setText(status.getText() + "\n(주의: 포그라운드 서비스" + (on ? "" : " 미활성") + (lk ? "" : " · WakeLock 미획득") + " — 이 실행은 Android가 늦추거나 종료할 수 있습니다.)");
         }, 3000);
     }

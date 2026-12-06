@@ -110,6 +110,12 @@ public final class G7CloneBoot {
     }
     static final String LOG_PREFIX = "g7_cboot_", LOG_SUFFIX = ".txt";
     static final int MAX_LOG_BYTES = 2 * 1024 * 1024;
+    /** After the ordinary cap is reached only the periodic statistics lines (and the runner's VERDICT / RESULT) are still written, up to this many more bytes: the 2 MiB cap alone ended wd-cpu / g7-jit / g7-mem / stats at 390-680 s of 900-2347 s runs (three device logs), so the late part of a long run had no CPU / JIT / memory numbers. */
+    static final int PERIODIC_EXTRA_BYTES = 6 * 1024 * 1024;
+    static boolean periodicLine(String t) {
+        return t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("stats")
+                || t.startsWith("ui_runner_vm_clone VERDICT:") || t.startsWith("ui_runner_vm_clone RESULT:");
+    }
     static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 15_000;
 
     interface Spawner { Process spawn(List<String> command) throws IOException; }
@@ -554,6 +560,7 @@ public final class G7CloneBoot {
         private final Object logLock = new Object();   // serialises the FILE writes only; the Run lock (tail(), injectNote ...) is held for the in-memory append and never across a disk write
         /** An app-side stall record from the UI watchdog (always written). */
         public void uiStall(String text) { put("g7-ui-stall: " + text + "\n", true); }
+        private boolean capNoted;
         void put(String text, boolean always) {
             synchronized (logLock) {
                 synchronized (this) {   // short: PID parse and the screen tail (what the UI thread reads under the same lock)
@@ -563,7 +570,10 @@ public final class G7CloneBoot {
                 }
                 if (log == null) return;
                 byte[] b = text.getBytes(StandardCharsets.UTF_8);
-                if (!always && written + b.length > MAX_LOG_BYTES) return;
+                if (!always && written + b.length > MAX_LOG_BYTES) {
+                    if (!periodicLine(text) || written + b.length > MAX_LOG_BYTES + PERIODIC_EXTRA_BYTES) return;
+                    if (!capNoted) { capNoted = true; byte[] m = ("g7-log-capped: ordinary lines stop at " + MAX_LOG_BYTES + " bytes; only periodic statistics and VERDICT/RESULT continue (up to +" + PERIODIC_EXTRA_BYTES + " bytes)\n").getBytes(StandardCharsets.UTF_8); try { log.write(m); written += m.length; } catch (IOException ignored) { } }
+                }
                 try { log.write(b); written += b.length; log.flush(); } catch (IOException ignored) { /* the screen tail still has it */ }   // a slow disk now delays only this writer thread, not tail()
             }
         }

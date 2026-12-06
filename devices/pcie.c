@@ -1,5 +1,7 @@
 #include "pcie.h"
 
+#include "hv_lockstat.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -114,12 +116,20 @@ static HvPciDev *bar_lookup(HvPcie *p, uint64_t pa, int *bar, uint64_t *off) {
     return NULL;
 }
 
+/* Which holder class an access to this device's BAR counts as in the device-lock statistics (core/hv_lockstat.h): virtio (vendor 0x1af4), xHCI (class 0x0c0330), else generic MMIO. */
+static int pci_lk_class(const HvPciDev *d) {
+    if (d->config[0] == 0xf4 && d->config[1] == 0x1a) return HV_LK_VIRTIO;
+    if (d->config[0x0b] == 0x0c && d->config[0x0a] == 0x03) return HV_LK_XHCI;
+    return HV_LK_MMIO;
+}
+
 static uint64_t window_read(void *opaque, uint64_t off, unsigned size) {
     HvPcie *p = opaque;
     int bar;
     uint64_t boff;
     HvPciDev *d = bar_lookup(p, p->mmio_base + off, &bar, &boff);
     if (!d || !d->bar_read) return ~0ull;
+    hv_lk_reclass(pci_lk_class(d));
     return d->bar_read(d, bar, boff, size);
 }
 
@@ -128,7 +138,7 @@ static void window_write(void *opaque, uint64_t off, uint64_t v, unsigned size) 
     int bar;
     uint64_t boff;
     HvPciDev *d = bar_lookup(p, p->mmio_base + off, &bar, &boff);
-    if (d && d->bar_write) d->bar_write(d, bar, boff, v, size);
+    if (d && d->bar_write) { hv_lk_reclass(pci_lk_class(d)); d->bar_write(d, bar, boff, v, size); }
 }
 
 int hv_pcie_attach(HvPcie *p, HvPciDev *d) {

@@ -35,6 +35,7 @@ typedef struct HvMmio {
     void (*write)(void *opaque, uint64_t off, uint64_t val, unsigned size);
     const char *name;
     int self_locked;     /* the device takes its own lock (the GIC): no device lock around it */
+    uint8_t lk_cls;      /* holder class for the device-lock statistics (core/hv_lockstat.h) */
 } HvMmio;
 
 typedef struct HvBlock {
@@ -427,6 +428,7 @@ extern __thread HvCpu *hv_self;
    HvMachine.access_pc. 0 outside a CPU's own dispatcher thread, same scope as hv_self above. */
 extern __thread uint64_t hv_mmio_diag_pc;
 void hv_dev_lock(HvMachine *m);
+void hv_dev_lock_cls(HvMachine *m, int cls); /* same lock; `cls` (HV_LK_*, core/hv_lockstat.h) names the holder for the hold/wait statistics */
 void hv_dev_unlock(HvMachine *m);
 /* Ask another CPU to apply a TLBI (or HV_REQ_* work); returns the sequence to wait for. */
 uint64_t hv_cpu_post_tlbi(HvCpu *target, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t xt);

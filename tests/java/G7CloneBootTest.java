@@ -34,7 +34,7 @@ public class G7CloneBootTest {
 
     public static void main(String[] x) throws Exception {
         // the log cap must not end the periodic statistics (three device logs lost wd-cpu / g7-jit / g7-mem at 390-680 s)
-        check("periodic lines continue past the cap", G7CloneBoot.periodicLine("wd-cpu: t=700s cpu0 blocks=1") && G7CloneBoot.periodicLine("g7-jit: jit_mb=256") && G7CloneBoot.periodicLine("g7-mem: rss") && G7CloneBoot.periodicLine("wd: t=10s vblk_req n=1") && G7CloneBoot.periodicLine("stats: blocks/s") && G7CloneBoot.periodicLine("ui_runner_vm_clone VERDICT: x"));
+        check("periodic lines continue past the cap", G7CloneBoot.periodicLine("wd-cpu: t=700s cpu0 blocks=1") && G7CloneBoot.periodicLine("g7-jit: jit_mb=256") && G7CloneBoot.periodicLine("g7-mem: rss") && G7CloneBoot.periodicLine("wd: t=10s vblk_req n=1") && G7CloneBoot.periodicLine("stats: blocks/s") && G7CloneBoot.periodicLine("g7-lock: t=10s narrow=0") && G7CloneBoot.periodicLine("ui_runner_vm_clone VERDICT: x"));
         check("ordinary and trace lines stay under the cap", !G7CloneBoot.periodicLine("ui_runner_vm_clone FRAME-S") && !G7CloneBoot.periodicLine("g7-draw: new task=1") && !G7CloneBoot.periodicLine("hengevm: pvg-lite: vbl-diag") && G7CloneBoot.PERIODIC_EXTRA_BYTES <= 8 * 1024 * 1024);
 
         File priv = G7CloneTest.pair("in_progress");

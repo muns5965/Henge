@@ -19,6 +19,8 @@
 #include <unistd.h>
 
 #include "../core/machine.h"
+#define HV_LOCKSTAT_DEFINE
+#include "../core/hv_lockstat.h"
 #include "../devices/pvg_lite.h"
 #include "../devices/pvg_vbldiag.h"
 #include "../devices/gicv3.h"
@@ -66,12 +68,15 @@ int hv_gicv3_watch_get(HvGic *g, HvGicWatch *w, HvGicWatchState *st) {
    hook the moment the lock is released: what the guest could do the instant after (rewrite the surface), or a second caller arriving. */
 static double lk_hold_ms; static int lk_depth; static struct timespec lk_t0; static void (*unlock_hook)(void);
 static double ms_since(const struct timespec *a) { struct timespec b; clock_gettime(CLOCK_MONOTONIC, &b); return (double)(b.tv_sec - a->tv_sec) * 1e3 + (double)(b.tv_nsec - a->tv_nsec) / 1e6; }
-void hv_dev_lock(HvMachine *m) { (void)m; if (lk_depth++ == 0) clock_gettime(CLOCK_MONOTONIC, &lk_t0); }
+#ifndef PVG_TEST_REAL_LOCK   /* tests/test_lock_narrow.c brings a real recursive mutex with the engine's hold/wait statistics */
+void hv_dev_lock_cls(HvMachine *m, int cls) { (void)m; (void)cls; if (lk_depth++ == 0) clock_gettime(CLOCK_MONOTONIC, &lk_t0); }
+void hv_dev_lock(HvMachine *m) { hv_dev_lock_cls(m, 0); }
 void hv_dev_unlock(HvMachine *m) {
     (void)m;
     if (--lk_depth == 0) lk_hold_ms += ms_since(&lk_t0);
     if (unlock_hook) { void (*h)(void) = unlock_hook; unlock_hook = NULL; h(); }
 }
+#endif
 
 /* ---- the Metal side: a recorder ---- */
 typedef struct { int ch; uint32_t len; uint8_t d[9000]; } Sub;
@@ -1425,6 +1430,7 @@ static void s_live4k(void) {
 #endif
 }
 
+#ifndef PVG_TEST_NO_MAIN
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     ram = aligned_alloc(0x4000, RSZ);
@@ -1454,3 +1460,4 @@ int main(int argc, char **argv) {
     printf("%s test_pvg %s\n", bad ? "FAIL" : "PASS", sc);
     return bad ? 1 : 0;
 }
+#endif

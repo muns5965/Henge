@@ -9,6 +9,8 @@
 #include "mmu.h"
 #include "sysreg.h"
 #include "waitdiag.h"
+#define HV_LOCKSTAT_DEFINE
+#include "hv_lockstat.h"
 
 extern void hv_exit(void);
 extern void hv_helper_entry(void);
@@ -148,9 +150,10 @@ __thread HvCpu *hv_self;
    thread (tests, a host-side poll), matching hv_self's own documented scope immediately above. */
 __thread uint64_t hv_mmio_diag_pc;
 
-void hv_dev_lock(HvMachine *m) {
-    if (pthread_mutex_trylock(&m->dev_mu) == 0) return;
+void hv_dev_lock_cls(HvMachine *m, int cls) {
+    if (pthread_mutex_trylock(&m->dev_mu) == 0) { hv_lk_acquired(cls, 0, 0); return; }
     uint64_t t0 = m->stats_interval ? mach_absolute_time() : 0;
+    uint64_t l0 = hv_lk_on() ? hv_lk_now() : 0;
     uint64_t wd0 = hv_wd_begin_c(HV_WD_DEVLOCK);   /* diagnostic timing only: the contended path */
     pthread_mutex_lock(&m->dev_mu);
     hv_wd_end_c(HV_WD_DEVLOCK, wd0);
@@ -158,9 +161,13 @@ void hv_dev_lock(HvMachine *m) {
         m->stats.dev_waits++;
         m->stats.dev_wait_ticks += mach_absolute_time() - t0;
     }
+    hv_lk_acquired(cls, 1, l0 ? hv_lk_now() - l0 : 0);
 }
 
+void hv_dev_lock(HvMachine *m) { hv_dev_lock_cls(m, HV_LK_OTHER); }
+
 void hv_dev_unlock(HvMachine *m) {
+    hv_lk_releasing();
     pthread_mutex_unlock(&m->dev_mu);
 }
 
@@ -439,7 +446,7 @@ int hv_machine_add_mmio(HvMachine *m, uint64_t pa, uint64_t size, void *opaque,
                         uint64_t (*read)(void *, uint64_t, unsigned),
                         void (*write)(void *, uint64_t, uint64_t, unsigned), const char *name) {
     if (m->nmmio == HV_MAX_MMIO) return -1;
-    m->mmio[m->nmmio++] = (HvMmio){pa, size, opaque, read, write, name, 0};
+    m->mmio[m->nmmio++] = (HvMmio){pa, size, opaque, read, write, name, 0, (uint8_t)hv_lk_class_for_mmio(name)};
     return 0;
 }
 
@@ -559,7 +566,7 @@ int hv_phys_read(HvMachine *m, uint64_t pa, void *buf, unsigned len) {
     }
     HvMmio *d = hv_mmio_lookup(m, pa);
     if (!d || len > 8) return -1;
-    if (!d->self_locked) hv_dev_lock(m);
+    if (!d->self_locked) hv_dev_lock_cls(m, d->lk_cls);
     uint64_t v = d->read ? d->read(d->opaque, pa - d->pa, len) : 0;
     if (!d->self_locked) hv_dev_unlock(m);
     memcpy(buf, &v, len);
@@ -594,7 +601,7 @@ int hv_phys_write(HvMachine *m, uint64_t pa, const void *buf, unsigned len) {
     if (m->log >= 3)
         fprintf(stderr, "mmio write %s+%llx size %u = %llx pc %llx\n", d->name, (unsigned long long)(pa - d->pa), len,
                 (unsigned long long)v, (unsigned long long)m->access_pc);
-    if (!d->self_locked) hv_dev_lock(m);
+    if (!d->self_locked) hv_dev_lock_cls(m, d->lk_cls);
     if (d->write) d->write(d->opaque, pa - d->pa, v, len);
     if (!d->self_locked) hv_dev_unlock(m);
     return 0;

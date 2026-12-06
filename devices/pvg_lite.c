@@ -49,6 +49,7 @@
 #include <time.h>
 
 #include "../core/machine.h"
+#include "../core/hv_lockstat.h"
 
 #define MAX_CHANNELS 16
 
@@ -85,6 +86,7 @@ struct HvPvgLite {
     uint8_t *live_scratch;
     size_t live_scratch_cap;
     _Atomic int live_busy;
+    _Atomic uint64_t live_narrow;   /* frames copied OUTSIDE the device lock (HV_LOCK_NARROW bit 1) */
     _Atomic uint64_t live_staged, live_inlock; /* calls by path (staged copy, all in the lock), for the tests */
     /* The last stamp handed to the worker per channel, and who is being drained. */
     uint32_t submitted[MAX_CHANNELS];
@@ -547,7 +549,7 @@ void hv_pvg_lite_tally_surface(HvPvgLite *p, const char *when) {
    the lock for ~9-20 ms about ten times a second). What the caller gets is the same bytes as before: the guest's pixels as they were at one moment inside the
    lock, converted. If the private buffer cannot be had, or another thread is in here, everything happens under the lock as it always did. */
 static int live_surface_in_lock(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
-    hv_dev_lock(p->m);
+    hv_dev_lock_cls(p->m, HV_LK_PUMP);
     int rc = -1;
     if (p->swaps) {
         uint32_t fourcc, first;
@@ -576,6 +578,71 @@ unsigned long long hv_pvg_lite_display_epoch(HvPvgLite *p) { if (!p) return 0; h
 unsigned long long hv_pvg_lite_display_announces(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->display_announces; hv_dev_unlock(p->m); return n; }
 unsigned long long hv_pvg_lite_swaps(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->swaps; hv_dev_unlock(p->m); return n; }
 
+/* [HV_LOCK_NARROW bit 1, default OFF] The pump's frame copy outside the device lock.
+   Under dev_mu (class pump_copy, short): the swap check, decode_surface() (descriptor + bounds checks), the size check, and a SNAPSHOT of the guest page list (npages <= 4096 words,
+   16 KB). Outside dev_mu: the row copies (and, for RGhA, the conversion) from the guest's pages named by that snapshot, through hv_phys_ptr() (a fixed host mapping of guest RAM:
+   a page address from the snapshot always points at memory that exists, whatever the guest does afterwards; this cannot read a freed or unmapped host page).
+   What this gives up, on purpose: the "one moment inside the lock" property. A guest write that overlaps the copy can make the frame TORN (rows or parts of rows from two
+   different guest frames) and a guest that remaps the page list after the snapshot makes the copy read the OLD pages (stale, never invalid). Neither corrupts any device state:
+   the output buffer is the caller's, the scratch is owned through live_busy, nothing is written to guest memory, no device field is changed after the unlock except the counters.
+   The next pump tick shows the following frame. A row whose page is absent in the snapshot discards the whole frame exactly as before (the caller keeps its previous picture).
+   Returns like the in-lock path; rc = -2 means "not applicable (busy scratch): use the in-lock path". */
+static int live_surface_narrow(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
+    uint32_t plist[4096];
+    uint32_t fourcc = 0, first = 0;
+    uint64_t sw = 0, sh = 0, row = 0, npages = 0, mapping = 0;
+    int have = 0;
+    hv_dev_lock_cls(p->m, HV_LK_PUMP);
+    if (p->swaps) {
+        const uint32_t *pages;
+        if (decode_surface(p, p->last_mapping, &fourcc, &sw, &sh, &row, &first, &pages, &npages, "live") == 0) {
+            if (!fourcc_supported(fourcc)) {
+                log_refused("live", p->last_mapping, fourcc);
+            } else if (sw * sh * 4 > buf_cap) {
+                if (need_out) *need_out = (size_t)(sw * sh * 4);
+            } else {
+                memcpy(plist, pages, (size_t)npages * 4);   /* npages <= 4096 (decode_surface) */
+                mapping = p->last_mapping;
+                have = 1;
+            }
+        }
+    }
+    hv_dev_unlock(p->m);
+    if (!have) return -1;
+    int ok = 1;
+    if (fourcc == HV_FOURCC_RGHA) {
+        size_t raw = (size_t)(sw * sh * 8);
+        if (p->live_scratch_cap < raw) {
+            uint8_t *n = realloc(p->live_scratch, raw);
+            if (n) p->live_scratch = n, p->live_scratch_cap = raw;
+        }
+        if (p->live_scratch_cap >= raw) {
+            for (uint64_t y = 0; y < sh && ok; y++)
+                if (surface_read(p, plist, npages, first + y * row, p->live_scratch + y * sw * 8, sw * 8)) ok = 0;
+            if (ok) {
+                const uint8_t *lut = hv_half_to_byte_table();
+                if (!lut) ok = 0;
+                else {
+                    for (uint64_t y = 0; y < sh; y++) hv_half_row_to_bgra((const uint16_t *)(p->live_scratch + y * sw * 8), buf + y * sw * 4, sw, lut);
+                    atomic_fetch_add(&p->live_staged, 1);
+                }
+            }
+        } else {   /* no private buffer: convert row by row, still outside the lock */
+            for (uint64_t y = 0; y < sh && ok; y++)
+                if (surface_row_bgra(p, plist, npages, fourcc, first, row, sw, y, buf + y * sw * 4)) ok = 0;
+        }
+    } else {
+        for (uint64_t y = 0; y < sh && ok; y++)
+            if (surface_row_bgra(p, plist, npages, fourcc, first, row, sw, y, buf + y * sw * 4)) ok = 0;
+    }
+    if (!ok) { fprintf(stderr, "pvgpix live mapping %llu: a row became unreadable mid-copy, discarding this frame\n", (unsigned long long)mapping); return -1; }
+    atomic_fetch_add(&p->live_narrow, 1);
+    *width = (uint32_t)sw, *height = (uint32_t)sh;
+    return 0;
+}
+
+uint64_t hv_pvg_lite_live_narrow_count(HvPvgLite *p) { return p ? atomic_load(&p->live_narrow) : 0; }
+
 int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
     if (need_out) *need_out = 0;
     if (!p || !buf || !width || !height) return -1;
@@ -584,9 +651,14 @@ int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, ui
         atomic_fetch_add(&p->live_inlock, 1);
         return live_surface_in_lock(p, buf, buf_cap, width, height, need_out);
     }
+    if (hv_lk_narrow() & HV_LK_NARROW_PUMP) {
+        int r = live_surface_narrow(p, buf, buf_cap, width, height, need_out);
+        atomic_store(&p->live_busy, 0);
+        return r;
+    }
     int rc = -1, staged = 0;
     uint64_t sw = 0, sh = 0;
-    hv_dev_lock(p->m);
+    hv_dev_lock_cls(p->m, HV_LK_PUMP);
     if (p->swaps) {
         uint32_t fourcc, first;
         uint64_t row, npages;
@@ -645,7 +717,7 @@ int hv_pvg_lite_capture(HvPvgLite *p, uint8_t **raw, size_t *raw_cap, uint8_t *b
     memset(m, 0, sizeof *m);
     int rc = -1, convert = 0;
     uint64_t sw = 0, sh = 0;
-    hv_dev_lock(p->m);
+    hv_dev_lock_cls(p->m, HV_LK_PUMP);
     if (p->swaps) {
         uint32_t fourcc, first;
         uint64_t row, npages;

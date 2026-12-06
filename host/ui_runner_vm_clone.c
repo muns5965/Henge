@@ -48,6 +48,7 @@
 #include "xhci.h"
 #include "virtio_input.h"
 #include "g7_mem.h"
+#include "hv_lockstat.h"
 #include "g7_lat.h"
 #include "g7_diag.h"
 #include "g7_nvram.h"
@@ -882,6 +883,7 @@ int main(int argc, char **argv) {
                 static char wd[6000], gl[1200];
                 size_t wl = hv_wd_report(wd, sizeof wd, (uint64_t)(t - tstart), hv_vm_machine()); if (wl) fputs(wd, stdout);
                 size_t gn = hv_vm_gfx_diag(gl, sizeof gl); if (gn) fputs(gl, stdout);
+                static char lk[1400]; if (hv_lk_format(lk, sizeof lk, (uint64_t)(t - tstart))) fputs(lk, stdout);   /* g7-lock: device-lock hold/wait per holder class (core/hv_lockstat.h), cumulative */
             }
             {   /* g7-jit (research/g7-hjit2): the JIT region size and the whole-flush counters of this 10 s window next to the process's rss/swap/major faults, so a JIT-size A/B reads from one line. Only numbers the loop already has (HvG7Mem above, the engine's counters) plus one getrusage(); no extra sampling. Format: docs/g7-analysis-notes.md. */
                 static uint64_t pf = 0, pfull = 0, pdrop = 0, pmaj = 0, preq = 0; struct rusage ru; uint64_t maj = getrusage(RUSAGE_SELF, &ru) == 0 ? (uint64_t)ru.ru_majflt : 0;

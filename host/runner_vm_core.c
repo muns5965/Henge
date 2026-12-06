@@ -160,6 +160,10 @@ void hv_runner_make_config(HvVmConfig *c, const char *rom, const char *disk, con
     c->ecid = 0; c->seed = 0;
 }
 
+#ifdef HV_GUEST_NET
+void hv_runner_allow_guest_net(HvVmConfig *c) { c->no_net = 0; }
+#endif
+
 int hv_runner_config_ok(const HvVmConfig *c, char *why, size_t cap) {
 #define BAD(msg) do { if (why && cap) snprintf(why, cap, "%s", msg); return -1; } while (0)
     if (!c) BAD("no configuration");

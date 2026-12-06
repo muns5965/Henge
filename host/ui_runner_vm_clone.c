@@ -135,7 +135,11 @@ static int clone_boot_config_ok(const HvVmConfig *c, uint64_t ecid, int clone_ve
 #define BAD(msg) do { if (why && cap) snprintf(why, cap, "%s", msg); return -1; } while (0)
     if (!c) BAD("no configuration");
     if (!c->readonly_storage && !clone_verified) BAD("writable storage without a verified clone");
+#ifdef HV_GUEST_NET
+    if (c->no_net) BAD("the guest-network build must have the guest network on");   /* this binary only (see the build script); every other build keeps the line below */
+#else
     if (!c->no_net) BAD("the guest network is not off");
+#endif
     if (c->installer) BAD("installer boot must be OFF (normal boot, not DFU)");
     if (c->usb_probe_on_normal_boot && !c->usb_on_normal_boot) BAD("usb probe requested without the usb device port");
     if (ecid == 0) BAD("no valid ECID in vm_ecid.txt");
@@ -619,6 +623,10 @@ int main(int argc, char **argv) {
        function makes (readonly storage, no network, installer=0 -- all untouched above) is already built. */
     if (is_cow) { cfg.overlay_fds_valid = 1; cfg.overlay_base_fd = cc.base.disk_fd; cfg.overlay_fd = cc.ovl_fd; cfg.overlay_lock_fd = cc.lock_fd; }   /* vm.c opens the disk as base + overlay from these, not from cfg.disk */
     cfg.readonly_storage = 0;   /* the disk and AUX are writable, and only because hv_clone_open (a verified copy) or hv_direct_open (the restored original, state=done, explicit consent in the launcher) passed above */
+#ifdef HV_GUEST_NET
+    hv_runner_allow_guest_net(&cfg);   /* the guest-network build only: the guest gets a user-mode NAT (NAT to the phone's connection, nothing forwarded in, no shared folder) */
+    printf("ui_runner_vm_clone guest network: ON (guest-network build; user-mode NAT only)\n");
+#endif
     cfg.ecid = ecid;
     cfg.seed = 0;
     /* USB test modes (explicitly approved): 0 = none, 1 = the guest-facing virtual USB device port only, 2 = port plus hv_usb_probe_start's non-destructive enumeration -- exactly what host/ui_runner_vm.c

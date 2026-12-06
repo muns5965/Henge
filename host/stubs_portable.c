@@ -8,6 +8,7 @@
 #include "audio_mac.h"
 #include "net_slirp.h"
 
+#ifndef HV_STUBS_REAL_NET   /* the guest-network build links host/net_slirp.c instead of these */
 uint64_t hv_net_tx_frames, hv_net_rx_frames;
 
 void hv_net_set_share_socket(const char *path) { (void)path; }
@@ -17,4 +18,5 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
     return -1; /* no user-mode network here */
 }
 void hv_net_poll(void) {}
+#endif
 void hv_audio_attach(HvVirtioSnd *d) { (void)d; }

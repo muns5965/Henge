@@ -86,6 +86,10 @@ void hv_runner_stats(const HvRunner *r, HvRunnerStats *out);
 /* ---- safety ---- */
 /* The only place the machine's settings are made. rom, disk, aux are paths the caller names; everything else is fixed here except the sizes. */
 void hv_runner_make_config(HvVmConfig *c, const char *rom, const char *disk, const char *aux, uint64_t ram_mb, int ncpus, size_t jit_mb);
+#ifdef HV_GUEST_NET
+/* ONLY in the guest-network build of the clone runner (docs/research/g7-guest-network-design.md): turns the guest's virtual network device on. Not compiled into any other binary. */
+void hv_runner_allow_guest_net(HvVmConfig *c);
+#endif
 /* 0 when the structure is exactly what a read-only, offline, non-installer run needs (storage read-only, no network, no installer, ECID and seed 0, no host JIT memory,
    sizes in range, the three paths set); -1 with the first thing wrong in why. */
 int hv_runner_config_ok(const HvVmConfig *c, char *why, size_t cap);

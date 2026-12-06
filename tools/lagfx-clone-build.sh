@@ -39,7 +39,8 @@ if [ "${TURNIP:-0}" = 1 ]; then
   CC="$CC" EXTRA_CFLAGS="-DHV_WITH_TURNIP" EXTRA_LDFLAGS='-Wl,-rpath,$ORIGIN' EXTRA_LIBS="${EXTRA_LIBS:--llog} $A $OUT/eng/vk_turnip.o $OUT/eng/vk_stubs.o $OUT/eng/vk_names.o -L$AD_LIB -ladrenotools" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=tools/check-runner-vm-clone-turnip-safe.sh \
     tools/ui-runner-vm-clone-build.sh "$OUT/eng" "$OUT" || exit 1
 else
-CC="$CC" EXTRA_LIBS="${EXTRA_LIBS:--llog} $A -L$VL -lvulkan" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=tools/check-runner-vm-clone-lagfx-safe.sh \
+CHK=tools/check-runner-vm-clone-lagfx-safe.sh; [ -z "${NET_PREFIX:-}" ] || CHK=tools/check-runner-vm-clone-lagfx-net-safe.sh   # NET_PREFIX: the guest-network build (its own static check)
+CC="$CC" EXTRA_LIBS="${EXTRA_LIBS:--llog} $A -L$VL -lvulkan" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=$CHK \
   tools/ui-runner-vm-clone-build.sh "$OUT/eng" "$OUT" || exit 1
 fi
 strings "$OUT/ui_runner_vm_clone" | grep -q "libapplegfx-vulkan" && echo "ok      the binary names libapplegfx-vulkan" || { echo "FAILED  the binary does not mention libapplegfx-vulkan (hook not linked in?)"; exit 1; }

@@ -111,8 +111,13 @@ int main(void) {
     CHECK(hl > 0 && hdr[hl - 1] == '\n' && count_char(hdr, hl, '\n') == 1, "header is one line");
     CHECK(count_char(hdr, hl, ',') + 1 == ncols, "header has %zu columns (5 lead + %d fields + %d interval columns)", ncols, G7PF_N, ncum);
     CHECK(!strncmp(hdr, "schema,seq,final,elapsed_ms,interval_ms,vcpu_blocks_dispatched,vcpu_blocks_dispatched_d,vcpu_wfi_count,", 100), "header starts with the fixed lead columns and the first fields");
-    /* pinned: any change of the column set or order must be a deliberate schema change (bump G7PERF_SCHEMA, update this value) */
-    CHECK(G7PERF_SCHEMA == 1 && fnv(hdr) == 0x40dfc451e2f83214ull && G7PF_N == 137, "header hash %016llx fields %d is the pinned schema 1", (unsigned long long)fnv(hdr), G7PF_N);
+    /* pinned: any change of the column set or order must be a deliberate schema change (bump G7PERF_SCHEMA, update these values) */
+    CHECK(G7PERF_SCHEMA == 2 && fnv(hdr) == 0xe71fdfa3f0e6fc46ull && G7PF_N == 159, "header hash %016llx fields %d is the pinned schema 2", (unsigned long long)fnv(hdr), G7PF_N);
+    { /* schema 2 only APPENDED columns: the header up to the last schema-1 column, closed with the newline, is byte for byte the schema-1 header (hash pinned from before) */
+      const char *cut = strstr(hdr, "frame_copy_narrow_d,"); char old1[G7PERF_BUF / 2];
+      size_t n1 = cut ? (size_t)(cut - hdr) + strlen("frame_copy_narrow_d") : 0;
+      memcpy(old1, hdr, n1); old1[n1] = '\n'; old1[n1 + 1] = 0;
+      CHECK(cut && fnv(old1) == 0x40dfc451e2f83214ull && fid("frame_copy_narrow") == 136 && fid("gpu_submit_n") == 137, "the first 137 fields and their order are exactly the schema-1 header (old rows stay readable, new columns only at the end)"); }
     CHECK(fid("wb_saving_predicted_ppm") >= 0 && g7perf_def[fid("wb_saving_predicted_ppm")].kind == 'p', "the predicted saving is marked predicted");
     CHECK(g7perf_def[fid("wb_saving_actual_ppm")].kind == 'm' && g7perf_def[fid("disk_root_guest_requests")].kind == 'c' && g7perf_def[fid("mem_rss_kb")].kind == 'm', "kinds: actual saving / counter / measured");
     { int bad = 0; for (int i = 0; i < G7PF_N; i++) { if (!g7perf_def[i].name[0] || !g7perf_def[i].unit[0] || (g7perf_def[i].kind != 'c' && g7perf_def[i].kind != 'm' && g7perf_def[i].kind != 'p')) bad++; for (int j = 0; j < i; j++) if (!strcmp(g7perf_def[i].name, g7perf_def[j].name)) bad++; }
@@ -152,6 +157,44 @@ int main(void) {
     g7perf_clear(&w); g7perf_set(&w, G7PF_wb_full_equiv_bytes, UINT64_MAX); g7perf_set(&w, G7PF_wb_actual_bytes, UINT64_MAX / 2); g7perf_derive(&w);
     CHECK(w.has[G7PF_wb_saving_actual_ppm] && w.v[G7PF_wb_saving_actual_ppm] >= 499999 && w.v[G7PF_wb_saving_actual_ppm] <= 500001, "64-bit byte counts do not overflow the ppm arithmetic");
 
+    /* ---- 3b. the GPU library snapshot -> sample (host/g7_perf.h g7perf_set_lagfx) ---- */
+    { HvPvgLagfxPerf lp; memset(&lp, 0, sizeof lp);
+      G7PerfSample g; g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      int any = 0; for (int i = 0; i < G7PF_N; i++) any += g.has[i];
+      CHECK(any == 0, "a snapshot with no valid group sets NO field (empty / null, not 0)");
+      g7perf_clear(&g); g7perf_set_lagfx(&g, NULL); any = 0; for (int i = 0; i < G7PF_N; i++) any += g.has[i];
+      CHECK(any == 0, "no snapshot (no lagfx build / older library): every gpu_* and wb_* field stays unset");
+      lp.have_hold = 1; lp.drain_n = 10; lp.drain_ns = 1000; lp.submit_n = 4; lp.submit_ns = 50; lp.fence_wait_ns = 300; lp.finish_ns = 200; lp.f_wb_ns = 120; lp.f_hook_ns = 5; lp.f_free_ns = 9;
+      for (int i = 0; i < 8; i++) lp.sub_ns[i] = (uint64_t)(10 + i);   /* sum 108 */
+      lp.pipe_create_n = 3; lp.pipe_fail_n = 1;
+      g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      CHECK(g.has[G7PF_gpu_drain_n] && g.v[G7PF_gpu_drain_n] == 10 && g.v[G7PF_gpu_drain_ns] == 1000 && g.v[G7PF_gpu_submit_n] == 4 && g.v[G7PF_gpu_phase_submit_ns] == 50, "hold group: drain / submit counts and ns");
+      CHECK(g.v[G7PF_gpu_fence_wait_ns] == 300 && g.v[G7PF_gpu_phase_wait_ns] == 300 && g.v[G7PF_gpu_phase_finish_ns] == 200 && g.v[G7PF_gpu_phase_wb_ns] == 120 && g.v[G7PF_gpu_phase_free_ns] == 9, "fence wait and finish / wb / free phases");
+      CHECK(g.v[G7PF_gpu_sub_decode_ns] == 10 && g.v[G7PF_gpu_sub_exec_end_ns] == 17 && g.has[G7PF_gpu_sub_other_ns] && g.v[G7PF_gpu_sub_other_ns] == 1000 - 108, "sub-phases in order, other = drain - sum");
+      CHECK(g.v[G7PF_gpu_pipe_create_n] == 3 && g.v[G7PF_gpu_pipe_fail_n] == 1, "pipeline create / fail counts");
+      CHECK(!g.has[G7PF_wb_count] && !g.has[G7PF_wb_dirty_mode] && !g.has[G7PF_gpu_fb_created] && !g.has[G7PF_wb_predicted_bytes], "groups the library did not flag (wb, framebuffer) stay unset");
+      lp.sub_ns[0] = 2000; g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      CHECK(!g.has[G7PF_gpu_sub_other_ns] && g.has[G7PF_gpu_sub_decode_ns], "sum of sub-phases > drain (a drain was running between the reads): no 'other' is made up");
+      lp.sub_ns[0] = 10;
+      /* write-back: mode 1 = actual rows and a real saving; mode 2 = predicted only, actual saving 0 */
+      lp.have_wb = lp.have_wb_mode = lp.have_wb_rows = 1; lp.wb_count = 7; lp.wb_actual_bytes = 250000; lp.wb_full_equiv_bytes = 1000000; lp.wb_ns = 55; lp.wb_dirty_mode = 1; lp.wb_rows_full_equiv = 700; lp.wb_rows_target = 200;
+      g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      CHECK(g.v[G7PF_wb_count] == 7 && g.v[G7PF_wb_dirty_mode] == 1 && g.v[G7PF_wb_saving_actual_ppm] == 750000 && g.has[G7PF_wb_rows_target_actual] && g.v[G7PF_wb_rows_target_actual] == 200 && g.v[G7PF_wb_rows_full_equiv] == 700, "mode 1: actual rows and actual saving 750000 ppm");
+      CHECK(!g.has[G7PF_wb_rows_target_predicted] && !g.has[G7PF_wb_predicted_bytes] && !g.has[G7PF_wb_saving_predicted_ppm], "mode 1: nothing is predicted");
+      lp.wb_dirty_mode = 2; lp.wb_actual_bytes = 1000000; lp.have_wb_predicted = 1; lp.wb_predicted_bytes = 400000;
+      g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      CHECK(g.v[G7PF_wb_saving_actual_ppm] == 0 && g.has[G7PF_wb_saving_predicted_ppm] && g.v[G7PF_wb_saving_predicted_ppm] == 600000 && g.has[G7PF_wb_rows_target_predicted] && !g.has[G7PF_wb_rows_target_actual], "mode 2: actual saving 0, predicted 600000 ppm, the target rows are PREDICTED rows only");
+      CHECK(g7perf_def[G7PF_wb_rows_target_predicted].kind == 'p' && g7perf_def[G7PF_wb_predicted_bytes].kind == 'p' && g7perf_def[G7PF_wb_rows_target_actual].kind == 'c', "kinds: predicted fields are 'predicted', the mode-1 rows a counter");
+      lp.have_wb_predicted = 0; g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      CHECK(!g.has[G7PF_wb_predicted_bytes] && !g.has[G7PF_wb_rows_target_predicted], "mode 2 without the library's predicted flag: no prediction is reported");
+      lp.have_fb = 1; lp.fb_created = 5; lp.fb_reuse_hits = 90; lp.fb_full = 0; g7perf_clear(&g); g7perf_set_lagfx(&g, &lp);
+      CHECK(g.v[G7PF_gpu_fb_created] == 5 && g.v[G7PF_gpu_fb_reuse_hits] == 90 && g.has[G7PF_gpu_fb_full] && g.v[G7PF_gpu_fb_full] == 0, "framebuffer cache counters (a real 0 is a value when the group is valid)");
+      /* a row: interval = this window, from cumulative counters */
+      G7PerfSample g2 = g; g2.v[G7PF_gpu_drain_n] = 25; char r2[G7PERF_BUF], c2[64];
+      size_t r2l = g7perf_csv_row(r2, sizeof r2, 2, 0, 20000, 10000, &g2, &g); (void)r2l;
+      cell(r2, col_of(hdr, "gpu_drain_n_d"), c2, sizeof c2); CHECK(!strcmp(c2, "15"), "gpu_drain_n_d = counter difference of the window (%s)", c2);
+    }
+
     /* ---- 4. JSON ---- */
     static char js[G7PERF_BUF];
     G7PerfMeta mt = {3, 0, NULL, 30000, 10000, 1700000000000ull, 4242, 0};
@@ -179,7 +222,7 @@ int main(void) {
       CHECK(t && count_char(t, n, '\n') == 4 && !strncmp(t, hdr, hl), "CSV: header + 3 rows, header first");
       CHECK(t && !strncmp(strchr(strchr(t, '\n') + 1, '\n') - 0, "\n", 1), "(row boundary)");
       char *l2 = t ? strchr(t, '\n') + 1 : NULL; char *l3 = l2 ? strchr(l2, '\n') + 1 : NULL; char *l4 = l3 ? strchr(l3, '\n') + 1 : NULL;
-      CHECK(l2 && !strncmp(l2, "1,0,0,10000,10000,", 18) && l3 && !strncmp(l3, "1,1,0,20000,10000,", 18) && l4 && !strncmp(l4, "1,2,1,30000,10000,", 18) , "rows: seq 0,1,2; final only on the last; elapsed/interval in ms");
+      CHECK(l2 && !strncmp(l2, "2,0,0,10000,10000,", 18) && l3 && !strncmp(l3, "2,1,0,20000,10000,", 18) && l4 && !strncmp(l4, "2,2,1,30000,10000,", 18) , "rows: seq 0,1,2; final only on the last; elapsed/interval in ms");
       free(t);
       char *j = slurp(jf, &n); CHECK(j && json_valid(j, n) && strstr(j, "\"seq\": 2") && strstr(j, "\"final\": true") && strstr(j, "\"stop_kind\": \"requested-quit\""), "JSON holds the last (final) sample");
       free(j);

@@ -23,6 +23,14 @@
 /* lagfx_device_gpu_lost(): 1 once the library's Vulkan device is latched lost (VK_ERROR_DEVICE_LOST or a fence that never signals). Newer libraries only: weak, absent = never lost as far as the display policy knows. */
 extern int lagfx_device_gpu_lost(lagfx_device_t *device) __attribute__((weak));
 
+/* lagfx_device_perf_snapshot(): lock-free counter snapshot (include/libapplegfx-vulkan.h). Newer libraries only: weak, absent = the perf columns stay empty. */
+extern int lagfx_device_perf_snapshot(lagfx_device_t *device, lagfx_perf_snapshot_t *out) __attribute__((weak));
+/* The reading hv_pvg_lagfx_perf returns after destroy (the glue struct outlives the device on purpose; one device per process, a second device would just replace it). Written once by the destroying thread
+   before s_perf_final_ok is set (release), read after an acquire load. */
+static struct { HvPvgLagfx *g; HvPvgLagfxPerf v; } s_perf_final;
+static atomic_int s_perf_final_ok;
+static void perf_map(const lagfx_perf_snapshot_t *s, HvPvgLagfxPerf *o);
+
 #define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
 struct HvPvgLagfx {
     HvMachine *m;
@@ -327,6 +335,10 @@ void hv_pvg_lagfx_destroy(HvPvgLagfx *g) {
         fprintf(stderr, "hengevm: lagfx: %d call(s) still inside the library after 3 s; device and glue are leaked, not freed\n", atomic_load(&g->inflight));
         return;
     }
+    if (lagfx_device_perf_snapshot) {   /* the last reading, for the runner's row at stop (the device is freed below; the snapshot takes no lock) */
+        lagfx_perf_snapshot_t ps; memset(&ps, 0, sizeof ps); ps.struct_size = sizeof ps;
+        if (lagfx_device_perf_snapshot(g->dev, &ps) == 0) { perf_map(&ps, &s_perf_final.v); s_perf_final.v.is_final = 1; s_perf_final.g = g; atomic_store_explicit(&s_perf_final_ok, 1, memory_order_release); }
+    }
     g->display_hook = NULL, g->surface_hook = NULL;   /* a late callback finds no hook */
     g_lock(g);   /* no thread is inside (inflight == 0 and closing): this only orders the free after the last unlock */
     lagfx_device_free(g->dev);   /* waits (bounded, 2 s) for outstanding GPU work, releases it and writes NO stamps; the guest is going away */
@@ -437,5 +449,38 @@ size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap) {
                      (double)atomic_load(&g->st_hold_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_try), (unsigned long long)atomic_load(&g->st_skip), (unsigned long long)atomic_load(&g->st_skip_run_max),
                      (double)atomic_load(&g->st_gap_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_catchup), (unsigned long long)atomic_load(&g->st_polls), atomic_load(&g->lost_seen));
     return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
+}
+
+static void perf_map(const lagfx_perf_snapshot_t *s, HvPvgLagfxPerf *o) {
+    memset(o, 0, sizeof *o);
+    o->lib_version = s->version;
+    o->have_hold = (s->valid & LAGFX_PERF_V_HOLD) != 0;
+    o->have_wb = (s->valid & LAGFX_PERF_V_WB) != 0; o->have_wb_mode = (s->valid & LAGFX_PERF_V_WB_MODE) != 0;
+    o->have_wb_rows = (s->valid & LAGFX_PERF_V_WB_ROWS) != 0; o->have_wb_predicted = (s->valid & LAGFX_PERF_V_WB_PREDICTED) != 0;
+    o->have_fb = (s->valid & LAGFX_PERF_V_FB) != 0;
+    o->drain_n = s->phase_n[LAGFX_PERF_PH_DRAIN]; o->drain_ns = s->phase_ns[LAGFX_PERF_PH_DRAIN];
+    o->exec_end_ns = s->phase_ns[LAGFX_PERF_PH_EXEC_END]; o->submit_n = s->phase_n[LAGFX_PERF_PH_X_SUBMIT]; o->submit_ns = s->phase_ns[LAGFX_PERF_PH_X_SUBMIT];
+    o->fence_wait_ns = s->phase_ns[LAGFX_PERF_PH_X_WAIT]; o->finish_ns = s->phase_ns[LAGFX_PERF_PH_X_FINISH];
+    o->f_wb_ns = s->phase_ns[LAGFX_PERF_PH_F_WB]; o->f_hook_ns = s->phase_ns[LAGFX_PERF_PH_F_HOOK]; o->f_free_ns = s->phase_ns[LAGFX_PERF_PH_F_FREE];
+    o->resolve_ns = s->phase_ns[LAGFX_PERF_PH_RESOLVE]; o->pipe_build_ns = s->phase_ns[LAGFX_PERF_PH_PIPE_BUILD]; o->pipe_fail_ns = s->phase_ns[LAGFX_PERF_PH_PIPE_FAIL];
+    for (int i = 0; i < 8 && i < LAGFX_PERF_SUB_COUNT; i++) o->sub_ns[i] = s->sub_ns[i];
+    o->pipe_create_n = s->pipe_create_n; o->pipe_fail_n = s->pipe_fail_n;
+    o->wb_count = s->wb_count; o->wb_actual_bytes = s->wb_bytes_actual; o->wb_full_equiv_bytes = s->wb_bytes_full_equiv; o->wb_ns = s->wb_ns;
+    o->wb_dirty_mode = s->wb_dirty_mode; o->wb_rows_full_equiv = s->wb_rows_full_equiv; o->wb_rows_target = s->wb_rows_target; o->wb_predicted_bytes = s->wb_bytes_predicted;
+    o->fb_created = s->fb_created; o->fb_reuse_hits = s->fb_reuse_hits; o->fb_full = s->fb_full;
+}
+
+int hv_pvg_lagfx_perf(HvPvgLagfx *g, HvPvgLagfxPerf *out) {
+    if (!g || !out || !lagfx_device_perf_snapshot) return -1;
+    if (g_enter(g)) {   /* a counter increment, not a lock: it only keeps destroy from freeing the device under this call */
+        lagfx_perf_snapshot_t ps; memset(&ps, 0, sizeof ps); ps.struct_size = sizeof ps;
+        int rc = lagfx_device_perf_snapshot(g->dev, &ps);
+        g_leave(g);
+        if (rc != 0 || ps.version == 0) return -1;
+        perf_map(&ps, out);
+        return 0;
+    }
+    if (atomic_load_explicit(&s_perf_final_ok, memory_order_acquire) && s_perf_final.g == g) { *out = s_perf_final.v; return 1; }
+    return -1;
 }
 #endif /* HV_WITH_LAGFX */

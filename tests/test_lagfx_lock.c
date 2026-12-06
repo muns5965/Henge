@@ -389,9 +389,17 @@ static void stop_test(int lock_mode) {
     for (int s = 0; s < NSLOT; s++) { da[s] = (DrainArg){ SLOT0 + s, 1000000, 300, 4000 }; pthread_create(&d[s], NULL, t_drain, &da[s]); }   /* effectively endless: stopped by stop_all */
     usleep(150000);
     uint64_t made_before = atomic_load(&works_made);
+    {   /* the GPU perf snapshot takes no lock: with drains running (they hold lagfx_mu) it answers at once, live */
+        HvPvgLagfxPerf pf; memset(&pf, 0, sizeof pf); uint64_t tp = hv_lk_now(); int prc = hv_pvg_lagfx_perf(G, &pf); double pms = (double)(hv_lk_now() - tp) / 1e6;
+        CHECK(prc == 0 && !pf.is_final && pf.have_hold && pms < 50.0, "stop own_lock=%d: perf snapshot during running drains rc=%d final=%d hold=%d took %.2f ms (live, lock-free)", lock_mode, prc, pf.is_final, pf.have_hold, pms);
+    }
     uint64_t t0 = hv_lk_now();
     hv_pvg_lagfx_destroy(G);   /* the VM stops: entries already inside finish (bounded), the device is freed, work released */
     double destroy_ms = (double)(hv_lk_now() - t0) / 1e6;
+    {   /* after destroy: the reading captured just before the device was freed (the runner's row at stop) */
+        HvPvgLagfxPerf pf; memset(&pf, 0, sizeof pf); int prc = hv_pvg_lagfx_perf(G, &pf);
+        CHECK(prc == 1 && pf.is_final && pf.have_hold, "stop own_lock=%d: perf snapshot after destroy rc=%d final=%d hold=%d (the last reading)", lock_mode, prc, pf.is_final, pf.have_hold);
+    }
     uint32_t c1[NSLOT], c2[NSLOT];
     for (int s = 0; s < NSLOT; s++) c1[s] = cell((uint32_t)(SLOT0 + s));
     usleep(100000);                                 /* the drain / tick / vCPU threads are still calling the (dead) entries */

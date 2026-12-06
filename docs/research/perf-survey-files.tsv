@@ -1,0 +1,35 @@
+file	line	role
+core/dispatch.c	20-50	hv_flush_blocks: whole-flush of all translations
+core/dispatch.c	163-300	lookup: jc front cache, hash, translate, place, publish, flush triggers
+core/dispatch.c	919-967	chain(): direct block-to-block patch
+core/dispatch.c	1018-1054	stop_the_world
+core/dispatch.c	1101-1340	run_loop (vCPU dispatcher), hv_enter at 1318
+core/dispatch.c	701-900	print_stats (engine stats lines)
+core/waitdiag.h	1-120	wd wait-site timing (dev_lock, vblk, disk, stw)
+core/machine.c	94	max_blocks = jit bytes/160
+core/machine.c	151-168	hv_dev_lock (contended path timed only)
+core/machine.c	531-537	hv_dma_written (code-page invalidation on host writes)
+core/cpu.h	36-41	software TLB geometry
+core/classify.c	101	SIMD/FP and crypto instructions copied natively
+core/sysreg.c	19	ID_AA64ISAR0 advertised to guest
+core/memop.c	461-570	atomics and exclusives by helper
+core/translate.c	1085-1086	RMW/exclusive/vector forms go to helper
+host/vm.c	967-1021	vCPU threads and kicker
+host/ui_runner_vm_clone.c	731	stats_interval=10
+host/ui_runner_vm_clone.c	871	frame pump on the main thread
+host/ui_runner_vm_clone.c	885-896	g7-jit line
+host/runner_vm_core.c	131-147	hv_runner_pump_frame
+devices/pvg_lite.c	541-600	live surface copy under dev_mu
+devices/pvg_lagfx.c	93-101	cb_write_memory (write-back chunk copy)
+devices/virtio_blk.c	25-196	seg_io zero-copy, 4 workers, fences
+host/disk.c	29-181	pread/pwrite loops, flush, write cache knob
+host/disk_cow.c	270-312	COW read-modify-write and flush order
+host/net_slirp.c	30-217	single slirp thread, queues
+host/g7_diag.h	152-190	g7-diag-thr sampler
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7CloneBoot.java	51-56,217,714,719	RAM/CPUS consts, JIT choices, trace level, fps args
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7ExecActivity.java	1042-1049,1128,1349-1355,1664	JIT spinner, write-back radio, fps spinner, install preset
+android/app/src/g7exec/java/dev/muns/hengeprobe/G7RunService.java	104-106	only power-related call (partial wake lock)
+lagfx:src/protocol/arm64_hold.c	84-135	g7-gpu-hold ledger
+lagfx:src/protocol/arm64_resources.c	900-1001	write-back record and finish
+lagfx:src/vulkan/surface_writeback.c	75-120	guest surface transfer loop
+lagfx:src/device.c	225-235	per-line fflush log

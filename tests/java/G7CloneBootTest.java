@@ -40,7 +40,7 @@ public class G7CloneBootTest {
           G7CloneBoot.lockNarrow = "2"; G7CloneBoot.lockEnv(le); boolean on2 = "2".equals(le.get("G7_LOCK_NARROW"));
           G7CloneBoot.lockNarrow = "7"; G7CloneBoot.lockEnv(le); boolean bad7 = !le.containsKey("G7_LOCK_NARROW"); G7CloneBoot.lockNarrow = "0";
           check("lock narrowing: only a valid non-zero choice sets G7_LOCK_NARROW, an invalid one clears it", on2 && bad7); }
-        check("perf option defaults", G7CloneBoot.cpus == 2 && "info".equals(G7CloneBoot.logLevel) && "0".equals(G7CloneBoot.wbDirty));
+        check("perf option defaults", G7CloneBoot.cpus == 2 && "info".equals(G7CloneBoot.logLevel) && "0".equals(G7CloneBoot.wbDirty) && "0".equals(G7CloneBoot.wbAudit));
         check("perf option validators", G7CloneBoot.validCpus(2) && G7CloneBoot.validCpus(4) && !G7CloneBoot.validCpus(3) && !G7CloneBoot.validCpus(6) && G7CloneBoot.validLogLevel("trace") && !G7CloneBoot.validLogLevel("debug") && G7CloneBoot.validWbDirty("2") && !G7CloneBoot.validWbDirty("3"));
 
         // the log cap must not end the periodic statistics (three device logs lost wd-cpu / g7-jit / g7-mem at 390-680 s)
@@ -61,6 +61,12 @@ public class G7CloneBootTest {
         { java.util.Map<String, String> env = new java.util.HashMap<>();
           G7CloneBoot.lagfxEnv(env, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
           check("lagfx env: info level (the default) and a log file next to the run logs", "info".equals(env.get("LAGFX_LOG_LEVEL")) && !env.containsKey("LAGFX_WB_DIRTY") && env.get("LAGFX_LOG_FILE") != null && env.get("LAGFX_LOG_FILE").startsWith(files.getPath() + "/g7_lagfx_") && new File(env.get("LAGFX_LOG_FILE")).getName().matches("g7_lagfx_[0-9]{13}\\.txt"));
+          { java.util.Map<String, String> ea0 = new java.util.HashMap<>(); ea0.put("LAGFX_WB_AUDIT", "1"); G7CloneBoot.lagfxEnv(ea0, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
+            check("wb audit: default OFF removes an inherited LAGFX_WB_AUDIT", !ea0.containsKey("LAGFX_WB_AUDIT"));
+            G7CloneBoot.wbAudit = "1"; java.util.Map<String, String> ea1 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(ea1, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
+            check("wb audit: ON sets only LAGFX_WB_AUDIT=1", "1".equals(ea1.get("LAGFX_WB_AUDIT")));
+            G7CloneBoot.wbAudit = "7"; java.util.Map<String, String> ea2 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(ea2, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
+            check("wb audit: an invalid choice sets nothing", !ea2.containsKey("LAGFX_WB_AUDIT")); G7CloneBoot.wbAudit = "0"; }
           { G7CloneBoot.logLevel = "trace"; G7CloneBoot.wbDirty = "2"; java.util.Map<String, String> e3 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e3, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
             check("lagfx env: trace and the verify write-back mode only when chosen", "trace".equals(e3.get("LAGFX_LOG_LEVEL")) && "2".equals(e3.get("LAGFX_WB_DIRTY"))); G7CloneBoot.logLevel = "bogus"; G7CloneBoot.wbDirty = "9"; java.util.Map<String, String> e4 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e4, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
             check("lagfx env: an invalid choice falls back to info and no write-back switch", "info".equals(e4.get("LAGFX_LOG_LEVEL")) && !e4.containsKey("LAGFX_WB_DIRTY")); G7CloneBoot.logLevel = "info"; G7CloneBoot.wbDirty = "0"; }

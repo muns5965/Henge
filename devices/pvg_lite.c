@@ -706,6 +706,15 @@ int hv_pvg_lite_lagfx_perf(HvPvgLite *p, HvPvgLagfxPerf *out) {
 #endif
 }
 
+size_t hv_pvg_lite_lagfx_wb_audit_json(HvPvgLite *p, char *buf, size_t cap) {
+#ifdef HV_WITH_LAGFX
+    return p && p->lagfx ? hv_pvg_lagfx_wb_audit_json(p->lagfx, buf, cap) : 0;
+#else
+    (void)p; (void)buf; (void)cap;
+    return 0;
+#endif
+}
+
 int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
     if (need_out) *need_out = 0;
     if (!p || !buf || !width || !height) return -1;

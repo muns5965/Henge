@@ -54,7 +54,7 @@ final class G7CrashExport {
         for (File f : refused) m.append("start_refusal_file=").append(f.getName()).append(" bytes=").append(f.length()).append('\n');
         List<File> perfs = newestPerfDirs(filesDir, MAX_PERF);   // the runner's independent perf files (g7_perf_<stamp>/g7_perf.csv, g7_perf_summary.json): small, and not subject to the VM log's size cap
         m.append("perf_dirs=").append(perfs.size()).append(perfs.isEmpty() ? " (none: no run since this feature, or the runner could not make the folder)" : " (g7_perf_<stamp>/: g7_perf.csv per 10 s + g7_perf_summary.json, rewritten atomically; counters/measured values, empty/null = not available)").append('\n');
-        for (File d : perfs) for (String leaf : PERF_FILES) { File f = new File(d, leaf); m.append("perf_file=").append(d.getName()).append('/').append(leaf).append(f.isFile() ? " bytes=" + f.length() : " MISSING").append('\n'); }
+        for (File d : perfs) for (String leaf : PERF_FILES) { File f = new File(d, leaf); m.append("perf_file=").append(d.getName()).append('/').append(leaf).append(f.isFile() ? " bytes=" + f.length() : leaf.equals("g7_wb_audit.json") ? " (not made: LAGFX_WB_AUDIT was off, or the library has no audit summary)" : " MISSING").append('\n'); }
         m.append("note=originals are not deleted or changed; a native crash is only visible as a CRASH_NATIVE line in exit-info.txt and, when the system gave one, a tombstone\n");
         G7ExecDumpExport.Tally t = new G7ExecDumpExport.Tally();
         try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip.toPath(), StandardOpenOption.CREATE_NEW))) {
@@ -79,7 +79,7 @@ final class G7CrashExport {
 
     private static String present(File f) { return f.isFile() ? "present " + f.length() + " bytes" : "MISSING (file does not exist)"; }
 
-    static final String[] PERF_FILES = { "g7_perf.csv", "g7_perf_summary.json" };
+    static final String[] PERF_FILES = { "g7_perf.csv", "g7_perf_summary.json", "g7_wb_audit.json" };
     /** The newest `max` g7_perf_<13 digits> folders (by name = by run start). */
     static List<File> newestPerfDirs(File filesDir, int max) {
         File[] l = filesDir.listFiles((d, n) -> n.matches("g7_perf_[0-9]{13}") && new File(d, n).isDirectory());

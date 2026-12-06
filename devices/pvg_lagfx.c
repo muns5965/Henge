@@ -25,6 +25,10 @@ extern int lagfx_device_gpu_lost(lagfx_device_t *device) __attribute__((weak));
 
 /* lagfx_device_perf_snapshot(): lock-free counter snapshot (include/libapplegfx-vulkan.h). Newer libraries only: weak, absent = the perf columns stay empty. */
 extern int lagfx_device_perf_snapshot(lagfx_device_t *device, lagfx_perf_snapshot_t *out) __attribute__((weak));
+/* lagfx_device_wb_audit_json(): the write-back audit summary as one JSON object (lock-free, bounded). Newer libraries only: weak, absent = no audit file. */
+extern size_t lagfx_device_wb_audit_json(lagfx_device_t *device, char *buf, size_t cap) __attribute__((weak));
+#define HV_WBA_JSON_CAP 12288
+static char s_wba_final[HV_WBA_JSON_CAP]; static size_t s_wba_final_len; static atomic_int s_wba_final_ok; static HvPvgLagfx *s_wba_final_g;
 /* The reading hv_pvg_lagfx_perf returns after destroy (the glue struct outlives the device on purpose; one device per process, a second device would just replace it). Written once by the destroying thread
    before s_perf_final_ok is set (release), read after an acquire load. */
 static struct { HvPvgLagfx *g; HvPvgLagfxPerf v; } s_perf_final;
@@ -345,6 +349,10 @@ void hv_pvg_lagfx_destroy(HvPvgLagfx *g) {
         lagfx_perf_snapshot_t ps; memset(&ps, 0, sizeof ps); ps.struct_size = sizeof ps;
         if (lagfx_device_perf_snapshot(g->dev, &ps) == 0) { perf_map(&ps, &s_perf_final.v); s_perf_final.v.is_final = 1; s_perf_final.g = g; atomic_store_explicit(&s_perf_final_ok, 1, memory_order_release); }
     }
+    if (lagfx_device_wb_audit_json) {   /* the last audit summary for the runner's final file (lock-free; the counters are always kept, only the file is opt-in) */
+        size_t n = lagfx_device_wb_audit_json(g->dev, s_wba_final, sizeof s_wba_final);
+        if (n > 0 && n < sizeof s_wba_final) { s_wba_final_len = n; s_wba_final_g = g; atomic_store_explicit(&s_wba_final_ok, 1, memory_order_release); }
+    }
     g->display_hook = NULL, g->surface_hook = NULL;   /* a late callback finds no hook */
     g_lock(g);   /* no thread is inside (inflight == 0 and closing): this only orders the free after the last unlock */
     lagfx_device_free(g->dev);   /* waits (bounded, 2 s) for outstanding GPU work, releases it and writes NO stamps; the guest is going away */
@@ -485,6 +493,17 @@ static void perf_map(const lagfx_perf_snapshot_t *s, HvPvgLagfxPerf *o) {
     o->wb_count = s->wb_count; o->wb_actual_bytes = s->wb_bytes_actual; o->wb_full_equiv_bytes = s->wb_bytes_full_equiv; o->wb_ns = s->wb_ns;
     o->wb_dirty_mode = s->wb_dirty_mode; o->wb_rows_full_equiv = s->wb_rows_full_equiv; o->wb_rows_target = s->wb_rows_target; o->wb_predicted_bytes = s->wb_bytes_predicted;
     o->fb_created = s->fb_created; o->fb_reuse_hits = s->fb_reuse_hits; o->fb_full = s->fb_full;
+}
+
+size_t hv_pvg_lagfx_wb_audit_json(HvPvgLagfx *g, char *buf, size_t cap) {
+    if (!g || !buf || cap == 0 || !lagfx_device_wb_audit_json) return 0;
+    if (g_enter(g)) {   /* a counter increment, not a lock (as hv_pvg_lagfx_perf): it only keeps destroy from freeing the device under this call; no lagfx_mu, no dev_mu */
+        size_t n = lagfx_device_wb_audit_json(g->dev, buf, cap);
+        g_leave(g);
+        return n;
+    }
+    if (atomic_load_explicit(&s_wba_final_ok, memory_order_acquire) && s_wba_final_g == g && s_wba_final_len < cap) { memcpy(buf, s_wba_final, s_wba_final_len); buf[s_wba_final_len] = 0; return s_wba_final_len; }
+    return 0;
 }
 
 int hv_pvg_lagfx_perf(HvPvgLagfx *g, HvPvgLagfxPerf *out) {

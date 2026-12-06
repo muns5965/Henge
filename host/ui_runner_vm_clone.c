@@ -925,7 +925,8 @@ int main(int argc, char **argv) {
                 if (hv_knob[HV_K_JITREL]) printf("g7-jit-release: t=%llus enabled=1 (HV_JIT_RELEASE; dead code pages are given back at each whole flush) calls=%llu released_mb=%.0f refused=%llu\n", (unsigned long long)(t - tstart), (unsigned long long)js->jit_release_calls, (double)js->jit_release_bytes / (1 << 20), (unsigned long long)js->jit_release_fail);
                 pf = js->block_flushes; preq = js->flush_requests; pfull = js->flush_full; pdrop = js->flushed_blocks; pmaj = maj;
             }
-            if (g_perf.on) { HvRunnerStats prs; hv_runner_stats(g_run, &prs); g7perf_collect(&g_perf_s, &m, &prs); if (g7perf_tick(&g_perf, (uint64_t)(now() * 1000.0), &g_perf_s, 0, NULL) != 0 && !g_perf_err_said) { g_perf_err_said = 1; printf("g7-perf: a write failed (errno %d); the files may be incomplete, the run is not affected\n", errno); } }
+            if (g_perf.on) { HvRunnerStats prs; hv_runner_stats(g_run, &prs); g7perf_collect(&g_perf_s, &m, &prs); if (g7perf_wb_audit_write(&g_perf) < 0 && !g_perf_err_said) { g_perf_err_said = 1; printf("g7-perf: the write-back audit file could not be written (errno %d)\n", errno); }
+            if (g7perf_tick(&g_perf, (uint64_t)(now() * 1000.0), &g_perf_s, 0, NULL) != 0 && !g_perf_err_said) { g_perf_err_said = 1; printf("g7-perf: a write failed (errno %d); the files may be incomplete, the run is not affected\n", errno); } }
             fflush(stdout); nmem++; next_mem = t + 10.0;
         }
     }
@@ -958,6 +959,7 @@ int main(int argc, char **argv) {
     status_line("final");
     if (g_perf.on) {   /* the last interval, after the final flush: the disk counters then include everything the guest asked for; "final" = 1 in both files */
         HvG7Mem fm; hv_g7m_sample(&fm); HvRunnerStats prs; hv_runner_stats(g_run, &prs); g7perf_collect(&g_perf_s, &fm, &prs);
+        if (g7perf_wb_audit_write(&g_perf) < 0) printf("g7-perf: the final write-back audit file could not be written (errno %d)\n", errno);
         if (g7perf_tick(&g_perf, (uint64_t)(now() * 1000.0), &g_perf_s, 1, stop_kind) != 0) printf("g7-perf: the final write failed (errno %d)\n", errno);
         else printf("g7-perf: final row and summary written\n");
     }

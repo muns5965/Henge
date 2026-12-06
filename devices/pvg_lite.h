@@ -170,6 +170,7 @@ unsigned long long hv_pvg_lite_display_announces(HvPvgLite *p);   /* every displ
 /* The GPU library's performance snapshot (devices/pvg_lagfx.c), lock-free, for host/g7_perf_runner.h. 0 live, 1 the last reading captured at the library device's teardown, -1 none (no lagfx in this build, an older
    library, no device, NULL): *out is then untouched. Takes no device or library lock. */
 int hv_pvg_lite_lagfx_perf(HvPvgLite *p, HvPvgLagfxPerf *out);
+size_t hv_pvg_lite_lagfx_wb_audit_json(HvPvgLite *p, char *buf, size_t cap);   /* 0 = unavailable (no lagfx build / older library / no device) */
 uint64_t hv_pvg_lite_live_narrow_count(HvPvgLite *p); /* frames copied outside the device lock (HV_LOCK_NARROW bit 1, default off) */
 /* Narrowing support (docs/research/device-lock-narrowing-design.md, stage 2). wbguard: the write-back guard the library glue writes and the frame pump's narrow path validates against.
    gpu_lost_note: the library latched the GPU lost (called once from the tick): the narrow path is retired and its frame snapshot released by the pump. stop: VM stop, after every CPU thread is

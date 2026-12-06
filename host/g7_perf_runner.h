@@ -124,4 +124,21 @@ static void g7perf_collect(G7PerfSample *s, const HvG7Mem *m, const HvRunnerStat
     }
     g7perf_derive(s);
 }
+
+/* g7_wb_audit.json next to g7_perf.csv: only when LAGFX_WB_AUDIT=1 was asked for (the library keeps its cheap counters always; the hashing is what the variable turns on). Written whole through
+   <name>.tmp + rename() at every perf interval and at stop, from the library's lock-free summary: no dev_mu, no lagfx_mu, one small buffer on the runner's own thread. Nothing here when the option is
+   off, with a library that lacks lagfx_device_wb_audit_json, or without a device (the file is then simply not made, never an empty or invented one). Returns 1 written, 0 not applicable, -1 write error. */
+static inline int g7perf_wb_audit_write(const G7Perf *p) {
+    const char *e = getenv("LAGFX_WB_AUDIT");
+    if (!p || !p->on || !e || strcmp(e, "1") != 0) return 0;
+    HvVmapple *gb = hv_vm_board();
+    if (!gb || !gb->pvg) return 0;
+    static char buf[12288];
+    size_t n = hv_pvg_lite_lagfx_wb_audit_json(gb->pvg, buf, sizeof buf);
+    if (n == 0 || n >= sizeof buf) return 0;
+    char path[sizeof p->json + 32]; snprintf(path, sizeof path, "%s", p->json);
+    char *sl = strrchr(path, '/'); if (!sl) return 0;
+    snprintf(sl + 1, sizeof path - (size_t)(sl + 1 - path), "g7_wb_audit.json");
+    return g7perf_write_atomic(path, buf, n) == 0 ? 1 : -1;
+}
 #endif

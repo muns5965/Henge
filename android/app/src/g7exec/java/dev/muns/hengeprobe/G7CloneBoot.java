@@ -68,6 +68,10 @@ public final class G7CloneBoot {
     /** LAGFX_WB_DIRTY: 0 = whole-surface write-back (every earlier build), 1 = dirty-row bands (experiment), 2 = verify only (full copies, counts what mode 1 would save and any violation). */
     public static final String[] WB_DIRTY_CHOICES = {"0", "1", "2"};
     static volatile String wbDirty = "0";
+    /** LAGFX_WB_AUDIT: "0" = off (DEFAULT, variable not set), "1" = per-resource write-back audit with content hashing (a DIAGNOSIS run: about 3x the copy cost on the host; never use its FPS or install time as a performance number). Writes g7_wb_audit.json next to g7_perf.csv. */
+    public static final String[] WB_AUDIT_CHOICES = {"0", "1"};
+    static volatile String wbAudit = "0";
+    static boolean validWbAudit(String v) { for (String c : WB_AUDIT_CHOICES) if (c.equals(v)) return true; return false; }
     /** --disk-vectored: "0" = one host I/O per descriptor segment (earlier path, DEFAULT until the vectored path is verified on a device), "1" = one vectored host I/O per guest request. Chosen at VM start; the runner never changes it while the VM runs. */
     public static final String[] DISK_VEC_CHOICES = {"0", "1"};
     static volatile String diskVectored = "0";
@@ -244,6 +248,7 @@ public final class G7CloneBoot {
         if (dir == null) return;
         env.put("LAGFX_LOG_LEVEL", validLogLevel(logLevel) ? logLevel : "info");
         if (validWbDirty(wbDirty) && !"0".equals(wbDirty)) env.put("LAGFX_WB_DIRTY", wbDirty);
+        env.remove("LAGFX_WB_AUDIT"); if (validWbAudit(wbAudit) && "1".equals(wbAudit)) env.put("LAGFX_WB_AUDIT", "1");
         final G7RunId rid = spawningRun;
         final File lagfxLog = new File(dir, rid != null ? rid.lagfxName() : LAGFX_LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");
         if (rid != null) env.put("LAGFX_RUN_ID", rid.id);   // the library may print it in its own first line; the file name already carries the stamp
@@ -792,7 +797,7 @@ public final class G7CloneBoot {
                 run.put("g7-gpu-options: " + lastGpuNote + "\n", true);
                 run.put("g7-run-config: " + lastRunConfig + "\n", true);
                 run.put("g7-lagfx-log: " + (lastLagfxLogName.isEmpty() ? "(none: this runner build gets no LAGFX_LOG_FILE)" : lastLagfxLogName) + " (the GPU log of this run)\n", true);
-                run.put("g7-perf-config: vcpus=" + (validCpus(cpus) ? cpus : CPUS) + " lagfx_log_level=" + (validLogLevel(logLevel) ? logLevel : "info") + " wb_dirty=" + (validWbDirty(wbDirty) ? wbDirty : "0") + " disk_vectored=" + (validDiskVectored(diskVectored) ? diskVectored : "0") + " lock_narrow=" + (validLockNarrow(lockNarrow) ? lockNarrow : "0") + "\n", true);
+                run.put("g7-perf-config: vcpus=" + (validCpus(cpus) ? cpus : CPUS) + " lagfx_log_level=" + (validLogLevel(logLevel) ? logLevel : "info") + " wb_dirty=" + (validWbDirty(wbDirty) ? wbDirty : "0") + " disk_vectored=" + (validDiskVectored(diskVectored) ? diskVectored : "0") + " lock_narrow=" + (validLockNarrow(lockNarrow) ? lockNarrow : "0") + " wb_audit=" + (validWbAudit(wbAudit) ? wbAudit : "0") + "\n", true);
                 run.put("g7-jit-config: jit_mb=" + jit + (jit == JIT_MB_DEFAULT ? " (default)" : " (chosen on the start dialog; runner --jit-mb " + jit + ")") + " jit_exact=" + (exact ? "ON" : "OFF") + " jit_exact_peak_mib=" + (exact ? statsExactPeakName(peakNow) : "n/a") + "\n", true);
                 run.put(engineDiagLine(exact), true);
                 String line;

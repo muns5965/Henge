@@ -1134,10 +1134,12 @@ public class G7ExecActivity extends Activity {
         final android.widget.Spinner wbdSp = new android.widget.Spinner(this); { String[] l = {"0 전체 복사 (기본)", "1 변경 행만 (실험)", "2 검증 전용(복사량 그대로)"}; wbdSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, l)); wbdSp.setSelection(Math.max(0, Math.min(l.length - 1, perfOpts.getInt(KEY_PERF_WBD, 0)))); }
         final android.widget.Spinner dvSp = new android.widget.Spinner(this); { String[] l = {"0 세그먼트마다 I/O (기본, 기존 방식)", "1 요청당 한 번에 I/O (벡터, 실험)"}; dvSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, l)); dvSp.setSelection(Math.max(0, Math.min(l.length - 1, perfOpts.getInt(KEY_PERF_DV, 0)))); }
         final android.widget.Spinner lnSp = new android.widget.Spinner(this); { String[] l = {"0 끔 (기본)", "1 화면 복사만 잠금 밖 (프레임 찢김 가능, 실험)", "2 GPU 대기·되쓰기 잠금 밖 (실험)", "3 둘 다 (실험)"}; lnSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, l)); lnSp.setSelection(Math.max(0, Math.min(l.length - 1, perfOpts.getInt(KEY_PERF_LN, 0)))); }
-        optCpuSp = cpuSp; optLogSp = logSp; optWbdSp = wbdSp; optDvSp = dvSp; optLnSp = lnSp;
+        final android.widget.Spinner waSp = new android.widget.Spinner(this); { String[] l = {"0 끔 (기본)", "1 되쓰기 감사 (진단 실행, 느려짐)"}; waSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, l)); waSp.setSelection(Math.max(0, Math.min(l.length - 1, perfOpts.getInt(KEY_PERF_WA, 0)))); }
+        optCpuSp = cpuSp; optLogSp = logSp; optWbdSp = wbdSp; optDvSp = dvSp; optLnSp = lnSp; optWaSp = waSp;
         box.addView(labelRow("게스트 vCPU 수 (4는 실험: 장치 잠금이 풀리기 전에는 느려질 수 있음)", cpuSp));
         box.addView(labelRow("라이브러리 로그 수준 (info가 기본, trace는 줄마다 기록해 느려질 수 있음)", logSp));
         box.addView(labelRow("GPU 되쓰기 범위 (LAGFX_WB_DIRTY, 되쓰기가 켜져 있을 때만 의미 있음)", wbdSp));
+        box.addView(labelRow("GPU 되쓰기 감사 (LAGFX_WB_AUDIT; 진단 전용, 이 실행의 FPS·설치 시간은 성능 비교에 쓰지 않음; g7_wb_audit.json 생성)", waSp));
         box.addView(labelRow("장치 잠금 축소 (G7_LOCK_NARROW; 호스트 시험만 거침, 한 번에 하나만 바꿔 비교)", lnSp));
         box.addView(labelRow("디스크 I/O 방식 (VM 시작 때 정해짐; 1은 기기 검증 전 실험)", dvSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
@@ -1180,7 +1182,8 @@ public class G7ExecActivity extends Activity {
                       G7CloneBoot.cpus = G7CloneBoot.CPU_CHOICES[ci]; G7CloneBoot.logLevel = G7CloneBoot.LOG_LEVEL_CHOICES[li]; G7CloneBoot.wbDirty = G7CloneBoot.WB_DIRTY_CHOICES[wi];
                       final int di = Math.max(0, Math.min(G7CloneBoot.DISK_VEC_CHOICES.length - 1, dvSp.getSelectedItemPosition())); G7CloneBoot.diskVectored = G7CloneBoot.DISK_VEC_CHOICES[di];
                       final int ni = Math.max(0, Math.min(G7CloneBoot.LOCK_NARROW_CHOICES.length - 1, lnSp.getSelectedItemPosition())); G7CloneBoot.lockNarrow = G7CloneBoot.LOCK_NARROW_CHOICES[ni];
-                      opts.edit().putInt(KEY_PERF_CPU, ci).putInt(KEY_PERF_LOG, li).putInt(KEY_PERF_WBD, wi).putInt(KEY_PERF_DV, di).putInt(KEY_PERF_LN, ni).apply(); }
+                      final int ai = Math.max(0, Math.min(G7CloneBoot.WB_AUDIT_CHOICES.length - 1, waSp.getSelectedItemPosition())); G7CloneBoot.wbAudit = G7CloneBoot.WB_AUDIT_CHOICES[ai];
+                      opts.edit().putInt(KEY_PERF_CPU, ci).putInt(KEY_PERF_LOG, li).putInt(KEY_PERF_WBD, wi).putInt(KEY_PERF_DV, di).putInt(KEY_PERF_LN, ni).putInt(KEY_PERF_WA, ai).apply(); }
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
                     final int fpsSel = Math.max(0, Math.min(FPS_MS.length - 1, fpsSp.getSelectedItemPosition()));   // 10/20/30/60 fps = the runner's shared-memory publish interval 100/50/33/16 ms; 10 fps = the runner's own default (nothing on the command line)
                     G7CloneBoot.quarantineFile = (qrc.isChecked() || qac.isChecked()) ? new java.io.File(getFilesDir(), "g7_lagfx_quarantine.txt").getPath() : null; G7CloneBoot.quarantineApply = qac.isChecked(); G7CloneBoot.quarantineReset = qxc.isChecked(); G7CloneBoot.pipeRetry = !prc.isChecked() ? 0 : pra.isChecked() ? 2 : 1; G7CloneBoot.dontCareMode = dcc.isChecked() ? 2 : dlc.isChecked() ? 1 : 0; G7CloneBoot.unwrittenMaskOff = umo.isChecked(); G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = (ffc.isChecked() || fpsSel > 0) ? (G7ShmFrame.LOADED ? 500 : 250) : 1000;
@@ -1280,8 +1283,8 @@ public class G7ExecActivity extends Activity {
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
     /** the performance options of the start dialog (vCPU count, library log level, write-back range): remembered like the others; the macOS install preset sets log=info, wb=0, vCPU=2 and the 10 fps publish rate */
-    static final String KEY_PERF_CPU = "perf_cpu_v1", KEY_PERF_LOG = "perf_log_v1", KEY_PERF_WBD = "perf_wbd_v1", KEY_PERF_DV = "perf_dv_v1", KEY_PERF_LN = "perf_ln_v1";
-    private android.widget.Spinner optCpuSp, optLogSp, optWbdSp, optFpsSp, optDvSp, optLnSp;
+    static final String KEY_PERF_CPU = "perf_cpu_v1", KEY_PERF_LOG = "perf_log_v1", KEY_PERF_WBD = "perf_wbd_v1", KEY_PERF_DV = "perf_dv_v1", KEY_PERF_LN = "perf_ln_v1", KEY_PERF_WA = "perf_wa_v1";
+    private android.widget.Spinner optCpuSp, optLogSp, optWbdSp, optFpsSp, optDvSp, optLnSp, optWaSp;
     static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GUEST_NET = "guest_net_v1", KEY_COMPUTE_V2 = "compute_v2",   /* v2: Compute became a default-ON feature; no earlier key existed (it was never remembered) */ KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
@@ -1357,7 +1360,7 @@ public class G7ExecActivity extends Activity {
             gpu[4].setChecked(true);      // cpc: Compute is a default-ON GPU feature (gpu[4]; keep the array order in sync)
             dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
-            if (optCpuSp != null) optCpuSp.setSelection(0); if (optLogSp != null) optLogSp.setSelection(0); if (optWbdSp != null) optWbdSp.setSelection(0); if (optDvSp != null) optDvSp.setSelection(0); if (optLnSp != null) optLnSp.setSelection(0);
+            if (optCpuSp != null) optCpuSp.setSelection(0); if (optLogSp != null) optLogSp.setSelection(0); if (optWbdSp != null) optWbdSp.setSelection(0); if (optDvSp != null) optDvSp.setSelection(0); if (optLnSp != null) optLnSp.setSelection(0); if (optWaSp != null) optWaSp.setSelection(0);
         };
         // the presets are about screen / GPU diagnostics: they keep the user's guest-internet choice (only "기본값으로 되돌리기" turns it off)
         final Runnable presetReset = () -> { boolean net = gncRef.isChecked(); reset.run(); gncRef.setChecked(net); };

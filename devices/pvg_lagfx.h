@@ -41,5 +41,7 @@ size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap);
 /* The library's performance snapshot (lagfx_device_perf_snapshot) in Henge types. NO lock (not lagfx_mu, not dev_mu): the library reads relaxed counters, so this returns at once even while a drain waits for a fence.
    Returns 0 live, 1 the reading captured by hv_pvg_lagfx_destroy just before the device was freed, -1 nothing (older library without the symbol, no device, NULL). *out is untouched on -1. */
 int hv_pvg_lagfx_perf(HvPvgLagfx *g, HvPvgLagfxPerf *out);
+/* The write-back audit summary (one JSON object) into buf: bytes written (without the NUL), 0 when unavailable (older library, no ARM64 protocol, cap too small). After the device is destroyed: the summary captured at teardown. Lock-free. */
+size_t hv_pvg_lagfx_wb_audit_json(HvPvgLagfx *g, char *buf, size_t cap);
 
 #endif

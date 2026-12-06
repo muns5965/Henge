@@ -2577,3 +2577,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
    - **CI/APK**: 8aa5ff4(UI 수정만) run 47637852846 success. d3b4f8f(UI + Compute 기본 ON) run 47638540402 success(turnip, turnip-a8xx, apk 모두 success). app-g7start.apk sha256 ab1cc7764029a15f3c78003c6fc43db54902f34eb6ebeabb8548147f5d03dc40, versionCode 29327246, 서명 인증서 SHA-256 eb9cad5e…1fec(동일), artifact id 15983022069, lagfx 31082b9. 기기 검증 없음.
    - **integ-apk 브랜치**: 같은 누락(gnc)이 이 브랜치에도 있으나 f9c가 없어 cherry-pick이 충돌했고, 브랜치 통합 정책이 미결정이라 이번에는 그래픽 브랜치에서만 수정했다.
    - **정정**: 원장 314의 "기기 검증 없음"은 호스트가 기기 로그에 접근하지 못한다는 뜻이었다. GPT 검토는 S23에서 7d79b90 로그·화면(`vtxfmt` 로그 포함)을 확보했다고 하나, 그 자료는 이 호스트에 전달되지 않았다. 전달되면 분석해 갱신한다.
+
+316. **프리셋이 인터넷 선택을 지우던 문제 수정 + 러너 선택 시험 + integ-apk 인터넷 UI 수정 (Henge 865a679, 9bb4be7)**
+   - **발견(검토에서 지적, 소스 확인)**: 프리셋(일반 실행용·경량·화면·입력 시험용·GPU 진단용)이 `reset`을 호출해 모든 체크박스를 끄므로 사용자가 켠 게스트 인터넷도 꺼졌다. 수정: 프리셋은 인터넷 선택을 보존(`presetReset`), "기본값으로 되돌리기" 버튼만 끔. Compute는 reset으로 켬 복귀(기본 ON).
+   - **러너 선택 검증**: 체크박스→환경변수·러너까지 검증하라는 요청에 따라 `G7CloneBoot.runnerName(tu, net)`을 추출하고 JVM 시험 5건 추가(기본/Turnip × 인터넷 4조합이 각각 libg7cloneboot[_tu|_net|_net_tu].so, 4개 이름이 서로 다름). 호스트 JVM 시험 전체 통과(종료 코드 0, FAIL 0). 체크박스가 실제 화면에서 눌려 `guestNet`에 닿는 경로와 기기에서의 NAT 동작은 호스트에서 검증할 수 없다(미검증).
+   - **integ-apk(9bb4be7)**: gnc 누락 동일하여 표시·기억·요약·프리셋 보존·CI 규칙을 같은 방식으로 수정(f9c·Compute 변경은 이 브랜치에 없음). 브랜치 통합 자체는 아직 하지 않았다. 이 브랜치의 "Android engine build" 워크플로는 이번 변경 이전 커밋들(be05dd8, 58aee94, 34b0cd0, 7e0a49e)에서도 이미 실패하던 것(로그: runner_vm_core.c·"G7 execution launcher … named outside the g7exec source set" 소스 규칙)으로, 이번 수정이 만든 실패가 아니다. 원인 조사·수정은 하지 않았다. 같은 커밋의 APK(47640779516)와 IPA는 success.
+   - **APK(그래픽 브랜치 865a679, lagfx 31082b9)**: run 47640760219 success. app-g7start.apk sha256 681967a1d123a371caa3fcd26a46ef50c60be07f04e1c0d6d2a5e283b3f1641b, versionCode 29328743, 서명 인증서 SHA-256 eb9cad5e…1fec(동일), artifact id 15984251318. d3b4f8f 대비 변경은 프리셋의 인터넷 보존뿐(제품 로직은 같음). 기기 검증 없음.

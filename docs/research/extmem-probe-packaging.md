@@ -8,7 +8,7 @@ No lagfx code, no VM, no guest, no disk image. A lavapipe run on a Linux host is
 ## Why it is not wired into the app
 
 Following the `libg7gpucompat.so` pattern needs (a) a CI step, (b) `libg7extmem.so` added to the OPTIONAL list of `tools/check-g7-native-manifest.sh`, (c) a Java wrapper like `G7GpuCompat.java`
-(one `ProcessBuilder`) and a button. `tools/check-g7exec-launcher-source.sh` allows exactly one `ProcessBuilder` in `G7ExecLauncher` and bans process creation in other g7exec classes except through
+(one `ProcessBuilder`) and a button. `tools/check-g7exec-launcher-source.sh` allows exactly one `ProcessBuilder` in the launcher class and bans process creation in other g7exec classes except through
 the existing wrappers; a new wrapper means touching those rules and the launcher UI, which is outside this task. Delivered instead: source, the CI build snippet below and the adb command.
 
 ## CI snippet (same shape as the gpucompat step in `.github/workflows/android-g7lagfx.yml`; link only, NOT run in CI)

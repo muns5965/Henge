@@ -126,7 +126,7 @@ static void g7perf_collect(G7PerfSample *s, const HvG7Mem *m, const HvRunnerStat
 }
 
 /* g7_wb_audit.json next to g7_perf.csv: only when LAGFX_WB_AUDIT=1 was asked for (the library keeps its cheap counters always; the hashing is what the variable turns on). Written whole through
-   <name>.tmp + rename() at every perf interval and at stop, from the library's lock-free summary: no dev_mu, no lagfx_mu, one small buffer on the runner's own thread. Nothing here when the option is
+   the same atomic temp-file path as g7_perf_summary.json at every perf interval and at stop, from the library's lock-free summary: no dev_mu, no lagfx_mu, one small buffer on the runner's own thread. Nothing here when the option is
    off, with a library that lacks lagfx_device_wb_audit_json, or without a device (the file is then simply not made, never an empty or invented one). Returns 1 written, 0 not applicable, -1 write error. */
 static inline int g7perf_wb_audit_write(const G7Perf *p) {
     const char *e = getenv("LAGFX_WB_AUDIT");

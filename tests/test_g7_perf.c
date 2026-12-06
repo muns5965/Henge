@@ -182,6 +182,11 @@ int main(void) {
           int disc = g7perf_discontinuities(&b, &a);
           CHECK(got == V[k].want_d && (!got || d == V[k].d) && disc == V[k].want_disc, "vector %d: %s", V[k].ph, V[k].what);
       }
+      { /* a series across a discontinuity: 100 -> 150 -> 20 -> 35 -> 50 gives 50, empty, 15, 15 (the sample after the drop IS the new baseline, because every interval is against the previous read) */
+        const uint64_t ser[] = {100, 150, 20, 35, 50}; const int want_ok[] = {1, 0, 1, 1}; const uint64_t want_d[] = {50, 0, 15, 15}; int okall = 1;
+        for (int k = 1; k < 5; k++) { G7PerfSample a = mk(0), b = mk(0); a.has[fn] = b.has[fn] = 0; a.v[f] = ser[k - 1]; b.v[f] = ser[k]; uint64_t d = 0; int got = g7perf_delta(&b, &a, f, &d);
+            if (got != want_ok[k - 1] || (got && d != want_d[k - 1])) okall = 0; }
+        CHECK(okall, "series 100,150,20,35,50 -> 50, empty, 15, 15 (new baseline applied after the discontinuity)"); }
       G7PerfSample a = mk(0), b = mk(0);
       CHECK(g7perf_discontinuities(&b, NULL) == 0 && g7perf_discontinuities(NULL, &a) == 0, "no previous sample (first row after a VM restart = a new process): no discontinuity, empty intervals");
       /* a restart is a new G7Perf with have_prev == 0: the first row has no interval cells at all (checked in section 3: "first row has no interval values") */

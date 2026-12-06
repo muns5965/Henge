@@ -716,6 +716,14 @@ static void run_phase(int lock_mode, const Cfg *c) {
     printf("  starvation report: longest doorbell write %.2f ms, longest 0x1018 read %.2f ms, longest 0x100c read %.2f ms, lagfx_mu wait max %.2f ms, tick skips %llu (longest run %llu)\n", (double)atomic_load(&call_max_ns[0]) / 1e6, (double)atomic_load(&lat_max_ns[0]) / 1e6, (double)atomic_load(&lat_max_ns[1]) / 1e6, (double)atomic_load(&G->st_wait_max_ns) / 1e6, (unsigned long long)atomic_load(&G->st_skip), (unsigned long long)atomic_load(&G->st_skip_run_max));
     if (destroyed) printf("  stop: destroy took %.1f ms (%s)\n", (double)t_destroy_ns / 1e6, c->stop_inflight ? "drains, tick and guest reads in flight" : "every thread joined first, GPU work pending");
     printf("  %s", ls);
+    if (!destroyed) {   /* the write-back audit summary the runner writes as g7_wb_audit.json: live (lock-free, no lagfx_mu) and, after destroy, the copy captured at teardown */
+        char jb[12288], ja[12288]; size_t nl = hv_pvg_lagfx_wb_audit_json(G, jb, sizeof jb);
+        CHECK(nl == 0 || (nl < sizeof jb && jb[0] == '{' && (jb[nl - 1] == '}' || jb[nl - 2] == '}')), "%s own_lock=%d: live audit summary is one JSON object (n=%zu)", tag, lock_mode, nl);
+        hv_pvg_lagfx_destroy(G); destroyed = 1;
+        size_t na = hv_pvg_lagfx_wb_audit_json(G, ja, sizeof ja);
+        CHECK(nl == 0 || (na > 0 && ja[0] == '{'), "%s own_lock=%d: after destroy the summary captured at teardown is returned (live n=%zu, final n=%zu)", tag, lock_mode, nl, na);
+        printf("  wb audit file text: live %zu bytes, after destroy %zu bytes%s\n", nl, na, nl == 0 ? " (the device has no summary here)" : "");
+    }
     if (!destroyed) hv_pvg_lagfx_destroy(G);
     lagfx_vk_test_inject_submit_result(0x7fffffff); lagfx_vk_test_inject_fence_result(0x7fffffff);
     atomic_store(&inj_delay_fixed_us, 0); atomic_store(&inj_delay_max_us, 0); atomic_store(&inj_never, 0);

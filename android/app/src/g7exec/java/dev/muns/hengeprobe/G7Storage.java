@@ -111,6 +111,80 @@ public final class G7Storage {
         return "합계 " + fmt(total) + " · 상태 " + stateOf(new File(priv, "g7_state.txt")) + b;
     }
 
+    /** One measured file of vm/: logical size (st_size) next to the physical allocated bytes (st_blocks*512). allocated < 0: could not be measured (never shown as 0). */
+    public static final class UsageRow {
+        public final String kind, label; public final boolean exists, symlink; public final long logical, allocated;
+        UsageRow(String kind, String label, boolean exists, boolean symlink, long logical, long allocated) { this.kind = kind; this.label = label; this.exists = exists; this.symlink = symlink; this.logical = logical; this.allocated = allocated; }
+        /** true for a sparse file: it occupies less than its logical size. */
+        public boolean sparse() { return exists && allocated >= 0 && allocated < logical; }
+    }
+
+    /** Pure-JVM stand-in for the Android sizer (host tests): allocated bytes as `du` reports them (du -s -B1 -P, no symlink followed). Throws IOException when du is not available: the caller shows "not measurable". */
+    public static final Sizer HOST_SIZER = f -> {
+        try {
+            Process pr = new ProcessBuilder("du", "-s", "-B1", "-P", f.getPath()).redirectErrorStream(true).start();
+            String out = new String(pr.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (pr.waitFor() != 0) throw new IOException("du: " + out);
+            return Long.parseLong(out.split("\\s+", 2)[0]);
+        } catch (InterruptedException | NumberFormatException e) { throw new IOException(e.getMessage()); }
+    };
+
+    private static UsageRow usageRow(String kind, String label, File f, Sizer sizer) {
+        Path p = f.toPath();
+        if (!exists(p)) return new UsageRow(kind, label, false, false, 0, 0);
+        if (Files.isSymbolicLink(p)) return new UsageRow(kind, label, true, true, 0, 0);   // a link is reported, never followed, and counts nothing
+        if (!regular(p)) return new UsageRow(kind, label, true, false, 0, -1);
+        long a; try { a = sizer.allocated(f); } catch (IOException | RuntimeException e) { a = -1; }
+        return new UsageRow(kind, label, true, false, f.length(), a);
+    }
+
+    /**
+     * Read-only disk usage of the VM files in `dir` (the app's vm/ folder): the IPSW, macos_disk.img, macos_aux.img, every clone folder vm/clones/clone-NNN (its images) and every COW overlay (macos_disk.cow).
+     * Each row has the logical size and the physical allocated size; a missing file is a row with exists=false. Symlinks are not followed. Nothing is changed or deleted.
+     */
+    public static List<UsageRow> diskUsage(File dir, Sizer sizer) {
+        List<UsageRow> out = new ArrayList<>();
+        out.add(usageRow("ipsw", G7ExecLauncher.IPSW_NAME, new File(dir, G7ExecLauncher.IPSW_NAME), sizer));
+        out.add(usageRow("disk", "macos_disk.img", new File(dir, "macos_disk.img"), sizer));
+        out.add(usageRow("aux", "macos_aux.img", new File(dir, "macos_aux.img"), sizer));
+        File[] k = new File(dir, "clones").listFiles();
+        if (k != null) {
+            Arrays.sort(k);
+            for (File d : k) {
+                if (!CLONE_NAME.matcher(d.getName()).matches() || !Files.isDirectory(d.toPath(), LinkOption.NOFOLLOW_LINKS)) continue;
+                String pre = "clones/" + d.getName() + "/";
+                out.add(usageRow("clone-disk", pre + "macos_disk.img", new File(d, "macos_disk.img"), sizer));
+                out.add(usageRow("clone-aux", pre + "macos_aux.img", new File(d, "macos_aux.img"), sizer));
+                File cow = new File(d, "macos_disk.cow");
+                if (exists(cow.toPath())) out.add(usageRow("cow", pre + "macos_disk.cow", cow, sizer));
+            }
+        }
+        return out;
+    }
+
+    /** Short read-only text of diskUsage plus the Android free space (File.getUsableSpace, passed in). Only the files that exist are listed. */
+    public static String usageSummary(File dir, Sizer sizer, long freeBytes) {
+        StringBuilder b = new StringBuilder("저장공간 실측(논리 크기 / 실제 점유)");
+        long phys = 0; boolean exact = true; int n = 0;
+        for (UsageRow r : diskUsage(dir, sizer)) {
+            if (!r.exists) continue;
+            n++;
+            b.append("\n  ").append(r.label).append(": ");
+            if (r.symlink) { b.append("링크(따라가지 않음)"); continue; }
+            b.append(fmt(r.logical)).append(" / ").append(r.allocated < 0 ? "측정 불가" : fmt(r.allocated)).append(r.sparse() ? " (희소 파일)" : "");
+            if (r.allocated < 0) exact = false; else phys += r.allocated;
+        }
+        if (n == 0) b.append("\n  (파일 없음)");
+        else b.append("\n  실제 점유 합계: ").append(exact ? "" : "최소 ").append(fmt(phys));
+        return b.append("\n  기기 여유 공간: ").append(fmt(freeBytes)).toString();
+    }
+
+    /** null when `freeBytes` covers `neededBytes`, else the Korean warning with needed, free and the shortfall. */
+    public static String lowSpaceWarning(long neededBytes, long freeBytes) {
+        if (freeBytes >= neededBytes) return null;
+        return "여유 공간이 부족합니다: 필요 약 " + fmt(neededBytes) + ", 지금 " + fmt(freeBytes) + " (" + fmt(neededBytes - freeBytes) + " 부족).";
+    }
+
     /** Total allocated bytes of the archive folders and the clones (what the person could still free), for the storage line. */
     public static long reclaimable(File priv, Sizer sizer) {
         long t = 0;

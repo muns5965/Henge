@@ -33,6 +33,10 @@ public class G7CloneBootTest {
     static void waitDone(G7CloneBoot.Run r) throws Exception { for (int i = 0; i < 600 && !r.finished(); i++) Thread.sleep(10); }
 
     public static void main(String[] x) throws Exception {
+        // performance options: defaults are the old behaviour (2 vCPU, whole-surface write-back); the library log level default is info, trace only on request
+        check("perf option defaults", G7CloneBoot.cpus == 2 && "info".equals(G7CloneBoot.logLevel) && "0".equals(G7CloneBoot.wbDirty));
+        check("perf option validators", G7CloneBoot.validCpus(2) && G7CloneBoot.validCpus(4) && !G7CloneBoot.validCpus(3) && !G7CloneBoot.validCpus(6) && G7CloneBoot.validLogLevel("trace") && !G7CloneBoot.validLogLevel("debug") && G7CloneBoot.validWbDirty("2") && !G7CloneBoot.validWbDirty("3"));
+
         // the log cap must not end the periodic statistics (three device logs lost wd-cpu / g7-jit / g7-mem at 390-680 s)
         check("periodic lines continue past the cap", G7CloneBoot.periodicLine("wd-cpu: t=700s cpu0 blocks=1") && G7CloneBoot.periodicLine("g7-jit: jit_mb=256") && G7CloneBoot.periodicLine("g7-mem: rss") && G7CloneBoot.periodicLine("wd: t=10s vblk_req n=1") && G7CloneBoot.periodicLine("stats: blocks/s") && G7CloneBoot.periodicLine("ui_runner_vm_clone VERDICT: x"));
         check("ordinary and trace lines stay under the cap", !G7CloneBoot.periodicLine("ui_runner_vm_clone FRAME-S") && !G7CloneBoot.periodicLine("g7-draw: new task=1") && !G7CloneBoot.periodicLine("hengevm: pvg-lite: vbl-diag") && G7CloneBoot.PERIODIC_EXTRA_BYTES <= 8 * 1024 * 1024);
@@ -50,7 +54,10 @@ public class G7CloneBootTest {
         Fake f0 = new Fake("", 0, false);
         { java.util.Map<String, String> env = new java.util.HashMap<>();
           G7CloneBoot.lagfxEnv(env, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
-          check("lagfx env: trace level and a log file next to the run logs", "trace".equals(env.get("LAGFX_LOG_LEVEL")) && env.get("LAGFX_LOG_FILE") != null && env.get("LAGFX_LOG_FILE").startsWith(files.getPath() + "/g7_lagfx_") && new File(env.get("LAGFX_LOG_FILE")).getName().matches("g7_lagfx_[0-9]{13}\\.txt"));
+          check("lagfx env: info level (the default) and a log file next to the run logs", "info".equals(env.get("LAGFX_LOG_LEVEL")) && !env.containsKey("LAGFX_WB_DIRTY") && env.get("LAGFX_LOG_FILE") != null && env.get("LAGFX_LOG_FILE").startsWith(files.getPath() + "/g7_lagfx_") && new File(env.get("LAGFX_LOG_FILE")).getName().matches("g7_lagfx_[0-9]{13}\\.txt"));
+          { G7CloneBoot.logLevel = "trace"; G7CloneBoot.wbDirty = "2"; java.util.Map<String, String> e3 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e3, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
+            check("lagfx env: trace and the verify write-back mode only when chosen", "trace".equals(e3.get("LAGFX_LOG_LEVEL")) && "2".equals(e3.get("LAGFX_WB_DIRTY"))); G7CloneBoot.logLevel = "bogus"; G7CloneBoot.wbDirty = "9"; java.util.Map<String, String> e4 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e4, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
+            check("lagfx env: an invalid choice falls back to info and no write-back switch", "info".equals(e4.get("LAGFX_LOG_LEVEL")) && !e4.containsKey("LAGFX_WB_DIRTY")); G7CloneBoot.logLevel = "info"; G7CloneBoot.wbDirty = "0"; }
           java.util.Map<String, String> e2 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e2, java.util.Arrays.asList("/x/libg7cloneboot.so", "--rom", "/r"));
           check("lagfx env: no --shm, nothing set", e2.isEmpty());
           check("GPU exec dialog default: ON when nothing chosen, an explicit choice (either way) is kept", G7CloneBoot.gpuExecInitial(false, false) && G7CloneBoot.gpuExecInitial(false, true) && G7CloneBoot.gpuExecInitial(true, true) && !G7CloneBoot.gpuExecInitial(true, false));

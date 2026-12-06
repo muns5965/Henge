@@ -36,14 +36,46 @@ static void t_cap_refuses_never_drops(void) {
     CHECK(hv_evq_destroy(&q) == 0);
 }
 
+struct PdC { HvEvq *q; uint32_t seen[16]; uint32_t n; };
+static void pd_h(void *x, const uint32_t *w, uint32_t n) { struct PdC *cc = x; (void)n; cc->seen[cc->n++] = w[0]; if (w[0] == 1) { uint32_t v = 100; hv_evq_push(cc->q, &v, 1); } }
 static void t_push_during_drain_is_ordered(void) {
     HvEvq q; hv_evq_init(&q, 64, 4096);
     for (uint32_t i = 0; i < 3; i++) hv_evq_push(&q, &i, 1);
-    struct C { HvEvq *q; uint32_t seen[16]; uint32_t n; } c = { &q, {0}, 0 };
-    void h(void *x, const uint32_t *w, uint32_t n) { struct C *cc = x; (void)n; cc->seen[cc->n++] = w[0]; if (w[0] == 1) { uint32_t v = 100; hv_evq_push(cc->q, &v, 1); } }
-    hv_evq_drain(&q, h, &c);
+    struct PdC c = { &q, {0}, 0 };
+    hv_evq_drain(&q, pd_h, &c);
     CHECK(c.n == 4 && c.seen[0] == 0 && c.seen[1] == 1 && c.seen[2] == 2 && c.seen[3] == 100);   /* a command pushed by a handler runs after those already queued */
     hv_evq_destroy(&q);
+}
+
+static void t_budget_and_size_cap(void) {
+    HvEvq q; hv_evq_init(&q, 64, 64);
+    for (uint32_t i = 0; i < 10; i++) CHECK(hv_evq_push(&q, &i, 1) == 0);
+    Rec r = {0};
+    CHECK(hv_evq_drain_n(&q, rec_fn, &r, 4) == 4 && hv_evq_size(&q) == 6);          /* the budget stops after 4; the rest stays queued */
+    CHECK(r.seen[3] == 3);
+    CHECK(hv_evq_drain_n(&q, rec_fn, &r, 4) == 4 && r.seen[7] == 7);                /* continues in order */
+    CHECK(hv_evq_drain_n(&q, rec_fn, &r, 0) == 2 && r.seen[9] == 9);                /* 0 = no limit */
+    uint32_t big[32] = {0};
+    CHECK(hv_evq_push(&q, big, 17) == -1);                                          /* 68 bytes > 64-byte cap: refused before any allocation */
+    CHECK(hv_evq_push(&q, big, 0xffffffffu) == -1);                                 /* absurd length from a corrupt command: refused, no huge malloc */
+    CHECK(hv_evq_refused(&q) == 2);
+    CHECK(hv_evq_destroy(&q) == 0);
+}
+
+/* A producer that was refused drains the queue itself while the real consumer is also draining: handlers must never overlap and the global order must hold. */
+typedef struct { _Atomic int in; _Atomic uint32_t overlap; uint32_t last; uint32_t total; int ordered; } Ov;
+static void ov_fn(void *c, const uint32_t *w, uint32_t n) { Ov *o = c; (void)n; if (atomic_fetch_add(&o->in, 1) != 0) atomic_fetch_add(&o->overlap, 1); if (o->total && w[0] != o->last + 1) o->ordered = 0; o->last = w[0]; o->total++; atomic_fetch_sub(&o->in, 1); }
+typedef struct { HvEvq *q; Ov *o; } OvA;
+static void *ov_drainer(void *a) { OvA *x = a; for (int i = 0; i < 20000; i++) hv_evq_drain(x->q, ov_fn, x->o); return NULL; }
+static void t_concurrent_drainers_serialized(void) {
+    HvEvq q; hv_evq_init(&q, 1024, 1u << 20);
+    Ov o = { 0, 0, 0, 0, 1 }; OvA a = { &q, &o };
+    pthread_t d[3]; for (int i = 0; i < 3; i++) pthread_create(&d[i], NULL, ov_drainer, &a);
+    for (uint32_t i = 0; i < 50000;) { if (hv_evq_push(&q, &i, 1) == 0) i++; else hv_evq_drain(&q, ov_fn, &o); }   /* refused producer drains first, then retries: order kept */
+    for (int i = 0; i < 3; i++) pthread_join(d[i], NULL);
+    hv_evq_drain(&q, ov_fn, &o);
+    CHECK(o.total == 50000 && o.ordered && atomic_load(&o.overlap) == 0);
+    CHECK(hv_evq_destroy(&q) == 0);
 }
 
 typedef struct { HvEvq *q; uint32_t id, count; } Prod;
@@ -86,7 +118,7 @@ static void t_pendbits(void) {
 }
 
 int main(void) {
-    t_order_and_ownership(); t_cap_refuses_never_drops(); t_push_during_drain_is_ordered(); t_producers_one_consumer(); t_pendbits();
+    t_order_and_ownership(); t_cap_refuses_never_drops(); t_push_during_drain_is_ordered(); t_budget_and_size_cap(); t_concurrent_drainers_serialized(); t_producers_one_consumer(); t_pendbits();
     printf(g_fail ? "HV_EVQ FAIL (%d)\n" : "HV_EVQ OK\n", g_fail);
     return g_fail != 0;
 }

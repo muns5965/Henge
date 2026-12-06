@@ -11,7 +11,21 @@
 #include "dns_proxy.h"
 #include "machine.h"
 
+/* HV_DNS_GAI: the portable backend (Android / Linux): the lookup is getaddrinfo (bionic's goes through netd, so it follows the active network and its DNS servers; libslirp's own
+   choice reads /etc/resolv.conf, which Android does not have). It answers A and AAAA; every other type gets an empty NOERROR answer (a client then falls back to A / AAAA);
+   a name that does not exist gets NXDOMAIN, a resolver that failed SERVFAIL. Without HV_DNS_GAI the Apple backend (DNSServiceQueryRecord) is used, unchanged. */
+#ifdef HV_DNS_GAI
+#include <netdb.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#ifdef EAI_NODATA
+#define EAI_NODATA_COMPAT EAI_NODATA
+#else
+#define EAI_NODATA_COMPAT (-1000)
+#endif
+#else
 #include <dns_sd.h>
+#endif
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -45,15 +59,20 @@ typedef struct {
     int nans, nodata, failed, done;
 } Query;
 
-static atomic_int inflight, unanswered_in_a_row;
+static atomic_int inflight;
+#ifndef HV_DNS_GAI
+static atomic_int unanswered_in_a_row;
+#endif
 static atomic_ullong answered, handed_back, timed_out;
 #define GIVE_UP 8 /* lookups in a row the resolver took but never answered: back to libslirp for the session */
 
+#ifndef HV_DNS_GAI
 static int64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+#endif
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static void wr16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 8), p[1] = (uint8_t)v; }
@@ -88,6 +107,7 @@ static uint32_t read_name(const uint8_t *m, uint32_t len, uint32_t off, char *ou
     return off;
 }
 
+#ifndef HV_DNS_GAI
 static void DNSSD_API on_record(DNSServiceRef ref, DNSServiceFlags flags, uint32_t ifindex, DNSServiceErrorType err,
                                 const char *fullname, uint16_t rrtype, uint16_t rrclass, uint16_t rdlen,
                                 const void *rdata, uint32_t ttl, void *ctx) {
@@ -113,6 +133,8 @@ static void DNSSD_API on_record(DNSServiceRef ref, DNSServiceFlags flags, uint32
     /* Done at the end of a batch that answered (or said there is nothing); a batch of CNAMEs alone is not the end. */
     if (!more && (q->nans || q->nodata)) q->done = 1;
 }
+
+#endif
 
 static uint16_t ip_checksum(const uint8_t *p, uint32_t n) {
     uint32_t s = 0;
@@ -188,6 +210,44 @@ static void reply(Query *q, int rcode) {
     free(f);
 }
 
+#ifdef HV_DNS_GAI
+static void *lookup(void *arg) {
+    Query *q = arg;
+    int rcode = 0;
+    if (q->qtype == 1 || q->qtype == 28) {
+        char host[1025]; size_t n = strlen(q->name);
+        if (n > 1 && q->name[n - 1] == '.') n--;                              /* the form getaddrinfo takes: no trailing dot */
+        if (n == 0 || n >= sizeof host || memchr(q->name, '\\', n)) rcode = 3;   /* an escaped label (a dot or a control byte inside a label): not a host name */
+        else {
+            memcpy(host, q->name, n); host[n] = 0;
+            struct addrinfo hints; memset(&hints, 0, sizeof hints);
+            hints.ai_family = q->qtype == 1 ? AF_INET : AF_INET6; hints.ai_socktype = SOCK_STREAM;
+            struct addrinfo *res = NULL;
+            int e = getaddrinfo(host, NULL, &hints, &res);
+            if (e == 0) {
+                for (struct addrinfo *r = res; r && q->nans < MAX_ANSWERS; r = r->ai_next) {
+                    Answer *a = &q->ans[q->nans];
+                    if (q->qtype == 1 && r->ai_family == AF_INET) { memcpy(a->rdata, &((struct sockaddr_in *)r->ai_addr)->sin_addr, 4); a->rdlen = 4; }
+                    else if (q->qtype == 28 && r->ai_family == AF_INET6) { memcpy(a->rdata, &((struct sockaddr_in6 *)r->ai_addr)->sin6_addr, 16); a->rdlen = 16; }
+                    else continue;
+                    int dup = 0; for (int i = 0; i < q->nans; i++) if (q->ans[i].rdlen == a->rdlen && !memcmp(q->ans[i].rdata, a->rdata, a->rdlen)) dup = 1;
+                    if (dup) continue;
+                    a->type = q->qtype; a->rclass = 1; a->ttl = 60; q->nans++;
+                }
+                freeaddrinfo(res);
+            } else if (e == EAI_NONAME) rcode = 3;                         /* no such name */
+            else if (e == EAI_NODATA_COMPAT) rcode = 0;                    /* the name exists, nothing of this family */
+            else rcode = 2;                                                /* resolver failure: SERVFAIL */
+        }
+    }                                                                      /* any other type: empty NOERROR */
+    if (rcode == 2) atomic_fetch_add(&timed_out, 1);
+    reply(q, rcode);
+    atomic_fetch_add(&answered, 1);
+    free(q);
+    atomic_fetch_sub(&inflight, 1);
+    return NULL;
+}
+#else
 static void *lookup(void *arg) {
     Query *q = arg;
     DNSServiceRef ref = NULL;
@@ -226,6 +286,8 @@ static void *lookup(void *arg) {
     atomic_fetch_sub(&inflight, 1);
     return NULL;
 }
+
+#endif
 
 int hv_dns_proxy_on(void) {
     return hv_knob[HV_K_DNSPROXY] != 0; /* HV_DNS_PROXY, on unless 0 (machine.c) */

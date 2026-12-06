@@ -64,7 +64,14 @@ static void g7perf_collect(G7PerfSample *s, const HvG7Mem *m, const HvRunnerStat
             g7perf_set(s, f + 3, k[i].contended); g7perf_set(s, f + 4, k[i].hold_max_ns); g7perf_set(s, f + 5, k[i].wait_max_ns);
         }
     }
-    /* GPU drain ledger and write-back (g7-gpu-hold, LAGFX_WB_DIRTY): the library prints them to its own log; it exports no counter this runner can read, so the gpu_* and wb_* fields stay empty here. */
+    /* GPU drain ledger, write-back (g7-gpu-hold, LAGFX_WB_DIRTY), pipeline and framebuffer counters: libapplegfx-vulkan's lock-free snapshot (one relaxed load per field, no lagfx_mu, never waits for a
+       drain). hv_pvg_lite_lagfx_perf is -1 (fields stay empty / null) in a build without lagfx, with a library that lacks lagfx_device_perf_snapshot, or without a library device. After the VM stop the device
+       is gone: the reading captured at its teardown is returned (is_final), so the row at stop still has the last values. */
+    {
+        HvVmapple *gb = hv_vm_board();
+        HvPvgLagfxPerf lp;
+        if (gb && gb->pvg && hv_pvg_lite_lagfx_perf(gb->pvg, &lp) >= 0) g7perf_set_lagfx(s, &lp);
+    }
     {
         HvDiskStats dr, da;
         hv_vm_disk_stats(&dr, &da);

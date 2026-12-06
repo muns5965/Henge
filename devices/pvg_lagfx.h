@@ -6,6 +6,7 @@
 
 #include "gicv3.h"
 #include "hv_wbguard.h"
+#include "pvg_lagfx_perf.h"
 
 /* S7 of docs/gpu-research/implementation-plan.md, first part: the glue between Henge's machine (guest memory, interrupt) and
    libapplegfx-vulkan's device (lagfx_device_t). libapplegfx-vulkan reads the same register layout as devices/pvg_lite.c (primary ring
@@ -37,5 +38,8 @@ void hv_pvg_lagfx_set_wbguard(HvPvgLagfx *g, HvWbGuard *wbg);
 void hv_pvg_lagfx_set_lost_hook(HvPvgLagfx *g, void (*hook)(void *opaque), void *opaque);
 int hv_pvg_lagfx_lost_seen(HvPvgLagfx *g);
 size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap);
+/* The library's performance snapshot (lagfx_device_perf_snapshot) in Henge types. NO lock (not lagfx_mu, not dev_mu): the library reads relaxed counters, so this returns at once even while a drain waits for a fence.
+   Returns 0 live, 1 the reading captured by hv_pvg_lagfx_destroy just before the device was freed, -1 nothing (older library without the symbol, no device, NULL). *out is untouched on -1. */
+int hv_pvg_lagfx_perf(HvPvgLagfx *g, HvPvgLagfxPerf *out);
 
 #endif

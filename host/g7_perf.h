@@ -13,6 +13,10 @@
    Nothing is estimated. A value that is not available in this build / this run is EMPTY in the CSV and null in the JSON (with a reason in the JSON), never 0 and never a guess.
    Cumulative fields (cum=1) also get an interval column name_d = this read - the previous read; it is empty when either read is missing, for the first row, or when the counter went backwards
    (the lock statistics move a count between classes under a reclass, so a read can briefly see one lower).
+   GPU library fields (gpu_*, wb_*): read from libapplegfx-vulkan's lock-free snapshot (lagfx_device_perf_snapshot), cumulative since the library device was created; there is no reset, so an interval
+   column is the work of that 10 s window. The row at stop carries the reading captured when the device was torn down (the library is stopped before the final row; one reading, the last one).
+   A build without lagfx, a library without the symbol, or no device leaves them empty/null. wb_predicted_bytes / wb_rows_target_predicted / wb_saving_predicted_ppm exist only in LAGFX_WB_DIRTY=2
+   and are predictions; the actual saving is wb_saving_actual_ppm (0 in mode 2: the copies stay full).
    Cost: this file is touched once per 10 s on the runner's main thread (one write() of the CSV row, one small file + rename for the JSON, no fsync, no allocation after open). Nothing in it is
    on a hot path; the hot-path side is the relaxed atomic adds that already exist (and the few added in devices/virtio_blk.c). It never touches the guest disks, their flushes or the COW ordering. */
 #include <errno.h>
@@ -26,11 +30,15 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define G7PERF_SCHEMA 1
+#include "../devices/pvg_lagfx_perf.h"   /* plain integers only: the GPU library snapshot in Henge types (no library header needed) */
+
+#define G7PERF_SCHEMA 2   /* 2: appended gpu_submit_n .. gpu_fb_full (the first 137 fields and their order are schema 1; tests/test_g7_perf.c pins both headers) */
 #define G7PERF_KIND_C 'c'
 #define G7PERF_KIND_M 'm'
 #define G7PERF_KIND_P 'p'
 
+#define G7PF_WHY_GPU "the GPU library snapshot is not available: this build has no lagfx, or libapplegfx-vulkan lacks lagfx_device_perf_snapshot, or no device is up"
+#define G7PF_WHY_WB "the write-back counters come from the GPU library snapshot (ARM64 device; none in a build without lagfx or with an older library)"
 /* X(id, kind(C/M/P), cum(0/1), unit, reason-when-null) */
 #define G7PERF_LK(X, c) \
     X(lk_##c##_n, C, 1, count, "device-lock statistics are off (HV_LOCK_STATS=0)") \
@@ -70,21 +78,21 @@
     X(proc_majflt, C, 1, count, "getrusage failed") \
     G7PERF_LK(X, other) G7PERF_LK(X, gpu_doorbell) G7PERF_LK(X, tick) G7PERF_LK(X, pump_copy) G7PERF_LK(X, virtio) G7PERF_LK(X, xhci) G7PERF_LK(X, mmio) \
     G7PERF_LK(X, tick_gpu_poll) G7PERF_LK(X, tick_virtio) G7PERF_LK(X, tick_xhci) G7PERF_LK(X, tick_other) \
-    X(gpu_drain_n, C, 1, count, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_drain_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_fence_wait_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_phase_submit_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_phase_wait_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_phase_finish_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_phase_wb_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_phase_hook_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(gpu_phase_free_ns, M, 1, ns, "the GPU drain ledger (g7-gpu-hold) is printed by libapplegfx-vulkan to its own log only; the library exports no counter API this runner can read") \
-    X(wb_dirty_mode, M, 0, mode, "the write-back mode is known only inside libapplegfx-vulkan (LAGFX_WB_DIRTY)") \
-    X(wb_count, C, 1, count, "write-back counters exist only in libapplegfx-vulkan's own log") \
-    X(wb_actual_bytes, C, 1, bytes, "write-back counters exist only in libapplegfx-vulkan's own log") \
-    X(wb_full_equiv_bytes, C, 1, bytes, "write-back counters exist only in libapplegfx-vulkan's own log") \
-    X(wb_ns, M, 1, ns, "write-back counters exist only in libapplegfx-vulkan's own log") \
-    X(wb_predicted_bytes, P, 1, bytes, "only LAGFX_WB_DIRTY=2 predicts; and the counters exist only in libapplegfx-vulkan's own log") \
+    X(gpu_drain_n, C, 1, count, G7PF_WHY_GPU) \
+    X(gpu_drain_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_fence_wait_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_submit_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_wait_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_finish_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_wb_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_hook_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_free_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(wb_dirty_mode, M, 0, mode, G7PF_WHY_WB) \
+    X(wb_count, C, 1, count, G7PF_WHY_WB) \
+    X(wb_actual_bytes, C, 1, bytes, G7PF_WHY_WB) \
+    X(wb_full_equiv_bytes, C, 1, bytes, G7PF_WHY_WB) \
+    X(wb_ns, M, 1, ns, G7PF_WHY_WB) \
+    X(wb_predicted_bytes, P, 1, bytes, "only LAGFX_WB_DIRTY=2 predicts (a model output, not an observation); " G7PF_WHY_WB) \
     X(wb_saving_actual_ppm, M, 0, ppm, "needs wb_actual_bytes and wb_full_equiv_bytes (saving = 1 - actual/full_equiv, in parts per million)") \
     X(wb_saving_predicted_ppm, P, 0, ppm, "only LAGFX_WB_DIRTY=2 predicts (PREDICTED, not an actual saving); needs wb_predicted_bytes and wb_full_equiv_bytes") \
     G7PERF_DISK(X, disk_root) G7PERF_DISK(X, disk_aux) \
@@ -101,7 +109,29 @@
     X(frames_from_pvg_surface, C, 1, count, "no runner") \
     X(frame_copy_staged, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)") \
     X(frame_copy_inlock, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)") \
-    X(frame_copy_narrow, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)")
+    X(frame_copy_narrow, C, 1, count, "this build has no pvg_lite display device (frame copies are done by the GPU library)") \
+    X(gpu_submit_n, C, 1, count, G7PF_WHY_GPU) \
+    X(gpu_phase_exec_end_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_resolve_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_pipe_build_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_phase_pipe_fail_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_pipe_create_n, C, 1, count, G7PF_WHY_GPU) \
+    X(gpu_pipe_fail_n, C, 1, count, G7PF_WHY_GPU) \
+    X(gpu_sub_decode_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_sync_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_record_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_desc_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_fb_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_gmem_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_log_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_exec_end_ns, M, 1, ns, G7PF_WHY_GPU) \
+    X(gpu_sub_other_ns, M, 1, ns, "derived: gpu_drain_ns - the eight gpu_sub_*_ns; empty when an input is missing or the sum exceeds the drain total (a drain was running between two reads)") \
+    X(gpu_fb_created, C, 1, count, "no legacy render-pass framebuffer cache on this device (dynamic rendering has no framebuffers), or " G7PF_WHY_GPU) \
+    X(gpu_fb_reuse_hits, C, 1, count, "no legacy render-pass framebuffer cache on this device (a reuse and a cache hit are the same event), or " G7PF_WHY_GPU) \
+    X(gpu_fb_full, C, 1, count, "no legacy render-pass framebuffer cache on this device, or " G7PF_WHY_GPU) \
+    X(wb_rows_full_equiv, C, 1, count, "rows are counted only with LAGFX_WB_DIRTY=1 or 2; " G7PF_WHY_WB) \
+    X(wb_rows_target_actual, C, 1, count, "rows the dirty tracking selected and the copy really moved: LAGFX_WB_DIRTY=1 only; " G7PF_WHY_WB) \
+    X(wb_rows_target_predicted, P, 1, count, "rows mode 1 WOULD copy: LAGFX_WB_DIRTY=2 only, a model output (the copies stay full); " G7PF_WHY_WB)
 
 enum {
 #define X(id, k, cum, unit, why) G7PF_##id,
@@ -134,6 +164,48 @@ static inline void g7perf_derive(G7PerfSample *s) {
         g7perf_set(s, G7PF_wb_saving_actual_ppm, (uint64_t)(((unsigned __int128)(full - s->v[G7PF_wb_actual_bytes]) * 1000000u) / full));
     if (s->has[G7PF_wb_dirty_mode] && s->v[G7PF_wb_dirty_mode] == 2 && s->has[G7PF_wb_predicted_bytes] && s->v[G7PF_wb_predicted_bytes] <= full)
         g7perf_set(s, G7PF_wb_saving_predicted_ppm, (uint64_t)(((unsigned __int128)(full - s->v[G7PF_wb_predicted_bytes]) * 1000000u) / full));
+}
+
+/* gpu_sub_other_ns = gpu_drain_ns - the eight exclusive sub-phases. The drain total is added when a drain ENDS while the sub-phases accrue during it, so a read that lands inside a drain can see
+   sum > drain: that read gets NO value (empty), never a clamped one. */
+static inline void g7perf_derive_gpu(G7PerfSample *s) {
+    s->has[G7PF_gpu_sub_other_ns] = 0;
+    if (!s->has[G7PF_gpu_drain_ns]) return;
+    uint64_t sum = 0;
+    for (int i = G7PF_gpu_sub_decode_ns; i <= G7PF_gpu_sub_exec_end_ns; i++) { if (!s->has[i]) return; sum += s->v[i]; }
+    if (sum > s->v[G7PF_gpu_drain_ns]) return;
+    g7perf_set(s, G7PF_gpu_sub_other_ns, s->v[G7PF_gpu_drain_ns] - sum);
+}
+
+/* Maps the GPU library snapshot into the sample: a group the library did not flag valid stays unset (empty / null). Counters are cumulative since the library device was created; the row at stop
+   carries the last reading (is_final: captured when the device was torn down, which happens before the final row). gpu_fence_wait_ns and gpu_phase_wait_ns are the same measurement (x_wait). */
+static inline void g7perf_set_lagfx(G7PerfSample *s, const HvPvgLagfxPerf *l) {
+    if (!l) return;
+    if (l->have_hold) {
+        g7perf_set(s, G7PF_gpu_drain_n, l->drain_n); g7perf_set(s, G7PF_gpu_drain_ns, l->drain_ns);
+        g7perf_set(s, G7PF_gpu_fence_wait_ns, l->fence_wait_ns); g7perf_set(s, G7PF_gpu_phase_wait_ns, l->fence_wait_ns);
+        g7perf_set(s, G7PF_gpu_phase_submit_ns, l->submit_ns); g7perf_set(s, G7PF_gpu_submit_n, l->submit_n);
+        g7perf_set(s, G7PF_gpu_phase_finish_ns, l->finish_ns); g7perf_set(s, G7PF_gpu_phase_wb_ns, l->f_wb_ns);
+        g7perf_set(s, G7PF_gpu_phase_hook_ns, l->f_hook_ns); g7perf_set(s, G7PF_gpu_phase_free_ns, l->f_free_ns);
+        g7perf_set(s, G7PF_gpu_phase_exec_end_ns, l->exec_end_ns); g7perf_set(s, G7PF_gpu_phase_resolve_ns, l->resolve_ns);
+        g7perf_set(s, G7PF_gpu_phase_pipe_build_ns, l->pipe_build_ns); g7perf_set(s, G7PF_gpu_phase_pipe_fail_ns, l->pipe_fail_ns);
+        g7perf_set(s, G7PF_gpu_pipe_create_n, l->pipe_create_n); g7perf_set(s, G7PF_gpu_pipe_fail_n, l->pipe_fail_n);
+        for (int i = 0; i < 8; i++) g7perf_set(s, G7PF_gpu_sub_decode_ns + i, l->sub_ns[i]);   /* decode sync record desc fb gmem log exec_end: consecutive ids */
+    }
+    if (l->have_wb) {
+        g7perf_set(s, G7PF_wb_count, l->wb_count); g7perf_set(s, G7PF_wb_actual_bytes, l->wb_actual_bytes);
+        g7perf_set(s, G7PF_wb_full_equiv_bytes, l->wb_full_equiv_bytes); g7perf_set(s, G7PF_wb_ns, l->wb_ns);
+    }
+    if (l->have_wb_mode) g7perf_set(s, G7PF_wb_dirty_mode, l->wb_dirty_mode);
+    if (l->have_wb_rows) {
+        g7perf_set(s, G7PF_wb_rows_full_equiv, l->wb_rows_full_equiv);
+        if (l->have_wb_mode && l->wb_dirty_mode == 1) g7perf_set(s, G7PF_wb_rows_target_actual, l->wb_rows_target);
+        if (l->have_wb_mode && l->wb_dirty_mode == 2 && l->have_wb_predicted) g7perf_set(s, G7PF_wb_rows_target_predicted, l->wb_rows_target);
+    }
+    if (l->have_wb_predicted && l->have_wb_mode && l->wb_dirty_mode == 2) g7perf_set(s, G7PF_wb_predicted_bytes, l->wb_predicted_bytes);
+    if (l->have_fb) { g7perf_set(s, G7PF_gpu_fb_created, l->fb_created); g7perf_set(s, G7PF_gpu_fb_reuse_hits, l->fb_reuse_hits); g7perf_set(s, G7PF_gpu_fb_full, l->fb_full); }
+    g7perf_derive_gpu(s);
+    g7perf_derive(s);
 }
 
 /* ---- text output ---- */

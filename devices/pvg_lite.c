@@ -697,6 +697,14 @@ uint64_t hv_pvg_lite_snap_stats(HvPvgLite *p, uint64_t *open, uint64_t *torn) {
 int hv_pvg_lite_snap_held(HvPvgLite *p) { return p && p->snap != NULL; }
 
 uint64_t hv_pvg_lite_live_narrow_count(HvPvgLite *p) { return p ? atomic_load(&p->live_narrow) : 0; }
+int hv_pvg_lite_lagfx_perf(HvPvgLite *p, HvPvgLagfxPerf *out) {
+#ifdef HV_WITH_LAGFX
+    return p && p->lagfx ? hv_pvg_lagfx_perf(p->lagfx, out) : -1;
+#else
+    (void)p; (void)out;
+    return -1;
+#endif
+}
 
 int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
     if (need_out) *need_out = 0;

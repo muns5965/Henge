@@ -24,6 +24,12 @@
 #define HV_BLK_VECTORED_DEFAULT 1   /* ON: tools/disk-vec-test.sh (equivalence with the per-segment path incl. EINTR / short transfers, cow ordering) passes */
 #endif
 
+static inline uint64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
 #define S_OK 0
 #define S_IOERR 1
 #define S_UNSUPP 2
@@ -43,6 +49,7 @@ static int seg_io(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t o
         if (n > len) n = len;
         void *p = hv_phys_ptr(b->vio.m, g->addr + off, n);
         if (!p) return -1;
+        __atomic_add_fetch(&b->perf.guest_segments, 1, __ATOMIC_RELAXED);
         int r = writable ? hv_disk_read(b->disk, disk_off, p, n) : hv_disk_write(b->disk, disk_off, p, n);
         if (writable && r == 0) hv_dma_written(b->vio.m, g->addr + off, n);
         if (r != 0) return -1;
@@ -77,6 +84,7 @@ static int seg_io_v(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t
         len -= n;
         off = 0;
     }
+    __atomic_add_fetch(&b->perf.guest_segments, (uint64_t)k, __ATOMIC_RELAXED);
     int r = 0;
     if (k) r = writable ? hv_disk_readv(b->disk, disk_off, iov, k) : hv_disk_writev(b->disk, disk_off, iov, k);
     if (writable)
@@ -86,7 +94,27 @@ static int seg_io_v(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t
 
 static int blk_io(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t off, uint64_t disk_off, uint32_t len) {
     __atomic_add_fetch(&b->io_reqs, 1, __ATOMIC_RELAXED);
-    return b->vectored ? seg_io_v(b, e, writable, off, disk_off, len) : seg_io(b, e, writable, off, disk_off, len);
+    __atomic_add_fetch(&b->perf.guest_requests, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(writable ? &b->perf.guest_read_bytes : &b->perf.guest_write_bytes, (uint64_t)len, __ATOMIC_RELAXED);
+    uint64_t t0 = now_ns();
+    int rc = b->vectored ? seg_io_v(b, e, writable, off, disk_off, len) : seg_io(b, e, writable, off, disk_off, len);
+    __atomic_add_fetch(&b->perf.io_ns, now_ns() - t0, __ATOMIC_RELAXED);
+    return rc;
+}
+
+static void perf_max(uint64_t *a, uint64_t v) {
+    uint64_t c = __atomic_load_n(a, __ATOMIC_RELAXED);
+    while (c < v && !__atomic_compare_exchange_n(a, &c, v, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { }
+}
+
+void hv_virtio_blk_perf(const HvVirtioBlk *b, HvBlkPerf *out) {
+    memset(out, 0, sizeof *out);
+    if (!b) return;
+    const HvBlkPerf *p = &b->perf;
+#define L_(f) out->f = __atomic_load_n(&p->f, __ATOMIC_RELAXED)
+    L_(guest_requests); L_(guest_segments); L_(guest_read_bytes); L_(guest_write_bytes); L_(flush_requests);
+    L_(io_ns); L_(service_ns); L_(service_max_ns); L_(latency_ns); L_(latency_max_ns); L_(completed);
+#undef L_
 }
 
 void hv_virtio_blk_set_vectored(HvVirtioBlk *b, int on) { if (b) b->vectored = on != 0; }
@@ -218,8 +246,15 @@ static void *worker(void *opaque) {
         __atomic_add_fetch(&g_vblk_inflight, 1, __ATOMIC_RELAXED);
         int wd_site = fence ? HV_WD_VBLK_FLUSH : HV_WD_VBLK_REQ;   /* diagnostic timing only */
         uint64_t wd_h = hv_wd_begin(wd_site);
+        uint64_t pf0 = now_ns();   /* performance counters (HvBlkPerf): two clock reads per request */
         if (handle(b, &r->e, &r->written) != 0) r->written = 0;
+        uint64_t pf1 = now_ns();
         hv_wd_end(wd_site, wd_h);
+        __atomic_add_fetch(&b->perf.service_ns, pf1 - pf0, __ATOMIC_RELAXED);
+        perf_max(&b->perf.service_max_ns, pf1 - pf0);
+        if (r->t_submit_ns && pf1 >= r->t_submit_ns) { __atomic_add_fetch(&b->perf.latency_ns, pf1 - r->t_submit_ns, __ATOMIC_RELAXED); perf_max(&b->perf.latency_max_ns, pf1 - r->t_submit_ns); }
+        if (fence) __atomic_add_fetch(&b->perf.flush_requests, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&b->perf.completed, 1, __ATOMIC_RELAXED);
         __atomic_sub_fetch(&g_vblk_inflight, 1, __ATOMIC_RELAXED);
         __atomic_add_fetch(&g_vblk_done, 1, __ATOMIC_RELAXED);
         if (stats) {
@@ -267,6 +302,7 @@ static void notify(HvVirtio *v, int q) {
         }
         if (got == 0) break;
         r->q = q;
+        r->t_submit_ns = now_ns();
         pthread_mutex_lock(&b->mu);
         __atomic_store_n(&b->submitted, b->submitted + 1, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&b->mu);

@@ -21,11 +21,21 @@ typedef struct HvVblkReq {
     HvVirtqElem e;
     int q;
     uint32_t written;
+    uint64_t t_submit_ns; /* CLOCK_MONOTONIC ns when the CPU thread handed it to the workers (completion latency start; statistics only) */
     int done;            /* a worker finished it (CPU thread pushes it) */
     int pushed;          /* in the used ring (the slot is free once all before it are too) */
 } HvVblkReq;
 
 #define HV_VBLK_WORKERS 4 /* requests in flight at once: the guest queues many, and each waits on the host disk */
+
+/* Per-device performance counters (host/g7_perf.h reads them every 10 s). All are written with relaxed atomic adds by the workers and read with relaxed loads: they are counters / clock
+   measurements only and never influence a request. guest_* = what the guest asked for (counted when the request starts being handled, even if it later fails). io_ns = time inside the
+   host data I/O of T_IN/T_OUT requests (pread/pwrite family). service_ns = whole handle() time of every request (incl. flushes). latency_ns = from the CPU thread handing the request over to the
+   worker having finished handling it (queue wait + service; it does NOT include the used-ring publication or the guest's interrupt latency). *_max_ns are the largest single values since start. */
+typedef struct HvBlkPerf {
+    uint64_t guest_requests, guest_segments, guest_read_bytes, guest_write_bytes, flush_requests;
+    uint64_t io_ns, service_ns, service_max_ns, latency_ns, latency_max_ns, completed;
+} HvBlkPerf;
 
 typedef struct HvVirtioBlk {
     HvVirtio vio;
@@ -44,6 +54,7 @@ typedef struct HvVirtioBlk {
     pthread_t worker[HV_VBLK_WORKERS];
     int vectored;        /* 1: one hv_disk_readv/writev per request; 0: one call per descriptor segment (the earlier behaviour) */
     uint64_t io_reqs;    /* T_IN/T_OUT requests handled (atomic) */
+    HvBlkPerf perf;      /* see HvBlkPerf; relaxed atomics */
     int stopping, workers_started, workers_exited, stop_failed;
 } HvVirtioBlk;
 
@@ -54,6 +65,8 @@ void hv_virtio_blk_poll(HvVirtioBlk *b);
 void hv_virtio_blk_set_vectored(HvVirtioBlk *b, int on);
 /* Process-wide choice for disks created after the call (0 = per-segment path, 1 = vectored, -1 = leave the compiled default). Call before the machine exists. */
 void hv_virtio_blk_set_default_vectored(int on);
+/* A consistent-enough copy of the performance counters (each field a relaxed load; fields may be from slightly different instants). NULL b: all zero. */
+void hv_virtio_blk_perf(const HvVirtioBlk *b, HvBlkPerf *out);
 /* Tests: wait for the worker to finish everything submitted, then publish it. */
 void hv_virtio_blk_drain(HvVirtioBlk *b);
 /* After CPUs stop: finish submitted DMA and join workers before disk flush/free. */

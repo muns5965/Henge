@@ -740,6 +740,7 @@ public final class G7CloneBoot {
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
             cmd.add("--ram-mb"); cmd.add(String.valueOf(RAM_MB)); cmd.add("--cpus"); cmd.add(String.valueOf(validCpus(cpus) ? cpus : CPUS)); cmd.add("--disk-vectored"); cmd.add(validDiskVectored(diskVectored) ? diskVectored : "0"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
+            cmd.add("--perf-dir"); cmd.add(new File(filesDir, rid.perfDirName()).getPath());   // g7_perf.csv + g7_perf_summary.json of this run (host/g7_perf.h): small, independent of the 2+6 MiB log cap, put into the crash export
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (screenHistory) { cmd.add("--screen-history-dir"); cmd.add(new File(filesDir, "g7_screen_history_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }
             if (frameCapture) { cmd.add("--frame-capture-dir"); cmd.add(new File(filesDir, "g7_frame_capture_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }

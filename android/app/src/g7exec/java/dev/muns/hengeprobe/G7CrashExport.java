@@ -19,7 +19,7 @@ import java.util.zip.ZipOutputStream;
  */
 final class G7CrashExport {
     private G7CrashExport() {}
-    static final int MAX_CBOOT = 3, MAX_REFUSED = 10;                    // newest VM logs taken
+    static final int MAX_CBOOT = 3, MAX_REFUSED = 10, MAX_PERF = 3;                    // newest VM logs taken
     static final long MAX_LOG_BYTES = 8L * 1024 * 1024; // one VM log is cut to its LAST 8 MiB (the end is where a death shows)
     static final String PREFIX = "g7_crash_export_";
 
@@ -52,6 +52,9 @@ final class G7CrashExport {
         List<File> refused = G7StartRefusal.all(filesDir); if (refused.size() > MAX_REFUSED) refused = new ArrayList<>(refused.subList(refused.size() - MAX_REFUSED, refused.size()));
         m.append("start_refusals=").append(refused.size()).append(refused.isEmpty() ? " (none recorded: no boot request was refused before the VM started)" : " (g7_start_refused_*: the request was refused BEFORE a VM log existed; not crashes)").append('\n');
         for (File f : refused) m.append("start_refusal_file=").append(f.getName()).append(" bytes=").append(f.length()).append('\n');
+        List<File> perfs = newestPerfDirs(filesDir, MAX_PERF);   // the runner's independent perf files (g7_perf_<stamp>/g7_perf.csv, g7_perf_summary.json): small, and not subject to the VM log's size cap
+        m.append("perf_dirs=").append(perfs.size()).append(perfs.isEmpty() ? " (none: no run since this feature, or the runner could not make the folder)" : " (g7_perf_<stamp>/: g7_perf.csv per 10 s + g7_perf_summary.json, rewritten atomically; counters/measured values, empty/null = not available)").append('\n');
+        for (File d : perfs) for (String leaf : PERF_FILES) { File f = new File(d, leaf); m.append("perf_file=").append(d.getName()).append('/').append(leaf).append(f.isFile() ? " bytes=" + f.length() : " MISSING").append('\n'); }
         m.append("note=originals are not deleted or changed; a native crash is only visible as a CRASH_NATIVE line in exit-info.txt and, when the system gave one, a tombstone\n");
         G7ExecDumpExport.Tally t = new G7ExecDumpExport.Tally();
         try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(zip.toPath(), StandardOpenOption.CREATE_NEW))) {
@@ -62,6 +65,7 @@ final class G7CrashExport {
             for (File f : tombs) G7ExecDumpExport.putFile(z, "g7exitinfo/" + f.getName(), f, t);
             for (File f : cboots) putTail(z, "logs/" + f.getName(), f, t);
             for (File f : refused) G7ExecDumpExport.putFile(z, "refused/" + f.getName(), f, t);
+            for (File d : perfs) for (String leaf : PERF_FILES) { File f = new File(d, leaf); if (f.isFile()) G7ExecDumpExport.putFile(z, "perf/" + d.getName() + "/" + leaf, f, t); }   // read-only; the .tmp of an interrupted rewrite is not taken
             G7ExecDumpExport.put(z, G7ExecDumpExport.MEMBERS, t.text().getBytes(StandardCharsets.UTF_8));
             r.members = 1;
         } catch (IOException | RuntimeException e) {
@@ -74,6 +78,15 @@ final class G7CrashExport {
     }
 
     private static String present(File f) { return f.isFile() ? "present " + f.length() + " bytes" : "MISSING (file does not exist)"; }
+
+    static final String[] PERF_FILES = { "g7_perf.csv", "g7_perf_summary.json" };
+    /** The newest `max` g7_perf_<13 digits> folders (by name = by run start). */
+    static List<File> newestPerfDirs(File filesDir, int max) {
+        File[] l = filesDir.listFiles((d, n) -> n.matches("g7_perf_[0-9]{13}") && new File(d, n).isDirectory());
+        if (l == null) return new ArrayList<>();
+        Arrays.sort(l, Comparator.comparing(File::getName).reversed());
+        return new ArrayList<>(Arrays.asList(l).subList(0, Math.min(max, l.length)));
+    }
 
     static List<File> newestCboot(File filesDir, int max) {
         File[] l = filesDir.listFiles((d, n) -> n.matches("g7_cboot_[0-9]{13}\\.txt"));

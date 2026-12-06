@@ -49,6 +49,7 @@
 #include "virtio_input.h"
 #include "g7_mem.h"
 #include "virtio_blk.h"
+#include "g7_perf_runner.h"
 #include "hv_lockstat.h"
 #include "g7_lat.h"
 #include "g7_diag.h"
@@ -205,6 +206,9 @@ static void boot_env_auto_phase(const char *phase, const char *extra, int disk_f
     fflush(stdout);
     printf("g7-bootenv-phase: %s end rc=%d ms=%lld\n", phase, xr, (long long)((now() - t0) * 1000.0)); fflush(stdout);
 }
+static G7Perf g_perf;   /* --perf-dir: independent performance statistics files (host/g7_perf.h); off unless the option is given */
+static G7PerfSample g_perf_s;
+static int g_perf_err_said;
 static G7Nv g_nv;   /* NVRAM observer state (host/g7_nvram.h) */
 static int g_xhci_intr0;   /* --xhci-intr-zero: QEMU vmapple conditional-intr-mapping equivalent (every xHCI event on interrupter 0), default OFF, UNVERIFIED on this guest */
 static int g_boot_env_export;   /* --boot-env-export: read-only export of the clone's disk/AUX boot environment (host/g7_bootenv.h), then exit; no machine is created (default OFF) */
@@ -495,6 +499,7 @@ static void frame_capture_final(void) {
 int main(int argc, char **argv) {
     g_boot_t0 = now();
     const char *shm_path = NULL, *rom = NULL, *clone_dir = NULL, *ecid_dir = NULL, *cow_dir = NULL; HvClone cl; HvCowClone cc; int is_cow = 0;
+    const char *perf_dir = NULL;   /* --perf-dir */
     const char *boot_mode = "normal";   /* --boot-mode: only "normal" is confirmed (nothing is changed); "recovery" and "auto" are accepted as names but refused below: no boot-mode variable/option is confirmed for this guest (docs/research/recovery-boot-selection.md) */
     int direct = 0;   /* --direct: boot the restored ORIGINAL pair (no copy), see hv_direct_open */
     int disk_vectored = 0;   /* DEFAULT 0 (earlier per-segment path) until the vectored path is verified on a device */
@@ -515,6 +520,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--screen-history-dir") && more) { const char *d = argv[++i]; if (hv_sh_init(&g_sh, d, g_sh.interval_ms ? g_sh.interval_ms : HV_SH_DEFAULT_INTERVAL_MS, g_sh.max_files ? g_sh.max_files : HV_SH_DEFAULT_MAX_FILES, 0) != 0) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-dir needs a folder name\n"); return 2; } g_sh_on = 1; }
         else if (!strcmp(argv[i], "--screen-history-ms") && more) { long v = atol(argv[++i]); if (v < 250 || v > 600000) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-ms must be 250..600000 (default 1000)\n"); return 2; } sh_ms = (unsigned)v; }
         else if (!strcmp(argv[i], "--screen-history-max") && more) { long v = atol(argv[++i]); if (v < 1 || v > 500) { fprintf(stderr, "ui_runner_vm_clone: --screen-history-max must be 1..500 (default 60)\n"); return 2; } sh_max = (unsigned)v; }
+        else if (!strcmp(argv[i], "--perf-dir") && more) perf_dir = argv[++i];   /* default OFF: g7_perf.csv + g7_perf_summary.json (host/g7_perf.h) in this folder, independent of the app's log cap */
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
@@ -534,7 +540,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --disk-vectored --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --disk-vectored --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir --perf-dir)\n", argv[i]);
             return 2;
         }
     }
@@ -817,6 +823,12 @@ int main(int argc, char **argv) {
     const char *why_stop = "quit", *stop_kind = "requested-quit";
     char reason_txt[700];   /* outlives the loop: why_stop may point at it after the break */
     double tstart = now(), next_frame = 0, next_mem = 0; unsigned nmem = 0;
+    if (perf_dir) {   /* a folder that cannot be made only switches the statistics off: the run itself goes on as before */
+        struct timespec rt; clock_gettime(CLOCK_REALTIME, &rt);
+        if (g7perf_open(&g_perf, perf_dir, (uint64_t)(tstart * 1000.0), (uint64_t)rt.tv_sec * 1000 + (uint64_t)rt.tv_nsec / 1000000) == 0) printf("g7-perf: on, files g7_perf.csv and g7_perf_summary.json in the --perf-dir folder every 10 s and at stop (counters / measured values only; empty = not available)\n");
+        else printf("g7-perf: OFF, the --perf-dir folder could not be prepared (errno %d); the run continues without these files\n", errno);
+        fflush(stdout);
+    }
     HvG7DPrev diag_prev; hv_g7d_prev_init(&diag_prev);
     char inl[256]; size_t ll = 0; long ignored = 0;
     for (;;) {
@@ -913,6 +925,7 @@ int main(int argc, char **argv) {
                 if (hv_knob[HV_K_JITREL]) printf("g7-jit-release: t=%llus enabled=1 (HV_JIT_RELEASE; dead code pages are given back at each whole flush) calls=%llu released_mb=%.0f refused=%llu\n", (unsigned long long)(t - tstart), (unsigned long long)js->jit_release_calls, (double)js->jit_release_bytes / (1 << 20), (unsigned long long)js->jit_release_fail);
                 pf = js->block_flushes; preq = js->flush_requests; pfull = js->flush_full; pdrop = js->flushed_blocks; pmaj = maj;
             }
+            if (g_perf.on) { HvRunnerStats prs; hv_runner_stats(g_run, &prs); g7perf_collect(&g_perf_s, &m, &prs); if (g7perf_tick(&g_perf, (uint64_t)(now() * 1000.0), &g_perf_s, 0, NULL) != 0 && !g_perf_err_said) { g_perf_err_said = 1; printf("g7-perf: a write failed (errno %d); the files may be incomplete, the run is not affected\n", errno); } }
             fflush(stdout); nmem++; next_mem = t + 10.0;
         }
     }
@@ -943,6 +956,11 @@ int main(int argc, char **argv) {
     disk_counters_line(confirmed ? "at stop (after the final flush; a guest SYSTEM_RESET stop included)" : "at stop (stop NOT confirmed)");
     g7nv_summary(&g_nv);   /* one line: what the guest asked of the aux disk (where its NVRAM lives) during this run */
     status_line("final");
+    if (g_perf.on) {   /* the last interval, after the final flush: the disk counters then include everything the guest asked for; "final" = 1 in both files */
+        HvG7Mem fm; hv_g7m_sample(&fm); HvRunnerStats prs; hv_runner_stats(g_run, &prs); g7perf_collect(&g_perf_s, &fm, &prs);
+        if (g7perf_tick(&g_perf, (uint64_t)(now() * 1000.0), &g_perf_s, 1, stop_kind) != 0) printf("g7-perf: the final write failed (errno %d)\n", errno);
+        else printf("g7-perf: final row and summary written\n");
+    }
     { char ls[420]; if (hv_lat_summary(&g_lat, ls, sizeof ls) > 0) fputs(ls, stdout); }
     printf("ui_runner_vm_clone RESULT: %s (%s), ignored input lines %ld\n", confirmed ? "stopped, confirmed" : "STOP NOT CONFIRMED within the wait; ending the process anyway", why_stop, ignored);
     /* Structured end result for the app (appended AFTER macos_boot=..., so the app's older pattern, which ends in ".*$", still matches). outcome says what the app may do next: only a

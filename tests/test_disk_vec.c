@@ -234,6 +234,10 @@ static void part_b(int cow, int inject, int rounds) {
         memcpy(g_ram, snap, end + 4096);
         g_ndma = 0; int rc_n = handle(&bn, &e, &w_n);
         if (rc_o != rc_n || w_o != w_n || memcmp(ram_o, g_ram, end + 4096)) bad = 1;
+        if (!bad && rc_o == 0 && rc_n == 0) {   /* HvBlkPerf (the perf files' disk counters): one request, the data segments, the bytes the guest asked for; the same on both paths */
+            uint64_t sg = (uint64_t)(e.nseg - 2), rb = type == T_IN ? tot : 0, wb = type == T_OUT ? tot : 0; HvBlkPerf po, pn; hv_virtio_blk_perf(&bo, &po); hv_virtio_blk_perf(&bn, &pn);
+            if (po.guest_requests != 1 || pn.guest_requests != 1 || po.guest_segments != sg || pn.guest_segments != sg || po.guest_read_bytes != rb || pn.guest_read_bytes != rb || po.guest_write_bytes != wb || pn.guest_write_bytes != wb || po.io_ns == 0 || pn.io_ns == 0) bad = 5;
+        }
         if (g_ndma != nd_o) bad = 2;
         else for (int i = 0; i < nd_o; i++) if (dlog[i].pa != g_dma[i].pa || dlog[i].len != g_dma[i].len) { bad = 2; break; }
         if (it % 97 == 96 && !bad && !same_state(&o, &n)) bad = 3;

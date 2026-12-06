@@ -65,6 +65,11 @@ public class G7CloneBootTest {
             check("the stalled write finishes after release", !w.isAlive());
           }
           { java.util.List<String> cmd = java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r");
+            check("runner: default driver, no internet", G7CloneBoot.runnerName(false, false).equals(G7CloneBoot.LIB_NAME));
+            check("runner: default driver + guest internet is the _net runner", G7CloneBoot.runnerName(false, true).equals(G7CloneBoot.LIB_NAME_NET));
+            check("runner: Turnip, no internet", G7CloneBoot.runnerName(true, false).equals(G7CloneBoot.LIB_NAME_TU));
+            check("runner: Turnip + guest internet is the _net_tu runner", G7CloneBoot.runnerName(true, true).equals(G7CloneBoot.LIB_NAME_NET_TU));
+            check("the four runner names are distinct", new java.util.HashSet<>(java.util.Arrays.asList(G7CloneBoot.LIB_NAME, G7CloneBoot.LIB_NAME_NET, G7CloneBoot.LIB_NAME_TU, G7CloneBoot.LIB_NAME_NET_TU)).size() == 4);
             { java.util.Map<String, String> c0 = new java.util.HashMap<>(); c0.put("LAGFX_ARM64_COMPUTE", "1"); boolean og = G7CloneBoot.gpuExec; G7CloneBoot.computeExp = false; G7CloneBoot.gpuExec = true; G7CloneBoot.lagfxEnv(c0, cmd);
               check("compute OFF removes an inherited LAGFX_ARM64_COMPUTE", !c0.containsKey("LAGFX_ARM64_COMPUTE") && !c0.containsKey("LAGFX_ARM64_COMPUTE_TEX") && G7CloneBoot.lastGpuNote.contains("compute=OFF (unset)"));
               java.util.Map<String, String> c1 = new java.util.HashMap<>(); G7CloneBoot.computeExp = true; G7CloneBoot.lagfxEnv(c1, cmd);

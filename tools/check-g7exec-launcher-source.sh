@@ -36,7 +36,8 @@ x=$(grep -nE '\.delete\(|renameTo|Files\.(delete|move)|RandomAccessFile\(.*"rw"|
 [ "$(grep -c 'Files.newOutputStream' "$L")" = 1 ] || bad "exactly one output stream (the run log)"
 grep -q 'Files.newOutputStream(log.toPath(), StandardOpenOption.CREATE_NEW' "$L" || bad "the run log must be opened with CREATE_NEW"
 x=$(grep -nE 'FileOutputStream|FileWriter|StandardOpenOption.(APPEND|TRUNCATE_EXISTING)' "$L"); [ -z "$x" ] || { bad "a way to append to or overwrite a file:"; echo "$x"; }
-# every CheckBox the boot dialog creates (shortBox) must be attached to the dialog: regroupBootDialog only places views that are children of `box`
+# every CheckBox the boot dialog creates (shortBox) must be attached to the dialog: regroupBootDialog only places views that are children of `box`, so a created-but-never-added
+# option is silently invisible (guest internet + vertex format 9 were, in 7d79b90)
 for cb in $(grep -oE 'final CheckBox [A-Za-z0-9_]+ = shortBox' "$A" | awk '{print $3}'); do
   grep -qE "box\.addView\($cb\)" "$A" || bad "CheckBox $cb is created but never added to the boot dialog box (box.addView($cb))"
 done

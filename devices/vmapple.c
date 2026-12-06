@@ -20,6 +20,7 @@
 #include <time.h>
 
 #include "timer.h"
+#include "hv_lockstat.h"
 
 #define ROM_SIZE 0x00100000ull
 
@@ -232,25 +233,37 @@ static uint64_t tick_locked(HvMachine *m, HvCpu *cpu) {
     HvVmapple *b = m->tick_opaque;
     uint64_t deadline = hv_timer_update(b->gic, cpu);
     if (cpu->index != 0) return deadline; /* the others only have their own timers to look after */
+    uint64_t s0 = hv_lk_sub_begin();   /* tick sub-section timing (core/hv_lockstat.h): what the tick's hold is spent on; not extra hold time */
     hv_pl031_tick(b->rtc);
     if (b->poll) b->poll();
+    hv_lk_sub_end(HV_LK_SUB_OTHER, s0);
+    s0 = hv_lk_sub_begin();
     hv_pvg_lite_poll(b->pvg);
+    hv_lk_sub_end(HV_LK_SUB_GPUPOLL, s0);
+    s0 = hv_lk_sub_begin();
     hv_virtio_blk_poll(b->root_blk);
     hv_virtio_blk_poll(b->aux_blk);
+    hv_lk_sub_end(HV_LK_SUB_VIRTIO, s0);
+    s0 = hv_lk_sub_begin();
     hv_xhci_poll(b->usb);
+    hv_lk_sub_end(HV_LK_SUB_XHCI, s0);
+    s0 = hv_lk_sub_begin();
     hv_virtio_input_poll(b->keyboard);
     hv_virtio_input_poll(b->mouse);
     hv_virtio_snd_poll(b->snd);
     hv_virtio_usb_poll(b->vusb);
     hv_virtio_balloon_poll(b->balloon);
+    hv_lk_sub_end(HV_LK_SUB_VIRTIO, s0);
+    s0 = hv_lk_sub_begin();
     hv_bdif_poll(b->bdif);
+    hv_lk_sub_end(HV_LK_SUB_OTHER, s0);
     return deadline; /* every GIC state change already updated the CPU's lines */
 }
 
 /* Devices and the GIC are shared by the CPUs: one at a time. */
 static uint64_t tick(HvMachine *m, HvCpu *cpu) {
     if (cpu->index != 0) return hv_timer_update(((HvVmapple *)m->tick_opaque)->gic, cpu); /* its own timer: the GIC's lock only */
-    hv_dev_lock(m);
+    hv_dev_lock_cls(m, HV_LK_TICK);
     uint64_t deadline = tick_locked(m, cpu);
     hv_dev_unlock(m);
     return deadline;

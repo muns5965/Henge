@@ -125,7 +125,7 @@ public final class G7CloneBoot {
     /** After the ordinary cap is reached only the periodic statistics lines (and the runner's VERDICT / RESULT) are still written, up to this many more bytes: the 2 MiB cap alone ended wd-cpu / g7-jit / g7-mem / stats at 390-680 s of 900-2347 s runs (three device logs), so the late part of a long run had no CPU / JIT / memory numbers. */
     static final int PERIODIC_EXTRA_BYTES = 6 * 1024 * 1024;
     static boolean periodicLine(String t) {
-        return t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("stats")
+        return t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("g7-lock") || t.startsWith("stats")
                 || t.startsWith("ui_runner_vm_clone VERDICT:") || t.startsWith("ui_runner_vm_clone RESULT:");
     }
     static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 15_000;

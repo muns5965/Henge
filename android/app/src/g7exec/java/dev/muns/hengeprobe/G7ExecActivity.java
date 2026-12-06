@@ -1075,7 +1075,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox wvc = shortBox("write-back 검증 (LAGFX_WB_VERIFY=1, 기본 꺼짐, 기억 안 함)"); wvc.setChecked(false);
         final CheckBox gac = shortBox("Gamma LUT 적용 (LAGFX_GAMMA_APPLY=1, 기본 꺼짐, 기억 안 함; RGB 평면 순서·색공간 미확정, 항등 테이블은 변화 없음)"); gac.setChecked(false);
         final CheckBox mlc = shortBox("MSAA 페치 강제 (LAGFX_VK_FORCE_MS_LOCAL_READ=1, 기본 꺼짐, 기억 안 함; 기기가 지원 안 함으로 보고해도 실행, 스펙 밖)"); mlc.setChecked(false);
-        final CheckBox cpc = shortBox("Compute 실행 실험 (LAGFX_ARM64_COMPUTE=1, GPU 실제 실행과 함께만, 기본 꺼짐, 기억 안 함; 게스트의 compute 세그먼트를 실행함. 일부 레코드 배치는 가정이며 기기 검증 안 됨; 해석하지 못하는 레코드 뒤의 dispatch는 건너뜀)"); cpc.setChecked(false); final CheckBox nrc = shortBox("Raster-order 접근 끄기 실험 (LAGFX_VK_NO_RASTER_ORDER=1, 기본 꺼짐, 기억 안 함; framebuffer-fetch 파이프라인을 rasterization-order 플래그 없이 만듦. Turnip A8xx의 36~54초 컴파일·DEVICE_LOST와 관련이 있는지 가르는 시험이며, 겹치는 조각에서 오래된 값을 읽을 수 있음)");
+        final CheckBox cpc = shortBox("Compute 실행 (LAGFX_ARM64_COMPUTE=1 + _TEX=1, 기본 켜짐, 마지막 선택을 기억; GPU 실제 실행과 함께만 적용. 게스트의 compute 세그먼트를 실행함. 일부 레코드 배치는 가정이며 기기 검증 안 됨; 해석하지 못하는 레코드는 그 dispatch만 건너뛰고 건너뛴 횟수를 로그에 남김. 끄는 것은 진단용)"); cpc.setChecked(opts.getBoolean(KEY_COMPUTE_V2, true)); final CheckBox nrc = shortBox("Raster-order 접근 끄기 실험 (LAGFX_VK_NO_RASTER_ORDER=1, 기본 꺼짐, 기억 안 함; framebuffer-fetch 파이프라인을 rasterization-order 플래그 없이 만듦. Turnip A8xx의 36~54초 컴파일·DEVICE_LOST와 관련이 있는지 가르는 시험이며, 겹치는 조각에서 오래된 값을 읽을 수 있음)");
         final CheckBox ldc = shortBox("예전 셰이더 변환(상태 기계 루프) 사용 (LAGFX_DISPATCH_ACYCLIC=0, 기본 꺼짐, 기억 안 함; 기본은 비순환 함수를 구조화된 분기로 변환. 새 변환에서 화면이 달라지는지 비교하는 시험용)"); nrc.setChecked(false);
         final CheckBox y541 = shortBox("422f 영상 면(Metal 포맷 541) RGB 변환 실험 (LAGFX_422F_RGB541=1, 기본 꺼짐, 기억 안 함; 지금은 이 면이 모두 '지원 안 함'(site 0)으로 거절됨. 변환 의미는 가정이며 쓰기는 게스트에 되돌리지 않음)");
         final android.widget.Spinner algSp = new android.widget.Spinner(this);   // fixed choices, no typed input
@@ -1182,7 +1182,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.captureDrawFrom = cdcFromVal;
                     G7CloneBoot.drawDiag = dd.isChecked();
                     opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
-                    opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).putBoolean(KEY_GUEST_NET, gnc.isChecked()).apply();
+                    opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).putBoolean(KEY_GUEST_NET, gnc.isChecked()).putBoolean(KEY_COMPUTE_V2, cpc.isChecked()).apply();
                     opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).putInt(KEY_REPLAY_FROM, G7CloneBoot.captureDrawFrom).apply();
                     G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
                     File xd = getExternalFilesDir(null);
@@ -1261,7 +1261,7 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
-    static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GUEST_NET = "guest_net_v1", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
+    static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GUEST_NET = "guest_net_v1", KEY_COMPUTE_V2 = "compute_v2",   /* v2: Compute became a default-ON feature; no earlier key existed (it was never remembered) */ KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
@@ -1315,7 +1315,7 @@ public class G7ExecActivity extends Activity {
         final int pd = (int) (8 * getResources().getDisplayMetrics().density); sumApplied.setPadding(pd, pd, pd, pd);
         final CheckBox dev = shortBox("개발자 고급 모드");
         boolean devInit = false;
-        for (CheckBox c : all) if (c.isChecked() && c != dd && gm.get(c).advanced) devInit = true;
+        for (CheckBox c : all) if (c.isChecked() && c != dd && c != gpu[4] && gm.get(c).advanced) devInit = true;   // gpu[4] = cpc, a default-ON option, must not open the advanced mode by itself
         dev.setChecked(devInit);
         final Runnable refresh = () -> {
             boolean d = dev.isChecked();
@@ -1323,16 +1323,17 @@ public class G7ExecActivity extends Activity {
             for (G7BootDialogUi.Group g : new G7BootDialogUi.Group[]{gGpu, gPerf, gLog}) { if (!d) g.body.setVisibility(View.GONE); else g.refreshHeader(); }
             gScreen.refreshHeader(); gExp.refreshHeader();
             int n = gx.isChecked() ? 1 : 0, hidden = 0; StringBuilder names = new StringBuilder(gx.isChecked() ? "GPU 실제 실행" : "");
-            for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
+            for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced && c != gpu[4]) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
             G7BootDialogUi.paint(gx);
             sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
             sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + G7CloneBoot.RAM_MB + " MiB · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
-                    + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
+                    + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · Compute " + (gpu[4].isChecked() && gx.isChecked() ? "켜짐" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
                     + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
         };
         final Runnable reset = () -> {
             for (CheckBox c : all) c.setChecked(false);
             screen[4].setChecked(true);   // utc: the USB tablet default is ON
+            gpu[4].setChecked(true);      // cpc: Compute is a default-ON GPU feature (gpu[4]; keep the array order in sync)
             dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
         };

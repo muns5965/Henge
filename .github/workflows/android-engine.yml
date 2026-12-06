@@ -42,6 +42,8 @@ on:
       - tests/test_frame_capture.c
       - tools/g7-input-test.sh
       - tools/disk-cow-test.sh
+      - tools/disk-vec-test.sh
+      - tests/test_disk_vec.c
       - tools/disk-cow-enospc-test.sh
       - tools/cow-clone-test.sh
       - tools/cow-tool-build.sh
@@ -295,6 +297,9 @@ jobs:
           # copy-on-write disk layer (base protection, partial blocks, zero vs unwritten, flush ordering, concurrency): plain, ASan+UBSan, TSan
           bash -n tools/disk-cow-test.sh
           tools/disk-cow-test.sh build-disk-cow
+          # one vectored host I/O per virtio-blk request vs the per-segment path (randomized, EINTR / short-transfer injection, cow ordering, syscall counts)
+          bash -n tools/disk-vec-test.sh
+          tools/disk-vec-test.sh build-disk-vec
           # real out-of-space: overlay on a 1 MiB tmpfs (needs mount; a missing mount permission FAILS here, it is not skipped)
           bash -n tools/disk-cow-enospc-test.sh
           ENOSPC_REQUIRED=1 tools/disk-cow-enospc-test.sh build-disk-cow-enospc

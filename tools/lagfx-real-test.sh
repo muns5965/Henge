@@ -36,6 +36,7 @@ for mode in $MODES; do
   fi
   ASAN_OPTIONS=detect_leaks=0 TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tools/lagfx-real-tsan.supp" LAGFX_LOG_LEVEL=0 timeout 1700 "$OUT/test_lagfx_real_$mode" "$N" $PHASE > "$OUT/lr_$mode.out" 2> "$OUT/lr_$mode.err"; r=$?
   grep -E "^(FAIL|PASS test_lagfx|INFO|SKIPPED|test_lagfx_real|  )" "$OUT/lr_$mode.out" | cut -c1-700
+  if [ $mode = tsan ]; then echo "NOTE (tsan): a pass here is PASS WITH ONE KNOWN LOCK-ORDER SUPPRESSION (deadlock:lagfx_arm64_cq_pending, tools/lagfx-real-tsan.supp; analysis in docs/research/device-lock-narrowing-design.md 10.6), not a clean TSan run"; fi
   if [ $r = 77 ]; then echo "SKIPPED lagfx-real ($mode): the test reported no Vulkan device; REAL-VULKAN DRAIN TEST NOT RUN"; continue; fi
   ran=1
   [ $r = 0 ] || { echo "lagfx-real ($mode) FAILED (exit $r)"; grep -Ev "^(hengevm:|lagfx|g7-)" "$OUT/lr_$mode.err" | head -40; rc=1; }

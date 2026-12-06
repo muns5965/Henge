@@ -215,6 +215,8 @@ public class G7ExecActivity extends Activity {
         });
         Button gpuCompat = new Button(this); gpuCompat.setText("GPU 호환 검사(그리기·Framebuffer Fetch·Subgroup, VM 부팅 없음)"); root.addView(gpuCompat);
         gpuCompat.setOnClickListener(v -> chooseGpuCompat());
+        Button hwDiag = new Button(this); hwDiag.setText("하드웨어 진단 한 번에(ARM64 메모리 순서 · Vulkan 가시성 · 외부 메모리, VM 부팅 없음) + ZIP"); root.addView(hwDiag);
+        hwDiag.setOnClickListener(v -> runHwDiag());
         cbCopy = new Button(this); cbCopy.setText("복제본 부팅 로그 끝부분 복사"); root.addView(cbCopy);
         add(root, "아래 상자는 '복제본 부팅'의 상태·로그입니다(복원 로그와 다름). 반복되는 USB 진단 줄은 화면에서만 묶어 보이며 로그 파일에는 모두 남습니다.", 12);
         cbMon = new TextView(this); cbMon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); cbMon.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -2174,6 +2176,28 @@ public class G7ExecActivity extends Activity {
                 });
             }, "g7-gpucompat").start();
         }).show();
+    }
+
+    /** One tap: ARM64 litmus (CPU), Vulkan visibility and the external-memory probe in turn (G7HwDiag), one ZIP that is shared right away. No VM, no clone, no ROM, no disk image. */
+    private void runHwDiag() {
+        if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 진단하세요(CPU·GPU를 함께 쓰면 결과를 해석하기 어렵습니다)."); return; }
+        final String dev = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (SDK " + android.os.Build.VERSION.SDK_INT + ")";
+        status.setText("하드웨어 진단 시작(항목마다 최대 " + G7HwDiag.TIMEOUT_S + "초)…");
+        new Thread(() -> {
+            G7HwDiag.Result br = null; String err = null;
+            try { br = G7HwDiag.runAll(nativeDirRef, getFilesDir(), dev, G7ExecLauncher.LAGFX_SHA, t -> runOnUiThread(() -> status.setText(t))); }
+            catch (Throwable t) { err = "하드웨어 진단 중 오류: " + t; }
+            final G7HwDiag.Result r = br; final String e = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (r == null) { status.setText(e); return; }
+                status.setText("하드웨어 진단 종료(실행 " + r.ran + ", APK에 없음 " + r.notPackaged + "): " + r.zip.getName());
+                android.widget.TextView tv = new android.widget.TextView(this); tv.setText(r.summary); tv.setTextIsSelectable(true); tv.setTextSize(11); tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+                ScrollView sv = new ScrollView(this); sv.addView(tv);
+                new android.app.AlertDialog.Builder(this).setTitle("하드웨어 진단 결과").setView(sv).setNegativeButton("닫기", null)
+                    .setPositiveButton("ZIP 공유", (dd, ww) -> { try { shareZip(r.zip); } catch (RuntimeException ex) { status.setText("ZIP 공유 실패: " + ex.getClass().getSimpleName() + " (" + r.zip.getName() + " 은 앱 안에 있습니다)"); } }).show();
+            });
+        }, "g7-hwdiag").start();
     }
 
     /** One tap: the probe on every packaged driver in turn, one ZIP (reports + summary) that is shared right away. */

@@ -226,6 +226,14 @@ jobs:
           "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -pie -DLITMUS_REAL_GLUE -DLITMUS_REAL_TASK -Ibuild-litmus -Icore -I"$LAGFX_DIR/src" -I"$LAGFX_DIR/include" tools/arm64-litmus/arm64_litmus.c "$LAGFX_DIR/src/memory/task.c" -o "$D/libg7arm64litmus.so"
           "$T/llvm-readelf" -d "$D/libg7arm64litmus.so" | grep NEEDED
           echo "- ARM64 litmus probe (libg7arm64litmus.so): CPU memory-order tests with the glue's real stores + Vulkan write-back visibility (dlopen); link only, NOT run. On a phone: unzip it from the APK, adb push to /data/local/tmp, run with --quick (docs/arm64-litmus.md)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the host-memory import / AHardwareBuffer probe (tools/extmem-probe of the pinned library; no lagfx code, system driver; link + static check only, NOT run on CI)
+        run: |
+          T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          D=android/app/src/g7exec/jniLibs/arm64-v8a
+          mkdir -p "$D"
+          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -w -pie "$LAGFX_DIR/tools/extmem-probe/extmem_probe.c" -L"$VULKAN_LIBDIR" -lvulkan -landroid -o "$D/libg7extmem.so"
+          "$T/llvm-readelf" -d "$D/libg7extmem.so" | grep NEEDED
+          echo "- External-memory probe (libg7extmem.so): per-device VK_EXT_external_memory_host support / alignment / real import / coherence / AHardwareBuffer as SEPARATE lines; link only, NOT run. Started from the app's hardware-diagnostics button." >> "$GITHUB_STEP_SUMMARY"
       - name: Build the first-time setup programs (vmrun for the ROM test and ECID, ROM extractor, IPSW downloader, HTTPS check) so one APK can do the whole setup
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"

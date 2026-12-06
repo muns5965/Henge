@@ -42,6 +42,17 @@ public class G7GpuCompatTest {
         r = G7GpuCompat.run(d.toFile(), 0, out, "x", "y");
         check("driver init failure is named", r.verdict.contains("Turnip 초기화 실패"));
 
+        { String L = G7GpuCompat.LITMUS_LIB, X = G7GpuCompat.EXTMEM_LIB;
+          String arm = "==== summary: 14 PASS, 0 VIOLATION, 2 EXPECTED-FAIL-SEEN, 4 NOT-OBSERVED, 0 SKIPPED, 0 ERROR; overall PASS ====\ndetection ability of the negative controls: yes\n";
+          check("litmus ARM64 overall PASS with a seen negative control -> PASS (not a proof)", G7GpuCompat.toolVerdict(L, arm, 0, false).startsWith("PASS"));
+          check("litmus x86 run is INCONCLUSIVE, never PASS", G7GpuCompat.toolVerdict(L, "########## THIS IS NOT AN ARM64 RUN\n" + arm, 0, false).startsWith("INCONCLUSIVE"));
+          check("litmus ARM64 run whose negative controls never fired is INCONCLUSIVE", G7GpuCompat.toolVerdict(L, arm.replace("controls: yes", "controls: no-reordering-observed"), 0, false).startsWith("INCONCLUSIVE"));
+          check("litmus violation is FAIL", G7GpuCompat.toolVerdict(L, arm.replace("0 VIOLATION", "3 VIOLATION").replace("overall PASS", "overall VIOLATION"), 1, false).startsWith("FAIL"));
+          check("litmus with gaps is INCONCLUSIVE", G7GpuCompat.toolVerdict(L, arm.replace("overall PASS", "overall PASS-WITH-GAPS"), 0, false).startsWith("INCONCLUSIVE"));
+          check("litmus without a summary line is ERROR", G7GpuCompat.toolVerdict(L, "garbage\n", 139, false).startsWith("ERROR"));
+          check("timeout is ERROR", G7GpuCompat.toolVerdict(L, arm, 0, true).startsWith("ERROR"));
+          check("extmem summary is reported as a RESULT, not PASS/FAIL", G7GpuCompat.toolVerdict(X, "extmem-summary: dev0[x ext_host=1]\n", 0, false).startsWith("결과"));
+          check("extmem without a summary is ERROR", G7GpuCompat.toolVerdict(X, "", 0, false).startsWith("ERROR")); }
         check("verdict() on empty output", G7GpuCompat.verdict("", 0, false).contains("케이스 결과 없음"));
 
         // batch: system driver packaged only -> turnip entries are "not packaged", zip holds summary + one report

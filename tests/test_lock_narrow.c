@@ -12,6 +12,11 @@
    the reference of the last swapped surface, the nesting depth ends at 0 on every thread, hold-time counters are consistent. A second phase (not under TSan, the race is the point)
    has a guest writer thread rewriting the surface pages and flipping a page-list present bit while the pump copies: frames may be torn (every byte is one of the two patterns) or discarded,
    never a crash, never a state change; afterwards a quiet frame is exact again.
+   Stage 2 additions (the frame pump's snapshot + write-back guard, core/hv_wbguard.h, and the stop / GPU-lost retirement of the narrow path): a "library writer" thread rewrites a whole surface
+   inside one write-back group (hv_wbg_write ... hv_wbg_section_end, exactly the calls the glue's write_memory callback and lagfx_mu release make), with or without dev_mu around the group;
+   with the guard every frame the pump returns must be a whole, uniform surface (never torn), every refused / discarded frame leaves the caller's buffer byte-for-byte untouched, and
+   frames still get through; an UNGUARDED writer is the negative control (tears are counted and reported, not required). Then the narrow path is retired by hv_pvg_lite_gpu_lost_note and by
+   hv_pvg_lite_stop: the private snapshot buffer is released, frames keep coming through the in-lock path.
    Usage: test_lock_narrow [iterations] [tsan]    (build: tools/lock-narrow-test.sh) */
 #define PVG_TEST_REAL_LOCK
 #define PVG_TEST_NO_MAIN
@@ -21,6 +26,7 @@
 #include "test_pvg.c"
 
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 
 #if defined(__SANITIZE_THREAD__)
@@ -114,7 +120,7 @@ static void gpu_ring_swap(int s, unsigned drain_us) {
     hv_dev_unlock(&M);
 }
 
-typedef struct { int swaps, drain_us, pump_every_us; _Atomic uint64_t vcpu_ops, vcpu_wait_max_ns, vcpu_wait_sum_ns, frames, frames_bad, frames_discarded, stamp_regress, ticks; int expect_exact, expect_pattern; } Run;
+typedef struct { int swaps, drain_us, pump_every_us; _Atomic uint64_t vcpu_ops, vcpu_wait_max_ns, vcpu_wait_sum_ns, frames, frames_bad, frames_discarded, stamp_regress, ticks, frames_torn, buf_clobbered; int expect_exact, expect_pattern, expect_uniform; } Run;
 static Run R;
 static uint64_t shared_a, shared_b;   /* device state guarded by the lock: the invariant a == b must hold whenever the lock is free */
 static uint32_t last_seen_stamp;
@@ -158,11 +164,19 @@ static void *t_tick(void *arg) {
 }
 static uint8_t *pump_buf;
 static int frame_matches(const uint8_t *f, int s) { return !memcmp(f, ref[s], (size_t)FW * FH * 4); }
+static uint8_t *pump_before;
 static void *t_pump(void *arg) {
     (void)arg;
     uint32_t w, h; size_t need;
     while (!atomic_load(&stop)) {
+        if (R.expect_uniform) memcpy(pump_before, pump_buf, (size_t)FW * FH * 4);   /* the caller's picture before the call */
         int rc = hv_pvg_lite_live_surface_bgra(dev, pump_buf, (size_t)FW * FH * 4, &w, &h, &need);
+        if (R.expect_uniform && rc != 0 && memcmp(pump_before, pump_buf, (size_t)FW * FH * 4)) atomic_fetch_add(&R.buf_clobbered, 1);   /* a refused frame must leave the buffer exactly as it was */
+        if (rc == 0 && R.expect_uniform) {
+            int okp = 1;
+            for (size_t i = 0; okp && i < (size_t)FW * FH * 4; i += 61) if (pump_buf[i] != pump_buf[0] || (pump_buf[0] != 0x11 && pump_buf[0] != 0x22)) okp = 0;
+            if (!okp) atomic_fetch_add(&R.frames_torn, 1);
+        }
         if (rc == 0) {
             atomic_fetch_add(&R.frames, 1);
             if (w != FW || h != FH) atomic_fetch_add(&R.frames_bad, 1);
@@ -210,6 +224,31 @@ static void *t_guest_writer(void *arg) {
     return NULL;
 }
 
+/* the library's write-back: a whole surface in ONE group. lib_guard: the glue's calls (core/hv_wbguard.h); lib_under_dev_mu: the old drain ran under dev_mu. Pattern 0x11 / 0x22 per group. */
+static int lib_guard, lib_under_dev_mu;
+static _Atomic uint64_t lib_groups;
+static void *t_lib_writer(void *arg) {
+    (void)arg;
+    HvWbGuard *wg = hv_pvg_lite_wbguard(dev);
+    uint8_t pat = 0x11;
+    while (!atomic_load(&stop)) {
+        for (int s = 0; s < 2 && !atomic_load(&stop); s++) {
+            if (lib_under_dev_mu) hv_dev_lock_cls(&M, HV_LK_GPU);
+            if (lib_guard) hv_wbg_write(wg, 0x4000);                      /* the first bulk write of the critical section opens the group */
+            for (uint32_t pg = 0; pg < surf_npg; pg++) {
+                memset(data_at(s, (uint64_t)pg << 14), pat, 0x4000);
+                if ((pg & 15) == 0) sched_yield();                          /* widen the window: the pump copies while the group is open */
+            }
+            if (lib_guard) hv_wbg_section_end(wg);                          /* the outermost release of lagfx_mu */
+            if (lib_under_dev_mu) hv_dev_unlock(&M);
+            atomic_fetch_add(&lib_groups, 1);
+            usleep(8000);   /* one frame write-back per ~16 ms at most (a 60 Hz guest); a writer that never pauses would starve the pump by design (counted as discards) */
+        }
+        pat = pat == 0x11 ? 0x22 : 0x11;
+    }
+    return NULL;
+}
+
 static void run_threads(int with_writer) {
     pthread_t g, v0, v1, tk, pm, mo, wr = 0;
     atomic_store(&stop, 0); atomic_store(&gpu_done, 0); atomic_store(&progress, 0);
@@ -218,7 +257,8 @@ static void run_threads(int with_writer) {
     pthread_create(&v1, NULL, t_vcpu, (void *)(intptr_t)1);
     pthread_create(&tk, NULL, t_tick, NULL);
     pthread_create(&pm, NULL, t_pump, NULL);
-    if (with_writer) pthread_create(&wr, NULL, t_guest_writer, NULL);
+    if (with_writer == 1) pthread_create(&wr, NULL, t_guest_writer, NULL);
+    else if (with_writer == 2) pthread_create(&wr, NULL, t_lib_writer, NULL);
     pthread_create(&g, NULL, t_gpu, NULL);
     /* progress watchdog: a stuck GPU thread (lock cycle) must fail the run, never hang it */
     uint64_t last = 0; int stalled = 0;
@@ -239,6 +279,7 @@ static HvLkSnap snap0[HV_LK_NALL], snap1[HV_LK_NALL];
 typedef struct { double pump_hold_ms, pump_max_ms, vc_wait_ms, vc_max_ms, gpu_hold_ms; uint64_t pump_n, vc_ops, frames; int runs; } Agg;
 static Agg agg[2][2];   /* [narrow][RGhA] */
 static double pump_hold_ms, pump_hold_max_ms, vcpu_wait_ms_sum, vcpu_wait_max_ms;
+static double agg_guard_discard, agg_guard_frames;
 
 static void one_config(uint32_t fourcc, unsigned narrow, int swaps, int drain_us, int with_writer, int verbose) {
     const char *fn = fourcc == 0x52476841u ? "RGhA" : "BGRA";
@@ -310,12 +351,73 @@ static void torn_phase(unsigned narrow, int swaps) {
            narrow, (unsigned long long)R.frames, (unsigned long long)R.frames_discarded);
 }
 
+
+/* Guarded narrow copy against the library's write-back (a whole surface per write-back group). guard=1: the glue's hv_wbg calls are made; guard=0 is the negative control (tearing is
+   possible and only reported). under_mu=1: the group runs inside dev_mu like a default-mode drain. */
+static void guard_phase(unsigned narrow, int guard, int under_mu, int swaps) {
+    hv_lk_set_narrow(narrow);
+    build_scene(0x42475241u);
+    memset(&R, 0, sizeof R);
+    R.swaps = swaps; R.drain_us = 100; R.pump_every_us = 400; R.expect_exact = 0; R.expect_uniform = 1;
+    lib_guard = guard; lib_under_dev_mu = under_mu; atomic_store(&lib_groups, 0);
+    for (int s = 0; s < 2; s++) memset(surf_p0[s], 0x11, (size_t)surf_npg << 14);
+    memset(pump_buf, 0x77, (size_t)FW * FH * 4);
+    HvWbGuard *wg = hv_pvg_lite_wbguard(dev);
+    uint64_t ok0 = 0, open0 = 0, torn0 = 0;
+    ok0 = hv_pvg_lite_snap_stats(dev, &open0, &torn0);
+    run_threads(2);
+    uint64_t open1 = 0, torn1 = 0, ok1 = hv_pvg_lite_snap_stats(dev, &open1, &torn1);
+    const char *tag = guard ? (under_mu ? "guarded,group inside dev_mu" : "guarded,group outside dev_mu") : "UNGUARDED negative control";
+    CHECK(R.stamp_regress == 0 && stamp_of(CH) == g_stamp_issued, "guard-phase %s narrow=%u: stamp problem (cell %u issued %u)", tag, narrow, stamp_of(CH), g_stamp_issued);
+    CHECK(shared_a == shared_b, "guard-phase %s narrow=%u: device invariant broke", tag, narrow);
+    CHECK(atomic_load(&wg->seq) % 2 == 0, "guard-phase %s narrow=%u: a write-back group was left open", tag, narrow);
+    CHECK(R.buf_clobbered == 0, "guard-phase %s narrow=%u: a refused frame changed the caller's buffer %llu time(s)", tag, narrow, (unsigned long long)R.buf_clobbered);
+    if (guard) {
+        CHECK(R.frames_torn == 0, "guard-phase %s narrow=%u: %llu torn frame(s) returned although the write-back was guarded", tag, narrow, (unsigned long long)R.frames_torn);
+        if (narrow & 1u) CHECK(R.frames >= 1, "guard-phase %s narrow=%u: the pump never got a frame through (%llu discarded)", tag, narrow, (unsigned long long)R.frames_discarded);
+    }
+    printf("INFO host harness guard-phase [%s] narrow=%u: %llu write-back groups, pump frames returned %llu (torn %llu), refused/discarded %llu (snapshot path: ok %llu, refused-open %llu, discarded-torn %llu), caller buffer clobbered %llu times\n",
+           tag, narrow, (unsigned long long)atomic_load(&lib_groups), (unsigned long long)R.frames, (unsigned long long)R.frames_torn, (unsigned long long)R.frames_discarded,
+           (unsigned long long)(ok1 - ok0), (unsigned long long)(open1 - open0), (unsigned long long)(torn1 - torn0), (unsigned long long)R.buf_clobbered);
+    if (guard && !under_mu) agg_guard_discard += (double)(R.frames_discarded);
+    if (guard && !under_mu) agg_guard_frames += (double)R.frames;
+}
+
+/* The narrow path is retired by a GPU loss and by the VM stop: the snapshot buffer is released (by the pump, the owner), frames keep coming through the in-lock path. */
+static void retire_phase(void) {
+    hv_lk_set_narrow(1);
+    build_scene(0x42475241u);
+    memset(&R, 0, sizeof R);
+    uint32_t w, h; size_t need;
+    gpu_ring_swap(0, 0);   /* the guest's first swap: surface A is the current frame */
+    int rc = hv_pvg_lite_live_surface_bgra(dev, pump_buf, (size_t)FW * FH * 4, &w, &h, &need);
+    CHECK(rc == 0 || rc == -1, "retire: unexpected rc %d", rc);
+    uint64_t n0 = hv_pvg_lite_live_narrow_count(dev);
+    if (rc == 0) {
+        CHECK(n0 >= 1, "retire: a frame did not take the narrow path before the loss");
+        CHECK(hv_pvg_lite_snap_held(dev) == 1, "retire: no private snapshot while the narrow path is in use");
+        hv_pvg_lite_gpu_lost_note(dev);
+        rc = hv_pvg_lite_live_surface_bgra(dev, pump_buf, (size_t)FW * FH * 4, &w, &h, &need);
+        CHECK(rc == 0 && frame_matches(pump_buf, 0), "retire: after GPU lost the in-lock path did not return the frame (rc %d)", rc);
+        CHECK(hv_pvg_lite_snap_held(dev) == 0, "retire: the snapshot buffer was not released after GPU lost");
+        CHECK(hv_pvg_lite_live_narrow_count(dev) == n0, "retire: a frame still took the narrow path after GPU lost");
+    }
+    hv_pvg_lite_stop(dev);   /* idempotent; built-in device (no library): releases the snapshot and retires the narrow path */
+    hv_pvg_lite_stop(dev);
+    CHECK(hv_pvg_lite_snap_held(dev) == 0, "retire: snapshot still held after stop");
+    rc = hv_pvg_lite_live_surface_bgra(dev, pump_buf, (size_t)FW * FH * 4, &w, &h, &need);
+    CHECK(rc == 0, "retire: the in-lock path stopped working after stop (rc %d)", rc);
+    CHECK(hv_pvg_lite_snap_held(dev) == 0 && hv_pvg_lite_live_narrow_count(dev) == n0, "retire: narrow path active after stop");
+    printf("INFO host harness retire-phase: GPU-lost and VM-stop both retire the narrow path, the snapshot buffer is released, frames still come through the in-lock path\n");
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     int iters = argc > 1 ? atoi(argv[1]) : 3;
     ram = aligned_alloc(0x4000, RSZ);
     pump_buf = aligned_alloc(64, (size_t)FW * FH * 4);
-    if (!ram || !pump_buf) return 2;
+    pump_before = aligned_alloc(64, (size_t)FW * FH * 4);
+    if (!ram || !pump_buf || !pump_before) return 2;
     lock_init();
     if (argc > 2 && !strcmp(argv[2], "overhead")) {   /* uncontended lock+unlock pair cost, statistics off vs on (single thread; the engine adds the same two clock reads per OUTERMOST hold) */
         const int N = 5000000;
@@ -337,7 +439,14 @@ int main(int argc, char **argv) {
             one_config(0x42475241u, order[k], 400, 400, 0, v);
             one_config(0x52476841u, order[k], 400, 400, 0, v);
         }
-        if (!UNDER_TSAN) { torn_phase(1, 200); torn_phase(0, 200); }
+        if (!UNDER_TSAN) { torn_phase(1, 200); torn_phase(0, 200); }   /* guest-CPU writes: not guarded by anything on the host; may tear, never garbage */
+        if (!UNDER_TSAN) {   /* the library's write-back, guarded (the race with the copy is the seqlock's by design: not run under TSan) */
+            guard_phase(1, 1, 0, 300);   /* pump narrow, group outside dev_mu (stage 2 on: lagfx_mu) */
+            guard_phase(1, 1, 1, 300);   /* pump narrow, group inside dev_mu (default-mode drain with the pump's narrow bit on) */
+            guard_phase(0, 1, 1, 150);   /* old in-lock pump against a drain inside dev_mu: exact, nothing to discard */
+            if (it == 0) guard_phase(1, 0, 0, 300);   /* negative control: the same without the guard */
+        }
+        retire_phase();
         if (bad_local) break;
     }
     /* the statistics: classes that ran must have counts and sane totals; nothing may be held at the end */

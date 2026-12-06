@@ -450,6 +450,12 @@ int hv_machine_add_mmio(HvMachine *m, uint64_t pa, uint64_t size, void *opaque,
     return 0;
 }
 
+/* The window registered at pa takes its own lock from now on (the machine takes no device lock around it). Call right after hv_machine_add_mmio, before the guest runs. */
+void hv_machine_mmio_set_self_locked(HvMachine *m, uint64_t pa) {
+    for (int i = 0; i < m->nmmio; i++)
+        if (m->mmio[i].pa == pa) m->mmio[i].self_locked = 1;
+}
+
 HvRam *hv_ram_lookup(HvMachine *m, uint64_t pa) {
     for (int i = 0; i < m->nram; i++) {
         HvRam *r = &m->ram[i];

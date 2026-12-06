@@ -12,7 +12,9 @@
    A PCI window access is first counted as mmio and relabelled virtio/xhci once the device is known. The statistics are a process-wide singleton (one machine per process). Disabled (all calls become one branch) with HV_LOCK_STATS=0 / G7_LOCK_STATS=0.
 
    HV_LOCK_NARROW (also G7_LOCK_NARROW: the Android runner scrubs HV_*) is a bit mask of default-OFF narrowing stages:
-     HV_LK_NARROW_PUMP (1): the frame pump copies the guest surface OUTSIDE dev_mu (page list snapshotted under it). See devices/pvg_lite.c.
+     HV_LK_NARROW_PUMP (1): the frame pump copies the guest surface OUTSIDE dev_mu (page list snapshotted under it, copy into a private snapshot validated by core/hv_wbguard.h). See devices/pvg_lite.c.
+     HV_LK_NARROW_GPU (2): the library's gfx window is self-locked: a doorbell / MMIO access runs under lagfx_mu (devices/pvg_lagfx.c), so the drain (submit, fence wait, GPU write-back) is
+         OUTSIDE dev_mu; the display / surface hooks take dev_mu inside it; the tick polls with trylock. Lock order and the no-loss argument: devices/pvg_lagfx.c "Lock order".
    Exactly one TU defines HV_LOCKSTAT_DEFINE before including this header. */
 #ifndef HV_LOCKSTAT_H
 #define HV_LOCKSTAT_H
@@ -26,6 +28,7 @@
 enum { HV_LK_OTHER = 0, HV_LK_GPU, HV_LK_TICK, HV_LK_PUMP, HV_LK_VIRTIO, HV_LK_XHCI, HV_LK_MMIO, HV_LK_NCLS,
        HV_LK_SUB_GPUPOLL = HV_LK_NCLS, HV_LK_SUB_VIRTIO, HV_LK_SUB_XHCI, HV_LK_SUB_OTHER, HV_LK_NALL };
 #define HV_LK_NARROW_PUMP 1u
+#define HV_LK_NARROW_GPU 2u   /* the lagfx gfx window runs under the library lock lagfx_mu, not dev_mu (fence wait + write-back outside dev_mu); needs devices/pvg_lagfx.c */
 
 typedef struct {
     _Atomic uint64_t n;          /* outermost acquisitions (sub-sections: timed sections) */

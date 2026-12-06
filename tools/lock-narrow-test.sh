@@ -20,7 +20,7 @@ for mode in plain asan tsan; do
     echo "FAILED build ($mode)"; head -40 "$OUT/ln_$mode.log"; rc=1; continue
   fi
   ASAN_OPTIONS=detect_leaks=0 TSAN_OPTIONS="halt_on_error=1" timeout 900 "$OUT/test_lock_narrow_$mode" "$N" > "$OUT/ln_$mode.out" 2> "$OUT/ln_$mode.err"; r=$?
-  grep -E "^(FAIL|PASS test_lock|SUMMARY|test_lock_narrow|g7-lock)" "$OUT/ln_$mode.out" | cut -c1-400
+  grep -E "^(FAIL|PASS test_lock|SUMMARY|test_lock_narrow|g7-lock|INFO host harness (guard|retire|torn))" "$OUT/ln_$mode.out" | cut -c1-400
   [ $r = 0 ] || { echo "lock-narrow ($mode) FAILED (exit $r)"; grep -Ev "^(pvgpix|hengevm:|g7-vbl|hvgamma)" "$OUT/ln_$mode.err" | head -40; rc=1; }
 done
 exit $rc

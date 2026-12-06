@@ -1,6 +1,7 @@
 #ifdef HV_WITH_LAGFX
 #include "pvg_lagfx.h"
 
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <time.h>
@@ -10,6 +11,7 @@
 
 #include "libapplegfx-vulkan.h"
 #include "poll_limit.h"
+#include "hv_wbguard.h"
 #include "machine.h"
 #include "vm.h"
 
@@ -35,7 +37,57 @@ struct HvPvgLagfx {
     atomic_int closing;     /* set once by destroy; checked with sequentially consistent loads */
     atomic_llong last_completion_poll_ns;   /* CLOCK_MONOTONIC ns of the last lagfx_device_poll_completions() made by the tick (rate limit, see hv_pvg_lagfx_poll) */
     atomic_int inflight;   /* threads currently inside a library call made through this glue (MMIO from a vCPU, the tick, the exit handler) */
+    /* lagfx_mu: the library's own serialisation (see "Lock order" below). Recursive: a shell callback that re-enters the library on the same thread (doorbell read -> poll) is allowed. */
+    pthread_mutex_t mu;
+    int depth;              /* recursion depth; touched only by the owner of mu */
+    HvWbGuard *wbg;         /* optional (frame pump narrow path): see core/hv_wbguard.h; written only with mu held */
+    void (*lost_hook)(void *opaque);   /* the GPU was latched lost (once, from the first tick that sees it) */
+    void *lost_opaque;
+    atomic_int lost_seen;
+    atomic_int poll_owed;   /* a tick could not take mu: a poll is owed (the next tick or the next lock holder pays it) */
+    /* statistics (relaxed): mu acquisitions / contended, longest hold and wait; tick polls tried / skipped, the longest run of consecutive skips and the longest time without a completed poll */
+    atomic_ullong st_acq, st_contended, st_wait_ns, st_wait_max_ns, st_hold_max_ns;
+    atomic_ullong st_try, st_skip, st_skip_run, st_skip_run_max, st_gap_max_ns, st_catchup, st_polls;
+    atomic_llong last_poll_done_ns;
+    uint64_t hold_t0;       /* owner only */
 };
+
+/* Lock order (the one deadlock risk of this file; read before changing anything here).
+     dev_mu (HvMachine device lock, recursive)  and  lagfx_mu (g->mu, recursive, the library's own lock).
+   Allowed nesting: lagfx_mu -> dev_mu (a library callback that needs pvg_lite state: the display and surface hooks) and dev_mu -> lagfx_mu ONLY through TRYLOCK (the tick's poll).
+   Never: a BLOCKING lagfx_mu acquisition while dev_mu is held by another path. With the gfx window under dev_mu (default, HV_LOCK_NARROW bit 2 off) every blocking entry is already
+   under dev_mu, so the order is dev_mu -> lagfx_mu everywhere and a thread waiting for dev_mu never holds lagfx_mu (except recursively, when it already owns dev_mu): no cycle.
+   With the window self-locked (bit 2) the entries take lagfx_mu only, the hooks take dev_mu inside it, and the only dev_mu -> lagfx_mu path is the tick's trylock, which never waits.
+   Library calls that take NO lagfx_mu at all: signal_display (one atomic OR), gpu_lost (one atomic load), root_ptrs (diagnostic reads, may be a moment old), at-exit statistics.
+   Shell callbacks made WITH lagfx_mu held: read/write_memory, create/destroy/map/unmap, raise_interrupt (hv_gicv3_pend: the GIC's own lock only), display_command and get_surface_desc
+   (both go through pvg_lite.c, which takes dev_mu for them and copies what it returns).
+   The section end (outermost unlock) closes the write-back group of core/hv_wbguard.h while still holding the lock. */
+static inline uint64_t g_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
+static inline void st_max(atomic_ullong *a, uint64_t v) { if (v > atomic_load_explicit(a, memory_order_relaxed)) atomic_store_explicit(a, v, memory_order_relaxed); }
+static void g_took(HvPvgLagfx *g, int contended, uint64_t wait_ns) {
+    if (g->depth++ > 0) return;
+    atomic_fetch_add_explicit(&g->st_acq, 1, memory_order_relaxed);
+    if (contended) { atomic_fetch_add_explicit(&g->st_contended, 1, memory_order_relaxed); atomic_fetch_add_explicit(&g->st_wait_ns, wait_ns, memory_order_relaxed); st_max(&g->st_wait_max_ns, wait_ns); }
+    g->hold_t0 = g_now();
+}
+static void g_lock(HvPvgLagfx *g) {
+    if (pthread_mutex_trylock(&g->mu) == 0) { g_took(g, 0, 0); return; }
+    uint64_t t0 = g_now();
+    pthread_mutex_lock(&g->mu);
+    g_took(g, 1, g_now() - t0);
+}
+static bool g_trylock(HvPvgLagfx *g) {
+    if (pthread_mutex_trylock(&g->mu) != 0) return false;
+    g_took(g, 0, 0);
+    return true;
+}
+static void g_unlock(HvPvgLagfx *g) {
+    if (--g->depth == 0) {
+        hv_wbg_section_end(g->wbg);   /* still the owner: the next lock holder cannot have written in between */
+        st_max(&g->st_hold_max_ns, g_now() - g->hold_t0);
+    }
+    pthread_mutex_unlock(&g->mu);
+}
 
 /* Teardown guard. A vCPU thread can be inside lagfx_mmio_write() (and the library inside one of this file's callbacks) while another thread destroys the
    device. enter() refuses once closing is set; destroy() sets closing, then waits (bounded) for the threads already inside. If they do not leave in time the
@@ -96,7 +148,13 @@ static bool cb_write_memory(void *opaque, uint64_t gpa, uint64_t length, const v
     uint64_t used;
     void *dst = lagfx_ptr(g, gpa, length, &used);
     if (!dst) return false;
-    memcpy(dst, srcbuf, length);
+    hv_wbg_write(g->wbg, length);   /* opens a write-back group for a bulk write (only with the frame pump's narrow path on; NULL otherwise) */
+    if (length == 4 && ((uintptr_t)dst & 3u) == 0) {
+        /* a stamp cell (or any aligned word): ONE release store, so every byte this thread wrote into guest memory before it (a surface write-back) is visible to a guest vCPU on another
+           core before the stamp is. The guest polls the cell with an acquire load; a plain memcpy gives no such order on arm64. */
+        uint32_t v; memcpy(&v, srcbuf, 4);
+        __atomic_store_n((uint32_t *)dst, v, __ATOMIC_RELEASE);
+    } else memcpy(dst, srcbuf, length);
     hv_dma_written(g->m, used, length);
     return true;
 }
@@ -189,10 +247,17 @@ static void pvg_lagfx_at_exit(void) {
 }
 
 HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const char **why) {
-    static char reason[160];
+    static char reason[224];
     HvPvgLagfx *g = calloc(1, sizeof *g);
     if (!g) { if (why) *why = "out of memory"; return NULL; }
     g->m = m; g->gic = gic; g->gfx_irq = gfx_irq;
+    {
+        pthread_mutexattr_t ra;
+        pthread_mutexattr_init(&ra);
+        pthread_mutexattr_settype(&ra, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutex_init(&g->mu, &ra);
+        pthread_mutexattr_destroy(&ra);
+    }
     if (!lagfx_device_new_v2 || !lagfx_abi_version || lagfx_abi_version() < LAGFX_API_VERSION) {
         unsigned have = lagfx_abi_version ? lagfx_abi_version() : 0u;
         snprintf(reason, sizeof reason, "libapplegfx-vulkan too old for lagfx_device_ext_t (lagfx_device_new_v2 / lagfx_abi_version %s, need %u): it would ignore the ARM64 protocol / 16 KiB ring settings",
@@ -263,46 +328,114 @@ void hv_pvg_lagfx_destroy(HvPvgLagfx *g) {
         return;
     }
     g->display_hook = NULL, g->surface_hook = NULL;   /* a late callback finds no hook */
-    lagfx_device_free(g->dev);
+    g_lock(g);   /* no thread is inside (inflight == 0 and closing): this only orders the free after the last unlock */
+    lagfx_device_free(g->dev);   /* waits (bounded, 2 s) for outstanding GPU work, releases it and writes NO stamps; the guest is going away */
+    g->wbg = NULL; g->lost_hook = NULL;
+    g_unlock(g);
     g->dev = NULL;   /* g itself stays allocated on purpose (see g_enter) */
 }
 
 void hv_pvg_lagfx_root_ptrs(HvPvgLagfx *g, uint32_t *wp, uint32_t *rp) {
     uint32_t w = 0, r = 0;
-    if (g_enter(g)) { lagfx_diag_root_ptrs(g->dev, &w, &r); g_leave(g); }
+    if (g_enter(g)) { lagfx_diag_root_ptrs(g->dev, &w, &r); g_leave(g); }   /* diagnostic reads, no lagfx_mu (may be a moment old): callable with dev_mu held */
     if (wp) *wp = w;
     if (rp) *rp = r;
 }
 
+/* A tick that could not poll left the work in the library's completion queue (nothing is dropped there); this pays the debt on the thread that just released lagfx_mu. */
+static void g_catchup(HvPvgLagfx *g) {
+    if (!atomic_load_explicit(&g->poll_owed, memory_order_acquire)) return;
+    if (!g_trylock(g)) return;   /* someone else holds it: they, or the next tick, pay */
+    if (atomic_exchange(&g->poll_owed, 0)) {
+        if (g->dev) lagfx_device_poll_completions(g->dev);
+        atomic_fetch_add_explicit(&g->st_catchup, 1, memory_order_relaxed);
+        atomic_store_explicit(&g->last_poll_done_ns, (long long)g_now(), memory_order_relaxed);
+    }
+    g_unlock(g);
+}
+
 uint64_t hv_pvg_lagfx_read(HvPvgLagfx *g, uint64_t off) {
     if (!g_enter(g)) return 0;
+    g_lock(g);
     uint64_t v = lagfx_mmio_read(g->dev, off);
+    g_unlock(g);
+    g_catchup(g);
     g_leave(g);
     return v;
 }
 
 void hv_pvg_lagfx_signal_display(HvPvgLagfx *g, uint32_t bits) {
     if (!g_enter(g)) return;
-    lagfx_device_signal_display(g->dev, bits);
+    lagfx_device_signal_display(g->dev, bits);   /* one atomic OR: no lagfx_mu, callable under dev_mu and from inside the library's own callbacks */
     g_leave(g);
 }
 
 void hv_pvg_lagfx_write(HvPvgLagfx *g, uint64_t off, uint64_t value) {
     if (!g_enter(g)) return;
+    g_lock(g);
     lagfx_mmio_write(g->dev, off, (uint32_t)value);
+    g_unlock(g);
+    g_catchup(g);
     g_leave(g);
 }
 
-/* Called from the CPU 0 tick (which keeps running while the guest sleeps in WFI, at most 10 ms apart). Does nothing unless GPU work is
-   still pending; retiring a stamp raises the interrupt through cb_raise_interrupt. */
+void hv_pvg_lagfx_set_wbguard(HvPvgLagfx *g, HvWbGuard *wbg) { if (g) g->wbg = wbg; }
+void hv_pvg_lagfx_set_lost_hook(HvPvgLagfx *g, void (*hook)(void *opaque), void *opaque) { if (g) { g->lost_hook = hook; g->lost_opaque = opaque; } }
+int hv_pvg_lagfx_lost_seen(HvPvgLagfx *g) { return g ? atomic_load(&g->lost_seen) : 0; }
+
+/* DEVICE_LOST: noticed lock-free (one atomic load in the library) by the first tick after the latch. Once: log, count, tell pvg_lite (which releases its private frame snapshot and goes back to the
+   in-lock copy; there is no write-back any more). The library keeps completing the guest's commands as failed, so the tick keeps polling the completion queue; nothing here frees the device. */
+static void g_check_lost(HvPvgLagfx *g) {
+    if (!lagfx_device_gpu_lost || atomic_load(&g->lost_seen)) return;
+    if (!lagfx_device_gpu_lost(g->dev)) return;
+    if (atomic_exchange(&g->lost_seen, 1)) return;
+    fprintf(stderr, "hengevm: lagfx: GPU device LOST (latched by the library): no more GPU work; pending guest commands complete as failed, the tick keeps retiring them\n");
+    atomic_store(&g->poll_owed, 1);   /* one forced poll so the queue is retired at once */
+    if (g->lost_hook) g->lost_hook(g->lost_opaque);
+}
+
+/* Called from the CPU 0 tick (which keeps running while the guest sleeps in WFI, at most 10 ms apart), normally WITH dev_mu held. It must never wait for lagfx_mu (lock order above): TRYLOCK.
+   When lagfx_mu is busy a drain / retire is running right now; that thread polls the completion queue itself at its end, and the owed flag makes it (or the next tick, at most 10 ms later)
+   poll again. Nothing is lost: no stamp, interrupt or pending-bit lives anywhere but in the library's own queue / atomic words, which the skipped poll did not touch. The poll also does
+   nothing unless GPU work is still pending; retiring a stamp raises the interrupt through cb_raise_interrupt. */
 void hv_pvg_lagfx_poll(HvPvgLagfx *g) {
     if (!g_enter(g)) return;
+    uint64_t now = g_now();
+    atomic_fetch_add_explicit(&g->st_try, 1, memory_order_relaxed);
+    g_check_lost(g);
+    if (!g_trylock(g)) {
+        unsigned long long run = atomic_fetch_add_explicit(&g->st_skip_run, 1, memory_order_relaxed) + 1;
+        atomic_fetch_add_explicit(&g->st_skip, 1, memory_order_relaxed);
+        st_max(&g->st_skip_run_max, run);
+        long long last = atomic_load_explicit(&g->last_poll_done_ns, memory_order_relaxed);
+        if (last && now > (uint64_t)last) st_max(&g->st_gap_max_ns, now - (uint64_t)last);
+        atomic_store_explicit(&g->poll_owed, 1, memory_order_release);
+        g_leave(g);
+        return;
+    }
+    atomic_store_explicit(&g->st_skip_run, 0, memory_order_relaxed);
+    int owed = atomic_exchange(&g->poll_owed, 0);
     lagfx_device_diag_tick(g->dev);   /* statistics must not depend on guest MMIO (idle guest = none) */
     if (lagfx_device_pending_completions(g->dev) != 0) {
         /* The tick can arrive far more often than every 10 ms (measured 17,000 calls/s while an async pipeline build held an exec: 12 % of the 10 s window
-           inside the library, device lock taken each time). A fence that signalled is noticed at most 1 ms late; the stamp is only retired at the next call. */
-        if (hv_poll_due_clock(&g->last_completion_poll_ns, CLOCK_MONOTONIC, HV_PVG_LAGFX_POLL_MIN_NS)) lagfx_device_poll_completions(g->dev);   /* clock failure: polls (fail open) */
+           inside the library, device lock taken each time). A fence that signalled is noticed at most 1 ms late; the stamp is only retired at the next call. An owed poll is not rate limited. */
+        if (owed || hv_poll_due_clock(&g->last_completion_poll_ns, CLOCK_MONOTONIC, HV_PVG_LAGFX_POLL_MIN_NS)) {   /* clock failure: polls (fail open) */
+            lagfx_device_poll_completions(g->dev);
+            atomic_fetch_add_explicit(&g->st_polls, 1, memory_order_relaxed);
+        }
     }
+    atomic_store_explicit(&g->last_poll_done_ns, (long long)g_now(), memory_order_relaxed);
+    g_unlock(g);
     g_leave(g);
+}
+
+/* One line for the runner's gfx diagnostic: "g7-lagfx-mu: acq=.. contended=.. wait_ms=.. wait_max_ms=.. hold_max_ms=.. tick_try=.. skip=.. skip_run_max=.. gap_max_ms=.. catchup=.. lost=.." */
+size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap) {
+    if (!g || !out || !cap) return 0;
+    int n = snprintf(out, cap, "g7-lagfx-mu: acq=%llu contended=%llu wait_ms=%.1f wait_max_ms=%.2f hold_max_ms=%.2f tick_try=%llu tick_skip=%llu skip_run_max=%llu gap_max_ms=%.2f catchup=%llu polls=%llu lost=%d\n",
+                     (unsigned long long)atomic_load(&g->st_acq), (unsigned long long)atomic_load(&g->st_contended), (double)atomic_load(&g->st_wait_ns) / 1e6, (double)atomic_load(&g->st_wait_max_ns) / 1e6,
+                     (double)atomic_load(&g->st_hold_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_try), (unsigned long long)atomic_load(&g->st_skip), (unsigned long long)atomic_load(&g->st_skip_run_max),
+                     (double)atomic_load(&g->st_gap_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_catchup), (unsigned long long)atomic_load(&g->st_polls), atomic_load(&g->lost_seen));
+    return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
 }
 #endif /* HV_WITH_LAGFX */

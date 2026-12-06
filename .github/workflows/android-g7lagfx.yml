@@ -26,6 +26,7 @@ on:
       - tools/lagfx-clone-build.sh
       - tools/gpucompat-turnip-build.sh
       - tools/check-g7-native-manifest.sh
+      - tools/arm64-litmus/**
       - host/gpucompat_turnip.c
       - tools/check-runner-vm-clone-lagfx-safe.sh
       - tools/check-runner-vm-clone-lagfx-net-safe.sh
@@ -216,6 +217,15 @@ jobs:
           CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" LAGFX_DIR="$LAGFX_DIR" tools/gpucompat-turnip-build.sh build-gpucompat-tu
           cp build-gpucompat-tu/gpucompat_tu "$D/libg7gpucompat_tu.so"
           echo "- GPU compat probe (libg7gpucompat.so system driver, libg7gpucompat_tu.so Turnip through libadrenotools): libapplegfx-vulkan $LAGFX_SHA tools/gpu-compat, link + static check only, NOT run" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the ARM64 memory-order / GPU-visibility litmus probe (tools/arm64-litmus; REAL glue stores extracted from devices/pvg_lagfx.c + REAL src/memory/task.c of the pinned library; link only, NOT run; docs/arm64-litmus.md)
+        run: |
+          T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          D=android/app/src/g7exec/jniLibs/arm64-v8a
+          mkdir -p "$D" build-litmus
+          tools/arm64-litmus/extract-glue.sh build-litmus/glue_extract.inc
+          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -pie -DLITMUS_REAL_GLUE -DLITMUS_REAL_TASK -Ibuild-litmus -Icore -I"$LAGFX_DIR/src" -I"$LAGFX_DIR/include" tools/arm64-litmus/arm64_litmus.c "$LAGFX_DIR/src/memory/task.c" -o "$D/libg7arm64litmus.so"
+          "$T/llvm-readelf" -d "$D/libg7arm64litmus.so" | grep NEEDED
+          echo "- ARM64 litmus probe (libg7arm64litmus.so): CPU memory-order tests with the glue's real stores + Vulkan write-back visibility (dlopen); link only, NOT run. On a phone: unzip it from the APK, adb push to /data/local/tmp, run with --quick (docs/arm64-litmus.md)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the first-time setup programs (vmrun for the ROM test and ECID, ROM extractor, IPSW downloader, HTTPS check) so one APK can do the whole setup
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"

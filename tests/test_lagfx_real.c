@@ -80,7 +80,7 @@ static void lock_init(void) {
 /* ---- lock-order observation: lagfx_mu ownership per thread (the glue's pthread_mutex_* calls on its mutex are routed through these) ---- */
 static __thread int tl_lag;                 /* this thread's lagfx_mu depth */
 static __thread int tl_kind;                /* 0 other, 1 an MMIO entry (vCPU / doorbell), 2 the tick */
-static pthread_mutex_t *lag_mu_ptr;
+static _Atomic(pthread_mutex_t *) lag_mu_ptr;   /* atomic: the glue's redrive worker (started inside hv_pvg_lagfx_create) reads it while the test sets it */
 static _Atomic uint64_t ord_d2l_block, ord_l2d_block;   /* BLOCKING acquisitions: dev_mu held -> lagfx_mu wanted (and it was busy); lagfx_mu held (dev_mu not) -> dev_mu wanted */
 static int lm_lock(pthread_mutex_t *m) {
     if (m == lag_mu_ptr && tl_lag == 0 && hv_lk_depth > 0) atomic_fetch_add(&ord_d2l_block, 1);
@@ -133,6 +133,7 @@ static _Atomic uint32_t cause_signalled, cause_read;
 static HvPvgLagfx *G;
 static HvWbGuard wbg;
 static int own_lock;
+static int deep_tsan;   /* TSan only: this phase runs at its real depth (commands held behind a pending exec); the guest monitor then does not read buffer B (a write-back for the next exec may be running: the benign race TSan would report)*/
 static int depth_iters;
 static _Atomic int submit_done;
 static _Atomic uint64_t t_first_issue_ns, t_first_stamp_ns;
@@ -377,6 +378,7 @@ static void note_lat(int k, uint64_t ns) {
     uint64_t c = atomic_load(&lat_max_ns[k]);
     while (ns > c && !atomic_compare_exchange_weak(&lat_max_ns[k], &c, ns)) {}
 }
+static _Atomic uint64_t call_max_ns[1];   /* longest doorbell write (0x1020) by the submitting guest CPU: a starved call shows here */
 static uint32_t iter_stamp[4096];
 static void *t_submit(void *arg) {
     SubArg *a = arg;
@@ -406,7 +408,7 @@ static void *t_submit(void *arg) {
         }
         atomic_store(&issued_n, n);
         if (i == 0) atomic_store(&t_first_issue_ns, hv_lk_now());
-        mmio_write(0x1020, CHAN);
+        { uint64_t w0 = hv_lk_now(); mmio_write(0x1020, CHAN); uint64_t d = hv_lk_now() - w0, cur = atomic_load(&call_max_ns[0]); while (d > cur && !atomic_compare_exchange_weak(&call_max_ns[0], &cur, d)) {} }
         atomic_fetch_add(&progress, 1);
     }
     atomic_store(&submit_done, 1);
@@ -482,7 +484,7 @@ static void *t_guest(void *arg) {   /* the guest: poll the stamp cell (acquire),
         if (v < last || (last && v == 0)) atomic_fetch_add(&stamp_regress, 1);
         if (v != last) {
             /* under TSan only exec stamps are checked: the next exec is issued after the acknowledgement below, so no write-back runs while B is read (a display op's stamp can be seen while the exec behind it is writing: benign, but a reported race) */
-            if (!atomic_load(&lost_armed) && (!UNDER_TSAN || atomic_load(&lastexec[v & ((1u << 14) - 1u)]) == v) && !wb_ok_now(v)) atomic_fetch_add(&wb_guest_bad, 1);
+            if (!atomic_load(&lost_armed) && !(UNDER_TSAN && deep_tsan) && (!UNDER_TSAN || atomic_load(&lastexec[v & ((1u << 14) - 1u)]) == v) && !wb_ok_now(v)) atomic_fetch_add(&wb_guest_bad, 1);
             atomic_fetch_add(&obs_n, 1);
             if (v > setup_n && atomic_load(&t_first_stamp_ns) == 0) atomic_store(&t_first_stamp_ns, hv_lk_now());
             last = v;
@@ -497,10 +499,11 @@ static void *t_guest(void *arg) {   /* the guest: poll the stamp cell (acquire),
 /* ---- one world ---- */
 typedef enum { INJ_NONE, INJ_SUBMIT_LOST, INJ_FENCE_LOST, INJ_NEVER } Inj;
 typedef struct {
-    const char *name; int ncmd, depth, display; unsigned delay_fixed_us, delay_max_us, wait_ms, hard_ms; int nvcpu; Inj inj; unsigned inj_at_ms; int stop_inflight; unsigned stop_at_ms; int stop_joined; int settle_ms;
+    const char *name; int ncmd, depth, display; unsigned delay_fixed_us, delay_max_us, wait_ms, hard_ms; int nvcpu; Inj inj; unsigned inj_at_ms; int stop_inflight; unsigned stop_at_ms; int stop_joined; int settle_ms; unsigned tick_cap_pct;   /* > 0: own_lock=1 must keep the tick's dev_mu hold below this percentage of the injected GPU delay */
 } Cfg;
 
 static char devname[300];
+static int rd_on_start;   /* the redrive worker was running when this world came up (own_lock=1 and a library with the retire-only poll) */
 static void world_up(int lock_mode, const Cfg *c) {
     memset(ram, 0, RSZ);
     hv_lk_set_narrow(lock_mode ? HV_LK_NARROW_GPU : 0);
@@ -513,7 +516,7 @@ static void world_up(int lock_mode, const Cfg *c) {
     atomic_store(&ord_d2l_block, 0); atomic_store(&ord_l2d_block, 0);
     for (int k = 0; k < 2; k++) { atomic_store(&lat_n[k], 0); atomic_store(&lat_sum_ns[k], 0); atomic_store(&lat_max_ns[k], 0); }
     atomic_store(&mask_nonzero, 0); atomic_store(&mask_reads, 0); atomic_store(&bit_no_stamp, 0);
-    atomic_store(&dv_ops, 0); atomic_store(&dv_wait_sum_ns, 0); atomic_store(&dv_wait_max_ns, 0);
+    atomic_store(&call_max_ns[0], 0); atomic_store(&dv_ops, 0); atomic_store(&dv_wait_sum_ns, 0); atomic_store(&dv_wait_max_ns, 0);
     atomic_store(&inj_delay_max_us, 0); atomic_store(&inj_delay_fixed_us, 0); atomic_store(&inj_never, 0); atomic_store(&last_ready_ns, 0);
     lagfx_vk_test_inject_submit_result(0x7fffffff); lagfx_vk_test_inject_fence_result(0x7fffffff);
     g_wp = 0; g_n = 0; prev_stamp_written = 0; own_lock = lock_mode;
@@ -524,6 +527,7 @@ static void world_up(int lock_mode, const Cfg *c) {
     G = hv_pvg_lagfx_create(&M, NULL, 5, &why);
     if (!G) { printf("FAIL cannot create the library device: %s\n", why ? why : "?"); exit(2); }
     lag_mu_ptr = &G->mu;
+    rd_on_start = G->rd_on;
     hv_wbg_init(&wbg);
     hv_pvg_lagfx_set_display_hook(G, test_display_hook, NULL);
     hv_pvg_lagfx_set_surface_hook(G, test_surface_hook, NULL);
@@ -562,7 +566,8 @@ static void run_phase(int lock_mode, const Cfg *c) {
     hv_lk_snapshot(lk0);
     atomic_store(&inj_delay_fixed_us, c->delay_fixed_us); atomic_store(&inj_delay_max_us, c->delay_max_us);
     if (c->inj == INJ_NEVER) { atomic_store(&inj_never, 1); atomic_store(&lost_armed, 1); }
-    int depth = UNDER_TSAN ? 1 : c->depth;
+    deep_tsan = c->tick_cap_pct != 0;
+    int depth = UNDER_TSAN && !deep_tsan ? 1 : c->depth;
     SubArg sa = { c->ncmd, depth, c->display };
     pthread_t sub, tk, sg, gu, dvc, vc[8];
     int nv = c->nvcpu > 8 ? 8 : c->nvcpu;
@@ -644,7 +649,7 @@ static void run_phase(int lock_mode, const Cfg *c) {
         CHECK(atomic_load(&obs_n) > 0, "%s own_lock=%d: the guest observed no stamp", tag, lock_mode);
         if (c->inj == INJ_NONE) {
             CHECK(!c->display || (disp_a_g == disp_b && atomic_load(&disp_calls) == (uint64_t)c->ncmd && disp_a_g == (uint64_t)c->ncmd), "%s own_lock=%d: display ops: hook calls %llu, invariant a=%llu b=%llu, expected %d", tag, lock_mode, (unsigned long long)atomic_load(&disp_calls), (unsigned long long)disp_a_g, (unsigned long long)disp_b, c->ncmd);
-            CHECK(blit_done >= (uint64_t)c->ncmd && blit_rej == 0, "%s own_lock=%d: the library ran %llu blit commands (rejected %llu), expected %d (a fixture error would make this a test of nothing)", tag, lock_mode, (unsigned long long)blit_done, (unsigned long long)blit_rej, c->ncmd);
+            CHECK(blit_done == (uint64_t)c->ncmd && blit_rej == 0, "%s own_lock=%d: the library ran %llu blit commands (rejected %llu), expected exactly %d (more = an exec ran twice, fewer = one was lost; a fixture error would make this a test of nothing)", tag, lock_mode, (unsigned long long)blit_done, (unsigned long long)blit_rej, c->ncmd);
             CHECK(gpu_fail == 0, "%s own_lock=%d: %llu GPU failure(s) reported by the library without any injection", tag, lock_mode, (unsigned long long)gpu_fail);
             CHECK(atomic_load(&bulk_writes) >= (uint64_t)c->ncmd, "%s own_lock=%d: %llu bulk write-back writes for %d execs (the write-back did not run)", tag, lock_mode, (unsigned long long)atomic_load(&bulk_writes), c->ncmd);
         }
@@ -659,9 +664,23 @@ static void run_phase(int lock_mode, const Cfg *c) {
         if (c->wait_ms && c->wait_ms < c->delay_max_us / 1000u) CHECK(gpu_timeout > 0, "%s own_lock=%d: the delay exceeds the wait bound (%u ms) but the library never counted a pending (timed-out) exec", tag, lock_mode, c->wait_ms);
     }
     /* P0-2: what the counters say about guest reads of 0x1018 / 0x100c while a drain holds lagfx_mu */
-    if (!c->stop_inflight && !c->stop_joined && c->inj == INJ_NONE && c->delay_fixed_us >= 50000) {
+    if (!c->stop_inflight && !c->stop_joined && c->inj == INJ_NONE && c->delay_fixed_us >= 50000 && c->nvcpu > 0) {
         if (lock_mode) CHECK(atomic_load(&G->rd_1018.waited) > 0 && atomic_load(&G->rd_1018.wait_max_ns) >= 20000000ull && atomic_load(&G->rd_100c.waited) > 0, "%s own_lock=1: with %u us GPU waits inside the drain the counters show 0x1018 waited %llu time(s), max %.1f ms; 0x100c waited %llu time(s) (the stall is not visible)", tag, c->delay_fixed_us, (unsigned long long)atomic_load(&G->rd_1018.waited), (double)atomic_load(&G->rd_1018.wait_max_ns) / 1e6, (unsigned long long)atomic_load(&G->rd_100c.waited));
         else CHECK(atomic_load(&G->st_contended) == 0, "%s own_lock=0: lagfx_mu was contended %llu time(s) although every entry holds dev_mu first (the wait is on dev_mu)", tag, (unsigned long long)atomic_load(&G->st_contended));
+    }
+    /* design doc section 10: with the redrive worker the tick never waits for a fence (it retires finished work only; the redrive is the worker's, which does not hold dev_mu) */
+    if (lock_mode && rd_on_start) CHECK(atomic_load(&fw_tick) == 0, "%s own_lock=1: the tick made %llu blocking fence wait(s) while holding dev_mu (the redrive must be the worker's)", tag, (unsigned long long)atomic_load(&fw_tick));
+    if (!lock_mode) CHECK(!rd_on_start && atomic_load(&G->st_rd_defer) == 0 && atomic_load(&G->st_rd_run) == 0, "%s own_lock=0: the redrive worker exists / ran (rd_on %d, deferred %llu, run %llu): the default mode must not change", tag, rd_on_start, (unsigned long long)atomic_load(&G->st_rd_defer), (unsigned long long)atomic_load(&G->st_rd_run));
+    { uint64_t mx = atomic_load(&call_max_ns[0]); if (atomic_load(&lat_max_ns[0]) > mx) mx = atomic_load(&lat_max_ns[0]); if (atomic_load(&lat_max_ns[1]) > mx) mx = atomic_load(&lat_max_ns[1]);
+      CHECK(mx < 5000000000ull, "%s own_lock=%d: one guest call (doorbell write / 0x1018 / 0x100c) took %.0f ms: starvation", tag, lock_mode, (double)mx / 1e6); }
+    if (lock_mode && c->tick_cap_pct && !c->stop_inflight && !c->stop_joined) {
+        CHECK((double)atomic_load(&dv_wait_max_ns) / 1e6 < (double)(c->delay_fixed_us + c->delay_max_us) / 1000.0 * (double)c->tick_cap_pct / 100.0, "%s own_lock=1: another device waited %.2f ms for dev_mu while the tick faced a pending exec (cap %u%% of the GPU delay)", tag, (double)atomic_load(&dv_wait_max_ns) / 1e6, c->tick_cap_pct);
+        double cap_ms = (double)(c->delay_fixed_us + c->delay_max_us) / 1000.0 * (double)c->tick_cap_pct / 100.0, th = (double)lk1[HV_LK_TICK].hold_max_ns / 1e6;
+        CHECK(rd_on_start, "%s own_lock=1: the redrive worker is not running (library without lagfx_device_poll_completions_ex?)", tag);
+        CHECK(th < cap_ms, "%s own_lock=1: the tick held dev_mu for %.2f ms, cap %.2f ms (%u%% of the %.0f ms injected GPU delay): the tick waited for a fence", tag, th, cap_ms, c->tick_cap_pct, (double)(c->delay_fixed_us + c->delay_max_us) / 1000.0);
+        CHECK(gpu_timeout > 0, "%s own_lock=1: no exec ever went pending, the tick never faced one (the phase tested nothing)", tag);
+        CHECK(atomic_load(&G->st_rd_defer) > 0 && atomic_load(&G->st_rd_run) > 0, "%s own_lock=1: the tick deferred %llu redrive(s), the worker ran %llu (the held-command path was not exercised)", tag, (unsigned long long)atomic_load(&G->st_rd_defer), (unsigned long long)atomic_load(&G->st_rd_run));
+        printf("  tick vs pending exec: tick dev_mu hold max %.2f ms (cap %.2f ms = %u%% of %.0f ms GPU delay), tick fence waits %llu, redrives deferred %llu, run by the worker %llu\n", th, cap_ms, c->tick_cap_pct, (double)(c->delay_fixed_us + c->delay_max_us) / 1000.0, (unsigned long long)atomic_load(&fw_tick), (unsigned long long)atomic_load(&G->st_rd_defer), (unsigned long long)atomic_load(&G->st_rd_run));
     }
     /* the tick must never hold dev_mu for longer than the GPU work it can be made to wait for (it can redrive a held exec: reported below) */
     if (!c->stop_inflight && !c->stop_joined && c->inj == INJ_NONE) {
@@ -677,7 +696,7 @@ static void run_phase(int lock_mode, const Cfg *c) {
         CHECK(a && b && b - a >= (uint64_t)c->hard_ms * 800000ull, "%s own_lock=%d: the first exec's stamp appeared %.0f ms after it was issued although its fence never signals (hard limit %u ms): a stamp for unfinished GPU work", tag, lock_mode, a && b ? (double)(b - a) / 1e6 : -1.0, c->hard_ms);
         printf("  never-signal: first exec stamp %.0f ms after issue (hard limit %u ms)\n", a && b ? (double)(b - a) / 1e6 : -1.0, c->hard_ms);
     }
-    char ls[700]; ls[0] = 0; if (!destroyed || 1) hv_pvg_lagfx_lockstat(G, ls, sizeof ls);
+    char ls[900]; ls[0] = 0; if (!destroyed || 1) hv_pvg_lagfx_lockstat(G, ls, sizeof ls);
     /* the library-side counters must agree with what this test did, exactly (P0-2 counters) */
     { uint64_t n1018 = atomic_load(&G->rd_1018.n), n100c = atomic_load(&G->rd_100c.n);
       if (!destroyed) CHECK(n1018 == atomic_load(&lat_n[0]) && n100c == atomic_load(&lat_n[1]), "%s own_lock=%d: read counters 0x1018 %llu / 0x100c %llu, the test made %llu / %llu", tag, lock_mode, (unsigned long long)n1018, (unsigned long long)n100c, (unsigned long long)atomic_load(&lat_n[0]), (unsigned long long)atomic_load(&lat_n[1])); }
@@ -694,6 +713,7 @@ static void run_phase(int lock_mode, const Cfg *c) {
            (unsigned long long)atomic_load(&lat_n[0]), atomic_load(&lat_n[0]) ? (double)atomic_load(&lat_sum_ns[0]) / 1e6 / (double)atomic_load(&lat_n[0]) : 0.0, (double)atomic_load(&lat_max_ns[0]) / 1e6,
            (unsigned long long)atomic_load(&lat_n[1]), atomic_load(&lat_n[1]) ? (double)atomic_load(&lat_sum_ns[1]) / 1e6 / (double)atomic_load(&lat_n[1]) : 0.0, (double)atomic_load(&lat_max_ns[1]) / 1e6,
            (unsigned long long)atomic_load(&mask_nonzero), (unsigned long long)atomic_load(&mask_reads));
+    printf("  starvation report: longest doorbell write %.2f ms, longest 0x1018 read %.2f ms, longest 0x100c read %.2f ms, lagfx_mu wait max %.2f ms, tick skips %llu (longest run %llu)\n", (double)atomic_load(&call_max_ns[0]) / 1e6, (double)atomic_load(&lat_max_ns[0]) / 1e6, (double)atomic_load(&lat_max_ns[1]) / 1e6, (double)atomic_load(&G->st_wait_max_ns) / 1e6, (unsigned long long)atomic_load(&G->st_skip), (unsigned long long)atomic_load(&G->st_skip_run_max));
     if (destroyed) printf("  stop: destroy took %.1f ms (%s)\n", (double)t_destroy_ns / 1e6, c->stop_inflight ? "drains, tick and guest reads in flight" : "every thread joined first, GPU work pending");
     printf("  %s", ls);
     if (!destroyed) hv_pvg_lagfx_destroy(G);
@@ -722,6 +742,16 @@ int main(int argc, char **argv) {
         { "fence-never-signals",               6, 1, 0,     0,     0,    20,  400,  2, INJ_NEVER,         0, 0, 0, 0, 12000 },
         { "stop-with-threads-in-flight",    1500, 3, 1, 30000,     0,  2000,    0,  3, INJ_NONE,         0, 1, 250, 0, 0 },
         { "stop-after-join-gpu-pending",    1500, 3, 1,     0, 60000,     8,    0,  2, INJ_NONE,         0, 0, 250, 1, 0 },
+        /* tick vs drain at the same moment, execs go pending (2 ms bound) and are retired / redriven by tick, worker and drains: the library must have run exactly ncmd execs */
+        { "tick-vs-drain-no-duplicate",      160, 4, 1,  2000,  4000,     2,    0,  3, INJ_NONE,         0, 0, 0, 0, 0 },
+        /* tick vs MMIO: 8 guest CPUs hammer 0x1018 / 0x100c / 0x1014 while the tick and the worker retire; no command or event may be lost */
+        { "tick-vs-mmio-no-lost",            200, 6, 1,  1000,  6000,     3,    0,  8, INJ_NONE,         0, 0, 0, 0, 0 },
+        /* DEVICE_LOST while commands are held behind a pending exec (40 ms GPU, 8 ms bound): ownership returns, held commands complete as failed, one lost hook */
+        { "device-lost-with-held",           300, 4, 1, 40000,     0,     8,    0,  3, INJ_FENCE_LOST,  150, 0, 0, 0, 0 },
+        /* VM stop with threads in flight while commands are held (pending exec): nothing freed under the GPU, no stamp after destroy */
+        { "stop-inflight-held",             1500, 4, 1, 60000,     0,     8,    0,  3, INJ_NONE,         0, 1, 300, 0, 0 },
+        /* the tick faces a pending exec with held commands behind it: GPU 400 ms, the drain's wait bound 150 ms (so every exec goes pending and the ring commands behind it are held); own_lock=1 asserts the tick's dev_mu hold < 20 % of the delay */
+        { "tick-vs-pending-exec",              8, 4, 0,400000,     0,   150,    0,  0, INJ_NONE,         0, 0, 0, 0, 0, 20 },
     };
     for (int it = 0; it < iters; it++) {
         for (int mode = 0; mode < 2; mode++)

@@ -34,7 +34,7 @@ for mode in $MODES; do
     if [ $mode = tsan ] && ! echo 'int main(void){return 0;}' | $CC -fsanitize=thread -x c - -o "$OUT/tsan_probe" 2>/dev/null; then echo "SKIPPED (no TSan in this toolchain): lagfx-real ($mode) NOT RUN"; continue; fi
     echo "FAILED build ($mode)"; head -40 "$OUT/lr_$mode.log"; rc=1; continue
   fi
-  ASAN_OPTIONS=detect_leaks=0 TSAN_OPTIONS="halt_on_error=1" LAGFX_LOG_LEVEL=0 timeout 1700 "$OUT/test_lagfx_real_$mode" "$N" $PHASE > "$OUT/lr_$mode.out" 2> "$OUT/lr_$mode.err"; r=$?
+  ASAN_OPTIONS=detect_leaks=0 TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tools/lagfx-real-tsan.supp" LAGFX_LOG_LEVEL=0 timeout 1700 "$OUT/test_lagfx_real_$mode" "$N" $PHASE > "$OUT/lr_$mode.out" 2> "$OUT/lr_$mode.err"; r=$?
   grep -E "^(FAIL|PASS test_lagfx|INFO|SKIPPED|test_lagfx_real|  )" "$OUT/lr_$mode.out" | cut -c1-700
   if [ $r = 77 ]; then echo "SKIPPED lagfx-real ($mode): the test reported no Vulkan device; REAL-VULKAN DRAIN TEST NOT RUN"; continue; fi
   ran=1

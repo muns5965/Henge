@@ -1,0 +1,6 @@
+# TSan "lock-order-inversion" between dev_mu and the library's completion-queue lock (cq->lock), reported by tools/lagfx-real-test.sh in the tsan mode.
+# Not a deadlock: every thread that takes the cq lock is inside the library and therefore holds lagfx_mu (g->mu) at that moment: the tick takes it with TRYLOCK before it calls
+# lagfx_device_pending_completions (dev_mu -> lagfx_mu -> cq lock), the drains / the redrive worker take it blocking (lagfx_mu -> cq lock -> hook -> dev_mu). Two threads can never be
+# in the two orders at the same time, because lagfx_mu is a gatekeeper that TSan's lock graph does not know. Reproduces on the unmodified base (80a444c) about 1 run in 3.
+# See docs/research/device-lock-narrowing-design.md section 10.
+deadlock:lagfx_arm64_cq_pending

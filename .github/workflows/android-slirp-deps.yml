@@ -1,0 +1,41 @@
+name: android-slirp-deps
+# libslirp + glib + pcre2 + libffi as static arm64 Android libraries (tools/android-slirp-deps-build.sh). Build only: nothing is run on a device. The result is an artifact that
+# the guest-network variant of the clone runner links (docs/research/g7-guest-network-design.md).
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/g7-integ-apk]
+    paths: [tools/android-slirp-deps-build.sh, .github/workflows/android-slirp-deps.yml]
+permissions:
+  contents: read
+env:
+  NDK_VERSION: r27c
+jobs:
+  deps:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Android NDK and build tools
+        run: |
+          curl -fsSL -o ndk.zip "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+          unzip -q ndk.zip -d "$HOME"
+          echo "NDK_ROOT=$HOME/android-ndk-${NDK_VERSION}" >> "$GITHUB_ENV"
+          pip install --break-system-packages meson ninja 2>&1 | tail -1
+          sudo apt-get install -y -qq pkg-config > /dev/null
+      - name: Build libslirp and dependencies (static, arm64, API 30)
+        run: tools/android-slirp-deps-build.sh build-slirp-work "$GITHUB_WORKSPACE/slirp-prefix" 2>&1 | tee slirp-build-summary.txt
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### libslirp + dependencies (Android arm64, static)'; grep -E '^(src|==|OK|FAILED)' slirp-build-summary.txt | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slirp-prefix-android-arm64
+          path: slirp-prefix
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: slirp-build-logs
+          path: build-slirp-work/*.log
+          retention-days: 7

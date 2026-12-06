@@ -1345,6 +1345,14 @@ public class G7ExecActivity extends Activity {
         presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { presetReset.run(); refresh.run(); }));
         presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
         presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
+        // macOS install: the installer runs for hours, so no run-time limit; guest internet, GPU exec and Compute ON; every diagnostic / capture OFF. Vulkan driver, JIT size, RAM, clone and USB mode are NOT touched (the user's choices).
+        presets.addView(G7BootDialogUi.button(this, "macOS 설치용", v -> {
+            for (CheckBox c : all) c.setChecked(false);
+            screen[4].setChecked(true); gpu[4].setChecked(true); gncRef.setChecked(true);   // utc (USB tablet), cpc (Compute), gnc (guest internet)
+            dd.setChecked(false); gx.setChecked(true);
+            limSp.setSelection(indexOfSeconds(0));   // 0 = no limit
+            refresh.run();
+        }));
         presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { presetReset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
         final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
         final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });

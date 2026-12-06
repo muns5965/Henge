@@ -27,8 +27,10 @@ public final class G7CloneBoot {
     static final String LIB_NAME = "libg7cloneboot.so";
     /** The Mesa Turnip variant of the same runner (tools/lagfx-clone-build.sh TURNIP=1): every Vulkan call goes to libvulkan_freedreno.so through libadrenotools. A separate binary, so the normal runner and the S26 path are untouched. */
     static final String LIB_NAME_TU = "libg7cloneboot_tu.so";
-    /** The GUEST-NETWORK build of the same runner (tools/lagfx-clone-build.sh NET_PREFIX=...): user-mode NAT through libslirp, DNS through the system resolver; the guest network is ON only in this binary. Chosen on the start dialog (never remembered, default OFF). System Vulkan driver only: there is no Turnip build of it, so ON together with Turnip is refused (never silently dropped). */
+    /** The GUEST-NETWORK build of the same runner (tools/lagfx-clone-build.sh NET_PREFIX=...): user-mode NAT through libslirp, DNS through the system resolver; the guest network is ON only in this binary. Chosen on the start dialog (never remembered, default OFF). With a Turnip driver it starts LIB_NAME_NET_TU instead. */
     static final String LIB_NAME_NET = "libg7cloneboot_net.so";
+    /** The same runner with the guest network AND Mesa Turnip (every Vulkan call through libadrenotools); chosen when the network checkbox is ON and a Turnip driver is selected. */
+    static final String LIB_NAME_NET_TU = "libg7cloneboot_net_tu.so";
     static volatile boolean guestNet = false;
     /** Chosen on the start dialog (never remembered, default OFF = the system driver). ON starts LIB_NAME_TU; if Turnip cannot load, the run stops and says so: there is NO fallback to the system driver. */
     static volatile int vkDriver = 0;
@@ -111,7 +113,7 @@ public final class G7CloneBoot {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
         lagfxEnv(pb.environment(), c);
         // The Turnip runner needs libadrenotools.so from its own folder; a process started with exec does not search the app's native library directory (device log: CANNOT LINK EXECUTABLE ... libadrenotools.so not found).
-        if (!c.isEmpty() && c.get(0).endsWith("/" + LIB_NAME_TU)) {
+        if (!c.isEmpty() && (c.get(0).endsWith("/" + LIB_NAME_TU) || c.get(0).endsWith("/" + LIB_NAME_NET_TU))) {
             pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
             int vd = vkDriver; if (vd >= 1 && vd < VK_DRIVER_FILES.length) pb.environment().put("G7_TURNIP_DRIVER", VK_DRIVER_FILES[vd]);
             else if (vd == VK_EXTERNAL && G7ExternalDriver.isStoredName(externalDriverName) && externalDriverDir != null) { pb.environment().put("G7_TURNIP_DRIVER", externalDriverName); pb.environment().put("G7_TURNIP_EXT_DIR", externalDriverDir.getPath()); }   // a fixed name from the list above; the runner validates it again
@@ -671,9 +673,9 @@ public final class G7CloneBoot {
             if (vkd < 0 || (vkd >= VK_DRIVER_FILES.length && vkd != VK_EXTERNAL)) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
             final boolean tu = vkd != 0;
             final boolean net = guestNet;   // one read
-            if (net && tu) return new Start(false, "게스트 인터넷은 아직 기본(Qualcomm) 드라이버에서만 지원합니다. Turnip과 함께 켜면 시작하지 않습니다(조용히 끄지 않음).", null);
-            if (net && !new File(nativeLibDir, LIB_NAME_NET).isFile()) return new Start(false, "게스트 인터넷 실행 파일(" + LIB_NAME_NET + ")이 이 빌드에 없어 시작하지 않았습니다. 인터넷 없이 시작하지 않았습니다.", null);
-            if (tu) { String mf = missingTurnipFile(nativeLibDir, vkd); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
+            final String exeName = tu ? (net ? LIB_NAME_NET_TU : LIB_NAME_TU) : net ? LIB_NAME_NET : LIB_NAME;
+            if (net && !new File(nativeLibDir, net && tu ? LIB_NAME_NET_TU : LIB_NAME_NET).isFile()) return new Start(false, "게스트 인터넷 실행 파일(" + LIB_NAME_NET + ")이 이 빌드에 없어 시작하지 않았습니다. 인터넷 없이 시작하지 않았습니다.", null);
+            if (tu) { String mf = missingTurnipFile(nativeLibDir, vkd, net ? LIB_NAME_NET_TU : LIB_NAME_TU); if (mf != null) return new Start(false, "Mesa Turnip 실행에 필요한 파일(" + mf + ")이 이 빌드에 없어 시작하지 않았습니다. 기본 드라이버로 바꿔 시작하지 않았습니다.", null); }
             File rom = roms.find(extVmDir, priv);
             long ecid = G7ProbeLauncher.readEcid(priv);
             if (rom == null || ecid <= 0) return new Start(false, "ROM 또는 ECID를 확인하지 못해 시작하지 않았습니다.", null);
@@ -697,7 +699,7 @@ public final class G7CloneBoot {
             try { logOut = Files.newOutputStream(log.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE); }
             catch (IOException e) { return new Start(false, "로그 파일을 열지 못해 시작하지 않았습니다.", null); }
             List<String> cmd = new ArrayList<>();
-            cmd.add(new File(nativeLibDir, tu ? LIB_NAME_TU : net ? LIB_NAME_NET : LIB_NAME).getPath());
+            cmd.add(new File(nativeLibDir, exeName).getPath());
             cmd.add("--shm"); cmd.add(new File(filesDir, "g7_cloneboot.shm").getPath());
             cmd.add("--rom"); cmd.add(rom.getPath());
             if (direct) cmd.add("--direct"); else { cmd.add(cow ? "--cow-clone-dir" : "--clone-dir"); cmd.add(cdir.getPath()); }

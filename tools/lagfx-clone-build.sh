@@ -36,7 +36,8 @@ if [ "${TURNIP:-0}" = 1 ]; then
   $CC -std=gnu11 -O2 -Wall -Wextra -Werror -c "$OUT/vk_names.c" -o "$OUT/eng/vk_names.o" || exit 1
   $CC -std=gnu11 -O2 -g -Wall -Wextra -Werror -Ihost -I"$AD_INC" -I"$VK_INC" -c host/vk_turnip.c -o "$OUT/eng/vk_turnip.o" 2> "$OUT/vk_turnip.log" || { echo "FAILED  host/vk_turnip.c"; head -30 "$OUT/vk_turnip.log"; exit 1; }
   echo "ok      Turnip stubs + shim ($(wc -l < "$OUT/vk_used.txt") Vulkan entry points)"
-  CC="$CC" EXTRA_CFLAGS="-DHV_WITH_TURNIP" EXTRA_LDFLAGS='-Wl,-rpath,$ORIGIN' EXTRA_LIBS="${EXTRA_LIBS:--llog} $A $OUT/eng/vk_turnip.o $OUT/eng/vk_stubs.o $OUT/eng/vk_names.o -L$AD_LIB -ladrenotools" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=tools/check-runner-vm-clone-turnip-safe.sh \
+  TCHK=tools/check-runner-vm-clone-turnip-safe.sh; [ -z "${NET_PREFIX:-}" ] || TCHK=tools/check-runner-vm-clone-turnip-net-safe.sh   # NET_PREFIX: Turnip + guest network
+  CC="$CC" EXTRA_CFLAGS="-DHV_WITH_TURNIP" EXTRA_LDFLAGS='-Wl,-rpath,$ORIGIN' EXTRA_LIBS="${EXTRA_LIBS:--llog} $A $OUT/eng/vk_turnip.o $OUT/eng/vk_stubs.o $OUT/eng/vk_names.o -L$AD_LIB -ladrenotools" PF_THREADLIB="${PF_THREADLIB-}" CLONE_SAFE_CHECK=$TCHK \
     tools/ui-runner-vm-clone-build.sh "$OUT/eng" "$OUT" || exit 1
 else
 CHK=tools/check-runner-vm-clone-lagfx-safe.sh; [ -z "${NET_PREFIX:-}" ] || CHK=tools/check-runner-vm-clone-lagfx-net-safe.sh   # NET_PREFIX: the guest-network build (its own static check)

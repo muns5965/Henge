@@ -14,9 +14,9 @@ LIBFFI_SHA256=${LIBFFI_SHA256:-b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d
 PCRE2_URL=https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.gz
 PCRE2_SHA256=${PCRE2_SHA256:-c33b418e3b936ee3153de2c61cc638e7e4fe3156022a5c77d0711bcbb9d64f1f}
 GLIB_URL=https://download.gnome.org/sources/glib/2.80/glib-2.80.0.tar.xz
-GLIB_SHA256=${GLIB_SHA256:-}
+GLIB_SHA256=${GLIB_SHA256:-8228a92f92a412160b139ae68b6345bd28f24434a7b5af150ebe21ff587a561d}   # first seen in CI run 47592383131 (trust on first use; the upstream release hash was not reachable from the agent)
 SLIRP_URL=https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.8.0/libslirp-v4.8.0.tar.gz
-SLIRP_SHA256=${SLIRP_SHA256:-}
+SLIRP_SHA256=${SLIRP_SHA256:-2a98852e65666db313481943e7a1997abff0183bd9bea80caec1b5da89fda28c}   # same
 fetch() {  # name url expected-sha -> prints "src <name> <sha> <PINNED|UNPINNED>"
   local n=$1 u=$2 want=$3 f; f=$(basename "$u")
   curl -fsSL --retry 3 -o "$f" "$u"
@@ -49,7 +49,8 @@ endian = 'little'
 needs_exe_wrapper = true
 INI
 echo "== glib"
-meson setup glib-b glib-2.80.0 --cross-file cross.ini --prefix "$P" --libdir lib --default-library static --wrap-mode nodownload \
+# glib needs a libintl on bionic even with nls disabled: its own proxy-libintl wrap (downloaded by meson; libffi and pcre2 come from pkg-config first, so their wraps are not used)
+meson setup glib-b glib-2.80.0 --cross-file cross.ini --prefix "$P" --libdir lib --default-library static --wrap-mode default \
   -Dtests=false -Dnls=disabled -Dlibmount=disabled -Dselinux=disabled -Dxattr=false -Dintrospection=disabled -Dglib_debug=disabled -Dlibelf=disabled -Dsysprof=disabled \
   -Dman-pages=disabled -Ddocumentation=false -Ddtrace=false -Dsystemtap=false > glib-setup.log 2>&1 || { tail -40 glib-setup.log; exit 1; }
 ninja -C glib-b > glib-build.log 2>&1 || { grep -E "error|FAILED" glib-build.log | head -20; exit 1; }

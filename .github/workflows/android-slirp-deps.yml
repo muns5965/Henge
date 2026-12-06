@@ -23,7 +23,9 @@ jobs:
           pip install --break-system-packages meson ninja 2>&1 | tail -1
           sudo apt-get install -y -qq pkg-config > /dev/null
       - name: Build libslirp and dependencies (static, arm64, API 30)
-        run: tools/android-slirp-deps-build.sh build-slirp-work "$GITHUB_WORKSPACE/slirp-prefix" 2>&1 | tee slirp-build-summary.txt
+        run: |
+          set -o pipefail
+          tools/android-slirp-deps-build.sh build-slirp-work "$GITHUB_WORKSPACE/slirp-prefix" 2>&1 | tee slirp-build-summary.txt
       - name: Summary
         if: always()
         run: |

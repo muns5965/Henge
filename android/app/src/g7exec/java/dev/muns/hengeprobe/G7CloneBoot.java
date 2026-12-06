@@ -139,6 +139,9 @@ public final class G7CloneBoot {
     static final int PERIODIC_EXTRA_BYTES = 6 * 1024 * 1024;
     static boolean periodicLine(String t) {
         return t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("g7-lock") || t.startsWith("stats")
+                // display state for black-screen analysis (about 0.3 KB/s together): frame hash, display-policy transitions/summary, display/swap counters, command-gap summary
+                || t.startsWith("ui_runner_vm_clone FRAME-STAMP") || t.startsWith("hengevm: display-policy:") || t.startsWith("ui_runner_vm_clone status display-policy:") || t.startsWith("ui_runner_vm_clone final display-policy:")
+                || t.startsWith("g7-gpu-display:") || t.startsWith("g7-gap-final:") || t.startsWith("g7-gap: ")
                 || t.startsWith("ui_runner_vm_clone VERDICT:") || t.startsWith("ui_runner_vm_clone RESULT:");
     }
     static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 15_000;

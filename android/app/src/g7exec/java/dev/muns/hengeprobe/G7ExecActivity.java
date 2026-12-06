@@ -1093,7 +1093,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox ffc = shortBox("빠른 화면 게시 (--shm-frame-ms 33 + --frame-file-auto-ms 250, 기본 꺼짐=100/1000ms, 기억 안 함; 실시간 전체 화면용: 공유 메모리로 약 30 FPS를 시도하고 안 되면 파일로 되돌아갑니다. 러너가 화면이 바뀔 때 최대 초당 4번 전체 해상도 파일을 씁니다(1080p 약 8 MB). 저장소 쓰기가 늘어나는 비용이 있고 효과·부담은 기기 미검증)");
         final CheckBox shc = shortBox("화면 이력 저장(진단) (--screen-history-dir, 기본 꺼짐, 기억 안 함: 화면이 바뀔 때 480x270 그림을 1초에 한 장 이하·60장·32 MiB까지 저장하고 로그 내보내기 ZIP에 넣습니다. 어떤 화면인지는 사람이 그림으로 판단합니다)");
         final CheckBox fcc = shortBox("단계별 프레임 캡처(진단) (--frame-capture-dir, 기본 꺼짐, 기억 안 함: 같은 순간의 PVG 표면 원본(RGBA16Float)과 BGRA8 변환본, 앱이 받는 공유 프레임, boot_args 프레임버퍼를 swap/mapping 번호·해상도·stride·SHA-256과 함께 저장합니다. 처음 PVG 출력, 경로·해상도 전환, 화면 내용이 크게 바뀔 때 자동으로, 또는 아래 \"지금 캡처\" 버튼으로 최대 8세트/400 MiB까지. Vulkan 렌더 직후 이미지(A)와 게스트 write-back(B)은 libapplegfx-vulkan 쪽이라 이 빌드에서는 \"미수집\"으로 표시됩니다. 로그 내보내기 ZIP의 frame_capture/ 폴더에 들어갑니다.)"); fcc.setChecked(false);
-        final CheckBox gnc = shortBox("게스트 인터넷(사용자 모드 NAT) (기본 꺼짐, 기억 안 함: 켜면 게스트가 이 기기의 인터넷에 NAT로 접속합니다(DHCP 10.0.2.15, DNS 10.0.2.3). 별도 실행 파일(libg7cloneboot_net.so)로 시작하며 Turnip과 함께 켜면 libg7cloneboot_net_tu.so로 시작합니다. macOS 설치(복구)에 필요합니다. 끄면 게스트 네트워크는 완전히 꺼진 상태입니다.)"); gnc.setChecked(false);
+        final CheckBox gnc = shortBox("게스트 인터넷(사용자 모드 NAT) (기본 꺼짐, 마지막 선택을 기억: 켜면 게스트가 이 기기의 인터넷에 NAT로 접속합니다(DHCP 10.0.2.15, DNS 10.0.2.3). 별도 실행 파일(libg7cloneboot_net.so)로 시작하며 Turnip과 함께 켜면 libg7cloneboot_net_tu.so로 시작합니다. macOS 설치(복구)에 필요합니다. 끄면 게스트 네트워크는 완전히 꺼진 상태입니다.)"); gnc.setChecked(opts.getBoolean(KEY_GUEST_NET, false));
         final CheckBox qrc = shortBox("격리 기록만 (GPU 장치 손실 때 쓰이던 파이프라인을 파일에 기록만 함, 아무것도 건너뛰지 않음; LAGFX_QUARANTINE_FILE, 기본 꺼짐, 기억 안 함; 기기 미검증)");
         final CheckBox qac = shortBox("격리 적용 (실험적 장애 회피, 기본 꺼짐: 기록된 파이프라인을 건너뜀. 컴파일 중 손실=즉시 적용, 여러 파이프라인을 쓴 실행 중 손실=같은 것이 두 번 기록돼야 적용. 같은 기기·드라이버·라이브러리 빌드에만 적용. 화면 일부가 안 그려질 수 있음; 건너뛴 수는 g7-quarantine 줄)");
         final CheckBox prc = shortBox("Qualcomm -13 자동 재시도(실패한 파이프라인을 의미 보존 변형으로 다시 만듦, 기본 꺼짐)");
@@ -1128,7 +1128,7 @@ public class G7ExecActivity extends Activity {
         box.addView(labelRow("화면 갱신 속도 (10fps 초과를 고르면 아래 '빠른 화면 게시' 설정보다 우선)", fpsSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
-        box.addView(y541); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(ldc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState); box.addView(cdcFrom);
+        box.addView(gnc); box.addView(y541); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(ldc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState); box.addView(cdcFrom);
         box.addView(jrc);
         box.addView(sectionLabel("GPU 기능 프로필 (실험, 기본값, 기억 안 함)"));
         final android.widget.Spinner gpSp = new android.widget.Spinner(this); gpSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.GPU_PROFILE_LABEL)); gpSp.setSelection(0); box.addView(gpSp);
@@ -1141,10 +1141,10 @@ public class G7ExecActivity extends Activity {
         };
         cdc.setOnCheckedChangeListener((b, c) -> cdcShow.run()); gx.setOnCheckedChangeListener((b, c) -> { gxShow.run(); cdcShow.run(); }); gd.setOnCheckedChangeListener((b, c) -> cdcShow.run()); cdcShow.run();
         regroupBootDialog(box, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd,
-                new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic},
+                new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic, gnc},
                 new CheckBox[]{rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, nrc, ldc},
                 new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
-                new CheckBox[]{shc, nvc, nvp, dd, fcc, gnc},
+                new CheckBox[]{shc, nvc, nvp, dd, fcc},
                 new CheckBox[]{bec, bea});
         box.addView(sectionLabel("동의")); box.addView(ok);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);   // the dialog's own buttons stay at the bottom; only the options scroll
@@ -1181,7 +1181,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.captureDrawFrom = cdcFromVal;
                     G7CloneBoot.drawDiag = dd.isChecked();
                     opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
-                    opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).apply();
+                    opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).putBoolean(KEY_GUEST_NET, gnc.isChecked()).apply();
                     opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).putInt(KEY_REPLAY_FROM, G7CloneBoot.captureDrawFrom).apply();
                     G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
                     File xd = getExternalFilesDir(null);
@@ -1260,7 +1260,7 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
-    static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
+    static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GUEST_NET = "guest_net_v1", KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
@@ -1274,6 +1274,7 @@ public class G7ExecActivity extends Activity {
                                    final android.widget.Spinner jitSp, final android.widget.Spinner tub, final android.widget.Spinner vblSp, final android.widget.Spinner jpkSp,
                                    final android.widget.RadioGroup gw, final CheckBox gx, final CheckBox dd,
                                    CheckBox[] screen, CheckBox[] gpu, CheckBox[] perf, CheckBox[] log, CheckBox[] export) {
+        final CheckBox gncRef = screen[screen.length - 1];   // gnc (guest internet), last entry of the always-visible screen group
         final G7BootDialogUi.Group gScreen = new G7BootDialogUi.Group(this, "화면·입력", true, false);
         final G7BootDialogUi.Group gGpu = new G7BootDialogUi.Group(this, "GPU 고급", false, true);
         final G7BootDialogUi.Group gPerf = new G7BootDialogUi.Group(this, "성능 실험", false, true);
@@ -1325,7 +1326,7 @@ public class G7ExecActivity extends Activity {
             G7BootDialogUi.paint(gx);
             sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
             sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + G7CloneBoot.RAM_MB + " MiB · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
-                    + " · Vulkan " + tub.getSelectedItem() + "\nGPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
+                    + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
                     + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
         };
         final Runnable reset = () -> {
@@ -1334,13 +1335,14 @@ public class G7ExecActivity extends Activity {
             dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
         };
+        final Runnable presetReset = () -> { boolean net = gncRef.isChecked(); reset.run(); gncRef.setChecked(net); };   // presets keep the internet choice
         final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.HORIZONTAL);
         final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
         final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
-        presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { reset.run(); refresh.run(); }));
-        presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { reset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
-        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { reset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
-        presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { reset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { presetReset.run(); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
+        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
+        presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { presetReset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
         final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
         final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });
         dev.setOnClickListener(v -> refresh.run());

@@ -16,7 +16,7 @@ PCRE2_SHA256=${PCRE2_SHA256:-c33b418e3b936ee3153de2c61cc638e7e4fe3156022a5c77d07
 GLIB_URL=https://download.gnome.org/sources/glib/2.80/glib-2.80.0.tar.xz
 GLIB_SHA256=${GLIB_SHA256:-8228a92f92a412160b139ae68b6345bd28f24434a7b5af150ebe21ff587a561d}   # first seen in CI run 47592383131 (trust on first use; the upstream release hash was not reachable from the agent)
 SLIRP_URL=https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.1/libslirp-v4.9.1.tar.gz
-SLIRP_SHA256=${SLIRP_SHA256:-}   # v4.9.1: host/net_slirp.c uses slirp_os_socket / slirp_pollfds_fill_socket (added in 4.9.0, absent in 4.8.0: CI error); pin from the first CI run
+SLIRP_SHA256=${SLIRP_SHA256:-3970542143b7c11e6a09a4d2b50f30a133473c41f15ed0bdcc3b7a1c450d9a5c}   # first seen in CI run 47593658199 (trust on first use); v4.9.1: host/net_slirp.c uses slirp_os_socket / slirp_pollfds_fill_socket (added in 4.9.0, absent in 4.8.0: CI error); pin from the first CI run
 fetch() {  # name url expected-sha -> prints "src <name> <sha> <PINNED|UNPINNED>"
   local n=$1 u=$2 want=$3 f; f=$(basename "$u")
   curl -fsSL --retry 3 -o "$f" "$u"

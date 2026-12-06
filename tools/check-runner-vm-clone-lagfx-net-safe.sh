@@ -1,6 +1,6 @@
 #!/bin/bash
 # GUEST-NETWORK COPY of tools/check-runner-vm-clone-lagfx-safe.sh, for the build made with NET_PREFIX (-DHV_GUEST_NET: user-mode NAT through libslirp, DNS through getaddrinfo). Differences, ONLY these:
-#  - check 1 allows the socket / name-resolution imports (the network is the point) and fork/exec/socketpair (pulled in by libslirp's own object files for features this runner never reaches); dlopen, system, popen, posix_spawn stay forbidden
+#  - check 1 allows the socket / name-resolution imports (the network is the point) and fork/exec/socketpair (pulled in by libslirp's and glib's own object files for features this runner never reaches); dlopen, system, popen stay forbidden; posix_spawn(p) is allowed as an import only because static glib's g_spawn pulls it in -- check 8 proves our sources never call g_spawn / posix_spawn
 #  - check 8 proves from the SOURCE that nothing reaches those features (no exec/guestfwd/hostfwd/unix forwards, no smb/tftp/bootfile, no listening socket, no process start in our network sources) and that the forwards are compiled out (HV_NET_NO_FWD)
 #  - check 2 no longer lists slirp / hv_net_guard (TSS, restore, libusb, libirecovery, curl, mbedtls, install, download stay)
 #  - checks 5/6 additionally require the guest-network wiring; --net still must not be an option
@@ -36,15 +36,15 @@ SYMS=$($NM -D "$B" 2>/dev/null; $NM "$B" 2>/dev/null)
 [ -n "$SYMS" ] || { echo "FAIL no symbols could be read from $B with $NM"; exit 1; }
 
 # 1
-x=$(echo "$SYMS" | grep -E ' [UuTtWwVv] (dlopen|system|popen|posix_spawn|posix_spawnp)(@.*)?$')
-[ -z "$x" ] || { bad "dlopen / system / popen / posix_spawn symbols:"; echo "$x"; }
+x=$(echo "$SYMS" | grep -E ' [UuTtWwVv] (dlopen|system|popen)(@.*)?$')
+[ -z "$x" ] || { bad "dlopen / system / popen symbols:"; echo "$x"; }
 # 2
 x=$(echo "$SYMS" | grep -Ei -e ' [A-Za-z] [A-Za-z_0-9]*(tss_|irecv|idevice|libusb|hv_install|hv_g0|hv_g1|curl_|mbedtls|hv_dnload|hv_urlasset)' -e ' [A-Za-z] (hv_)?restore_')
 [ -z "$x" ] || { bad "restore / TSS / libusb-passthrough / curl / TLS code in the symbol table:"; echo "$x" | head; }
 # 3
 if strings "$B" | grep -q 'HV-TEST-FAKE-MACHINE'; then bad "the test-only fake machine is in this binary"; fi
 for w in clone-dir ecid-dir; do strings "$B" | grep -q -- "--$w" || bad "this binary must name --$w (its whole point); it does not"; done
-if strings "$B" | grep -Eq -- '--(ecid|seed|disk|aux)($|[^-a-z])'; then bad "the binary names --ecid/--seed/--disk/--aux: the ECID and the storage paths must not be options"; fi
+x=$(strings "$B" | grep -E -- '--(ecid|seed|disk|aux)($|[^-a-z])' | head -5); [ -z "$x" ] || { bad "the binary names --ecid/--seed/--disk/--aux: the ECID and the storage paths must not be options"; echo "$x" | cut -c1-200; }
 if strings "$B" | grep -Eq -- '--(installer|net|ipsw|readonly|no-readonly|write|rw|dfu)\b'; then bad "the binary names an option that would loosen a setting this binary does not touch"; fi
 # 4
 if command -v "$READELF" >/dev/null 2>&1; then
@@ -110,13 +110,14 @@ grep -qF 'hv_runner_allow_guest_net(&cfg);' $R || bad "$R: the guest-network bui
 n=$(grep -cF 'hv_runner_allow_guest_net(' $R); [ "$n" = 1 ] || bad "$R: hv_runner_allow_guest_net may be called exactly once (found $n)"
 grep -qF 'the guest-network build must have the guest network on' $R || bad "$R: clone_boot_config_ok must demand the network ON in the guest-network build"
 grep -qF 'the guest network is not off' $R || bad "$R: the default build must still demand the network OFF"
-n=$(grep -cE '^#ifdef HV_GUEST_NET' $C); [ "$n" -ge 2 ] || bad "$C: the guest-network switch must stay inside #ifdef HV_GUEST_NET"
+n=$(grep -cE '^#ifdef HV_GUEST_NET' $C); [ "$n" = 1 ] || bad "$C: the guest-network switch must stay inside exactly one #ifdef HV_GUEST_NET (found $n)"
+n=$(grep -cE '^#ifdef HV_GUEST_NET' host/runner_vm_core.h); [ "$n" = 1 ] || bad "host/runner_vm_core.h: the declaration must stay inside exactly one #ifdef HV_GUEST_NET (found $n)"
 strings "$B" | grep -qF 'guest network: ON' || bad "binary does not print its guest-network state"
 # 8 slirp features this runner never uses must not be reachable from our sources
 N=host/net_slirp.c; D=host/dns_proxy.c
 for f in $N $D; do [ -f "$f" ] || { echo "FAIL missing source $f"; exit 1; }; done
 strings "$B" | grep -qE 'HV_NET_FWD' && bad "binary still contains the HV_NET_FWD debug forward (must be built with -DHV_NET_NO_FWD)"
-if grep -nE 'slirp_add_exec|slirp_add_guestfwd|slirp_remove_guestfwd|tftp_path|bootfile|vsmb|smb' $N $D | grep -v ':[0-9]*:[[:space:]]*/[*]' | grep -v ':[0-9]*:[[:space:]]*//' | grep -q .; then bad "$N / $D reach a slirp exec / guestfwd / smb / tftp feature"; fi
+if grep -nE 'g_spawn|posix_spawn|slirp_add_exec|slirp_add_guestfwd|slirp_remove_guestfwd|tftp_path|bootfile|vsmb|smb' $N $D | grep -v ':[0-9]*:[[:space:]]*/[*]' | grep -v ':[0-9]*:[[:space:]]*//' | grep -q .; then bad "$N / $D reach a slirp exec / guestfwd / smb / tftp feature"; fi
 x=$(awk '/^#ifndef HV_NET_NO_FWD/{f=1} f&&/slirp_add_(hostfwd|unix)/{c++} /^#endif/{f=0} END{print c+0}' $N); t=$(grep -cE 'slirp_add_(hostfwd|unix)' $N)
 [ "$x" = "$t" ] || bad "$N: slirp_add_hostfwd / slirp_add_unix must sit inside #ifndef HV_NET_NO_FWD ($x of $t do)"
 if grep -nE '\b(listen|accept|bind)[[:space:]]*\(' $N $D | grep -v ':[0-9]*:[[:space:]]*/[*]' | grep -q .; then bad "$N / $D open a listening socket of their own"; fi

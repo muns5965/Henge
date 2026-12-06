@@ -1,9 +1,11 @@
 #ifndef HENGEVM_PVG_LAGFX_H
 #define HENGEVM_PVG_LAGFX_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "gicv3.h"
+#include "hv_wbguard.h"
 
 /* S7 of docs/gpu-research/implementation-plan.md, first part: the glue between Henge's machine (guest memory, interrupt) and
    libapplegfx-vulkan's device (lagfx_device_t). libapplegfx-vulkan reads the same register layout as devices/pvg_lite.c (primary ring
@@ -27,5 +29,13 @@ void hv_pvg_lagfx_root_ptrs(HvPvgLagfx *g, uint32_t *wp, uint32_t *rp);
 /* Where the library's Display ops (1/2/8) go: raw command words and byte length, 4-byte aligned. Set once, before the guest runs. */
 void hv_pvg_lagfx_set_surface_hook(HvPvgLagfx *g, const uint8_t *(*hook)(void *opaque, uint32_t mapping), void *opaque);
 void hv_pvg_lagfx_set_display_hook(HvPvgLagfx *g, void (*hook)(void *opaque, const uint32_t *cmd, uint32_t len), void *opaque);
+
+/* The library's own lock (lagfx_mu) and the narrowing hooks, see the "Lock order" comment in pvg_lagfx.c. hv_pvg_lagfx_poll takes lagfx_mu with TRYLOCK only (never waits; an owed poll is
+   paid by the next lock holder or the next tick). set_wbguard: the frame pump's snapshot guard (core/hv_wbguard.h), written by the write_memory callback. set_lost_hook: called once,
+   from the first tick after the GPU is latched lost. lockstat: one "g7-lagfx-mu:" line (returns its length). destroy waits (bounded) for threads inside, then frees the device. */
+void hv_pvg_lagfx_set_wbguard(HvPvgLagfx *g, HvWbGuard *wbg);
+void hv_pvg_lagfx_set_lost_hook(HvPvgLagfx *g, void (*hook)(void *opaque), void *opaque);
+int hv_pvg_lagfx_lost_seen(HvPvgLagfx *g);
+size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap);
 
 #endif

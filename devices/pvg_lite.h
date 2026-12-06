@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "gicv3.h"
+#include "../core/hv_wbguard.h"
 
 /* HengeVM's own graphics device, for hosts without
    ParavirtualizedGraphics.framework (iOS). It speaks the protocol of Apple's
@@ -166,6 +167,15 @@ unsigned long long hv_pvg_lite_swaps(HvPvgLite *p);
 unsigned long long hv_pvg_lite_display_epoch(HvPvgLite *p);
 unsigned long long hv_pvg_lite_display_announces(HvPvgLite *p);   /* every display page announcement, same page included (log only) */
 uint64_t hv_pvg_lite_live_narrow_count(HvPvgLite *p); /* frames copied outside the device lock (HV_LOCK_NARROW bit 1, default off) */
+/* Narrowing support (docs/research/device-lock-narrowing-design.md, stage 2). wbguard: the write-back guard the library glue writes and the frame pump's narrow path validates against.
+   gpu_lost_note: the library latched the GPU lost (called once from the tick): the narrow path is retired and its frame snapshot released by the pump. stop: VM stop, after every CPU thread is
+   joined: retire the narrow path, free the snapshot, stop and free the library device (bounded waits). snap_stats: frames published from the private snapshot, and the discards (a write-back
+   group open at the start / overlapping the copy). snap_held: 1 while the private snapshot buffer exists. */
+HvWbGuard *hv_pvg_lite_wbguard(HvPvgLite *p);
+void hv_pvg_lite_gpu_lost_note(HvPvgLite *p);
+void hv_pvg_lite_stop(HvPvgLite *p);
+uint64_t hv_pvg_lite_snap_stats(HvPvgLite *p, uint64_t *open, uint64_t *torn);
+int hv_pvg_lite_snap_held(HvPvgLite *p);
 void hv_pvg_lite_live_paths(HvPvgLite *p, uint64_t *staged, uint64_t *in_lock); /* successful live copies: RGhA staged (lock held for the byte copy only) / done entirely under the lock */
 
 #endif

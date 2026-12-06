@@ -50,6 +50,7 @@
 
 #include "../core/machine.h"
 #include "../core/hv_lockstat.h"
+#include "../core/hv_wbguard.h"
 
 #define MAX_CHANNELS 16
 
@@ -87,6 +88,15 @@ struct HvPvgLite {
     size_t live_scratch_cap;
     _Atomic int live_busy;
     _Atomic uint64_t live_narrow;   /* frames copied OUTSIDE the device lock (HV_LOCK_NARROW bit 1) */
+    /* The narrow path's private frame snapshot (HV_LOCK_NARROW bit 1 or 2): the copy outside dev_mu goes into THIS buffer, is validated against the write-back guard (core/hv_wbguard.h) and only then
+       copied into the caller's buffer, so a frame that was written to while it was copied is discarded and no shared buffer ever holds a torn frame. Owned by whoever holds live_busy; freed by that
+       owner once narrow_off is set (VM stop or GPU lost). */
+    uint8_t *snap; size_t snap_cap;
+    HvWbGuard wbg;
+    _Atomic int narrow_off;   /* VM stopped or GPU lost: the narrow path is retired, the in-lock path serves; the snapshot is freed */
+    _Atomic int gpu_lost;
+    _Atomic uint64_t live_snap_ok, live_snap_open, live_snap_torn;   /* frames published from the snapshot / refused because a write-back group was open / discarded because one overlapped the copy */
+    int gfx_selflocked;   /* HV_LOCK_NARROW bit 2: the lagfx gfx window runs under lagfx_mu, not dev_mu */
     _Atomic uint64_t live_staged, live_inlock; /* calls by path (staged copy, all in the lock), for the tests */
     /* The last stamp handed to the worker per channel, and who is being drained. */
     uint32_t submitted[MAX_CHANNELS];
@@ -189,6 +199,13 @@ size_t hv_pvg_lite_chan_diag(HvPvgLite *p, char *out, size_t cap) {
         CHD_APPEND(" | ch%u wr=%x rd=%x pend=%x db=%llu age_ms=%llu", ch, wr, rd, wr - rd, (unsigned long long)n, (unsigned long long)(t && now > t ? (now - t) / 1000000 : 0));
     }
     CHD_APPEND("\n");
+#ifdef HV_WITH_LAGFX
+    if (p->lagfx && len + 1 < cap) len += hv_pvg_lagfx_lockstat(p->lagfx, out + len, cap - len);   /* g7-lagfx-mu: lagfx_mu acquisitions / waits, the tick's trylock skips */
+#endif
+    {
+        uint64_t so = 0, st = 0, ok = hv_pvg_lite_snap_stats(p, &so, &st);
+        if (ok || so || st) CHD_APPEND("g7-pump-snap: ok=%llu refused_open=%llu discarded_torn=%llu held=%d narrow_off=%d\n", (unsigned long long)ok, (unsigned long long)so, (unsigned long long)st, p->snap != NULL, atomic_load(&p->narrow_off));
+    }
 #undef CHD_APPEND
     return len;
 }
@@ -582,11 +599,14 @@ unsigned long long hv_pvg_lite_swaps(HvPvgLite *p) { if (!p) return 0; hv_dev_lo
    Under dev_mu (class pump_copy, short): the swap check, decode_surface() (descriptor + bounds checks), the size check, and a SNAPSHOT of the guest page list (npages <= 4096 words,
    16 KB). Outside dev_mu: the row copies (and, for RGhA, the conversion) from the guest's pages named by that snapshot, through hv_phys_ptr() (a fixed host mapping of guest RAM:
    a page address from the snapshot always points at memory that exists, whatever the guest does afterwards; this cannot read a freed or unmapped host page).
-   What this gives up, on purpose: the "one moment inside the lock" property. A guest write that overlaps the copy can make the frame TORN (rows or parts of rows from two
-   different guest frames) and a guest that remaps the page list after the snapshot makes the copy read the OLD pages (stale, never invalid). Neither corrupts any device state:
-   the output buffer is the caller's, the scratch is owned through live_busy, nothing is written to guest memory, no device field is changed after the unlock except the counters.
-   The next pump tick shows the following frame. A row whose page is absent in the snapshot discards the whole frame exactly as before (the caller keeps its previous picture).
-   Returns like the in-lock path; rc = -2 means "not applicable (busy scratch): use the in-lock path". */
+   Tearing (the first version of this path could return a frame that the library's write-back was half way through writing, and could leave partial rows in the caller's buffer on a failure):
+     - the copy goes into the PRIVATE snapshot p->snap (owned through live_busy), never into the caller's buffer;
+     - it is bracketed by the write-back guard (core/hv_wbguard.h): refused while a write-back group is open, discarded if one opened during the copy; only a validated snapshot is copied into the
+       caller's buffer (one memcpy of an immutable buffer), so a discarded frame leaves the caller's buffer exactly as it was (the caller keeps its previous picture) and rc is -1.
+   What stays: a guest CPU that rewrites the surface during the copy (the library is not the writer then) can still tear the frame; no host-side guard can exclude the guest's own stores. A page
+   list changed after the snapshot makes the copy read the OLD pages (stale, never invalid). Neither corrupts any device state: nothing is written to guest memory, no device field is changed
+   after the unlock except counters. A row whose page is absent in the snapshot discards the whole frame as before.
+   Returns like the in-lock path. */
 static int live_surface_narrow(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out) {
     uint32_t plist[4096];
     uint32_t fourcc = 0, first = 0;
@@ -609,6 +629,14 @@ static int live_surface_narrow(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint3
     }
     hv_dev_unlock(p->m);
     if (!have) return -1;
+    size_t bytes = (size_t)(sw * sh * 4);
+    if (p->snap_cap < bytes) {
+        uint8_t *n = realloc(p->snap, bytes);
+        if (!n) return -1;   /* no private snapshot: no frame this time (the caller keeps its picture); the pump asks again */
+        p->snap = n, p->snap_cap = bytes;
+    }
+    uint64_t s0;
+    if (!hv_wbg_read_begin(&p->wbg, &s0)) { atomic_fetch_add(&p->live_snap_open, 1); return -1; }
     int ok = 1;
     if (fourcc == HV_FOURCC_RGHA) {
         size_t raw = (size_t)(sw * sh * 8);
@@ -619,27 +647,54 @@ static int live_surface_narrow(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint3
         if (p->live_scratch_cap >= raw) {
             for (uint64_t y = 0; y < sh && ok; y++)
                 if (surface_read(p, plist, npages, first + y * row, p->live_scratch + y * sw * 8, sw * 8)) ok = 0;
+            if (ok && !hv_wbg_read_end(&p->wbg, s0)) { atomic_fetch_add(&p->live_snap_torn, 1); return -1; }   /* the guest's bytes are all in the private scratch: validated BEFORE the conversion */
             if (ok) {
                 const uint8_t *lut = hv_half_to_byte_table();
                 if (!lut) ok = 0;
                 else {
-                    for (uint64_t y = 0; y < sh; y++) hv_half_row_to_bgra((const uint16_t *)(p->live_scratch + y * sw * 8), buf + y * sw * 4, sw, lut);
+                    for (uint64_t y = 0; y < sh; y++) hv_half_row_to_bgra((const uint16_t *)(p->live_scratch + y * sw * 8), p->snap + y * sw * 4, sw, lut);
                     atomic_fetch_add(&p->live_staged, 1);
                 }
             }
-        } else {   /* no private buffer: convert row by row, still outside the lock */
-            for (uint64_t y = 0; y < sh && ok; y++)
-                if (surface_row_bgra(p, plist, npages, fourcc, first, row, sw, y, buf + y * sw * 4)) ok = 0;
+            goto done;
         }
-    } else {
-        for (uint64_t y = 0; y < sh && ok; y++)
-            if (surface_row_bgra(p, plist, npages, fourcc, first, row, sw, y, buf + y * sw * 4)) ok = 0;
+        /* no private raw buffer: convert row by row into the snapshot, still outside the lock */
     }
+    for (uint64_t y = 0; y < sh && ok; y++)
+        if (surface_row_bgra(p, plist, npages, fourcc, first, row, sw, y, p->snap + y * sw * 4)) ok = 0;
+    if (ok && !hv_wbg_read_end(&p->wbg, s0)) { atomic_fetch_add(&p->live_snap_torn, 1); return -1; }
+done:
     if (!ok) { fprintf(stderr, "pvgpix live mapping %llu: a row became unreadable mid-copy, discarding this frame\n", (unsigned long long)mapping); return -1; }
+    memcpy(buf, p->snap, bytes);   /* the validated, private snapshot: nobody modifies it */
+    atomic_fetch_add(&p->live_snap_ok, 1);
     atomic_fetch_add(&p->live_narrow, 1);
     *width = (uint32_t)sw, *height = (uint32_t)sh;
     return 0;
 }
+
+/* The narrow path is retired (VM stopped / GPU lost) and its private snapshot buffers are released by the thread that owns live_busy. */
+static void live_release_snapshot(HvPvgLite *p) {
+    free(p->snap); p->snap = NULL; p->snap_cap = 0;
+}
+HvWbGuard *hv_pvg_lite_wbguard(HvPvgLite *p) { return p ? &p->wbg : NULL; }
+void hv_pvg_lite_gpu_lost_note(HvPvgLite *p) { if (p) { atomic_store(&p->gpu_lost, 1); atomic_store(&p->narrow_off, 1); } }
+/* VM stop: no vCPU thread is inside any more (hv_vm_quiesce joined them). Retire the narrow path, release the frame snapshot, and (library window) stop and free the library device, which waits
+   for outstanding GPU work (bounded) and writes no stamps. Safe to call twice; the in-lock frame path keeps working afterwards (hv_vm_save_last_frame, captures). */
+void hv_pvg_lite_stop(HvPvgLite *p) {
+    if (!p) return;
+    atomic_store(&p->narrow_off, 1);
+#ifdef HV_WITH_LAGFX
+    if (p->lagfx) hv_pvg_lagfx_destroy(p->lagfx);   /* closing flag first: a late tick / MMIO finds no device */
+#endif
+    int idle = 0;
+    if (atomic_compare_exchange_strong(&p->live_busy, &idle, 1)) { live_release_snapshot(p); atomic_store(&p->live_busy, 0); }   /* else the pump frees it when it leaves (below) */
+}
+uint64_t hv_pvg_lite_snap_stats(HvPvgLite *p, uint64_t *open, uint64_t *torn) {
+    if (open) *open = p ? atomic_load(&p->live_snap_open) : 0;
+    if (torn) *torn = p ? atomic_load(&p->live_snap_torn) : 0;
+    return p ? atomic_load(&p->live_snap_ok) : 0;
+}
+int hv_pvg_lite_snap_held(HvPvgLite *p) { return p && p->snap != NULL; }
 
 uint64_t hv_pvg_lite_live_narrow_count(HvPvgLite *p) { return p ? atomic_load(&p->live_narrow) : 0; }
 
@@ -651,8 +706,10 @@ int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, ui
         atomic_fetch_add(&p->live_inlock, 1);
         return live_surface_in_lock(p, buf, buf_cap, width, height, need_out);
     }
-    if (hv_lk_narrow() & HV_LK_NARROW_PUMP) {
+    if (atomic_load(&p->narrow_off) && p->snap) live_release_snapshot(p);   /* stopped or GPU lost since the last frame */
+    if ((hv_lk_narrow() & HV_LK_NARROW_PUMP) && !atomic_load(&p->narrow_off)) {
         int r = live_surface_narrow(p, buf, buf_cap, width, height, need_out);
+        if (atomic_load(&p->narrow_off)) live_release_snapshot(p);   /* stop / lost arrived while this frame was copied */
         atomic_store(&p->live_busy, 0);
         return r;
     }
@@ -1639,30 +1696,50 @@ void hv_pvg_lite_tally_snapshot(HvPvgLite *p, uint64_t *execs, uint64_t *bad, ui
 }
 
 #ifdef HV_WITH_LAGFX
-/* The gfx window handed to libapplegfx-vulkan (S7). Same shape as gfx_read/gfx_write; the library does the command decoding. */
+/* The gfx window handed to libapplegfx-vulkan (S7). Same shape as gfx_read/gfx_write; the library does the command decoding.
+   Two modes. Default: the window is an ordinary device, the machine takes dev_mu around every access (the hv_dev_lock_cls calls below are then recursive no-ops).
+   HV_LOCK_NARROW bit 2 (HV_LK_NARROW_GPU): the window is self_locked, the machine takes NO lock, and these functions take dev_mu only for the short sections that touch this device's
+   own state (diagnostics, the cursor listener) and RELEASE it before the library call, which runs under the library's own lagfx_mu (devices/pvg_lagfx.c, "Lock order"). */
 static uint64_t gfx_read_lagfx(void *opaque, uint64_t off, unsigned size) {
     HvPvgLite *p = opaque;
     (void)size;
     uint64_t v = hv_pvg_lagfx_read(p->lagfx, off);
-    vbl_diag_read(p, off, v);   /* diagnostics only: the library's value, unchanged */
+    if (hv_vbldiag_reg_index(off) >= 0) { hv_dev_lock_cls(p->m, HV_LK_GPU); vbl_diag_read(p, off, v); hv_dev_unlock(p->m); }   /* diagnostics only: the library's value, unchanged */
     return v;
 }
 
 /* The library's Display ops (1/2/8) land in the same decoder the built-in device uses, so the shared page and the swapped surface are the ones
-   hv_pvg_lite_live_surface_bgra() already reads. */
-static const uint8_t *lagfx_surface_hook(void *opaque, uint32_t mapping) { return hv_pvg_lite_surface(opaque, mapping); }
+   hv_pvg_lite_live_surface_bgra() already reads. They arrive from inside a library entry (lagfx_mu held, possibly dev_mu not): the display state is dev_mu's, so dev_mu is taken here
+   (recursive when the doorbell already holds it). The surface descriptor is COPIED under dev_mu into a per-thread buffer and that copy is returned: the pointer the library gets stays valid
+   whatever the guest does to the mapper afterwards (it used to be a pointer into guest memory returned after the lock was released). */
+static const uint8_t *lagfx_surface_hook(void *opaque, uint32_t mapping) {
+    HvPvgLite *p = opaque;
+    static __thread uint8_t snap[0x400];
+    hv_dev_lock_cls(p->m, HV_LK_GPU);
+    const uint8_t *d = hv_pvg_lite_surface(p, mapping);
+    if (d) memcpy(snap, d, sizeof snap);
+    hv_dev_unlock(p->m);
+    return d ? snap : NULL;
+}
 
 static void lagfx_display_hook(void *opaque, const uint32_t *cmd, uint32_t len) {
-    hv_pvg_lite_command((HvPvgLite *)opaque, cmd, len);
+    HvPvgLite *p = opaque;
+    hv_dev_lock_cls(p->m, HV_LK_GPU);
+    hv_pvg_lite_command(p, cmd, len);
+    hv_dev_unlock(p->m);
 }
+
+static void lagfx_lost_hook(void *opaque) { hv_pvg_lite_gpu_lost_note((HvPvgLite *)opaque); }
 
 static void gfx_write_lagfx(void *opaque, uint64_t off, uint64_t v, unsigned size) {
     HvPvgLite *p = opaque;
     (void)size;
+    hv_dev_lock_cls(p->m, HV_LK_GPU);   /* this device's own state only; released before the library runs */
     if (off == 0x1008) note_doorbell(p, 0); else if (off == 0x1020 && v < MAX_CHANNELS) note_doorbell(p, (uint32_t)v);   /* diagnostic only */
     /* Diagnostic mirror of the register window (hv_pvg_lite_chan_diag reads the shared-page PFN from it). Nothing else on the lagfx path reads p->regs. */
     if (off >= 0x1000 && off < 0x2000) __atomic_store_n(&p->regs[(off - 0x1000) / 4], (uint32_t)v, __ATOMIC_RELAXED);
     if (off == 0x1220) cursor_doorbell(p);   /* the library does not implement it (it logs "unhandled MMIO write"); the write is still forwarded, unchanged */
+    hv_dev_unlock(p->m);
     hv_pvg_lagfx_write(p->lagfx, off, v);
 }
 #endif
@@ -1694,7 +1771,15 @@ HvPvgLite *hv_pvg_lite_create(HvMachine *m, HvGic *gic, uint64_t gfx_pa, uint64_
             fprintf(stderr, "hengevm: pvg-lite: gfx window -> libapplegfx-vulkan\n");
             hv_pvg_lagfx_set_display_hook(p->lagfx, lagfx_display_hook, p);
             hv_pvg_lagfx_set_surface_hook(p->lagfx, lagfx_surface_hook, p);
+            hv_pvg_lagfx_set_lost_hook(p->lagfx, lagfx_lost_hook, p);
+            hv_wbg_init(&p->wbg);
+            if (hv_lk_narrow() & (HV_LK_NARROW_PUMP | HV_LK_NARROW_GPU)) hv_pvg_lagfx_set_wbguard(p->lagfx, &p->wbg);   /* only a narrow path that copies outside dev_mu needs the write-back guard */
             hv_machine_add_mmio(m, gfx_pa, 0x10000, p, gfx_read_lagfx, gfx_write_lagfx, "gfx");
+            if (hv_lk_narrow() & HV_LK_NARROW_GPU) {
+                hv_machine_mmio_set_self_locked(m, gfx_pa);
+                p->gfx_selflocked = 1;
+                fprintf(stderr, "hengevm: pvg-lite: HV_LOCK_NARROW bit 2: the gfx window runs under lagfx_mu, the drain is outside dev_mu\n");
+            }
         } else {
             fprintf(stderr, "hengevm: pvg-lite: libapplegfx-vulkan refused (%s); using the built-in gfx device\n", why ? why : "no reason");
         }

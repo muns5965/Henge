@@ -979,6 +979,9 @@ int hv_vm_quiesce(void) {
         if (hv_virtio_blk_stop(board.root_blk) != 0) bad = 1;
         if (hv_virtio_blk_stop(board.aux_blk) != 0) bad = 1;
     }
+    /* VM stop: with every CPU thread gone nothing can enter the GPU library any more. Retire the frame pump's narrow path, release its snapshot, stop and free the library device (bounded waits;
+       outstanding GPU work is released, no stamps are written). Not run when a thread was not joined: it may still be inside the library, which is then left alone (hv_pvg_lagfx_destroy leaks rather than frees under a thread). */
+    if (!bad && board.pvg) hv_pvg_lite_stop(board.pvg);
     __atomic_store_n(&quiesce_result, bad ? 0 : 1, __ATOMIC_RELEASE);
     return bad ? -1 : 0;
 }

@@ -17,3 +17,23 @@ Written by the runner when started with `--perf-dir D` (the app always passes on
 1. **Previous APK** (before the always-on glue changes) — the real baseline.
 2. **New APK, every new option OFF** — still includes the always-on changes: glue mutex, release store of aligned 4-byte stamps, tick trylock, per-vCPU counters, lock accounting. Comparing 1 vs 2 isolates their cost.
 3. **New APK, G7_LOCK_NARROW=2** (or other single option) — comparing 2 vs 3 isolates the option. Change one option at a time.
+
+## Counter width, wraparound and conditional fields
+
+- Cumulative counters are 64-bit unsigned. At 1 GB/s a byte counter takes
+  about 584 years to wrap, so no wraparound handling is implemented; a value
+  that decreases between two samples means the counter was reset (new run or
+  perf-dir reopened), not a wrap. Interval columns are computed as
+  `cur - prev` and are reported as null if `cur < prev`.
+- 32-bit sources (if any appear later) must be widened by the producer before
+  they reach the CSV; the consumer does not unwrap.
+- Conditional fields: a column is valid only when its `valid` bit in the
+  lagfx perf snapshot is set (GPU/write-back columns) or when the device
+  exists (network, per-vCPU). Otherwise it is **null**, never 0. Cases that are
+  always null today: GPU columns without lagfx, on the dynamic-rendering
+  backend (framebuffer cache), and write-back row counters in modes that do
+  not count rows.
+- Snapshot reads are lock-free and per-field relaxed, so one row is
+  approximate, not point-in-time.
+- Known test gap: wraparound/reset behaviour and the per-option valid-field
+  table are documented here but not yet covered by a dedicated regression test.

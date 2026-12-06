@@ -32,6 +32,8 @@ public final class G7CloneBoot {
     /** The same runner with the guest network AND Mesa Turnip (every Vulkan call through libadrenotools); chosen when the network checkbox is ON and a Turnip driver is selected. */
     static final String LIB_NAME_NET_TU = "libg7cloneboot_net_tu.so";
     static volatile boolean guestNet = false;
+    /** LAGFX_VERTEX_FMT9=rgba: MTLVertexFormat 9 (UChar4Normalized) in Metal order (R8G8B8A8) instead of the library default B8G8R8A8; a device experiment to see which one the screen needs. Never remembered, default OFF. */
+    static volatile boolean fmt9Rgba = false;
     /** Chosen on the start dialog (never remembered, default OFF = the system driver). ON starts LIB_NAME_TU; if Turnip cannot load, the run stops and says so: there is NO fallback to the system driver. */
     static volatile int vkDriver = 0;
     /** Start-dialog choices of the Vulkan driver, index = vkDriver. 0 = the system (Qualcomm) driver; 1 = Mesa 26.0.0 Turnip for Adreno 6xx/7xx (Tab S8); 2 = Mesa main + A8xx stack for Adreno 8xx (S26 Ultra, experimental). */
@@ -101,7 +103,7 @@ public final class G7CloneBoot {
     static String statsExactText(boolean on) { return on ? "ON (G7_STATS_EXACT=" + STATS_EXACT_VALUE + ", " + statsExactCapacityText(statsExactPeakMib) + ")" : "OFF"; }
     /** One line at the top of the run log: which engine diagnostics are on in this run (the engine's own --stats lines every 10 s are always on in the clone runner). */
     static String engineDiagLine(boolean exact) {
-        return "g7-engine-diag: stats_lines=ON (every 10 s, always); exact_seen_set=" + statsExactText(exact) + "; draw_diag=" + (drawDiag ? "ON" : "OFF") + "; fb0=" + (fb0 ? "ON" : "OFF") + "; display_events=" + (displayEvents ? "ON" : "OFF") + "; guest_net=" + (guestNet ? "ON(user-mode NAT)" : "OFF")
+        return "g7-engine-diag: stats_lines=ON (every 10 s, always); exact_seen_set=" + statsExactText(exact) + "; draw_diag=" + (drawDiag ? "ON" : "OFF") + "; fb0=" + (fb0 ? "ON" : "OFF") + "; display_events=" + (displayEvents ? "ON" : "OFF") + "; fmt9_rgba=" + (fmt9Rgba ? "ON" : "OFF") + "; guest_net=" + (guestNet ? "ON(user-mode NAT)" : "OFF")
                 + "; vbl_exp=" + (validVblExp(vblExp) ? vblExp : "?") + "; gpu_exec=" + (gpuExec ? "ON" : "OFF") + "; gpu_dump=" + (gpuDumpDir != null ? "ON" : "OFF") + "; render_replay=" + (captureData ? "REQUESTED" : "OFF") + "\n";
     }
     static final String LOG_PREFIX = "g7_cboot_", LOG_SUFFIX = ".txt";
@@ -282,6 +284,8 @@ public final class G7CloneBoot {
         note.append("gamma_apply=" + (gammaApply ? "ON (LAGFX_GAMMA_APPLY=1; plane order R,G,B and colour space ASSUMED)" : "OFF (unset)") + "; ms_local_read_force=" + (msLocalReadForce ? "ON (LAGFX_VK_FORCE_MS_LOCAL_READ=1; outside the Vulkan spec when the device reports 0)" : "OFF (unset)") + "; ");
         note.append("gpu_readback=" + (gpuReadback ? "ON (LAGFX_GPU_READBACK=1)" : "OFF (unset)") + "; " + WBV_MARK + "; ");   // the effective value is filled in at the end from the environment actually built (the write-back mode also sets it)
         if (fb0) env.put("G7_FB0", "1"); note.append("fb0=" + (fb0 ? "ON (G7_FB0=1" : "OFF (G7_FB0 unset") + ", early framebuffer observation, g7-fb0: lines; default OFF: enable only in the dedicated F0 run, keep OFF in J0/J1 timing comparisons); ");
+        env.remove("LAGFX_VERTEX_FMT9");   // an inherited value must not switch the experiment on
+        if (fmt9Rgba) { env.put("LAGFX_VERTEX_FMT9", "rgba"); note.append("vertex format 9 in Metal order (LAGFX_VERTEX_FMT9=rgba); "); }
         if (displayEvents) { env.put("G7_PVG_DISPLAY_EVENTS", "1"); note.append("display events experiment ON (G7_PVG_DISPLAY_EVENTS=1, read by the runner after its HV_* scrub); "); } if (gpuExec) { env.put("LAGFX_ARM64_EXEC", "1"); env.put("LAGFX_VK_LEGACY_RENDERPASS_GPU", "1"); note.append("GPU execution ON (LAGFX_ARM64_EXEC=1; LAGFX_VK_LEGACY_RENDERPASS_GPU=1: a GPU without dynamic rendering, e.g. the Tab S8, tries the legacy render-pass path instead of the built-in graphics; no effect on a GPU that has it); "); if (gpuWritebackMode == 1) { env.put("LAGFX_ARM64_MAPPED_WRITEBACK", "1"); note.append("write-back experiment ON, immediate (LAGFX_ARM64_MAPPED_WRITEBACK=1: a rendered display surface is written to the guest after each exec); "); } else if (gpuWritebackMode == 2) { env.put("LAGFX_ARM64_MAPPED_WRITEBACK", "swap"); note.append("write-back experiment ON, deferred (LAGFX_ARM64_MAPPED_WRITEBACK=swap: owed surfaces are written before each display command); "); } else note.append("write-back experiment off; "); /* the write-back verify is its own checkbox now: a write-back mode no longer switches it on behind the user's back (it used to be forced for modes 1 and 2) */ } else note.append("GPU execution off; ");
         File cap = airCaptureBase;
         if (gpuExec && cap != null && gpuDumpDir == null) {   // selective capture without the full dump: the dump folder (if any) already receives the same files

@@ -19,6 +19,7 @@ on:
     branches:
       - research/android-port
       - research/g7-integ-apk
+      - research/g7-unified
       - research/g7-graphics
     paths:
       - .github/workflows/android-g7lagfx.yml

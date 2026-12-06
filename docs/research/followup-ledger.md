@@ -2650,3 +2650,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
    - **한계**: GPU drain 세부·fence 대기·write-back 필드는 **항상 null**(lagfx가 러너가 읽을 카운터를 내보내지 않음; 라이브러리 쪽 변경 필요). vCPU별 실행시간·네트워크 바이트는 null. 러너는 arm64 전용이라 x86에서 문법 검사만 함. check-runner-vm-clone*-safe.sh는 빌드된 바이너리가 필요해 이 서버에서 실행 못 함(CI/arm64 빌드에서만 가능). 워커 스레드 지연 계측은 호스트 시험이 구동하지 않음.
    - **진행 중**: r5-lock(lagfx_mu, tick trylock, fence·write-back을 dev_mu 밖으로, 프레임 찢김 방지 버퍼 소유권).
    - **정정**: 이전 원장 324의 "기본 ON·끌 수 없음" 위험은 이번에 해소(기본 OFF·선택 가능). 단 벡터 I/O의 기기 검증은 여전히 없음.
+326. **r5-lock 병합(장치 잠금 2단계), 장치 잠금 축소 시작 옵션 (호스트 시험만, 기기 검증 없음)**
+   - **r5-lock(e14da76) 병합**: 라이브러리 호출 앞 `lagfx_mu`(Henge glue 안, 라이브러리 변경 없음, lagfx는 cbcee8d 유지), 잠금 순서 lagfx_mu→dev_mu 허용·dev_mu→lagfx_mu는 tick trylock만, tick trylock 실패 시 `poll_owed`로 다음 보유자/틱이 처리(스탬프·인터럽트는 라이브러리 큐에 남아 유실 없음, 단조성·MSI 0 유지). 스위치 `G7_LOCK_NARROW` 비트 2(기본 꺼짐)에서 fence 대기+write-back+스탬프 기록이 dev_mu 밖(lagfx_mu 안). VM 정지 시 `hv_pvg_lite_stop`으로 정리(최악 약 5초 추가), DEVICE_LOST 훅 1회. 프레임 찢김: 비공개 스냅샷 + seqlock 가드(write-back 그룹 중 거절/폐기, 거절 시 호출자 버퍼 불변). 게스트 CPU 자신의 쓰기로 인한 찢김은 해결 못 함.
+   - **항상 켜진 변경(스위치 없음)**: 글루 뮤텍스, 정렬된 4바이트 쓰기(스탬프)의 release 저장, tick의 trylock(기본 모드에서는 실패 불가). arm64 약한 메모리 순서는 호스트(x86 TSO)로 증명되지 않음.
+   - **독립 재실행**: lagfx-lock-test(실제 라이브러리 .a + 모의 GPU) PASS, pvg 255건 plain/asan, lock-narrow plain/asan/tsan PASS, 정적 검사 통과. 변이 시험(tick 블로킹 락→교착 검출, release→relaxed→TSan 레이스 검출) 에이전트 보고.
+   - **호스트 측정(모의 GPU, 기기 아님)**: 비트 2 켬 시 다른 장치의 dev_mu 평균 대기 약 280→0.3µs, gpu_doorbell dev_mu 보유 합 약 480→0.1~0.2ms(300회). tick 폴링은 보유 1.5ms 부하에서 1321회 중 826회 건너뜀(최대 간격 3.25ms), 스탬프·IRQ는 모두 처리.
+   - **한계**: 실제 라이브러리 drain(Vulkan, 2초 fence)을 lagfx_mu 아래서 돌린 시험 없음. GPU 상태 레지스터(0x1018, 0x100c) 읽기는 drain 동안 여전히 막힘(최대 2초). 프레임 펌프는 쓰기가 끊기지 않으면 굶을 수 있음(카운트로 노출 `g7-pump-snap:`).
+   - **앱 옵션**: 시작 대화상자 "장치 잠금 축소" 0 끔(기본)/1 펌프/2 GPU/3 둘 다 → 러너 환경변수 `G7_LOCK_NARROW`(0이면 설정 안 함). 로그 `g7-perf-config:`에 lock_narrow 기록. 한 번에 하나만 바꿔 비교.

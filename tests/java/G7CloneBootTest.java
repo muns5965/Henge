@@ -35,6 +35,11 @@ public class G7CloneBootTest {
     public static void main(String[] x) throws Exception {
         // performance options: defaults are the old behaviour (2 vCPU, whole-surface write-back); the library log level default is info, trace only on request
         check("disk I/O default is the earlier per-segment path; only 0/1 valid", "0".equals(G7CloneBoot.diskVectored) && G7CloneBoot.validDiskVectored("0") && G7CloneBoot.validDiskVectored("1") && !G7CloneBoot.validDiskVectored("2") && !G7CloneBoot.validDiskVectored(null));
+        { java.util.Map<String, String> le = new java.util.HashMap<>(); le.put("G7_LOCK_NARROW", "9"); G7CloneBoot.lockEnv(le);
+          check("lock narrowing is off by default and sets no environment variable", "0".equals(G7CloneBoot.lockNarrow) && !le.containsKey("G7_LOCK_NARROW"));
+          G7CloneBoot.lockNarrow = "2"; G7CloneBoot.lockEnv(le); boolean on2 = "2".equals(le.get("G7_LOCK_NARROW"));
+          G7CloneBoot.lockNarrow = "7"; G7CloneBoot.lockEnv(le); boolean bad7 = !le.containsKey("G7_LOCK_NARROW"); G7CloneBoot.lockNarrow = "0";
+          check("lock narrowing: only a valid non-zero choice sets G7_LOCK_NARROW, an invalid one clears it", on2 && bad7); }
         check("perf option defaults", G7CloneBoot.cpus == 2 && "info".equals(G7CloneBoot.logLevel) && "0".equals(G7CloneBoot.wbDirty));
         check("perf option validators", G7CloneBoot.validCpus(2) && G7CloneBoot.validCpus(4) && !G7CloneBoot.validCpus(3) && !G7CloneBoot.validCpus(6) && G7CloneBoot.validLogLevel("trace") && !G7CloneBoot.validLogLevel("debug") && G7CloneBoot.validWbDirty("2") && !G7CloneBoot.validWbDirty("3"));
 

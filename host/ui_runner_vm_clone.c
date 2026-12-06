@@ -219,9 +219,11 @@ static void disk_counters_line(const char *tag) {
     HvDiskStats r, a;
     hv_vm_disk_stats(&r, &a);
     printf("ui_runner_vm_clone disk-counters %s: root writes %llu bytes %llu refused %llu failed %llu flush %s (calls %llu failed %llu) file_size %llu mtime %llu | "
-           "aux writes %llu bytes %llu refused %llu failed %llu flush %s (calls %llu failed %llu) file_size %llu mtime %llu | counts only; not a statement about persistence on the guest boot device\n", tag,
+           "aux writes %llu bytes %llu refused %llu failed %llu flush %s (calls %llu failed %llu) file_size %llu mtime %llu | io root reads %llu read_syscalls %llu write_syscalls %llu vec_reqs %llu aux reads %llu read_syscalls %llu write_syscalls %llu vec_reqs %llu (write_calls above = disk write calls: one per request when vec_reqs>0, one per segment otherwise) | counts only; not a statement about persistence on the guest boot device\n", tag,
            (unsigned long long)r.write_calls, (unsigned long long)r.write_bytes, (unsigned long long)r.write_refused, (unsigned long long)r.write_failed, flush_name(r.flush_last), (unsigned long long)r.flush_calls, (unsigned long long)r.flush_failed, (unsigned long long)r.file_size, (unsigned long long)r.mtime_s,
-           (unsigned long long)a.write_calls, (unsigned long long)a.write_bytes, (unsigned long long)a.write_refused, (unsigned long long)a.write_failed, flush_name(a.flush_last), (unsigned long long)a.flush_calls, (unsigned long long)a.flush_failed, (unsigned long long)a.file_size, (unsigned long long)a.mtime_s);
+           (unsigned long long)a.write_calls, (unsigned long long)a.write_bytes, (unsigned long long)a.write_refused, (unsigned long long)a.write_failed, flush_name(a.flush_last), (unsigned long long)a.flush_calls, (unsigned long long)a.flush_failed, (unsigned long long)a.file_size, (unsigned long long)a.mtime_s,
+           (unsigned long long)r.read_calls, (unsigned long long)r.read_syscalls, (unsigned long long)r.write_syscalls, (unsigned long long)r.vec_reqs,
+           (unsigned long long)a.read_calls, (unsigned long long)a.read_syscalls, (unsigned long long)a.write_syscalls, (unsigned long long)a.vec_reqs);
     fflush(stdout);
 }
 

@@ -2,6 +2,7 @@
 #define HENGEVM_DISK_COW_H
 
 #include <stdint.h>
+#include <sys/uio.h>
 
 /* Copy-on-write layer under HvDisk (host/disk.c). A read-only BASE raw image plus a sparse OVERLAY file that holds only the blocks the guest wrote.
    Nothing here touches the base except to read it: it is opened O_RDONLY, and its size and mtime are recorded in the overlay header and checked on every open,
@@ -32,11 +33,16 @@ uint64_t hv_cow_size(const HvCow *c);              /* bytes visible to the guest
 int hv_cow_base_fd(const HvCow *c);                /* the base's read-only descriptor (for fstat only) */
 int hv_cow_read(HvCow *c, uint64_t off, void *buf, uint64_t len);          /* 0, or -1 on error / past the end */
 int hv_cow_write(HvCow *c, uint64_t off, const void *buf, uint64_t len);   /* 0, or -1 on error / past the end */
+/* The same for one contiguous range given as `n` buffers (struct iovec, <sys/uio.h>): runs of blocks from the same source go in one preadv; the data of consecutive blocks goes in one pwritev, and
+   the bits are set only after the data of their run is written (the order of hv_cow_write, batched). Edge blocks that are only partly written and not yet owned are still read-modify-write. */
+int hv_cow_readv(HvCow *c, uint64_t off, const struct iovec *iov, int n);
+int hv_cow_writev(HvCow *c, uint64_t off, const struct iovec *iov, int n);
 int hv_cow_flush(HvCow *c);                        /* data, then bitmap, each synced; 0 or -1 */
 
 typedef struct HvCowInfo {
     int overlay_fd_locked;                               /* always 1 for an open disk (flock held) */
     uint64_t block_size, blocks_total, blocks_written;   /* blocks_written: bits set (including unflushed ones) */
+    uint64_t sys_reads, sys_writes;                      /* pread/preadv and pwrite/pwritev calls made for guest data (not flush/open) */
     uint64_t overlay_bytes_allocated;                    /* st_blocks * 512 of the overlay file; 0 when unknown */
 } HvCowInfo;
 void hv_cow_info(HvCow *c, HvCowInfo *i);

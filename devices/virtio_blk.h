@@ -42,12 +42,16 @@ typedef struct HvVirtioBlk {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     pthread_t worker[HV_VBLK_WORKERS];
+    int vectored;        /* 1: one hv_disk_readv/writev per request; 0: one call per descriptor segment (the earlier behaviour) */
+    uint64_t io_reqs;    /* T_IN/T_OUT requests handled (atomic) */
     int stopping, workers_started, workers_exited, stop_failed;
 } HvVirtioBlk;
 
 HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int apple_variant);
 /* CPU thread: publish finished requests and raise the interrupt. */
 void hv_virtio_blk_poll(HvVirtioBlk *b);
+/* Choose the host I/O shape per request (default: HV_BLK_VECTORED_DEFAULT, or the HV_BLK_VECTORED env at create). Set while the disk is idle. */
+void hv_virtio_blk_set_vectored(HvVirtioBlk *b, int on);
 /* Tests: wait for the worker to finish everything submitted, then publish it. */
 void hv_virtio_blk_drain(HvVirtioBlk *b);
 /* After CPUs stop: finish submitted DMA and join workers before disk flush/free. */

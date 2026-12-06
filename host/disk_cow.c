@@ -11,6 +11,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <limits.h>
+#include <sys/uio.h>
+#include "disk.h"
 #include "disk_cow.h"
 
 /* Compiled as part of host/disk.c (it #includes this file), so every existing build list that names host/disk.c keeps working unchanged. */
@@ -35,6 +38,7 @@ struct HvCow {
     uint64_t b_size, b_mtime_s, b_mtime_ns;   /* the base as it was when the overlay was made: re-checked at every flush */
     pthread_mutex_t lock;            /* writers and flush; readers take none */
     uint8_t *scratch;                /* one block, for read-modify-write; guarded by lock */
+    uint64_t sys_rd, sys_wr;         /* data I/O syscalls (atomic adds) */
 };
 
 static uint32_t crc_tab[256];
@@ -51,23 +55,90 @@ static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (
 static uint64_t get64(const uint8_t *p) { uint64_t v = 0; for (int i = 0; i < 8; i++) v |= (uint64_t)p[i] << (8 * i); return v; }
 static uint32_t get32(const uint8_t *p) { uint32_t v = 0; for (int i = 0; i < 4; i++) v |= (uint32_t)p[i] << (8 * i); return v; }
 
-static int full_pread(int fd, void *buf, size_t len, uint64_t off) {
+/* Host calls, through a table so a test can inject EINTR / short transfers (hv_disk_set_sys); libc by default. */
+static HvDiskSys g_sys = { pread, pwrite, preadv, pwritev, 0 };
+void hv_disk_set_sys(const HvDiskSys *s) {
+    HvDiskSys d = { pread, pwrite, preadv, pwritev, 0 };
+    if (s) { if (s->pread) d.pread = s->pread; if (s->pwrite) d.pwrite = s->pwrite; if (s->preadv) d.preadv = s->preadv; if (s->pwritev) d.pwritev = s->pwritev; d.max_iov = s->max_iov; }
+    g_sys = d;
+}
+#define SYS_IOV_CHUNK 64
+static int sys_chunk(void) {
+    int m = IOV_MAX < SYS_IOV_CHUNK ? IOV_MAX : SYS_IOV_CHUNK;
+    return g_sys.max_iov > 0 && g_sys.max_iov < m ? g_sys.max_iov : m;
+}
+static void ctr_add(uint64_t *ctr) { if (ctr) __atomic_add_fetch(ctr, 1, __ATOMIC_RELAXED); }
+
+static int full_pread_c(uint64_t *ctr, int fd, void *buf, size_t len, uint64_t off) {
     uint8_t *p = buf;
     while (len) {
-        ssize_t n = pread(fd, p, len, (off_t)off);
+        ctr_add(ctr);
+        ssize_t n = g_sys.pread(fd, p, len, (off_t)off);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return -1;
         p += n; off += (uint64_t)n; len -= (size_t)n;
     }
     return 0;
 }
-static int full_pwrite(int fd, const void *buf, size_t len, uint64_t off) {
+static int full_pwrite_c(uint64_t *ctr, int fd, const void *buf, size_t len, uint64_t off) {
     const uint8_t *p = buf;
     while (len) {
-        ssize_t n = pwrite(fd, p, len, (off_t)off);
+        ctr_add(ctr);
+        ssize_t n = g_sys.pwrite(fd, p, len, (off_t)off);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return -1;
         p += n; off += (uint64_t)n; len -= (size_t)n;
+    }
+    return 0;
+}
+static int full_pread(int fd, void *buf, size_t len, uint64_t off) { return full_pread_c(NULL, fd, buf, len, off); }
+static int full_pwrite(int fd, const void *buf, size_t len, uint64_t off) { return full_pwrite_c(NULL, fd, buf, len, off); }
+
+/* A position in a vector of buffers. */
+typedef struct { const struct iovec *iov; int n, i; size_t skip; } IovCur;
+static void cur_norm(IovCur *c) { while (c->i < c->n && c->iov[c->i].iov_len == c->skip) { c->i++; c->skip = 0; } }
+static void cur_adv(IovCur *c, uint64_t k) {
+    while (k && c->i < c->n) {
+        uint64_t av = c->iov[c->i].iov_len - c->skip;
+        if (k >= av) { k -= av; c->i++; c->skip = 0; } else { c->skip += (size_t)k; k = 0; }
+    }
+    cur_norm(c);
+}
+/* copy `len` bytes out of the cursor (advancing it) */
+static void cur_copy_out(IovCur *c, uint8_t *dst, uint64_t len) {
+    cur_norm(c);
+    while (len && c->i < c->n) {
+        uint64_t av = c->iov[c->i].iov_len - c->skip, t = av < len ? av : len;
+        memcpy(dst, (const uint8_t *)c->iov[c->i].iov_base + c->skip, (size_t)t);
+        dst += t; len -= t; cur_adv(c, t);
+    }
+}
+static uint64_t iov_total(const struct iovec *iov, int n) { uint64_t t = 0; for (int i = 0; i < n; i++) t += iov[i].iov_len; return t; }
+
+/* Move exactly `len` bytes between the file at `off` and the cursor with preadv / pwritev: EINTR retried, short transfers continued with the rest of the buffers, at most sys_chunk() buffers per
+   call. `ctr` counts calls, `done` (optional) the bytes the host reported moved. 0, or -1 (error, or a transfer of 0 bytes). */
+static int cur_xfer(int wr, int fd, IovCur *c, uint64_t len, uint64_t off, uint64_t *ctr, uint64_t *done) {
+    struct iovec loc[SYS_IOV_CHUNK];
+    int cap = sys_chunk();
+    cur_norm(c);
+    while (len) {
+        int k = 0;
+        uint64_t left = len;
+        for (int j = c->i; j < c->n && k < cap && left; j++) {
+            size_t sk = j == c->i ? c->skip : 0, l = c->iov[j].iov_len - sk;
+            if (!l) continue;
+            if (l > left) l = (size_t)left;
+            loc[k].iov_base = (uint8_t *)c->iov[j].iov_base + sk;
+            loc[k].iov_len = l;
+            k++; left -= l;
+        }
+        if (!k) return -1;
+        ctr_add(ctr);
+        ssize_t r = wr ? g_sys.pwritev(fd, loc, k, (off_t)off) : g_sys.preadv(fd, loc, k, (off_t)off);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return -1;
+        if (done) *done += (uint64_t)r;
+        cur_adv(c, (uint64_t)r); off += (uint64_t)r; len -= (uint64_t)r;
     }
     return 0;
 }
@@ -249,8 +320,8 @@ int hv_cow_read(HvCow *c, uint64_t off, void *buf, uint64_t len) {
     while (len) {
         uint64_t blk = off / HV_COW_BLOCK, in = off % HV_COW_BLOCK, take = HV_COW_BLOCK - in;
         if (take > len) take = len;
-        int rc = bit_get(c, blk) ? full_pread(c->ofd, p, (size_t)take, c->data_off + off)
-                                 : full_pread(c->bfd, p, (size_t)take, c->offset + off);
+        int rc = bit_get(c, blk) ? full_pread_c(&c->sys_rd, c->ofd, p, (size_t)take, c->data_off + off)
+                                 : full_pread_c(&c->sys_rd, c->bfd, p, (size_t)take, c->offset + off);
         if (rc != 0) return -1;
         p += take; off += take; len -= take;
     }
@@ -267,13 +338,13 @@ int hv_cow_write(HvCow *c, uint64_t off, const void *buf, uint64_t len) {
         if (take > len) take = len;
         int was = bit_get(c, blk);
         if (take == bl) {                                  /* the write covers the whole (possibly last, short) block */
-            if (full_pwrite(c->ofd, p, (size_t)take, c->data_off + off) != 0) { rc = -1; break; }
+            if (full_pwrite_c(&c->sys_wr, c->ofd, p, (size_t)take, c->data_off + off) != 0) { rc = -1; break; }
         } else if (was) {                                  /* partial write into a block the overlay already owns */
-            if (full_pwrite(c->ofd, p, (size_t)take, c->data_off + off) != 0) { rc = -1; break; }
+            if (full_pwrite_c(&c->sys_wr, c->ofd, p, (size_t)take, c->data_off + off) != 0) { rc = -1; break; }
         } else {                                           /* first partial write: take the base's block, merge, store the whole block */
-            if (full_pread(c->bfd, c->scratch, (size_t)bl, c->offset + blk * HV_COW_BLOCK) != 0) { rc = -1; break; }
+            if (full_pread_c(&c->sys_rd, c->bfd, c->scratch, (size_t)bl, c->offset + blk * HV_COW_BLOCK) != 0) { rc = -1; break; }
             memcpy(c->scratch + in, p, (size_t)take);
-            if (full_pwrite(c->ofd, c->scratch, (size_t)bl, c->data_off + blk * HV_COW_BLOCK) != 0) { rc = -1; break; }
+            if (full_pwrite_c(&c->sys_wr, c->ofd, c->scratch, (size_t)bl, c->data_off + blk * HV_COW_BLOCK) != 0) { rc = -1; break; }
         }
         if (!was) {   /* the data is in the overlay file before the bit is visible to readers */
             uint64_t by = blk >> 3;
@@ -283,6 +354,69 @@ int hv_cow_write(HvCow *c, uint64_t off, const void *buf, uint64_t len) {
             else { if (by < c->dirty_lo) c->dirty_lo = by; if (by > c->dirty_hi) c->dirty_hi = by; }
         }
         p += take; off += take; len -= take;
+    }
+    pthread_mutex_unlock(&c->lock);
+    return rc;
+}
+
+static void cow_mark(HvCow *c, uint64_t blk) {   /* the data of `blk` is in the overlay file: make it visible to readers (caller holds the lock) */
+    if (bit_get(c, blk)) return;
+    uint64_t by = blk >> 3;
+    __atomic_fetch_or(&c->bits[by], (uint8_t)(1u << (blk & 7)), __ATOMIC_RELEASE);
+    c->written++;
+    if (c->dirty_lo > c->dirty_hi) c->dirty_lo = c->dirty_hi = by;
+    else { if (by < c->dirty_lo) c->dirty_lo = by; if (by > c->dirty_hi) c->dirty_hi = by; }
+}
+
+int hv_cow_readv(HvCow *c, uint64_t off, const struct iovec *iov, int n) {
+    uint64_t len = iov_total(iov, n);
+    if (off > c->size || len > c->size - off) return -1;
+    IovCur cur = { iov, n, 0, 0 };
+    while (len) {
+        int src = bit_get(c, off / HV_COW_BLOCK);   /* 1: the overlay owns it. A run goes on while the next block has the same source */
+        uint64_t o = off, rem = len, run = 0;
+        for (;;) {
+            uint64_t blk = o / HV_COW_BLOCK, take = HV_COW_BLOCK - o % HV_COW_BLOCK;
+            if (run && bit_get(c, blk) != src) break;
+            if (take > rem) take = rem;
+            run += take; o += take; rem -= take;
+            if (!rem) break;
+        }
+        if (cur_xfer(0, src ? c->ofd : c->bfd, &cur, run, src ? c->data_off + off : c->offset + off, &c->sys_rd, NULL) != 0) return -1;
+        off += run; len -= run;
+    }
+    return 0;
+}
+
+int hv_cow_writev(HvCow *c, uint64_t off, const struct iovec *iov, int n) {
+    uint64_t total = iov_total(iov, n);
+    if (off > c->size || total > c->size - off) return -1;
+    IovCur cur = { iov, n, 0, 0 };
+    int rc = 0;
+    pthread_mutex_lock(&c->lock);
+    while (total) {
+        uint64_t blk = off / HV_COW_BLOCK, in = off % HV_COW_BLOCK, bl = blk_len(c, blk), take = HV_COW_BLOCK - in;
+        if (take > total) take = total;
+        if (take != bl && !bit_get(c, blk)) {              /* first partial write into a block: take the base's block, merge, store the whole block (as hv_cow_write) */
+            if (full_pread_c(&c->sys_rd, c->bfd, c->scratch, (size_t)bl, c->offset + blk * HV_COW_BLOCK) != 0) { rc = -1; break; }
+            cur_copy_out(&cur, c->scratch + in, take);
+            if (full_pwrite_c(&c->sys_wr, c->ofd, c->scratch, (size_t)bl, c->data_off + blk * HV_COW_BLOCK) != 0) { rc = -1; break; }
+            cow_mark(c, blk);
+            off += take; total -= take;
+            continue;
+        }
+        /* a run of blocks that need no merge: whole blocks, and partial writes into blocks the overlay owns. Their data is contiguous in the overlay file: one pwritev, THEN the bits */
+        uint64_t o = off, rem = total, run = 0, first = blk, last = blk;
+        for (;;) {
+            uint64_t b = o / HV_COW_BLOCK, t = HV_COW_BLOCK - o % HV_COW_BLOCK;
+            if (t > rem) t = rem;
+            if (run && t != blk_len(c, b) && !bit_get(c, b)) break;   /* a partial block that is not owned yet: merged on its own, next round */
+            run += t; last = b; o += t; rem -= t;
+            if (!rem) break;
+        }
+        if (cur_xfer(1, c->ofd, &cur, run, c->data_off + off, &c->sys_wr, NULL) != 0) { rc = -1; break; }
+        for (uint64_t b = first; b <= last; b++) cow_mark(c, b);   /* the data of the whole run is in the overlay file before any of its bits is visible to readers */
+        off += run; total -= run;
     }
     pthread_mutex_unlock(&c->lock);
     return rc;
@@ -317,6 +451,7 @@ int hv_cow_flush(HvCow *c) {
 }
 
 void hv_cow_info(HvCow *c, HvCowInfo *i) {
+    i->sys_reads = __atomic_load_n(&c->sys_rd, __ATOMIC_RELAXED); i->sys_writes = __atomic_load_n(&c->sys_wr, __ATOMIC_RELAXED);
     i->block_size = HV_COW_BLOCK; i->blocks_total = c->nblocks;
     pthread_mutex_lock(&c->lock); i->blocks_written = c->written; pthread_mutex_unlock(&c->lock);
     struct stat st; i->overlay_bytes_allocated = fstat(c->ofd, &st) == 0 ? (uint64_t)st.st_blocks * 512u : 0;

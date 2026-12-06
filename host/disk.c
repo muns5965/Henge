@@ -48,6 +48,7 @@ int hv_disk_open(HvDisk *d, const char *path, uint64_t offset, int readonly) {
     d->size = (uint64_t)st.st_size - offset;
     d->readonly = readonly;
     d->write_calls = d->write_refused = d->write_failed = d->write_bytes = 0;
+    d->read_calls = d->read_syscalls = d->write_syscalls = d->vec_reqs = 0;
     d->flush_calls = d->flush_failed = 0;
     d->flush_last = HV_FLUSH_NEVER;
     /* HV_WRITE_CACHE=0: writes skip the host's cache (F_NOCACHE), so a long run of them cannot pile up
@@ -72,6 +73,7 @@ static void cow_disk_fill(HvDisk *d, HvCow *c) {
     d->size = hv_cow_size(c);
     d->readonly = 0;
     d->write_calls = d->write_refused = d->write_failed = d->write_bytes = 0;
+    d->read_calls = d->read_syscalls = d->write_syscalls = d->vec_reqs = 0;
     d->flush_calls = d->flush_failed = 0;
     d->flush_last = HV_FLUSH_NEVER;
 }
@@ -98,12 +100,14 @@ void hv_disk_close(HvDisk *d) {
 }
 
 static int disk_read_impl(HvDisk *d, uint64_t off, void *buf, uint64_t len) {
+    __atomic_add_fetch(&d->read_calls, 1, __ATOMIC_RELAXED);
     if (off > d->size || len > d->size - off) return -1;
     if (d->cow) return hv_cow_read(d->cow, off, buf, len);
     uint8_t *p = buf;
     while (len) {
         size_t count = len > DISK_IO_CHUNK ? DISK_IO_CHUNK : (size_t)len;
-        ssize_t n = pread(d->fd, p, count, (off_t)(d->offset + off));
+        __atomic_add_fetch(&d->read_syscalls, 1, __ATOMIC_RELAXED);
+        ssize_t n = g_sys.pread(d->fd, p, count, (off_t)(d->offset + off));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) return -1;
         p += n;
@@ -127,7 +131,8 @@ static int disk_write_impl(HvDisk *d, uint64_t off, const void *buf, uint64_t le
     const uint8_t *p = buf;
     while (len) {
         size_t count = len > DISK_IO_CHUNK ? DISK_IO_CHUNK : (size_t)len;
-        ssize_t n = pwrite(d->wfd >= 0 ? d->wfd : d->fd, p, count, (off_t)(d->offset + off));
+        __atomic_add_fetch(&d->write_syscalls, 1, __ATOMIC_RELAXED);
+        ssize_t n = g_sys.pwrite(d->wfd >= 0 ? d->wfd : d->fd, p, count, (off_t)(d->offset + off));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) { __atomic_add_fetch(&d->write_failed, 1, __ATOMIC_RELAXED); return -1; }
         __atomic_add_fetch(&d->write_bytes, (uint64_t)n, __ATOMIC_RELAXED);
@@ -152,6 +157,65 @@ int hv_disk_write(HvDisk *d, uint64_t off, const void *buf, uint64_t len) {
     int rc = disk_write_impl(d, off, buf, len);
     hv_wd_end(HV_WD_DISK_WRITE, wd0);
     if (d->trace) d->trace(d->trace_ctx, HV_DISK_TRACE_WRITE, off, buf, len, rc);
+    return rc;
+}
+
+/* One vectored I/O for all buffers of one request (see disk.h). The checks, the refusal / failure counters and the cow ordering are those of the single-buffer calls. */
+static int disk_readv_impl(HvDisk *d, uint64_t off, const struct iovec *iov, int n) {
+    uint64_t len = iov_total(iov, n);
+    __atomic_add_fetch(&d->read_calls, 1, __ATOMIC_RELAXED);
+    if (off > d->size || len > d->size - off) return -1;
+    __atomic_add_fetch(&d->vec_reqs, 1, __ATOMIC_RELAXED);
+    if (d->cow) return hv_cow_readv(d->cow, off, iov, n);
+    IovCur cur = { iov, n, 0, 0 };
+    return cur_xfer(0, d->fd, &cur, len, d->offset + off, &d->read_syscalls, NULL);
+}
+static int disk_writev_impl(HvDisk *d, uint64_t off, const struct iovec *iov, int n) {
+    uint64_t len = iov_total(iov, n);
+    __atomic_add_fetch(&d->write_calls, 1, __ATOMIC_RELAXED);
+    if (d->readonly || off > d->size || len > d->size - off) {
+        __atomic_add_fetch(&d->write_refused, 1, __ATOMIC_RELAXED);
+        return -1;
+    }
+    __atomic_add_fetch(&d->vec_reqs, 1, __ATOMIC_RELAXED);
+    if (d->cow) {
+        if (hv_cow_writev(d->cow, off, iov, n) != 0) { __atomic_add_fetch(&d->write_failed, 1, __ATOMIC_RELAXED); return -1; }
+        __atomic_add_fetch(&d->write_bytes, len, __ATOMIC_RELAXED);
+        return 0;
+    }
+    IovCur cur = { iov, n, 0, 0 };
+    uint64_t done = 0;
+    int rc = cur_xfer(1, d->wfd >= 0 ? d->wfd : d->fd, &cur, len, d->offset + off, &d->write_syscalls, &done);
+    __atomic_add_fetch(&d->write_bytes, done, __ATOMIC_RELAXED);
+    if (rc != 0) __atomic_add_fetch(&d->write_failed, 1, __ATOMIC_RELAXED);
+    return rc;
+}
+int hv_disk_readv(HvDisk *d, uint64_t off, const struct iovec *iov, int n) {
+    if (d->trace) {   /* the observer takes one contiguous buffer per call: keep the per-buffer path for it */
+        for (int i = 0; i < n; i++) {
+            if (!iov[i].iov_len) continue;
+            if (hv_disk_read(d, off, iov[i].iov_base, iov[i].iov_len) != 0) return -1;
+            off += iov[i].iov_len;
+        }
+        return 0;
+    }
+    uint64_t wd0 = hv_wd_begin(HV_WD_DISK_READ);
+    int rc = disk_readv_impl(d, off, iov, n);
+    hv_wd_end(HV_WD_DISK_READ, wd0);
+    return rc;
+}
+int hv_disk_writev(HvDisk *d, uint64_t off, const struct iovec *iov, int n) {
+    if (d->trace) {
+        for (int i = 0; i < n; i++) {
+            if (!iov[i].iov_len) continue;
+            if (hv_disk_write(d, off, iov[i].iov_base, iov[i].iov_len) != 0) return -1;
+            off += iov[i].iov_len;
+        }
+        return 0;
+    }
+    uint64_t wd0 = hv_wd_begin(HV_WD_DISK_WRITE);
+    int rc = disk_writev_impl(d, off, iov, n);
+    hv_wd_end(HV_WD_DISK_WRITE, wd0);
     return rc;
 }
 
@@ -198,9 +262,13 @@ void hv_disk_stats(const HvDisk *d, HvDiskStats *s) {
     s->flush_calls = __atomic_load_n(&d->flush_calls, __ATOMIC_RELAXED);
     s->flush_failed = __atomic_load_n(&d->flush_failed, __ATOMIC_RELAXED);
     s->flush_last = __atomic_load_n(&d->flush_last, __ATOMIC_RELAXED);
+    s->read_calls = __atomic_load_n(&d->read_calls, __ATOMIC_RELAXED);
+    s->read_syscalls = __atomic_load_n(&d->read_syscalls, __ATOMIC_RELAXED);
+    s->write_syscalls = __atomic_load_n(&d->write_syscalls, __ATOMIC_RELAXED);
+    s->vec_reqs = __atomic_load_n(&d->vec_reqs, __ATOMIC_RELAXED);
     s->file_size = s->mtime_s = 0;
     s->cow = d->cow != NULL; s->cow_blocks_written = s->cow_block_size = s->cow_overlay_alloc = 0;
-    if (d->cow) { HvCowInfo ci; hv_cow_info(d->cow, &ci); s->cow_blocks_written = ci.blocks_written; s->cow_block_size = ci.block_size; s->cow_overlay_alloc = ci.overlay_bytes_allocated; }
+    if (d->cow) { HvCowInfo ci; hv_cow_info(d->cow, &ci); s->cow_blocks_written = ci.blocks_written; s->cow_block_size = ci.block_size; s->cow_overlay_alloc = ci.overlay_bytes_allocated; s->read_syscalls += ci.sys_reads; s->write_syscalls += ci.sys_writes; }
     struct stat st;
     if (d->fd >= 0 && fstat(d->fd, &st) == 0) { s->file_size = (uint64_t)st.st_size; s->mtime_s = (uint64_t)st.st_mtime; }
 }

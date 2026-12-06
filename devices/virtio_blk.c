@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/uio.h>
 
 #define F_SEG_MAX (1ull << 2)
 #define F_RO (1ull << 5)
@@ -17,6 +18,11 @@
 #define T_FLUSH 4
 #define T_GET_ID 8
 #define T_APPLE_BARRIER 0x10000
+
+/* Default of the vectored request I/O (HV_BLK_VECTORED env overrides at create; hv_virtio_blk_set_vectored later). 0 = the earlier one-call-per-segment path. */
+#ifndef HV_BLK_VECTORED_DEFAULT
+#define HV_BLK_VECTORED_DEFAULT 1   /* ON: tools/disk-vec-test.sh (equivalence with the per-segment path incl. EINTR / short transfers, cow ordering) passes */
+#endif
 
 #define S_OK 0
 #define S_IOERR 1
@@ -47,11 +53,57 @@ static int seg_io(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t o
     return len ? -1 : 0;
 }
 
+/* One host I/O for the whole request: the segments of one direction (skipping `off` bytes, `len` in all) are contiguous on the disk, so they go down as ONE vectored read / write. Guest memory
+   is used in place (no bounce buffer). hv_dma_written is still reported per segment, as seg_io does, and also after a failed read: part of the segments may have been filled before the error. */
+static int seg_io_v(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t off, uint64_t disk_off, uint32_t len) {
+    struct iovec iov[HV_VIRTQ_MAX_SEGS];
+    uint64_t gpa[HV_VIRTQ_MAX_SEGS];
+    int k = 0, bad = 0;
+    for (int s = 0; s < e->nseg && len; s++) {
+        const HvVirtqSeg *g = &e->seg[s];
+        if (g->write != writable) continue;
+        if (off >= g->len) {
+            off -= g->len;
+            continue;
+        }
+        uint32_t n = g->len - off;
+        if (n > len) n = len;
+        void *p = hv_phys_ptr(b->vio.m, g->addr + off, n);
+        if (!p) { bad = 1; break; }   /* the per-segment path would already have done the segments before this one; the status is the same I/O error */
+        iov[k].iov_base = p;
+        iov[k].iov_len = n;
+        gpa[k] = g->addr + off;
+        k++;
+        len -= n;
+        off = 0;
+    }
+    int r = 0;
+    if (k) r = writable ? hv_disk_readv(b->disk, disk_off, iov, k) : hv_disk_writev(b->disk, disk_off, iov, k);
+    if (writable)
+        for (int i = 0; i < k; i++) hv_dma_written(b->vio.m, gpa[i], (uint64_t)iov[i].iov_len);
+    return (r != 0 || bad || len) ? -1 : 0;
+}
+
+static int blk_io(HvVirtioBlk *b, const HvVirtqElem *e, int writable, uint32_t off, uint64_t disk_off, uint32_t len) {
+    __atomic_add_fetch(&b->io_reqs, 1, __ATOMIC_RELAXED);
+    return b->vectored ? seg_io_v(b, e, writable, off, disk_off, len) : seg_io(b, e, writable, off, disk_off, len);
+}
+
+void hv_virtio_blk_set_vectored(HvVirtioBlk *b, int on) { if (b) b->vectored = on != 0; }
+
 static uint32_t readable(const HvVirtqElem *e) {
     uint32_t n = 0;
     for (int s = 0; s < e->nseg; s++)
         if (!e->seg[s].write) n += e->seg[s].len;
     return n;
+}
+
+/* Host data syscalls per T_IN/T_OUT request since the start (all workers; the figure the vectored path lowers). Counters only. */
+static double vblk_sys_per_req(const HvVirtioBlk *b) {
+    HvDiskStats st;
+    hv_disk_stats(b->disk, &st);
+    uint64_t r = __atomic_load_n(&b->io_reqs, __ATOMIC_RELAXED);
+    return r ? (double)(st.read_syscalls + st.write_syscalls) / (double)r : 0.0;
 }
 
 /* Worker thread. */
@@ -65,12 +117,12 @@ static int handle(HvVirtioBlk *b, HvVirtqElem *e, uint32_t *written) {
     uint8_t status = S_OK;
     switch (hdr.type) {
     case T_IN:
-        if (seg_io(b, e, 1, 0, hdr.sector * 512, data) != 0) status = S_IOERR;
+        if (blk_io(b, e, 1, 0, hdr.sector * 512, data) != 0) status = S_IOERR;
         else *written = data;
         break;
     case T_OUT: {
         uint32_t rlen = readable(e);
-        if (rlen < sizeof hdr || seg_io(b, e, 0, sizeof hdr, hdr.sector * 512, rlen - (uint32_t)sizeof hdr) != 0)
+        if (rlen < sizeof hdr || blk_io(b, e, 0, sizeof hdr, hdr.sector * 512, rlen - (uint32_t)sizeof hdr) != 0)
             status = S_IOERR;
         break;
     }
@@ -172,9 +224,9 @@ static void *worker(void *opaque) {
             busy += t1 - t0, reqs++, bytes += r->written > 1 ? r->written : readable(&r->e);
             if (type == T_FLUSH) flushes++, flush_us += t1 - t0;
             if (t1 - t_last > every) {
-                fprintf(stderr, "virtio-blk %s worker: %.0f req/s %.1f MB/s, %.0f flushes/s (%.1f ms each), busy %.0f%%\n",
+                fprintf(stderr, "virtio-blk %s worker: %.0f req/s %.1f MB/s, %.0f flushes/s (%.1f ms each), busy %.0f%%, io=%s, disk syscalls/io-req %.2f\n",
                         b->disk->offset ? "aux" : "root", reqs * 1e6 / every, bytes * 1e6 / every / (1 << 20), flushes * 1e6 / every,
-                        flushes ? flush_us / 1000.0 / flushes : 0.0, busy * 100.0 / every);
+                        flushes ? flush_us / 1000.0 / flushes : 0.0, busy * 100.0 / every, b->vectored ? "vectored" : "per-segment", vblk_sys_per_req(b));
                 t_last = t1, busy = reqs = bytes = flushes = flush_us = 0;
             }
         }
@@ -319,6 +371,8 @@ HvVirtioBlk *hv_virtio_blk_create(HvMachine *m, HvPcie *bus, HvDisk *disk, int a
     v->dev = b;
     v->notify = notify;
     b->disk = disk;
+    b->vectored = HV_BLK_VECTORED_DEFAULT;
+    if (getenv("HV_BLK_VECTORED")) b->vectored = atoi(getenv("HV_BLK_VECTORED")) != 0;   /* dev/test only: the runners scrub HV_* before the machine exists, so there the compiled default applies */
     b->ring = calloc(HV_VBLK_RING, sizeof *b->ring);
     pthread_mutex_init(&b->mu, NULL);
     pthread_cond_init(&b->cv, NULL);

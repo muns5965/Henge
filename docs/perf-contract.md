@@ -1,0 +1,19 @@
+# g7_perf.csv / g7_perf_summary.json — contract (schema 2)
+
+Written by the runner when started with `--perf-dir D` (the app always passes one per run: `g7_perf_<run stamp>`). Not a replacement for the log; it survives the log cap.
+
+| Rule | Meaning |
+|---|---|
+| Schema | `schema` is the first CSV column and `g7_perf_summary/<n>` in the JSON. Schema 2 = the 137 schema-1 fields in their original order, then 22 GPU/write-back fields, then 32 per-vCPU fields = **191**. Only appending is allowed; `tests/test_g7_perf.c` pins the header hash (`5f8fe6a4feb0838e`) and proves schema 1 is a byte-exact prefix. An existing file with another header is moved to `g7_perf.<unix s>.old.csv`, never overwritten. |
+| Units | Every field has a unit in the JSON (`ns`, `bytes`, `count`, `kb`, `ppm`). `*_ns` are nanoseconds, never ms/µs. |
+| null vs 0 | Empty CSV cell / JSON `value: null` + `reason` = **not measured** (no such counter in this build, backend or mode). A real `0` = measured, nothing happened. |
+| Cumulative vs interval | Cumulative counters are in `<name>`; `<name>_d` is the delta over `interval_ms` (empty for the first row, a missing read or a counter that went backwards). Throughput = `_d / interval_ms`. |
+| Counter start | Per run: process counters start at runner start; GPU counters start when the library device is created and are never reset; the last (`final=1`) row carries the reading captured at library teardown. A VM restart is a new run folder. |
+| Kinds | `counter` (exact count), `measured` (a time/size reading), `predicted` (model output, e.g. LAGFX_WB_DIRTY=2: the copies stay full). Saving = 1 − actual/full_equiv; a predicted saving is never shown as actual. |
+| Snapshot consistency | **Approximate, not a point-in-time snapshot.** `lagfx_device_perf_snapshot` takes no lock and reads each field with one relaxed load, so two fields may come from slightly different instants (e.g. drain_ns already includes a drain whose sub-phases are not yet added; `gpu_sub_other_ns` is then left empty rather than clamped). Each field alone is monotonic. The per-vCPU counters are written only by their own thread (exact); sums over vCPUs are read one by one. |
+| Overhead (host x86 measurements, not a phone) | counter update ≈ 3–5 ns; device-lock accounting ≈ +75 ns per lock/unlock pair (+ one 44 ns clock read on a contended acquire / TLBI sync); the 10 s sampler reads /proc and the snapshot once per interval on the main thread. Device overhead is unmeasured. |
+
+## Baselines to compare (do not mix)
+1. **Previous APK** (before the always-on glue changes) — the real baseline.
+2. **New APK, every new option OFF** — still includes the always-on changes: glue mutex, release store of aligned 4-byte stamps, tick trylock, per-vCPU counters, lock accounting. Comparing 1 vs 2 isolates their cost.
+3. **New APK, G7_LOCK_NARROW=2** (or other single option) — comparing 2 vs 3 isolates the option. Change one option at a time.

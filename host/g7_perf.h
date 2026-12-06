@@ -32,7 +32,7 @@
 
 #include "../devices/pvg_lagfx_perf.h"   /* plain integers only: the GPU library snapshot in Henge types (no library header needed) */
 
-#define G7PERF_SCHEMA 2   /* 2: appended gpu_submit_n .. gpu_fb_full (the first 137 fields and their order are schema 1; tests/test_g7_perf.c pins both headers) */
+#define G7PERF_SCHEMA 2   /* 2: appended gpu_submit_n .. gpu_fb_full (22 columns) and then the vcpu0..3_* fields (32 columns): 191 fields in all (the first 137 fields and their order are schema 1; tests/test_g7_perf.c pins both headers) */
 #define G7PERF_KIND_C 'c'
 #define G7PERF_KIND_M 'm'
 #define G7PERF_KIND_P 'p'

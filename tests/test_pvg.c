@@ -1320,6 +1320,37 @@ static void vblexp_scenario(int mode, VblRun *r, char *log, size_t logcap) {
     hv_pvg_lite_set_display_events(0);
     hv_pvg_lite_set_vbl_exp(-1);
 }
+/* Default contract (ledger 337): with display events OFF (the production default, runner never turns it on) the guest arms +0x104=0xc as it really does and still never gets a
+   VBL: +0x100 stays 0 and no interrupt is pended by the tick, however long it polls. The same scenario with events ON delivers bit 3 (the control, so the test can fail). */
+static void vbl_default_run(int on, uint32_t *word, int *pend) {
+    hv_pvg_lite_set_display_events(on);
+    hv_pvg_lite_set_vbl_exp(0);
+    hv_pvg_lite_set_mode(1920, 1080);
+    dev_new(1);
+    chan_setup(4, 1);
+    uint32_t dpn = alloc_page(); uint32_t a1[2] = {0, dpn};
+    chan_cmd(4, 1, 41, a1, 8); ring_bell(4);
+    uint8_t *pg = hv_pvg_lite_display_page(dev);
+    *word = 0xdeadu; *pend = -1;
+    if (pg) {
+        *(volatile uint32_t *)(pg + 0x104) = 0xc; *(volatile uint32_t *)(pg + 0x100) = 0;
+        int p0 = pends;
+        for (int i = 0; i < 12; i++) { usleep(20000); hv_pvg_lite_poll(dev); }
+        *word = *(volatile uint32_t *)(pg + 0x100); *pend = pends - p0;
+    }
+    hv_pvg_lite_set_display_events(0);
+    hv_pvg_lite_set_vbl_exp(-1);
+}
+static void s_vbl_default_off(void) {
+    uint32_t w_off, w_on; int p_off, p_on;
+    int saved = dup(2), nul = open("/dev/null", O_WRONLY); dup2(nul, 2); close(nul);   /* the device's diagnostics lines are not the point here */
+    vbl_default_run(0, &w_off, &p_off);
+    vbl_default_run(1, &w_on, &p_on);
+    fflush(stderr); dup2(saved, 2); close(saved);
+    EXPECT(w_off == 0 && p_off == 0, "vbl default OFF: guest armed 0xc, 12 polls over 240 ms: +0x100 stays 0, no interrupt pended (word %x, %d pends)", w_off, p_off);
+    EXPECT((w_on & 8) && p_on > 0, "vbl control ON: the same scenario delivers bit 3 and pends the interrupt (word %x, %d pends)", w_on, p_on);
+}
+
 static void s_vblexp(void) {
     static char log[1 << 17]; VblRun d, t, b, w;
     EXPECT(hv_pvg_lite_vbl_exp_parse(NULL) == 0 && hv_pvg_lite_vbl_exp_parse("") == 0 && hv_pvg_lite_vbl_exp_parse("0") == 0 && hv_pvg_lite_vbl_exp_parse("tick_none") == 1 && hv_pvg_lite_vbl_exp_parse("bit3_once") == 2 &&
@@ -1452,6 +1483,7 @@ int main(int argc, char **argv) {
     if (all || !strcmp(sc, "ring")) s_ring();
     if (all || !strcmp(sc, "swap")) s_swap();
     if (all || !strcmp(sc, "vblexp")) s_vblexp();
+    if (all || !strcmp(sc, "vbldefault")) s_vbl_default_off();
     if (all || !strcmp(sc, "rgha")) s_rgha();
     if (all || !strcmp(sc, "scanout")) s_scanout_select();
     if (all || !strcmp(sc, "live")) s_live();

@@ -12,6 +12,7 @@
 #include <math.h> /* powf: only used where HV_HALF_HAVE_LINEAR is defined (below) */
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -86,6 +87,52 @@ static inline const uint8_t *hv_half_to_byte_table(void) {
 /* One row of `w` RGhA pixels (w * 4 uint16: R, G, B, A) to `w` BGRA pixels (B, G, R, 255), exactly as the original's software path does. */
 static inline void hv_half_row_to_bgra(const uint16_t *in, uint8_t *out, uint64_t w, const uint8_t *lut) {
     for (uint64_t x = 0; x < w; x++, in += 4, out += 4) out[0] = lut[in[2]], out[1] = lut[in[1]], out[2] = lut[in[0]], out[3] = 255;
+}
+
+/* ---- raw RGhA margin probe (diagnostic, default OFF: HV_MARGIN_PROBE=1) ----
+ * The frames that reach the bitmap are already converted by hv_half_row_to_bgra, which forces A = 255, so a transparent margin pixel (R > 0, A == 0) cannot be told
+ * from an opaque red one afterwards. This looks at the raw half-float frame BEFORE the conversion. Counts use the half BITS, never a float: R > 0 = sign clear, magnitude
+ * non-zero, <= 0x7c00 (so +Inf counts, NaN does not); A == 0 = +0 or -0. Rect (x, y, w, h) in surface coordinates, 0 w/h = to the surface edge. */
+typedef struct { uint32_t w, h, rx, ry, rw, rh, a0, r_gt0_a0, r_only_a0, minx, miny, maxx, maxy; struct { uint32_t x, y; uint16_t v[4]; } px[8]; } HvMarginProbe;
+static inline int hv_margin_rpos(uint16_t r) { return !(r & 0x8000u) && (r & 0x7fffu) != 0 && (r & 0x7fffu) <= 0x7c00u; }
+static inline int hv_margin_zero(uint16_t v) { return (v & 0x7fffu) == 0; }
+static inline int hv_margin_probe(uint32_t w, uint32_t h, const void *rgha, uint64_t row_bytes, const uint32_t rect[4], HvMarginProbe *o) {
+    memset(o, 0, sizeof *o);
+    o->minx = o->miny = UINT32_MAX;
+    if (!rgha || !w || !h || row_bytes < (uint64_t)w * 8u) return 0;
+    uint32_t x0 = rect ? rect[0] : 0, y0 = rect ? rect[1] : 0, rw = rect && rect[2] ? rect[2] : w, rh = rect && rect[3] ? rect[3] : h;
+    if (x0 >= w || y0 >= h) return 0;
+    if (rw > w - x0) rw = w - x0;
+    if (rh > h - y0) rh = h - y0;
+    o->w = w, o->h = h, o->rx = x0, o->ry = y0, o->rw = rw, o->rh = rh;
+    const uint8_t *b = (const uint8_t *)rgha;
+    for (uint32_t y = y0; y < y0 + rh; y++) for (uint32_t x = x0; x < x0 + rw; x++) {
+        uint16_t t[4];
+        memcpy(t, b + (uint64_t)y * row_bytes + (uint64_t)x * 8u, 8);
+        const int a0 = hv_margin_zero(t[3]);
+        if (a0) o->a0++;
+        if (a0 && hv_margin_rpos(t[0])) {
+            o->r_gt0_a0++;
+            if (hv_margin_zero(t[1]) && hv_margin_zero(t[2])) o->r_only_a0++;
+            if (x < o->minx) o->minx = x;
+            if (y < o->miny) o->miny = y;
+            if (x > o->maxx) o->maxx = x;
+            if (y > o->maxy) o->maxy = y;
+        }
+    }
+    const uint32_t sx[8] = { x0, x0 + rw - 1, x0, x0 + rw - 1, x0 + rw / 2, x0 + rw / 2, x0, x0 + rw - 1 };
+    const uint32_t sy[8] = { y0, y0, y0 + rh - 1, y0 + rh - 1, y0, y0 + rh - 1, y0 + rh / 2, y0 + rh / 2 };
+    for (int i = 0; i < 8; i++) { o->px[i].x = sx[i], o->px[i].y = sy[i]; memcpy(o->px[i].v, b + (uint64_t)sy[i] * row_bytes + (uint64_t)sx[i] * 8u, 8); }
+    return 1;
+}
+/* "g7-margin-probe: ..." (same field names as the lagfx-side line). `path` = capture | live. Floats via hv_half_to_float, for reading only. */
+static inline int hv_margin_line(const HvMarginProbe *m, const char *path, uint64_t frame, uint64_t swap, uint64_t mapping, uint64_t page_hash, char *buf, size_t n) {
+    int o = snprintf(buf, n, "g7-margin-probe: path=%s frame=%llu swap=%llu mapping=%llu page_hash=%016llx surface=%ux%u rect=%u,%u,%u,%u a0=%u r_gt0_a0=%u r_only_a0=%u bbox=%u,%u-%u,%u",
+                     path, (unsigned long long)frame, (unsigned long long)swap, (unsigned long long)mapping, (unsigned long long)page_hash, m->w, m->h, m->rx, m->ry, m->rw, m->rh,
+                     m->a0, m->r_gt0_a0, m->r_only_a0, m->r_gt0_a0 ? m->minx : 0u, m->r_gt0_a0 ? m->miny : 0u, m->r_gt0_a0 ? m->maxx : 0u, m->r_gt0_a0 ? m->maxy : 0u);
+    for (int i = 0; i < 8 && o > 0 && (size_t)o < n; i++)
+        o += snprintf(buf + o, n - (size_t)o, " px%d=(%u,%u):%04x,%04x,%04x,%04x", i, m->px[i].x, m->px[i].y, m->px[i].v[0], m->px[i].v[1], m->px[i].v[2], m->px[i].v[3]);
+    return o;
 }
 
 #endif

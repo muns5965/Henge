@@ -35,6 +35,31 @@ public class G7CloneBootTest {
     public static void main(String[] x) throws Exception {
         // performance options: defaults are the old behaviour (2 vCPU, whole-surface write-back); the library log level default is info, trace only on request
         check("disk I/O default is the earlier per-segment path; only 0/1 valid", "0".equals(G7CloneBoot.diskVectored) && G7CloneBoot.validDiskVectored("0") && G7CloneBoot.validDiskVectored("1") && !G7CloneBoot.validDiskVectored("2") && !G7CloneBoot.validDiskVectored(null));
+        {   // real put() path with a synthetic log past the 2 MiB cap (not only the line classifier)
+            final G7CloneBoot.Run cr = new G7CloneBoot.Run(null, "g7_cboot_0000000000001.txt");
+            final java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream(); cr.log = sink;
+            StringBuilder pad = new StringBuilder(); for (int i = 0; i < 1000; i++) pad.append('x');
+            int n = 0; while (sink.size() + 1100 <= G7CloneBoot.MAX_LOG_BYTES) cr.put("g7-draw: early " + (n++) + " " + pad + "\n", false);
+            int atCap = sink.size();
+            cr.put("g7-draw: LATE-ORDINARY " + pad + "\n", false);
+            cr.put("ui_runner_vm_clone FRAME-STAMP t_ms=900000 seq=9 w=1920 h=1080 hash=00000000000000aa\n", false);
+            cr.put("hengevm: display-policy: mono=1s state=pvg_black\n", false);
+            cr.put("g7-gpu-display: op_swap=77\n", false);
+            cr.put("wd-cpu: t=900s cpu0 blocks=1\n", false);
+            cr.put("g7-jit: flush=1\n", false);
+            cr.put("ui_runner_vm_clone VERDICT: final\n", false);
+            String all = sink.toString("UTF-8");
+            check("past the cap: ordinary line is dropped", !all.contains("LATE-ORDINARY") && atCap <= G7CloneBoot.MAX_LOG_BYTES && atCap > G7CloneBoot.MAX_LOG_BYTES - 1100);
+            check("past the cap: FRAME-STAMP, display-policy, g7-gpu-display, wd-cpu, g7-jit and VERDICT are still written to the file", all.contains("hash=00000000000000aa") && all.contains("state=pvg_black") && all.contains("op_swap=77") && all.contains("wd-cpu: t=900s") && all.contains("g7-jit: flush=1") && all.contains("VERDICT: final"));
+            check("past the cap: the cap notice is written once", all.indexOf("g7-log-capped:") >= 0 && all.indexOf("g7-log-capped:") == all.lastIndexOf("g7-log-capped:"));
+            StringBuilder big = new StringBuilder("g7-gpu-display: "); for (int i = 0; i < 65000; i++) big.append('y'); big.append('\n');
+            for (int i = 0; i < 120; i++) cr.put(big.toString(), false);
+            { int prevSz; do { prevSz = sink.size(); cr.put("g7-gpu-display: fill " + pad + "\n", false); } while (sink.size() > prevSz); }   // the budget is used up exactly when a line no longer fits
+            // the next line is longer than the room the 1 KiB fill lines left
+            cr.put("g7-gpu-display: AFTER-EXTRA-LIMIT " + pad + pad + "\n", false);; final int szBeforeAlways = sink.size(); cr.put("ui_runner_vm_clone RESULT: kept\n", true);
+            String all2 = sink.toString("UTF-8");
+            check("the extra budget is bounded (about +6 MiB) and 'always' lines still pass", szBeforeAlways <= G7CloneBoot.MAX_LOG_BYTES + G7CloneBoot.PERIODIC_EXTRA_BYTES && sink.size() > szBeforeAlways && !all2.contains("AFTER-EXTRA-LIMIT") && all2.contains("RESULT: kept"));
+        }
         { java.util.Map<String, String> le = new java.util.HashMap<>(); le.put("G7_LOCK_NARROW", "9"); G7CloneBoot.lockEnv(le);
           check("lock narrowing is off by default and sets no environment variable", "0".equals(G7CloneBoot.lockNarrow) && !le.containsKey("G7_LOCK_NARROW"));
           G7CloneBoot.lockNarrow = "2"; G7CloneBoot.lockEnv(le); boolean on2 = "2".equals(le.get("G7_LOCK_NARROW"));

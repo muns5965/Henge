@@ -1,0 +1,40 @@
+device,export,task,pso_ref,air_fs_fn,air_vs_fn,fs_sha1,fs_bytes,n_color,color_formats,blend_per_att,blend_flags,samples,build_result,dumps
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",cz,2,57,A2Xhfc,air.vertexFetchFunction,667db2904f,4112,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",cz,2,59,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",cz,2,70,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,27,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,2
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,52,A2Xhfc,air.vertexFetchFunction,667db2904f,4112,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,60,Tc33A2Xhfc_Idst,air.vertexFetchFunction,2703076fa8,5136,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,61,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,65,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,157,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,2,"97,97","0:en1,1/7/0,1/7/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,159,BltnA2Xhfcu,air.vertexFetchFunction,56c08c0a1a,4480,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"Lenovo TB320FC, SDK 35, device TB320FC, board taro, hardware qcom, soc QTI SM8475 Adreno 725",dev1204,2,199,TsdrA2Xhfc_Idst,air.vertexFetchFunction,161b65f6dc,4976,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"samsung SM-S948N, SDK 37",z12,2,12,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z12,2,35,TimgA2Xhfcu_Ixrg,air.vertexFetchFunction,13d81377b1,5680,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z12,2,40,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,0,2
+"samsung SM-S948N, SDK 37",z12,2,40,A2Xghfc,VfxXgh,edf0507b4e,75600,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z12,2,45,SimpleColorFragment,air.vertexFetchFunction,076af41fce,3088,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z12,2,112,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z12,2,120,SimpleColorFragment,air.vertexFetchFunction,076af41fce,3088,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z3,2,24,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,-13,2
+"samsung SM-S948N, SDK 37",z3,2,49,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,-13,2
+"samsung SM-S948N, SDK 37",z3,2,249,attachment_clear_frag_lph,air.vertexFetchFunction,fdbdf095ca,2976,2,"97,97","0:en0,1/0/0,1/0/0,m0x0;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,2
+"samsung SM-S948N, SDK 37",z5,2,8,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,-13,2
+"samsung SM-S948N, SDK 37",z5,2,44,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,-13,2
+"samsung SM-S948N, SDK 37",z5,2,236,attachment_clear_frag_lph,air.vertexFetchFunction,fdbdf095ca,2976,2,"97,97","0:en0,1/0/0,1/0/0,m0x0;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,2
+"samsung SM-S948N, SDK 37",z9,2,35,A2Xghfc,VfxXgh,edf0507b4e,75600,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z9,2,37,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,0,2
+"samsung SM-S948N, SDK 37",z9,2,37,A2Xghfc,VfxXgh,edf0507b4e,75600,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z9,2,42,SimpleColorFragment,air.vertexFetchFunction,076af41fce,3088,0,,,,,0,2
+"samsung SM-S948N, SDK 37",z9,2,60,UberResampleLanczosFragmentBGRA,air.vertexFetchFunction,16f1125610,4384,1,44,"0:en1,1/7/0,1/7/0,m0xf",0x0,1,0,2
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,6,7,BclrA3Xhfc,air.vertexFetchFunction,6a1fe0a2c3,4272,3,"44,97,100","0:en1,1/7/0,1/7/0,m0xf;1:en0,1/7/0,1/7/0,m0x0;2:en0,1/7/0,1/7/0,m0x0",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,6,10,A3Xhfc,air.vertexFetchFunction,da145401a9,4112,3,"44,97,100","0:en1,1/7/0,1/7/0,m0xf;1:en0,1/7/0,1/7/0,m0x0;2:en0,1/7/0,1/7/0,m0x0",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,12,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,27,A2Xhfc,air.vertexFetchFunction,667db2904f,4112,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0x0",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,38,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,38,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"97,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,40,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x1,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,40,A2Xghfc,VfxXgh,edf0507b4e,75600,2,"44,97","0:en0,1/0/0,1/0/0,m0xf;1:en0,1/0/0,1/0/0,m0xf",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,105,A2Xhfc,air.vertexFetchFunction,667db2904f,4112,2,"44,97","0:en1,1/7/0,1/7/0,m0xf;1:en0,1/7/0,1/7/0,m0x0",0x0,1,-13,1
+"samsung SM-S948N, SDK 37, device m3q, board canoe, hardware qcom, soc QTI SM8850 Adreno 840",ex1,2,149,A2Xhfcu,air.vertexFetchFunction,80fad72ac4,4112,2,"97,97","0:en1,1/7/0,1/7/0,m0xf;1:en0,1/7/0,1/7/0,m0x0",0x0,1,-13,1

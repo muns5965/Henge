@@ -1,0 +1,8 @@
+test,formats_in_test,fb_fetch,blend_writemask_in_test,real_dump_conditions_matched,pso_verified,note
+air-ref-pixels-lavapipe (BGRA8+RGBA16F),44/97,yes (d6 only),blend off / mask 0xf,PSO40 uber (44/97) for d6 config only,PARTIAL,own pipeline+barriers; legacy render pass; other 7 modules not covered
+air-ref-pixels-rgba16f-lavapipe (RGBA16F x2),97/97,yes (d6 only),blend off / mask 0xf,PSO38-shape uber (97/97) for d6 config only; added 7bafaa1 AFTER review,PARTIAL,own pipeline+barriers; legacy render pass
+mrt-unwritten-output-lavapipe,44/97 (grep),no,22 blend/mask refs (RT1 mask 0 shape),A2Xhfcu RT1 mask 0 shape on 44/97 only; 97/97 variant not checked,NOT-PSO-VERIFIED for 97/97,derived from reasoning not from dump table
+mixed-format-mrt-lavapipe,44/97 (grep),no,none,none of the uber conditions,NOT-PSO-VERIFIED,format mix only
+attachment-preserve-lavapipe,44/97 (grep),no,none,load/store only; no real PSO state,NOT-PSO-VERIFIED,
+pipeline-fallback-draw-lavapipe,44 only (single RT),no,none,no real PSO has a single BGRA8 RT among uber/A2Xhfc rows,NOT-PSO-VERIFIED,fallback logic test only
+pipeline-matrix-unit,97/97 (grep),no,2 blend refs,not compared with blend_per_att column,UNVERIFIED (not compared),

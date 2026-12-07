@@ -727,7 +727,7 @@ static void margin_probe_log(const char *path, const uint8_t *raw, uint64_t sw, 
     }
     if (!e || !raw || !sw || !sh) return;
     HvMarginProbe m;
-    if (!hv_margin_probe((uint32_t)sw, (uint32_t)sh, raw, sw * 8u, rect, &m)) return;
+    if (!hv_margin_probe((uint32_t)sw, (uint32_t)sh, raw, sw * 8u, sw * sh * 8u, rect, &m)) return;
     uint64_t n = atomic_fetch_add(&frames, 1u) + 1u;
     uint64_t last = atomic_exchange(&last_r, m.r_gt0_a0);
     if (n > 64u && m.r_gt0_a0 == last && (n & 255u)) return;

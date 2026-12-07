@@ -36,9 +36,11 @@ int main(void) {
     px(1, 3, 0x3c00, 0, 0, 0x3c00);     /* A = 1.0            : not A==0                   */
     px(5, 3, 0x0001, 0, 0, 0);          /* smallest subnormal : R>0, A==0, R-only          */
     HvMarginProbe m;
-    CHECK(hv_margin_probe(W, H, F, W * 8, NULL, &m));
+    CHECK(hv_margin_probe(W, H, F, W * 8, sizeof F, NULL, &m));
     /* hand count: 24 pixels, one has A=1.0 -> a0 = 23; R>0 && A==0: (0,0) (5,0) (2,1) (5,3) = 4; of those G==B==0: (0,0) (2,1) (5,3) = 3; bbox x 0..5, y 0..3 */
     CHECK(m.a0 == 23); CHECK(m.r_gt0_a0 == 4); CHECK(m.r_only_a0 == 3);
+    /* alpha-independent stats, hand count: R>=1: (0,0) (5,0) (2,1)inf (1,3) = 4; R>1: inf = 1; R-dominant: those 4 + (5,3) subnormal = 5; NaN R: (3,1); Inf R: (2,1); no alpha in (0, 0.5/255) */
+    CHECK(m.r_sat == 4 && m.r_gt1 == 1 && m.r_dom == 5 && m.a_tiny == 0 && m.nan_c[0] == 1 && m.inf_c[0] == 1 && m.nan_c[3] == 0);
     CHECK(m.minx == 0 && m.miny == 0 && m.maxx == 5 && m.maxy == 3);
     /* the eight raw samples: TL TR BL BR, top mid (x=3,y=0), bottom mid (3,3), left mid (0,2), right mid (5,2) */
     CHECK(m.px[0].x == 0 && m.px[0].y == 0 && m.px[0].v[0] == 0x3c00 && m.px[0].v[3] == 0);
@@ -49,24 +51,35 @@ int main(void) {
     CHECK(m.px[6].x == 0 && m.px[6].y == 2); CHECK(m.px[7].x == 5 && m.px[7].y == 2);
     /* a sub-rect (x 1..3, y 1..2 = 6 pixels): all six have A==0 ((3,1) NaN R included); only (2,1) is R>0; bbox 2,1-2,1 */
     uint32_t rc[4] = { 1, 1, 3, 2 };
-    CHECK(hv_margin_probe(W, H, F, W * 8, rc, &m));
+    CHECK(hv_margin_probe(W, H, F, W * 8, sizeof F, rc, &m));
     CHECK(m.a0 == 6 && m.r_gt0_a0 == 1 && m.r_only_a0 == 1 && m.minx == 2 && m.miny == 1 && m.maxx == 2 && m.maxy == 1);
     CHECK(m.rx == 1 && m.ry == 1 && m.rw == 3 && m.rh == 2);
+    CHECK(m.r_sat == 1 && m.r_gt1 == 1 && m.r_dom == 1 && m.nan_c[0] == 1 && m.inf_c[0] == 1);
     /* a rect larger than the surface is clipped; a rect outside it fails */
     uint32_t big[4] = { 4, 2, 100, 100 };
-    CHECK(hv_margin_probe(W, H, F, W * 8, big, &m) && m.rw == 2 && m.rh == 2);
+    CHECK(hv_margin_probe(W, H, F, W * 8, sizeof F, big, &m) && m.rw == 2 && m.rh == 2);
     uint32_t out[4] = { 6, 0, 1, 1 };
-    CHECK(!hv_margin_probe(W, H, F, W * 8, out, &m));
-    CHECK(!hv_margin_probe(W, H, F, 7 * 8 - 9, NULL, &m));   /* row pitch smaller than a row */
+    CHECK(!hv_margin_probe(W, H, F, W * 8, sizeof F, out, &m));
+    CHECK(!hv_margin_probe(W, H, F, 7 * 8 - 9, sizeof F, NULL, &m));   /* row pitch smaller than a row */
     /* a pitch larger than the row (padding) reads the right pixels */
     static uint16_t P[H][W + 2][4];
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) for (int c = 0; c < 4; c++) P[y][x][c] = F[y][x][c];
     for (int y = 0; y < H; y++) for (int x = W; x < W + 2; x++) { P[y][x][0] = 0x3c00; P[y][x][3] = 0; }   /* padding that WOULD count if read */
-    CHECK(hv_margin_probe(W, H, P, (W + 2) * 8, NULL, &m) && m.r_gt0_a0 == 4 && m.a0 == 23);
+    CHECK(hv_margin_probe(W, H, P, (W + 2) * 8, sizeof P, NULL, &m) && m.r_gt0_a0 == 4 && m.a0 == 23);
     /* the log line */
-    char line[1024]; HvMarginProbe full; hv_margin_probe(W, H, F, W * 8, NULL, &full);
+    char line[1024]; HvMarginProbe full; hv_margin_probe(W, H, F, W * 8, sizeof F, NULL, &full);
     hv_margin_line(&full, "capture", 7, 9, 3, 0xabcdull, line, sizeof line);
-    CHECK(strstr(line, "g7-margin-probe: path=capture frame=7 swap=9 mapping=3 page_hash=000000000000abcd surface=6x4 rect=0,0,6,4 a0=23 r_gt0_a0=4 r_only_a0=3 bbox=0,0-5,3 px0=(0,0):3c00,0000,0000,0000 px1=(5,0):3c00,3800,0000,0000"));
+    CHECK(strstr(line, "g7-margin-probe: path=capture frame=7 swap=9 mapping=3 page_hash=000000000000abcd surface=6x4 rect=0,0,6,4 a0=23 r_gt0_a0=4 r_only_a0=3 r_sat=4 r_gt1=1 r_dom=5 a_tiny=0 nan=1/0/0/0 inf=1/0/0/0 bbox=0,0-5,3 px0=(0,0):3c00,0000,0000,0000 px1=(5,0):3c00,3800,0000,0000"));
+    /* buffer length contract: one byte short is refused, the exact size accepted */
+    CHECK(!hv_margin_probe(W, H, F, W * 8, sizeof F - 1, NULL, &m));
+    CHECK(hv_margin_probe(W, H, F, W * 8, sizeof F, NULL, &m));
+    /* SHARED VECTORS with libapplegfx-vulkan tests/arm64-capture-unit.c (test_margin_probe): the same 5 raw pixels and the same expected numbers, so the two implementations cannot drift apart */
+    {
+        uint16_t t5[5][4] = { { 0x3c00, 0, 0, 0x1000 }, { 0x3c00, 0x2e66, 0x2e66, 0x3c00 }, { 0x7e00, 0, 0, 0 }, { 0x4000, 0, 0, 0 }, { 0x7c00, 0, 0, 0 } };
+        CHECK(hv_margin_probe(5, 1, t5, 40, sizeof t5, NULL, &m));
+        CHECK(m.a0 == 3 && m.r_gt0_a0 == 2 && m.r_only_a0 == 2);
+        CHECK(m.r_sat == 4 && m.r_gt1 == 2 && m.r_dom == 4 && m.a_tiny == 1 && m.nan_c[0] == 1 && m.inf_c[0] == 1);
+    }
     /* MUTATION CHECK: a probe that counts NaN as R>0, or that treats -0 alpha as non-zero, gives a different answer on this frame, so the table above would fail it */
     int only;
     CHECK(mut_count(1, 0, &only) == 5);      /* NaN counted: 4 -> 5 */

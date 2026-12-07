@@ -45,12 +45,15 @@ case $M in
       if echo "$L" | grep -q "assets/pipefail_variants.zip"; then
         unzip -q -o "$APK" assets/pipefail_variants.zip -d "$D"; mkdir -p "$D/pv"; unzip -q -o "$D/assets/pipefail_variants.zip" -d "$D/pv"
         nv=0
-        while IFS=$'\t' read -r id cls sha rest; do
-          [ "$id" = id ] && continue; [ -d "$D/pv/$id" ] || continue
-          nv=$((nv + 1)); [ "$(sha256sum "$D/pv/$id/fs.spv" | cut -c1-16)" = "$sha" ] || bad "pipefail_variants $id: fs.spv SHA differs from manifest.tsv"
-        done < "$D/pv/manifest.tsv"
-        [ "$nv" -ge 5 ] || bad "pipefail_variants.zip holds only $nv variant(s) with a manifest row"
-        echo "  in APK: assets/pipefail_variants.zip, $nv variants, SHA match manifest"
+        while IFS=$'\t' read -r id fs vs st rest; do
+          [ "$id" = id ] && continue; [ -d "$D/pv/$id" ] || { bad "pipefail_variants $id: folder missing"; continue; }
+          nv=$((nv + 1))
+          [ "$(sha256sum "$D/pv/$id/fs.spv" | cut -c1-16)" = "$fs" ] || bad "pipefail_variants $id: fs.spv SHA differs from asset-manifest.tsv"
+          [ "$(sha256sum "$D/pv/$id/vs.spv" | cut -c1-16)" = "$vs" ] || bad "pipefail_variants $id: vs.spv SHA differs from asset-manifest.tsv"
+          [ "$(sha256sum "$D/pv/$id/state" | cut -c1-16)" = "$st" ] || bad "pipefail_variants $id: state SHA differs from asset-manifest.tsv"
+        done < "$D/pv/asset-manifest.tsv"
+        [ "$nv" -ge 30 ] || bad "pipefail_variants.zip holds only $nv variant(s) with a manifest row (expected the Tab S8 + two S26 sets)"
+        echo "  in APK: assets/pipefail_variants.zip, $nv variants, fs/vs/state SHA match asset-manifest.tsv"
       else bad "the execution APK does not contain assets/pipefail_variants.zip"; fi
     fi
     # first-time setup on a device with nothing installed: the ROM extractor and the IPSW downloader must ship in the SAME APK (a missing one only shows up as "libipswdl.so is not in this APK" on a new device)

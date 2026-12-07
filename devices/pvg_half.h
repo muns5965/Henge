@@ -100,7 +100,11 @@ static inline int hv_margin_probe(uint32_t w, uint32_t h, const void *rgha, uint
     memset(o, 0, sizeof *o);
     o->minx = o->miny = UINT32_MAX;
     if (!rgha || !w || !h || row_bytes < (uint64_t)w * 8u) return 0;
-    if (buf_bytes < (uint64_t)(h - 1u) * row_bytes + (uint64_t)w * 8u) return 0;   /* the whole image must lie inside the caller's buffer */
+    {   /* the whole image must lie inside the caller's buffer; division form, no multiplication that can wrap */
+        const uint64_t row = (uint64_t)w * 8u;
+        if (buf_bytes < row) return 0;
+        if (h > 1u && row_bytes > (buf_bytes - row) / (uint64_t)(h - 1u)) return 0;
+    }
     uint32_t x0 = rect ? rect[0] : 0, y0 = rect ? rect[1] : 0, rw = rect && rect[2] ? rect[2] : w, rh = rect && rect[3] ? rect[3] : h;
     if (x0 >= w || y0 >= h) return 0;
     if (rw > w - x0) rw = w - x0;
@@ -134,7 +138,17 @@ static inline int hv_margin_probe(uint32_t w, uint32_t h, const void *rgha, uint
     for (int i = 0; i < 8; i++) { o->px[i].x = sx[i], o->px[i].y = sy[i]; memcpy(o->px[i].v, b + (uint64_t)sy[i] * row_bytes + (uint64_t)sx[i] * 8u, 8); }
     return 1;
 }
-/* "g7-margin-probe: ..." (same field names as the lagfx-side line). `path` = capture | live. Floats via hv_half_to_float, for reading only. */
+/* Log-filter signature: for every statistic that matters (not only r_gt0_a0) the order of magnitude (0 = none, else 1 + floor(log2)), so a frame whose red or NaN count appears, vanishes or
+ * jumps by a factor of two is logged even when r_gt0_a0 did not change. Same rule as lagfx (tests share the vectors). */
+static inline uint64_t hv_margin_mag(uint32_t v) { uint64_t b = 0; while (v) { b++; v >>= 1; } return b; }
+static inline uint64_t hv_margin_sig(const HvMarginProbe *m) {
+    uint32_t nan = m->nan_c[0] + m->nan_c[1] + m->nan_c[2] + m->nan_c[3], inf = m->inf_c[0] + m->inf_c[1] + m->inf_c[2] + m->inf_c[3];
+    const uint32_t v[8] = { m->r_gt0_a0, m->r_only_a0, m->r_sat, m->r_gt1, m->r_dom, m->a_tiny, nan, inf };
+    uint64_t sig = 0;
+    for (int i = 0; i < 8; i++) sig = sig << 6 | hv_margin_mag(v[i]);   /* 8 x 6 bits (max 33 fits) */
+    return sig;
+}
+/* "g7-margin-probe: ... (same field names as the lagfx-side line). `path` = capture | live. Floats via hv_half_to_float, for reading only. */
 static inline int hv_margin_line(const HvMarginProbe *m, const char *path, uint64_t frame, uint64_t swap, uint64_t mapping, uint64_t page_hash, char *buf, size_t n) {
     int o = snprintf(buf, n, "g7-margin-probe: path=%s frame=%llu swap=%llu mapping=%llu page_hash=%016llx surface=%ux%u rect=%u,%u,%u,%u a0=%u r_gt0_a0=%u r_only_a0=%u r_sat=%u r_gt1=%u r_dom=%u a_tiny=%u nan=%u/%u/%u/%u inf=%u/%u/%u/%u bbox=%u,%u-%u,%u",
                      path, (unsigned long long)frame, (unsigned long long)swap, (unsigned long long)mapping, (unsigned long long)page_hash, m->w, m->h, m->rx, m->ry, m->rw, m->rh,

@@ -80,6 +80,26 @@ int main(void) {
         CHECK(m.a0 == 3 && m.r_gt0_a0 == 2 && m.r_only_a0 == 2);
         CHECK(m.r_sat == 4 && m.r_gt1 == 2 && m.r_dom == 4 && m.a_tiny == 1 && m.nan_c[0] == 1 && m.inf_c[0] == 1);
     }
+    /* integer overflow: (h-1)*pitch + w*8 wraps to 0x18 for h=3, pitch=0x8000000000000008; the old multiplication form would accept a 64-byte buffer here */
+    {
+        uint16_t one[4] = { 0, 0, 0, 0 };
+        CHECK(!hv_margin_probe(1, 3, one, 0x8000000000000008ull, 64, NULL, &m));
+        CHECK(!hv_margin_probe(1, 0x80000001u, one, 0x20000000ull * 8u, 64, NULL, &m));
+    }
+    /* log-filter signature: the frames the old r_gt0_a0-only filter could not tell apart now differ */
+    {
+        static uint16_t clean[8][4], red[8][4], nanf[8][4];
+        for (int i = 0; i < 8; i++) { clean[i][3] = 0x3c00; red[i][3] = 0x3c00; nanf[i][3] = 0x3c00; red[i][0] = 0x3c00; nanf[i][1] = 0x7e00; }   /* A=1 everywhere: r_gt0_a0 == 0 in all three */
+        HvMarginProbe a, b, c;
+        CHECK(hv_margin_probe(8, 1, clean, 64, sizeof clean, NULL, &a) && hv_margin_probe(8, 1, red, 64, sizeof red, NULL, &b) && hv_margin_probe(8, 1, nanf, 64, sizeof nanf, NULL, &c));
+        CHECK(a.r_gt0_a0 == 0 && b.r_gt0_a0 == 0 && c.r_gt0_a0 == 0);
+        CHECK(hv_margin_sig(&a) != hv_margin_sig(&b) && hv_margin_sig(&a) != hv_margin_sig(&c) && hv_margin_sig(&b) != hv_margin_sig(&c));
+        CHECK(b.r_sat == 8 && c.nan_c[1] == 8 && a.r_sat == 0);
+        HvMarginProbe d, e;
+        red[0][0] = 0; CHECK(hv_margin_probe(8, 1, red, 64, sizeof red, NULL, &d));            /* 7 red pixels: bucket 3 */
+        red[1][0] = red[2][0] = red[3][0] = 0; CHECK(hv_margin_probe(8, 1, red, 64, sizeof red, NULL, &e));   /* 4 red pixels: bucket 3, 8 pixels is bucket 4 */
+        CHECK(hv_margin_sig(&d) == hv_margin_sig(&e) && hv_margin_sig(&d) != hv_margin_sig(&b));   /* same order of magnitude = no log spam; a factor 2 jump = logged */
+    }
     /* MUTATION CHECK: a probe that counts NaN as R>0, or that treats -0 alpha as non-zero, gives a different answer on this frame, so the table above would fail it */
     int only;
     CHECK(mut_count(1, 0, &only) == 5);      /* NaN counted: 4 -> 5 */

@@ -716,9 +716,9 @@ size_t hv_pvg_lite_lagfx_wb_audit_json(HvPvgLite *p, char *buf, size_t cap) {
 }
 
 /* [diagnostic, default OFF: HV_MARGIN_PROBE=1] raw RGhA margin statistics of the frame BEFORE hv_half_row_to_bgra forces A to 255 (see pvg_half.h hv_margin_probe).
-   HV_MARGIN_RECT=x,y,w,h limits it to the window backing rect in surface coordinates. Logged: the first 64 frames, then when r_gt0_a0 changes or every 256th. */
-static void margin_probe_log(const char *path, const uint8_t *raw, uint64_t sw, uint64_t sh, uint64_t swap, uint64_t mapping, uint64_t page_hash) {
-    static _Atomic int en = -1; static uint32_t rect[4]; static _Atomic uint64_t frames, last_r;
+   HV_MARGIN_RECT=x,y,w,h limits it to the window backing rect in surface coordinates. Logged: the first 64 frames, then when any probe statistic changes order of magnitude or every 256th. */
+static void margin_probe_log(const char *path, const uint8_t *raw, uint64_t raw_cap, uint64_t sw, uint64_t sh, uint64_t swap, uint64_t mapping, uint64_t page_hash) {
+    static _Atomic int en = -1; static uint32_t rect[4]; static _Atomic uint64_t frames, last_r;   /* last_r = hv_margin_sig of the previous frame */
     int e = atomic_load(&en);
     if (e < 0) {
         const char *v = getenv("HV_MARGIN_PROBE"); const char *r = getenv("HV_MARGIN_RECT");
@@ -727,10 +727,10 @@ static void margin_probe_log(const char *path, const uint8_t *raw, uint64_t sw, 
     }
     if (!e || !raw || !sw || !sh) return;
     HvMarginProbe m;
-    if (!hv_margin_probe((uint32_t)sw, (uint32_t)sh, raw, sw * 8u, sw * sh * 8u, rect, &m)) return;
+    if (!hv_margin_probe((uint32_t)sw, (uint32_t)sh, raw, sw * 8u, raw_cap, rect, &m)) return;
     uint64_t n = atomic_fetch_add(&frames, 1u) + 1u;
-    uint64_t last = atomic_exchange(&last_r, m.r_gt0_a0);
-    if (n > 64u && m.r_gt0_a0 == last && (n & 255u)) return;
+    uint64_t last = atomic_exchange(&last_r, hv_margin_sig(&m));   /* ALL probe statistics, not only r_gt0_a0 */
+    if (n > 64u && hv_margin_sig(&m) == last && (n & 255u)) return;
     char line[1024]; hv_margin_line(&m, path, n, swap, mapping, page_hash, line, sizeof line);
     fprintf(stderr, "%s\n", line);
 }
@@ -787,7 +787,7 @@ int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, ui
         const uint8_t *lut = hv_half_to_byte_table();
         if (!lut) fprintf(stderr, "pvgpix live mapping %llu: a row became unreadable mid-copy, discarding this frame\n", (unsigned long long)p->last_mapping);
         else {
-            margin_probe_log("live", p->live_scratch, sw, sh, pr_swap, pr_map, 0);
+            margin_probe_log("live", p->live_scratch, p->live_scratch_cap, sw, sh, pr_swap, pr_map, 0);
             for (uint64_t y = 0; y < sh; y++) hv_half_row_to_bgra((const uint16_t *)(p->live_scratch + y * sw * 8), buf + y * sw * 4, sw, lut);
             rc = 0;
         }
@@ -844,7 +844,7 @@ int hv_pvg_lite_capture(HvPvgLite *p, uint8_t **raw, size_t *raw_cap, uint8_t *b
     if (m->fourcc == HV_FOURCC_RGHA) {
         const uint8_t *lut = hv_half_to_byte_table();
         if (!lut) return -1;
-        margin_probe_log("capture", *raw, sw, sh, m->swap_id, m->mapping_id, m->page_hash);
+        margin_probe_log("capture", *raw, *raw_cap, sw, sh, m->swap_id, m->mapping_id, m->page_hash);
         for (uint64_t y = 0; y < sh; y++) hv_half_row_to_bgra((const uint16_t *)(*raw + y * sw * 8), bgra + y * sw * 4, sw, lut);
     } else memcpy(bgra, *raw, (size_t)(sw * sh * 4));
     return 0;

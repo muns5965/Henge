@@ -31,7 +31,28 @@ case $M in
     [ "$has_cb" = 1 ] || bad "the execution APK does not contain libg7cloneboot.so"
     [ "$has_cw" = 1 ] || bad "the execution APK does not contain libg7cowtool.so (COW clone create/reset)"
     # the pipeline repro tool is linked with libapplegfx-vulkan: only the lagfx workflow builds it (G7_REQUIRE_PIPEREPRO=1); the plain g7exec workflow has no library
-    if [ "${G7_REQUIRE_PIPEREPRO:-0}" = 1 ]; then echo "$L" | grep -q "lib/arm64-v8a/libg7pipelinerepro.so" || bad "the execution APK does not contain libg7pipelinerepro.so"; fi
+    if [ "${G7_REQUIRE_PIPEREPRO:-0}" = 1 ]; then
+      # the lagfx workflow builds all of these and copies them into jniLibs; a build step that silently stops copying one only shows up on a device as "not in this APK". Each must be INSIDE the APK as AArch64.
+      for nl in libg7pipelinerepro.so libg7pipelinerepro_tu.so libg7extmem.so libg7arm64litmus.so; do
+        if echo "$L" | grep -q "lib/arm64-v8a/$nl"; then
+          unzip -q -o "$APK" "lib/arm64-v8a/$nl" -d "$D"
+          "$READELF" -h "$D/lib/arm64-v8a/$nl" 2>/dev/null | grep -q "AArch64" || bad "$nl is not AArch64"
+          [ "$(stat -c %s "$D/lib/arm64-v8a/$nl")" -gt 5000 ] || bad "$nl is too small to be the real program"
+          echo "  in APK: $nl $(stat -c %s "$D/lib/arm64-v8a/$nl") bytes sha256=$(sha256sum "$D/lib/arm64-v8a/$nl" | cut -c1-16)"
+        else bad "the execution APK does not contain $nl"; fi
+      done
+      # the shader-variant batch (G7VariantBatch): the asset must be in the APK and every variant's fs.spv must match manifest.tsv's SHA (the app checks again before it runs)
+      if echo "$L" | grep -q "assets/pipefail_variants.zip"; then
+        unzip -q -o "$APK" assets/pipefail_variants.zip -d "$D"; mkdir -p "$D/pv"; unzip -q -o "$D/assets/pipefail_variants.zip" -d "$D/pv"
+        nv=0
+        while IFS=$'\t' read -r id cls sha rest; do
+          [ "$id" = id ] && continue; [ -d "$D/pv/$id" ] || continue
+          nv=$((nv + 1)); [ "$(sha256sum "$D/pv/$id/fs.spv" | cut -c1-16)" = "$sha" ] || bad "pipefail_variants $id: fs.spv SHA differs from manifest.tsv"
+        done < "$D/pv/manifest.tsv"
+        [ "$nv" -ge 5 ] || bad "pipefail_variants.zip holds only $nv variant(s) with a manifest row"
+        echo "  in APK: assets/pipefail_variants.zip, $nv variants, SHA match manifest"
+      else bad "the execution APK does not contain assets/pipefail_variants.zip"; fi
+    fi
     # first-time setup on a device with nothing installed: the ROM extractor and the IPSW downloader must ship in the SAME APK (a missing one only shows up as "libipswdl.so is not in this APK" on a new device)
     for nl in libvmrun.so libromextract.so libipswdl.so; do
       if echo "$L" | grep -q "lib/arm64-v8a/$nl"; then

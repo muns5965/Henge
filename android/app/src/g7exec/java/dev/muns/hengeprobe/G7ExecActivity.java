@@ -2006,6 +2006,7 @@ public class G7ExecActivity extends Activity {
         G7PipeRepro.vkDriver = 0;   // the dialog below picks the driver for this one run (default: the system driver, as before)
         if (!G7PipeRepro.isPackaged(nativeDirRef)) { status.setText("이 APK에는 재현 실행 파일(" + G7PipeRepro.LIB_NAME + ")이 없습니다."); return; }
         final List<File> bundles = G7PipeRepro.listBundles(dumpRoot(), airCaptureRoot(), importRoot());
+        if (bundles.isEmpty() && G7VariantBatch.hasAsset(getAssets())) { new android.app.AlertDialog.Builder(this).setTitle("셰이더 변형 일괄 시험").setMessage("이 APK에 들어 있는 -13 셰이더 변형을 이 기기의 드라이버마다 차례로 시험하고 결과를 ZIP 하나로 만듭니다. VM은 시작하지 않습니다.").setNegativeButton("취소", null).setPositiveButton("실행", (d, w) -> runVariantBatch()).show(); return; }
         if (bundles.isEmpty()) { status.setText("재현할 번들이 없습니다. 부팅 대화상자에서 '셰이더·파이프라인 저장'을 켜고 실행하면, 파이프라인 생성이 실패한 경우에만 " + dumpRoot() + "/run-*/pipefail_* 폴더가 생깁니다."); return; }
         final String[] names = new String[bundles.size()];
         for (int i = 0; i < names.length; i++) names[i] = bundles.get(i).getParentFile().getParentFile() == null ? bundles.get(i).getName() : bundles.get(i).getParentFile().getParentFile().getName() + "/" + bundles.get(i).getParentFile().getName() + " / " + bundles.get(i).getName();
@@ -2062,7 +2063,7 @@ public class G7ExecActivity extends Activity {
         refreshCaps.run();
         opts.addView(capCb); opts.addView(capSp); opts.addView(capInfo); opts.addView(capN);
         new android.app.AlertDialog.Builder(this).setTitle("재현할 실패 번들").setSingleChoiceItems(names, 0, (d, w) -> { pick[0] = w; capKey[0] = ""; refreshCaps.run(); loadDraws.run(); }).setView(opts)
-            .setOnDismissListener(dd -> { if (capCancel[0] != null) capCancel[0].cancel("dialog closed"); }).setNegativeButton("취소", null).setPositiveButton("재현 시작", (d, w) -> {
+            .setOnDismissListener(dd -> { if (capCancel[0] != null) capCancel[0].cancel("dialog closed"); }).setNegativeButton("취소", null).setNeutralButton("변형 일괄 + ZIP", (d, w) -> runVariantBatch()).setPositiveButton("재현 시작", (d, w) -> {
                 final File b = bundles.get(pick[0]); final boolean matrix = mx.isChecked(); final boolean reduce = rd.isChecked(); final boolean useCap = capCb.isChecked() && capCb.isEnabled() && !capList.isEmpty(); final boolean draw = (dr.isChecked() || useCap) && !reduce;   // draw is a single-run option: the ladder runs one process per row
                 pipeCapture = null; pipeCaptureDraw = -1;
                 if (useCap && reduce) { status.setText("Render Replay 캡처는 축소 사다리(Reduce)와 함께 쓸 수 없습니다. 둘 중 하나만 고르세요."); return; }
@@ -2201,6 +2202,27 @@ public class G7ExecActivity extends Activity {
     }
 
     /** One tap: the probe on every packaged driver in turn, one ZIP (reports + summary) that is shared right away. */
+    /** Shader-variant batch (G7VariantBatch): every variant packaged in the APK, every packaged driver, one ZIP. No VM. */
+    private void runVariantBatch() {
+        if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 시험하세요."); return; }
+        if (!G7PipeRepro.isPackaged(nativeDirRef)) { status.setText("이 APK에는 재현 실행 파일(" + G7PipeRepro.LIB_NAME + ")이 없습니다."); return; }
+        if (!G7VariantBatch.hasAsset(getAssets())) { status.setText("이 APK에는 변형 묶음(" + G7VariantBatch.ASSET + ")이 없습니다."); return; }
+        final String dev = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (SDK " + android.os.Build.VERSION.SDK_INT + ")";
+        status.setText("셰이더 변형 일괄 시험 시작…");
+        new Thread(() -> {
+            G7VariantBatch.Result br = null; String err = null;
+            try { br = G7VariantBatch.runAll(nativeDirRef, getAssets(), getFilesDir(), dev, t -> runOnUiThread(() -> status.setText(t))); }
+            catch (Throwable t) { err = "변형 일괄 시험 중 오류: " + t; }
+            final G7VariantBatch.Result r = br; final String e = err;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (r == null) { status.setText(e); return; }
+                status.setText("변형 일괄 시험 종료(실행 " + r.ran + "): " + r.zip.getName());
+                try { shareZip(r.zip); } catch (RuntimeException ex) { status.setText("ZIP 공유 실패: " + ex.getClass().getSimpleName() + " (" + r.zip.getName() + " 은 앱 안에 있습니다)"); }
+            });
+        }, "g7-variant-batch").start();
+    }
+
     private void runGpuCompatBatch() {
         if (G7CloneBoot.hasLive()) { status.setText("복제본 부팅이 실행 중입니다. 끝난 뒤에 검사하세요."); return; }
         final String dev = android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (SDK " + android.os.Build.VERSION.SDK_INT + ")";

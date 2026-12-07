@@ -40,6 +40,7 @@
 #include "frame_shm.h"
 #include "g7_frame_file.h"
 #include "frame_auto.h"
+#include "black_watch.h"
 #include "screen_history.h"
 #include "frame_capture.h"
 #include "panic_latch.h"
@@ -413,6 +414,44 @@ static void screen_history_look(void) {
     }
     double d = (now() - c0) * 1000.0; g_sh_cost_ms += d; g_sh_cost_n++; if (d > g_sh_cost_max_ms) g_sh_cost_max_ms = d;
     if (g_sh_cost_n % 240 == 0) { printf("ui_runner_vm_clone SCREEN-HISTORY-COST looks=%lu avg_ms=%.2f max_ms=%.2f (copy + hash + downscale per look every 250 ms; compare runs with and without --screen-history-dir)\n", g_sh_looks, g_sh_cost_ms / (double)g_sh_cost_n, g_sh_cost_max_ms); fflush(stdout); }
+}
+/* Black-screen auto record (host/black_watch.h): default ON (HV_BLACKWATCH=0 turns it off), every 500 ms one copy + one hash + a 1/61 pixel sample of the picture the app already gets. A lasting black SURFACE and a stopped
+   frame UPDATE are logged as separate events (bounded: HV_BW_MAX_EVENTS lines), each with the runner's whole status block at that moment (display-policy, disk, input) and a closing summary line before the VERDICT.
+   It records; it never reads the GPU, never touches the guest, and makes no claim about the cause. The periodic vbl-diag / g7-gpu-display / g7-mem lines nearest in time carry VBL, GPU and memory state. */
+static HvBlackWatch g_bw; static int g_bw_on = -1; static double g_bw_cost_ms, g_bw_cost_max_ms; static uint64_t g_bw_last_nonblack_t, g_bw_last_seq;
+static uint32_t g_bw_ppm; static uint32_t g_bw_w, g_bw_h;
+static void black_watch_look(void) {
+    static uint64_t next_ms;
+    if (g_bw_on < 0) { const char *e = getenv("HV_BLACKWATCH"); g_bw_on = !(e && e[0] == '0'); hv_bw_init(&g_bw); }
+    if (!g_bw_on) return;
+    uint64_t t = boot_ms(); if (t < next_ms) return; next_ms = t + 500;
+    double c0 = now(); uint64_t seen = 0; uint32_t w = 0, h = 0;
+    if (!sh_read(&seen, &w, &h)) return;
+    size_t npx = (size_t)w * h, sampled = 0, nonblack = 0;
+    for (size_t i = 0; i < npx; i += 61) { const uint8_t *px = s_hbuf + i * 4; sampled++; if (px[0] > 12 || px[1] > 12 || px[2] > 12) nonblack++; }
+    uint32_t ppm = sampled ? (uint32_t)(nonblack * 1000000ull / sampled) : 0;
+    uint64_t hash = hv_frame_hash(s_hbuf, w, h);
+    g_bw_ppm = ppm; g_bw_w = w; g_bw_h = h; g_bw_last_seq = seen; if (ppm > HV_BW_BLACK_PPM) g_bw_last_nonblack_t = t;
+    int ev = hv_bw_look(&g_bw, t, hash, ppm);
+    if (ev && hv_bw_may_log(&g_bw)) {
+        static const char *nm[] = { "", "black-begin", "black-end", "stall-begin", "stall-end" };
+        printf("ui_runner_vm_clone BLACKWATCH kind=%s t_ms=%llu run_start_ms=%llu run_ms=%llu seq=%llu src=%ux%u hash=%016llx nonblack_ppm=%u last_nonblack_ms=%llu looks=%llu black_looks=%llu event_no=%llu "
+               "(black = the surface content is black; stall = not black but unchanged; sampled 1/61 pixels, estimate)\n", nm[ev], (unsigned long long)t, (unsigned long long)g_bw.ev_start, (unsigned long long)g_bw.ev_len,
+               (unsigned long long)seen, w, h, (unsigned long long)hash, ppm, (unsigned long long)g_bw_last_nonblack_t, (unsigned long long)g_bw.looks, (unsigned long long)g_bw.black_looks, (unsigned long long)g_bw.events);
+        if (ev == HV_BW_EV_BLACK_BEGIN || ev == HV_BW_EV_STALL_BEGIN) status_line("BLACKWATCH-CTX");
+        fflush(stdout);
+    }
+    double d = (now() - c0) * 1000.0; g_bw_cost_ms += d; if (d > g_bw_cost_max_ms) g_bw_cost_max_ms = d;
+}
+/* Always printed at the end (before the VERDICT), with the counters even when the event lines hit their cap or the VM stopped while black. */
+static void black_watch_final(void) {
+    if (!g_bw_on || !g_bw.looks) { printf("ui_runner_vm_clone BLACKWATCH final: %s\n", g_bw_on ? "no picture was looked at" : "off (HV_BLACKWATCH=0)"); fflush(stdout); return; }
+    hv_bw_finish(&g_bw, boot_ms());
+    printf("ui_runner_vm_clone BLACKWATCH final: state=%s looks=%llu black_looks=%llu black_runs=%llu longest_black_ms=%llu total_black_ms=%llu stall_runs=%llu longest_stall_ms=%llu events=%llu%s last_nonblack_ms=%llu last_ppm=%u src=%ux%u last_seq=%llu cost_avg_ms=%.2f cost_max_ms=%.2f\n",
+           g_bw.state == HV_BW_BLACK ? "BLACK" : g_bw.state == HV_BW_STALL ? "STALL" : "ok", (unsigned long long)g_bw.looks, (unsigned long long)g_bw.black_looks, (unsigned long long)g_bw.black_runs,
+           (unsigned long long)g_bw.longest_black_ms, (unsigned long long)g_bw.total_black_ms, (unsigned long long)g_bw.stall_runs, (unsigned long long)g_bw.longest_stall_ms, (unsigned long long)g_bw.events,
+           g_bw.events > HV_BW_MAX_EVENTS ? " (event lines capped)" : "", (unsigned long long)g_bw_last_nonblack_t, g_bw_ppm, g_bw_w, g_bw_h, (unsigned long long)g_bw_last_seq, g_bw.looks ? g_bw_cost_ms / (double)g_bw.looks : 0.0, g_bw_cost_max_ms);
+    fflush(stdout);
 }
 /* At the end of the run: the last picture is kept even past the caps (one extra file), and the cost line is printed once. */
 static void screen_history_final(void) {
@@ -894,6 +933,7 @@ int main(int argc, char **argv) {
         if (t >= next_frame) { double iv = (double)shm_frame_ms / 1000.0; int pf = hv_runner_pump_frame(g_run); if (pf == HV_DISP_NEW) { char ll[360]; if (hv_lat_frame(&g_lat, now(), (unsigned)shm_frame_ms, ll, sizeof ll) && g_lat_lines++ < 40) fputs(ll, stdout); } next_frame += iv; if (next_frame < t) next_frame = t + iv; }   /* fixed rhythm (no drift); after a long stall it restarts from now instead of firing a burst */
         if (frame_auto_ms) frame_auto_look((uint64_t)(t * 1000.0));
         if (g_sh_on) screen_history_look();
+        black_watch_look();
         if (g_fc_on) frame_capture_look();
         hv_shm_heartbeat(g_shm);
         if (t >= next_mem) {   /* one memory line every 10 s (read-only procfs), the slower PSS on the first and every 10th */
@@ -937,6 +977,7 @@ int main(int argc, char **argv) {
     hv_vm_save_last_frame();   /* the newest PVG surface, as a file next to the GPU dump (a worker thread writes it; nothing happens without LAGFX_ARM64_DUMP_DIR) */
     hv_vm_frames_flush();
     screen_history_final();
+    black_watch_final();
     frame_capture_final();   /* the picture of the last moment, before the machine is stopped */
     if (!atomic_load(&g_exited)) hv_vm_stop();
     double ts = now();

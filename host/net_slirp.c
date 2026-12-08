@@ -319,6 +319,11 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
     cfg.vhostname = "hengevm";
     cfg.if_mtu = 1500;
     cfg.if_mru = 1500;
+#ifdef HV_NET_NO_FWD
+    /* The guest-network runner (Android): 10.0.2.2 must NOT reach the phone's own loopback (127.0.0.0/8: other apps' local servers, adbd, debug ports). The shared-folder route below is a
+       unix socket at 10.0.2.4 and is not affected. Every other build keeps libslirp's default (10.0.2.2 = the host's loopback, which the Mac/iOS debugging forward relies on). */
+    cfg.disable_host_loopback = true;
+#endif
     slirp = slirp_new(&cfg, &callbacks, NULL);
     if (!slirp) { close(wake_pipe[0]); close(wake_pipe[1]); return attach_fail("slirp_new_returned_null"); }
 #ifndef HV_NET_NO_FWD   /* the clone runner is built with this: no host port forward and no shared-folder route can exist in it */

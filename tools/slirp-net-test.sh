@@ -13,7 +13,7 @@ else echo "SKIPPED  libslirp headers/library not found (pkg-config slirp, or set
 for pat in 'cfg.version = 6' 'cfg.in_enabled = true' '"10.0.2.0", &cfg.vnetwork' '"255.255.255.0", &cfg.vnetmask' '"10.0.2.2", &cfg.vhost' '"10.0.2.15", &cfg.vdhcp_start' '"10.0.2.3", &cfg.vnameserver' 'cfg.vhostname = "hengevm"' 'cfg.if_mtu = 1500'; do
   grep -qF "$pat" host/net_slirp.c || { echo "FAILED  config drift: '$pat' not in host/net_slirp.c; update tests/test_slirp_net.c"; exit 1; }
 done
-grep -qE 'cfg\.(restricted|in6_enabled|disable_host_loopback|disable_dhcp)' host/net_slirp.c && { echo "FAILED  net_slirp.c now sets restricted/in6/loopback/dhcp: mirror it in the test"; exit 1; }
+grep -qE 'cfg\.(restricted|in6_enabled|disable_dhcp)' host/net_slirp.c && { echo "FAILED  net_slirp.c now sets restricted/in6/loopback/dhcp: mirror it in the test"; exit 1; }
 echo "config drift check: OK"
 $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC -Icore -Ihost tests/test_slirp_net.c host/dns_proxy.c -o "$OUT/test_slirp_net" $LIBS -lpthread || { echo "FAILED  build"; exit 1; }
 echo "== baseline"; "$OUT/test_slirp_net" || { echo "FAILED  baseline"; exit 1; }
@@ -45,6 +45,15 @@ run_att() { G7ATT_NS=1 timeout 120 unshare -rmn sh -c "mount --bind '$RES' /etc/
 build_att host/net_slirp.c "$OUT/test_slirp_attach" || { echo "FAILED  build of the attach test"; exit 1; }
 echo "== attach baseline (real hv_net_attach)"; run_att "$OUT/test_slirp_attach" > "$OUT/att_base.log" 2>&1; arc=$?; tail -3 "$OUT/att_base.log"
 [ $arc = 0 ] || { echo "FAILED  attach baseline (rc $arc), see $OUT/att_base.log"; exit 1; }
+# the guest-network runner build (-DHV_NET_NO_FWD): 10.0.2.2 must not reach the host's loopback (cfg.disable_host_loopback); DHCP, DNS and the share route must still work
+grep -B5 'cfg.disable_host_loopback = true' host/net_slirp.c | grep -q '^#ifdef HV_NET_NO_FWD' || { echo "FAILED  disable_host_loopback must be set ONLY under #ifdef HV_NET_NO_FWD"; exit 1; }
+$CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI -DHV_NET_NO_FWD -DG7ATT_NOLOOP $INC $SHIM -Icore -Ihost -Idevices tests/test_slirp_attach.c host/net_slirp.c host/dns_proxy.c -Wl,--wrap=pthread_create -o "$OUT/test_slirp_attach_nofwd" $LIBS -lpthread || { echo "FAILED  build of the NO_FWD attach test"; exit 1; }
+echo "== attach NO_FWD build (host loopback unreachable from the guest)"; run_att "$OUT/test_slirp_attach_nofwd" > "$OUT/att_nofwd.log" 2>&1; nrc=$?; grep -E "NO_FWD|RESULT" "$OUT/att_nofwd.log"
+[ $nrc = 0 ] || { echo "FAILED  NO_FWD attach (rc $nrc), see $OUT/att_nofwd.log"; exit 1; }
+sed 's/cfg.disable_host_loopback = true;//' host/net_slirp.c > "$OUT/net_slirp_loopmut.c"
+$CC -std=gnu11 -D_GNU_SOURCE -w -g -O1 -DHV_DNS_GAI -DHV_NET_NO_FWD -DG7ATT_NOLOOP $INC $SHIM -Icore -Ihost -Idevices tests/test_slirp_attach.c "$OUT/net_slirp_loopmut.c" host/dns_proxy.c -Wl,--wrap=pthread_create -o "$OUT/att_loopmut" $LIBS -lpthread
+echo "== NO_FWD mutation: loopback guard removed (must FAIL)"
+if run_att "$OUT/att_loopmut" > "$OUT/att_loopmut.log" 2>&1; then echo "FAILED  loopback-guard mutation was NOT detected"; rc=1; else echo "OK  loopback-guard mutation detected: $(grep -c '^FAIL' "$OUT/att_loopmut.log") failing checks"; fi
 # mutations of a COPY of net_slirp.c (the original is never edited): each must make the attach test fail
 mutate() {  # name sed-expr
   sed "$2" host/net_slirp.c > "$OUT/net_slirp_$1.c"

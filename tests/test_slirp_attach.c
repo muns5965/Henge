@@ -330,6 +330,18 @@ int main(void) {
     unsigned hp = in_ns ? 443 : 0; int ls = -1;
     if (in_ns) ls = listen_tcp(443);
     CHECK(ls >= 0, "local listener standing in for TCP/443 on 127.0.0.1:%u", hp);
+#ifdef G7ATT_NOLOOP
+    /* Build with -DHV_NET_NO_FWD (the Android guest-network runner): 10.0.2.2 must not reach the host's loopback, although a listener IS there. */
+    if (ls >= 0) {
+        Conn c; int sa; int m0 = g_nrx;
+        int ok = conn_open(&c, ip4(EXP_HOST), 443, 41000, 0x1000, &sa, 2500);
+        CHECK(ok != 0, "NO_FWD build: no SYN-ACK from %s:443 although a listener is on the host's loopback", EXP_HOST);
+        printf("INFO NO_FWD build: libslirp %s answers the blocked connect with %s (informational: either way no data path exists)\n", SLIRP_VERSION_STRING, find_tcp(m0, ip4(EXP_HOST), 443, 41000, 0x04) >= 0 ? "an RST" : "silence (the guest's connect times out)");
+        struct pollfd p = { ls, POLLIN, 0 };
+        CHECK(poll(&p, 1, 200) == 0, "NO_FWD build: the loopback listener never saw a connection from the guest");
+        close(ls);
+    } else if (!in_ns) SKIP("TCP/443 stand-in needs the namespace (privileged port)");
+#else
     if (ls >= 0) {
         Conn c; int sa;
         int ok = conn_open(&c, ip4(EXP_HOST), 443, 41000, 0x1000, &sa, 3000);
@@ -375,6 +387,7 @@ int main(void) {
             }
         }
     } else if (!in_ns) SKIP("TCP/443 stand-in needs the namespace (privileged port)");
+#endif
     /* DHCP renewal after the drop keeps the same lease */
     mark = g_nrx;
     dhcp_send(3, 0x99aabbcc, ip4(EXP_LEASE_IP), ip4(EXP_LEASE_IP), ip4(EXP_HOST));
@@ -388,7 +401,13 @@ int main(void) {
     CHECK(find_udp_from(mark, 67, 68) >= 0, "buffer posted again: the held OFFER is delivered");
 
     /* ---- 5. share route 10.0.2.4:80 -> unix socket ---- */
+#ifdef G7ATT_NOLOOP
+    { Conn c; int sa; int ok = conn_open(&c, ip4(EXP_SHARE), 80, 41010, 0x4000, &sa, 1200);
+      CHECK(ok != 0, "NO_FWD build: no shared-folder route exists (no SYN-ACK from %s:80 although a share socket was offered)", EXP_SHARE); }
+    if (0) {
+#else
     if (share_ok) {
+#endif
         Conn c; int sa;
         int ok = conn_open(&c, ip4(EXP_SHARE), 80, 41010, 0x4000, &sa, 3000);
         CHECK(ok == 0, "SYN-ACK from %s:80 (share route)", EXP_SHARE);
@@ -406,10 +425,18 @@ int main(void) {
     { char sl[900]; hv_net_status_line_get(sl, sizeof sl); printf("%s\n", sl);
       CHECK(strstr(sl, "state=ATTACH_OK") && strstr(sl, "dhcp=ack"), "status: ATTACH_OK, DHCP ack seen");
       CHECK(strstr(sl, "dns=answered"), "status: DNS answered (RCODE 0 + answer record seen)");
+#ifdef G7ATT_NOLOOP
+      SKIP("TCP-established status check: not applicable (the only established TCP in this build is the share route)");
+#else
       if (in_ns) CHECK(strstr(sl, "tcp=established") && strstr(sl, "evidence=tcp_established"), "status: TCP established through the NAT, evidence tcp_established");
       else SKIP("TCP stage needs the namespace (TCP/443 stand-in)");
+#endif
       CHECK(strstr(sl, "tls=none") != NULL, "status: tls=none (the stand-in speaks plain TCP, no TLS bytes were exchanged; the host never claims TLS)");
+#ifdef G7ATT_NOLOOP
+      CHECK(strstr(sl, "share_route=not_asked") != NULL, "status: NO_FWD build never tries a share route (share_route=not_asked)"); }
+#else
       CHECK(strstr(sl, "share_route=") && (share_ok ? strstr(sl, "share_route=ok") != NULL : 1), "status: share route word present%s", share_ok ? " and ok" : ""); }
+#endif
     printf("RESULT pass=%d fail=%d skipped=%d\n", g_pass, g_fail, g_skip);
     return g_fail ? 1 : 0;
 }

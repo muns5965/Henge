@@ -1153,6 +1153,10 @@ static int use_tablet(void) {
 }
 /* The injector's absolute path (only wired when the USB tablet is the pointer): guest pixel x,y of a dw x dh display -> the tablet's 0..0x7fff space in one report. */
 unsigned hv_vm_tablet_pending(void) { return board.usb ? hv_xhci_tablet_pending(board.usb) : 0; }
+/* Injector Tap hooks (experiment G7_INJECT_TAP): sequence number of the newest queued / delivered keyboard report, and a cancel that drops undelivered reports and releases the keys. 0 without a controller. */
+uint64_t hv_vm_key_seq_queued(void) { return board.usb ? hv_xhci_key_seq_queued(board.usb) : 0; }
+uint64_t hv_vm_key_seq_delivered(void) { return board.usb ? hv_xhci_key_seq_delivered(board.usb) : 0; }
+void hv_vm_key_release_all(void) { if (board.usb) hv_xhci_key_release_all(board.usb); }
 
 int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
     if (!use_tablet() || dw < 2 || dh < 2) return 0;

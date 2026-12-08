@@ -205,6 +205,9 @@ void hv_vm_mouse_button(int button, int down); /* 0 left, 1 right, 2 middle */
 void hv_vm_mouse_wheel(int dy);
 /* Absolute pointer at guest pixel x,y of a dw x dh display; does something only when the USB tablet is the pointer (--usb-tablet), otherwise nothing. */
 unsigned hv_vm_tablet_pending(void);   /* USB tablet reports queued for the guest and not yet delivered (0 = none, or no tablet) */
+uint64_t hv_vm_key_seq_queued(void);      /* newest queued keyboard report number (Tap experiment) */
+uint64_t hv_vm_key_seq_delivered(void);   /* newest keyboard report number handed to the guest */
+void hv_vm_key_release_all(void);         /* drop undelivered keyboard reports and release the pressed keys */
 int hv_vm_mouse_abs(int x, int y, int dw, int dh);   /* 1 = report sent to the present USB tablet, 0 = no tablet (nothing sent) */
 void hv_vm_mouse_hwheel(int dx);
 /* Where the guest has its pointer, in display pixels. 0, or -1 before it has one. */

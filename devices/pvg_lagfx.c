@@ -99,7 +99,11 @@ struct HvPvgLagfx {
    (both go through pvg_lite.c, which takes dev_mu for them and copies what it returns).
    The section end (outermost unlock) closes the write-back group of core/hv_wbguard.h while still holding the lock. */
 static inline uint64_t g_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec; }
-static inline void st_max(atomic_ullong *a, uint64_t v) { if (v > atomic_load_explicit(a, memory_order_relaxed)) atomic_store_explicit(a, v, memory_order_relaxed); }
+/* atomic maximum (CAS): several threads update the same maximum WITHOUT a common lock (hold max after the unlock, the per-class wait maxima after the unlock, the tick's skip run); a plain load-compare-store would let a smaller value overwrite a larger one */
+static inline void st_max(atomic_ullong *a, uint64_t v) {
+    unsigned long long cur = atomic_load_explicit(a, memory_order_relaxed);
+    while (v > cur && !atomic_compare_exchange_weak_explicit(a, &cur, v, memory_order_relaxed, memory_order_relaxed)) {}
+}
 static void g_took(HvPvgLagfx *g, int contended, uint64_t wait_ns) {
     if (g->depth++ > 0) return;
     atomic_fetch_add_explicit(&g->st_acq, 1, memory_order_relaxed);
@@ -122,13 +126,13 @@ static bool g_trylock(HvPvgLagfx *g) {
 }
 static void g_unlock(HvPvgLagfx *g) {
     int outer = --g->depth == 0;
-    uint64_t t0 = 0;
+    uint64_t held = 0;
     if (outer) {
         hv_wbg_section_end(g->wbg);   /* still the owner: the next lock holder cannot have written in between */
-        t0 = g->hold_t0;              /* owner-only field: read it before the unlock */
+        held = g_now() - g->hold_t0;  /* the hold ends HERE, inside the critical section, exactly as before 0af5e54: a thread preempted after the unlock must not show up as lock hold time */
     }
     pthread_mutex_unlock(&g->mu);
-    if (outer) st_max(&g->st_hold_max_ns, g_now() - t0);   /* the clock read and the max compare are no longer inside the critical section (the measured hold now includes the unlock itself) */
+    if (outer) st_max(&g->st_hold_max_ns, held);   /* only the max compare / store is outside the lock (an atomic max, see st_max) */
 }
 
 /* Teardown guard. A vCPU thread can be inside lagfx_mmio_write() (and the library inside one of this file's callbacks) while another thread destroys the

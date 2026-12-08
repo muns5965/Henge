@@ -70,17 +70,31 @@ static void lock_init(void) {
     pthread_mutexattr_settype(&ra, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&dev_mu, &ra);
 }
+static __thread int tl_dev;   /* this thread's dev_mu nesting depth (the lock-class statistics' own depth is only kept while they are on) */
 void hv_dev_lock_cls(HvMachine *m, int cls) {
     (void)m;
+    tl_dev++;
     if (pthread_mutex_trylock(&dev_mu) == 0) { hv_lk_acquired(cls, 0, 0); return; }
     uint64_t l0 = hv_lk_on() ? hv_lk_now() : 0;
     pthread_mutex_lock(&dev_mu);
     hv_lk_acquired(cls, 1, l0 ? hv_lk_now() - l0 : 0);
 }
 void hv_dev_lock(HvMachine *m) { hv_dev_lock_cls(m, HV_LK_OTHER); }
-void hv_dev_unlock(HvMachine *m) { (void)m; hv_lk_releasing(); pthread_mutex_unlock(&dev_mu); }
+void hv_dev_unlock(HvMachine *m) { (void)m; tl_dev--; hv_lk_releasing(); pthread_mutex_unlock(&dev_mu); }
 
+/* Test-only interposition on the glue's mutex calls (macros that apply ONLY to the glue's translation unit below, undone right after it): they let the tests (1) simulate a thread being
+   descheduled right after the OUTERMOST unlock of lagfx_mu, (2) tell which phase of the redrive worker's loop a callback runs in (tl_unlocks: outermost lagfx_mu unlocks since the worker last
+   took rd_mu = since the top of its loop; >= 1 means "inside g_catchup"), (3) measure how soon the worker retakes lagfx_mu after releasing it. Everything is forwarded to the real call. */
+static int t_mutex_lock(pthread_mutex_t *m);
+static int t_mutex_trylock(pthread_mutex_t *m);
+static int t_mutex_unlock(pthread_mutex_t *m);
+#define pthread_mutex_lock t_mutex_lock
+#define pthread_mutex_trylock t_mutex_trylock
+#define pthread_mutex_unlock t_mutex_unlock
 #include "../devices/pvg_lagfx.c"   /* the production glue, compiled into this test so its statics are reachable */
+#undef pthread_mutex_lock
+#undef pthread_mutex_trylock
+#undef pthread_mutex_unlock
 
 /* ---- the guest layout ---- */
 #define NSLOT 2
@@ -110,6 +124,43 @@ static _Atomic int lost_calls;
 static HvPvgLagfx *G;
 static HvWbGuard wbg;
 static int own_lock;
+
+/* ---- the interposed mutex calls (see above) ---- */
+static __thread unsigned tl_post_unlock_us;   /* > 0: sleep this long right after the outermost unlock of lagfx_mu (a preemption between the unlock and whatever follows) */
+static __thread int tl_unlocks;
+static __thread uint64_t tl_unlock_ts;
+static _Atomic unsigned long long gap_n, gap_sum_ns, gap_min_ns = ~0ull, gap_max_ns;   /* worker: release of lagfx_mu -> g_catchup's retake */
+static void gap_note(HvPvgLagfx *g) {
+    if (tl_unlocks != 1 || !tl_unlock_ts || !pthread_equal(pthread_self(), g->rd_thr)) return;
+    uint64_t gp = hv_lk_now() - tl_unlock_ts; tl_unlock_ts = 0;
+    atomic_fetch_add(&gap_n, 1); atomic_fetch_add(&gap_sum_ns, gp);
+    unsigned long long c = atomic_load(&gap_min_ns); while (gp < c && !atomic_compare_exchange_weak(&gap_min_ns, &c, gp)) {}
+    c = atomic_load(&gap_max_ns); while (gp > c && !atomic_compare_exchange_weak(&gap_max_ns, &c, gp)) {}
+}
+static int t_mutex_lock(pthread_mutex_t *m) {
+    HvPvgLagfx *g = __atomic_load_n(&G, __ATOMIC_ACQUIRE);
+    if (g && m == &g->rd_mu) tl_unlocks = 0;   /* the top of the worker's loop (the tick / destroy take rd_mu too: their counter is not used) */
+    int r = pthread_mutex_lock(m);
+    if (g && m == &g->mu && r == 0) gap_note(g);
+    return r;
+}
+static int t_mutex_trylock(pthread_mutex_t *m) {
+    HvPvgLagfx *g = __atomic_load_n(&G, __ATOMIC_ACQUIRE);
+    int r = pthread_mutex_trylock(m);
+    if (g && m == &g->mu && r == 0) gap_note(g);
+    return r;
+}
+static int t_mutex_unlock(pthread_mutex_t *m) {
+    HvPvgLagfx *g = __atomic_load_n(&G, __ATOMIC_ACQUIRE);
+    int outer = g && m == &g->mu && g->depth == 0;   /* g_unlock has already decremented depth and still owns the mutex here: depth 0 = the outermost release */
+    int r = pthread_mutex_unlock(m);
+    if (outer) {
+        tl_unlocks++;
+        tl_unlock_ts = hv_lk_now();
+        if (tl_post_unlock_us) { struct timespec ts = { 0, (long)tl_post_unlock_us * 1000 }; nanosleep(&ts, NULL); }
+    }
+    return r;
+}
 
 void hv_gicv3_pend(HvGic *g, int intid) {
     (void)g, (void)intid;
@@ -293,7 +344,8 @@ static void new_world(int lock_mode, unsigned narrow) {
     own_lock = lock_mode;
     const char *why = NULL;
     setenv("LAGFX_ARM64_EXEC", "1", 1);
-    G = hv_pvg_lagfx_create(&M, NULL, 5, &why);
+    HvPvgLagfx *ng = hv_pvg_lagfx_create(&M, NULL, 5, &why);   /* the worker thread is already running and its mutex hooks read G: publish atomically */
+    __atomic_store_n(&G, ng, __ATOMIC_RELEASE);
     if (!G) { printf("FAIL cannot create the library device: %s\n", why ? why : "?"); exit(2); }
     hv_wbg_init(&wbg);
     hv_pvg_lagfx_set_display_hook(G, test_display_hook, NULL);
@@ -452,6 +504,343 @@ static void lost_test(int lock_mode) {
     printf("INFO host harness lost own_lock=%d: the latch was seen once by the tick, hook called once, later commands still completed, teardown released every work object\n", lock_mode);
 }
 
+/* ======================= review of 0af5e54 (g_catchup in the worker, hold timestamp, class counters, log buffer) ======================= */
+
+/* (f) What "hold_max_ms" means. The clock read for the hold ends INSIDE the critical section; only the max compare / store is after the unlock. A thread that is descheduled right after the
+   unlock (simulated by the interposed unlock: tl_post_unlock_us) must not show up as hold time, and a real hold must. */
+static void hold_meaning_test(void) {
+    new_world(1, HV_LK_NARROW_GPU);
+    atomic_store(&G->st_hold_max_ns, 0);
+    g_lock(G); { struct timespec ts = { 0, 3000000 }; nanosleep(&ts, NULL); } g_unlock(G);   /* a real 3 ms hold */
+    double real_ms = (double)atomic_load(&G->st_hold_max_ns) / 1e6;
+    CHECK(real_ms >= 3.0 && real_ms < 60.0, "hold meaning: a real 3 ms hold was recorded as %.3f ms", real_ms);
+    atomic_store(&G->st_hold_max_ns, 0);
+    tl_post_unlock_us = 25000;   /* "preempted for 25 ms right after the unlock" (the lock is free during that time: another thread can take it) */
+    for (int i = 0; i < 4; i++) { g_lock(G); g_unlock(G); }
+    tl_post_unlock_us = 0;
+    double post_ms = (double)atomic_load(&G->st_hold_max_ns) / 1e6;
+    CHECK(post_ms < 5.0, "hold meaning: hold_max %.3f ms after 4 empty critical sections each followed by a 25 ms post-unlock delay: time spent AFTER the unlock is counted as lock hold", post_ms);
+    printf("INFO host harness hold-meaning: a real 3 ms hold -> hold_max %.3f ms; four empty sections with 25 ms descheduling after the unlock -> hold_max %.3f ms (must stay near 0)\n", real_ms, post_ms);
+    hv_pvg_lagfx_destroy(G);
+}
+
+/* (f) st_max is now also called without lagfx_mu (hold after the unlock, per-class waits, tick skip run): it must be an exact, never-decreasing maximum under concurrency.
+   8 threads push interleaved ascending values (thread i: i, i+8, i+16, ...) while a monitor watches the cell: it must never go down, and it must end at the largest value pushed. */
+static _Atomic unsigned long long sm_cell; static _Atomic int sm_go; enum { SM_N = 150000, SM_T = 8 };
+static void *t_stmax(void *arg) {
+    unsigned long long id = (unsigned long long)(uintptr_t)arg;
+    while (!atomic_load(&sm_go)) {}
+    for (unsigned long long i = 0; i < SM_N; i++) st_max(&sm_cell, 1 + id + i * SM_T);
+    return NULL;
+}
+static void st_max_test(void) {
+    pthread_t t[SM_T]; atomic_store(&sm_cell, 0); atomic_store(&sm_go, 0);
+    for (int i = 0; i < SM_T; i++) pthread_create(&t[i], NULL, t_stmax, (void *)(uintptr_t)i);
+    atomic_store(&sm_go, 1);
+    unsigned long long last = 0, drops = 0, samples = 0; int running = 1;
+    while (running) {
+        unsigned long long v = atomic_load(&sm_cell); samples++;
+        if (v < last) drops++;
+        last = v;
+        running = v < (unsigned long long)SM_N * SM_T;   /* the largest value pushed is 1 + 7 + (N-1) * 8 = 8 N */
+        if (samples > 2000000000ull) break;
+    }
+    for (int i = 0; i < SM_T; i++) pthread_join(t[i], NULL);
+    unsigned long long fin = atomic_load(&sm_cell);
+    CHECK(drops == 0 && fin == (unsigned long long)SM_N * SM_T, "st_max: the maximum went down %llu time(s) / ended at %llu, expected %llu (a smaller value overwrote a larger one)", drops, fin, (unsigned long long)SM_N * SM_T);
+    printf("INFO host harness st_max: %d threads x %d ascending pushes, %llu monitor samples: the maximum never decreased (%llu drops), ended at %llu\n", SM_T, SM_N, samples, drops, fin);
+}
+
+/* (g) The diagnostic buffer. hv_vm_gfx_diag(gl, 3200) = hv_pvg_lite_chan_diag (devices/pvg_lite.c, READ-ONLY here) = the "gfx-ch:" line (root + up to MAX_CHANNELS-1 = 15 channel records), then
+   THIS file's g7-lagfx-mu line (hv_pvg_lagfx_lockstat), then the "g7-pump-snap:" line; every append is clamped to the buffer, so what could happen is silent truncation of the LAST line(s).
+   Worst case = every counter at its type's maximum width. The gfx-ch and pump-snap formats below are the ones in pvg_lite.c (the file cannot be linked into this host harness); keep them in step. */
+#define GL_CAP 3200
+static void gl_budget_test(void) {
+    new_world(1, HV_LK_NARROW_GPU);
+    /* every statistic of the glue at the widest value of its type */
+    atomic_store(&G->st_acq, ~0ull); atomic_store(&G->st_contended, ~0ull); atomic_store(&G->st_wait_ns, ~0ull); atomic_store(&G->st_wait_max_ns, ~0ull); atomic_store(&G->st_hold_max_ns, ~0ull);
+    atomic_store(&G->st_try, ~0ull); atomic_store(&G->st_skip, ~0ull); atomic_store(&G->st_skip_run, ~0ull); atomic_store(&G->st_skip_run_max, ~0ull); atomic_store(&G->st_gap_max_ns, ~0ull);
+    atomic_store(&G->st_catchup, ~0ull); atomic_store(&G->st_polls, ~0ull); atomic_store(&G->st_rd_defer, ~0ull); atomic_store(&G->st_rd_run, ~0ull); atomic_store(&G->st_rd_catchup, ~0ull);
+    LagfxWaitStat *ws[6] = { &G->rd_1018, &G->rd_100c, &G->rd_1014, &G->wr_db, &G->rd_other, &G->wr_other };
+    for (int i = 0; i < 6; i++) { atomic_store(&ws[i]->n, ~0ull); atomic_store(&ws[i]->waited, ~0ull); atomic_store(&ws[i]->wait_ns, ~0ull); atomic_store(&ws[i]->wait_max_ns, ~0ull); }
+    atomic_store(&G->lost_seen, -2147483647 - 1); G->rd_on = -2147483647 - 1;   /* the widest %d: 11 characters */
+    static char big[16384];
+    size_t full = hv_pvg_lagfx_lockstat(G, big, sizeof big);
+    CHECK(full > 0 && full < sizeof big - 1 && big[full - 1] == '\n', "gl: the lockstat line is not newline-terminated at a 16 KiB capacity (len %zu)", full);
+    /* exactly sized buffer: the line fits without being cut (snprintf would have cut a line that needs cap > len) */
+    static char exact[16384];
+    size_t again = hv_pvg_lagfx_lockstat(G, exact, full + 1);
+    CHECK(again == full && memcmp(big, exact, full) == 0, "gl: cap=len+1 gave %zu bytes, the full line is %zu (the line needs more than len+1 bytes?)", again, full);
+    size_t cut = hv_pvg_lagfx_lockstat(G, exact, full);   /* one byte short: must report a cut (len < full) so the check above is a real discriminator */
+    CHECK(cut == full - 1, "gl: with cap=len the function reports %zu, expected %zu (truncation discriminator)", cut, full - 1);
+    /* the other two lines of hv_pvg_lite_chan_diag, at their widest */
+    char chbuf[4096]; size_t cl = 0;
+#define APP(...) do { int k_ = snprintf(chbuf + cl, sizeof chbuf - cl, __VA_ARGS__); cl += (size_t)k_; } while (0)
+    unsigned long long M64 = ~0ull; unsigned M32 = 0xffffffffu;
+    APP("gfx-ch: root wp=%x rp=%x db=%llu age_ms=%llu", M32, M32, M64, M64);
+    for (uint32_t ch = 1; ch < 16; ch++) APP(" | ch%u wr=%x rd=%x pend=%x db=%llu age_ms=%llu", ch, M32, M32, M32, M64, M64);
+    APP("\n");
+    size_t chlen = cl;
+    char pump[256];
+    int pl = snprintf(pump, sizeof pump, "g7-pump-snap: ok=%llu refused_open=%llu discarded_torn=%llu held=%d narrow_off=%d\n", M64, M64, M64, 1, 1);
+    size_t total = chlen + full + (size_t)pl;
+    printf("INFO host harness gl budget (every counter at its maximum width): gfx-ch line %zu + g7-lagfx-mu line %zu + g7-pump-snap line %d = %zu bytes of %d (+1 NUL)\n", chlen, full, pl, total, GL_CAP);
+    CHECK(total + 1 <= GL_CAP, "gl: worst case needs %zu bytes (+NUL) but gl[%d]: the last line(s) would be truncated", total, GL_CAP);
+    /* the real clamping logic of the diagnostic: append three lines into a GL_CAP buffer exactly as chan_diag does and compare with the unclamped concatenation */
+    static char gl[GL_CAP]; size_t len = 0;
+    memcpy(gl, chbuf, chlen); len = chlen; gl[len] = 0;
+    if (len + 1 < sizeof gl) len += hv_pvg_lagfx_lockstat(G, gl + len, sizeof gl - len);
+    { int k = snprintf(gl + len, sizeof gl - len, "%s", pump); if (k > 0) len = len + (size_t)k < sizeof gl ? len + (size_t)k : sizeof gl - 1; }
+    CHECK(len == total && strstr(gl, "g7-pump-snap:") && gl[len - 1] == '\n', "gl: assembled length %zu != unclamped %zu, or the last line is cut", len, total);
+    hv_pvg_lagfx_destroy(G);
+}
+
+/* ---- redrive worker + g_catchup (a)(b)(c)(d): a mock "held command" in the library (a64_held_chan_mask + a64_redrive), consumed exactly once per redrive ---- */
+static _Atomic int rd_items;                       /* held commands in the mock library */
+static _Atomic unsigned long long rd_fed, rd_consumed, rd_calls, rd_calls_worker, rd_calls_cu, rd_empty, rd_ctx_bad, rd_cu_after_close, rd_noprog;
+static unsigned rd_fence_us, rd_lat_us;
+static int rd_inject_owed;                         /* every redrive leaves an owed poll (= a tick found lagfx_mu busy) */
+static _Atomic int rd_in_cu;
+static _Atomic uint32_t rd_rr;
+static void mock_redrive(lagfx_protocol_t *p) {   /* runs inside lagfx_device_poll_completions: lagfx_mu AND the library's exec lock are held by this thread */
+    int worker = pthread_equal(pthread_self(), G->rd_thr);
+    atomic_fetch_add(&rd_calls, 1);
+    if (G->depth < 1) atomic_fetch_add(&rd_ctx_bad, 1);                       /* the caller must hold lagfx_mu */
+    if (worker) { atomic_fetch_add(&rd_calls_worker, 1); if (tl_dev) atomic_fetch_add(&rd_ctx_bad, 1); }   /* the worker must NOT hold dev_mu */
+    int cu = worker && tl_unlocks >= 1;                                      /* the worker already released lagfx_mu once in this iteration: this is g_catchup's poll */
+    if (atomic_load(&rd_items) <= 0) { atomic_fetch_add(&rd_empty, 1); p->a64_held_chan_mask = 0; return; }   /* a redrive with nothing held = a duplicate */
+    /* closed loop like t_drain: a slot's surface is rewritten only after the guest saw (and verified) the previous stamp of that slot; with no such slot the held command stays held (a dependency that is not met yet) */
+    int pick = -1;
+    for (uint32_t k = 0; k < NSLOT && pick < 0; k++) { uint32_t s = SLOT0 + (atomic_load(&rd_rr) + k) % NSLOT; if (atomic_load(&observed[s]) >= atomic_load(&issued[s])) pick = (int)s; }
+    if (pick < 0) { atomic_fetch_add(&rd_noprog, 1); return; }
+    if (cu) { atomic_fetch_add(&rd_calls_cu, 1); atomic_store(&rd_in_cu, 1); }
+    if (rd_inject_owed) atomic_store(&G->poll_owed, 1);
+    if (rd_fence_us) { struct timespec ts = { 0, (long)rd_fence_us * 1000 }; nanosleep(&ts, NULL); }   /* the bounded fence wait */
+    int left = atomic_fetch_sub(&rd_items, 1) - 1;
+    atomic_fetch_add(&rd_consumed, 1);
+    atomic_fetch_add(&rd_rr, 1);
+    uint32_t slot = (uint32_t)pick;
+    atomic_fetch_add(&issued[slot], 1);
+    Job j = { (int)slot, 0, rd_lat_us };
+    model_drain(&j);                                                          /* submit + display hook + write-back + completion work, as a drain does */
+    if (left <= 0) p->a64_held_chan_mask = 0;                                 /* (the feeder takes lagfx_mu + exec lock: it cannot interleave) */
+    if (cu) { if (atomic_load(&G->closing)) atomic_fetch_add(&rd_cu_after_close, 1); atomic_store(&rd_in_cu, 0); }
+}
+static void rd_reset(unsigned fence_us, unsigned lat_us, int inject) {
+    atomic_store(&rd_items, 0); atomic_store(&rd_fed, 0); atomic_store(&rd_consumed, 0); atomic_store(&rd_calls, 0); atomic_store(&rd_calls_worker, 0); atomic_store(&rd_calls_cu, 0);
+    atomic_store(&rd_empty, 0); atomic_store(&rd_ctx_bad, 0); atomic_store(&rd_cu_after_close, 0); atomic_store(&rd_noprog, 0); atomic_store(&rd_in_cu, 0); atomic_store(&rd_rr, 0);
+    atomic_store(&gap_n, 0); atomic_store(&gap_sum_ns, 0); atomic_store(&gap_min_ns, ~0ull); atomic_store(&gap_max_ns, 0);
+    rd_fence_us = fence_us; rd_lat_us = lat_us; rd_inject_owed = inject;
+    P->a64_redrive = mock_redrive; P->a64_held_chan_mask = 0;
+}
+static void feed_one(void) {   /* a held command appears in the library (under lagfx_mu + exec lock, like any state change of the protocol) */
+    g_lock(G); lagfx_a64_exec_lock(P);
+    atomic_fetch_add(&rd_items, 1); atomic_fetch_add(&rd_fed, 1); P->a64_held_chan_mask = 1;
+    lagfx_a64_exec_unlock(P); g_unlock(G);
+}
+static int wait_until(int (*pred)(void), int ms) { for (int k = 0; k < ms * 10; k++) { if (pred()) return 1; usleep(100); } return pred(); }
+static int pr_rd_run_1(void) { return atomic_load(&G->st_rd_run) >= 1; }
+static int pr_rd_run_2(void) { return atomic_load(&G->st_rd_run) >= 2; }
+static int pr_catchup_1(void) { return atomic_load(&G->st_rd_catchup) >= 1; }
+
+static int cu_r;
+static void *run_cu(void *a) { (void)a; if (!g_enter(G)) return NULL; cu_r = g_catchup(G); g_leave(G); return NULL; }
+/* (a) deterministic: the worker pays exactly ONE owed poll after a redrive, no more, none when nothing is owed; a busy lock loses nothing; concurrent callers pay an owed poll once. */
+static void catchup_once_test(void) {
+    new_world(1, HV_LK_NARROW_GPU);
+    CHECK(G->rd_on == 1, "catchup: the redrive worker is not running");
+    rd_reset(0, 0, 1);
+    feed_one();
+    pthread_mutex_lock(&G->rd_mu); G->rd_flag = 1; pthread_cond_signal(&G->rd_cv); pthread_mutex_unlock(&G->rd_mu);   /* = rd_wake */
+    CHECK(wait_until(pr_catchup_1, 2000), "catchup: the owed poll left by the redrive was not paid by the worker (rd_catchup=%llu)", (unsigned long long)atomic_load(&G->st_rd_catchup));
+    usleep(20000);
+    CHECK(atomic_load(&rd_calls) == 1 && atomic_load(&rd_consumed) == 1 && atomic_load(&rd_empty) == 0, "catchup: redrive calls %llu, consumed %llu, empty %llu: the held command was driven %s",
+          (unsigned long long)atomic_load(&rd_calls), (unsigned long long)atomic_load(&rd_consumed), (unsigned long long)atomic_load(&rd_empty), atomic_load(&rd_calls) > 1 ? "more than once" : "never");
+    CHECK(atomic_load(&G->st_catchup) == 1 && atomic_load(&G->st_rd_catchup) == 1 && atomic_load(&G->poll_owed) == 0 && atomic_load(&G->st_rd_run) == 1,
+          "catchup: catchup=%llu rd_catchup=%llu owed=%d rd_run=%llu, expected 1 / 1 / 0 / 1 (one owed poll, paid once)", (unsigned long long)atomic_load(&G->st_catchup), (unsigned long long)atomic_load(&G->st_rd_catchup), atomic_load(&G->poll_owed), (unsigned long long)atomic_load(&G->st_rd_run));
+    uint32_t c1 = cell(SLOT0) + cell(SLOT0 + 1);
+    CHECK(c1 == 1, "catchup: the completion of the single redriven command is visible %u times (stamp sum %u, expected 1)", c1, c1);
+    CHECK(atomic_load(&works_released) + 0 <= atomic_load(&works_made) && atomic_load(&rd_ctx_bad) == 0, "catchup: context violations %llu (redrive without lagfx_mu, or the worker holding dev_mu)", (unsigned long long)atomic_load(&rd_ctx_bad));
+    /* nothing owed: a second redrive must not cause a catch-up poll */
+    rd_inject_owed = 0;
+    feed_one();
+    pthread_mutex_lock(&G->rd_mu); G->rd_flag = 1; pthread_cond_signal(&G->rd_cv); pthread_mutex_unlock(&G->rd_mu);
+    CHECK(wait_until(pr_rd_run_2, 2000), "catchup: the second worker run did not happen");
+    usleep(20000);
+    CHECK(atomic_load(&G->st_rd_catchup) == 1 && atomic_load(&G->st_catchup) == 1, "catchup: a worker run with nothing owed paid a catch-up poll (rd_catchup=%llu catchup=%llu)", (unsigned long long)atomic_load(&G->st_rd_catchup), (unsigned long long)atomic_load(&G->st_catchup));
+    CHECK(atomic_load(&rd_calls) == 2 && atomic_load(&rd_consumed) == 2, "catchup: redrives %llu consumed %llu after two commands", (unsigned long long)atomic_load(&rd_calls), (unsigned long long)atomic_load(&rd_consumed));
+    /* busy lock: g_catchup from another thread while this one holds lagfx_mu must return 0 and leave the debt owed (not lose it, not wait) */
+    atomic_store(&G->poll_owed, 1);
+    g_lock(G);
+    pthread_t wt; cu_r = -1;
+    pthread_create(&wt, NULL, run_cu, NULL); pthread_join(wt, NULL);
+    g_unlock(G);
+    CHECK(cu_r == 0 && atomic_load(&G->poll_owed) == 1, "catchup: with lagfx_mu busy g_catchup returned %d, owed=%d (expected 0 and still owed)", cu_r, atomic_load(&G->poll_owed));
+    CHECK(g_enter(G) && g_catchup(G) == 1 && atomic_load(&G->poll_owed) == 0, "catchup: the debt was not payable after the lock became free");
+    g_leave(G);
+    hv_pvg_lagfx_destroy(G);
+}
+
+/* (a) concurrent: N threads call g_catchup for the same single debt; exactly one pays it, per round. */
+static pthread_barrier_t cc_bar; static _Atomic int cc_paid, cc_stop;
+static void *t_cc(void *arg) {
+    (void)arg;
+    for (;;) {
+        pthread_barrier_wait(&cc_bar);
+        if (atomic_load(&cc_stop)) break;
+        if (g_enter(G)) { int r = g_catchup(G); if (r) atomic_fetch_add(&cc_paid, 1); g_leave(G); }
+        pthread_barrier_wait(&cc_bar);
+    }
+    return NULL;
+}
+static void catchup_concurrent_test(void) {
+    new_world(1, HV_LK_NARROW_GPU);
+    rd_reset(0, 0, 0);
+    enum { N = 4, ROUNDS = 1500 };
+    pthread_t t[N]; pthread_barrier_init(&cc_bar, NULL, N + 1); atomic_store(&cc_stop, 0);
+    for (int i = 0; i < N; i++) pthread_create(&t[i], NULL, t_cc, NULL);
+    int bad_rounds = 0; unsigned long long c0 = atomic_load(&G->st_catchup);
+    for (int r = 0; r < ROUNDS; r++) {
+        atomic_store(&cc_paid, 0); atomic_store(&G->poll_owed, 1);
+        pthread_barrier_wait(&cc_bar);
+        pthread_barrier_wait(&cc_bar);
+        if (atomic_load(&cc_paid) != 1 || atomic_load(&G->poll_owed) != 0) bad_rounds++;
+    }
+    atomic_store(&cc_stop, 1); pthread_barrier_wait(&cc_bar);
+    for (int i = 0; i < N; i++) pthread_join(t[i], NULL);
+    pthread_barrier_destroy(&cc_bar);
+    CHECK(bad_rounds == 0, "catchup concurrent: %d of %d rounds paid the owed poll != 1 time (duplicate or lost)", bad_rounds, ROUNDS);
+    CHECK(atomic_load(&G->st_catchup) - c0 == ROUNDS, "catchup concurrent: st_catchup moved by %llu, expected %d", (unsigned long long)(atomic_load(&G->st_catchup) - c0), ROUNDS);
+    printf("INFO host harness catchup-concurrent: %d rounds x %d threads, one owed poll each: paid exactly once every round\n", ROUNDS, N);
+    hv_pvg_lagfx_destroy(G);
+}
+
+/* (a)(b)(c) continuous GPU work through the REAL tick / worker / vCPU entries, held commands redriven by a mock with a fence wait. */
+static _Atomic int feed_stop;
+static int feed_depth = 3; static unsigned feed_gap_us = 100;
+static _Atomic unsigned long long feed_ops;
+static void *t_feeder(void *arg) {
+    (void)arg;
+    while (!atomic_load(&stop_all) && !atomic_load(&feed_stop)) {
+        if (atomic_load(&rd_items) < feed_depth) { if (!g_enter(G)) break; feed_one(); g_leave(G); atomic_fetch_add(&feed_ops, 1); }
+        usleep(feed_gap_us);
+    }
+    return NULL;
+}
+static _Atomic unsigned long long vl_n, vl_sum, vl_max, vl_gt1, vl_gt5, vl_gt20;
+static void *t_vcpu_lat(void *arg) {   /* a vCPU: gfx register accesses through the production entries, each timed end to end (lock wait + the access + g_catchup it may pay) */
+    int w = (int)(intptr_t)arg;
+    while (!atomic_load(&stop_all)) {
+        uint64_t t0 = hv_lk_now();
+        if (w & 1) hv_pvg_lagfx_write(G, 0x1004, 0); else (void)hv_pvg_lagfx_read(G, 0x1014);
+        uint64_t d = hv_lk_now() - t0;
+        atomic_fetch_add(&vl_n, 1); atomic_fetch_add(&vl_sum, d);
+        unsigned long long c = atomic_load(&vl_max); while (d > c && !atomic_compare_exchange_weak(&vl_max, &c, d)) {}
+        if (d > 1000000) atomic_fetch_add(&vl_gt1, 1);
+        if (d > 5000000) atomic_fetch_add(&vl_gt5, 1);
+        if (d > 20000000) atomic_fetch_add(&vl_gt20, 1);
+        usleep(30);
+    }
+    return NULL;
+}
+typedef struct { const char *tag; unsigned fence_us, lat_us, run_ms; } RdCfg;
+static void redrive_storm(const RdCfg *c) {
+    new_world(1, HV_LK_NARROW_GPU);
+    CHECK(G->rd_on == 1, "%s: the redrive worker is not running", c->tag);
+    rd_reset(c->fence_us, c->lat_us, 0);
+    atomic_store(&feed_stop, 0); atomic_store(&feed_ops, 0);
+    atomic_store(&vl_n, 0); atomic_store(&vl_sum, 0); atomic_store(&vl_max, 0); atomic_store(&vl_gt1, 0); atomic_store(&vl_gt5, 0); atomic_store(&vl_gt20, 0);
+    for (int cl = 0; cl < HV_LK_NALL; cl++) { atomic_store(&hv_lk[cl].hold_max_ns, 0); atomic_store(&hv_lk[cl].wait_max_ns, 0); }
+    pthread_t tk, v[3], sg, gu[NSLOT], dvc, fd;
+    pthread_create(&dvc, NULL, t_devvcpu, NULL);
+    for (int s = 0; s < NSLOT; s++) pthread_create(&gu[s], NULL, t_guest, (void *)(intptr_t)(SLOT0 + s));
+    pthread_create(&tk, NULL, t_tick, NULL);
+    for (int i = 0; i < 3; i++) pthread_create(&v[i], NULL, t_vcpu_lat, (void *)(intptr_t)i);
+    pthread_create(&sg, NULL, t_signal, NULL);
+    uint64_t t0 = hv_lk_now();
+    pthread_create(&fd, NULL, t_feeder, NULL);
+    usleep(c->run_ms * 1000);
+    atomic_store(&feed_stop, 1); pthread_join(fd, NULL);
+    double load_ms = (double)(hv_lk_now() - t0) / 1e6;
+    int settled = 0;   /* the tick, the worker and the vCPUs' catch-up must retire everything that is left */
+    for (int k = 0; k < 600 && !settled; k++) {
+        usleep(5000);
+        settled = atomic_load(&rd_items) == 0 && atomic_load(&G->poll_owed) == 0;
+        for (int s = SLOT0; s < SLOT0 + NSLOT; s++) if (cell((uint32_t)s) != atomic_load(&issued[s])) settled = 0;
+    }
+    atomic_store(&stop_all, 1);
+    pthread_join(tk, NULL); for (int i = 0; i < 3; i++) pthread_join(v[i], NULL); pthread_join(sg, NULL); pthread_join(dvc, NULL);
+    for (int s = 0; s < NSLOT; s++) pthread_join(gu[s], NULL);
+    CHECK(settled, "%s: not settled (items %d, owed %d)", c->tag, atomic_load(&rd_items), atomic_load(&G->poll_owed));
+    unsigned long long fed = atomic_load(&rd_fed), cons = atomic_load(&rd_consumed);
+    CHECK(fed > 0 && fed == cons, "%s: held commands fed %llu, redriven %llu (a command was driven twice or never)", c->tag, fed, cons);
+    CHECK(atomic_load(&rd_empty) == 0, "%s: %llu redrive(s) found nothing held (a duplicate poll / redrive)", c->tag, (unsigned long long)atomic_load(&rd_empty));
+    CHECK(atomic_load(&rd_ctx_bad) == 0, "%s: %llu context violation(s) (redrive without lagfx_mu, or the worker holding dev_mu)", c->tag, (unsigned long long)atomic_load(&rd_ctx_bad));
+    unsigned long long iss = 0; for (int s = SLOT0; s < SLOT0 + NSLOT; s++) iss += atomic_load(&issued[s]);
+    CHECK(iss == cons, "%s: stamps issued %llu != redriven %llu", c->tag, iss, cons);
+    for (int s = SLOT0; s < SLOT0 + NSLOT; s++) {
+        CHECK(cell((uint32_t)s) == atomic_load(&issued[s]), "%s slot %d: final stamp %u != issued %u (a completion was lost)", c->tag, s, cell((uint32_t)s), atomic_load(&issued[s]));
+        CHECK(atomic_load(&irq_seen[s]) == atomic_load(&issued[s]), "%s slot %d: the last interrupt saw stamp %u, final is %u (an interrupt did not follow the last stamp)", c->tag, s, atomic_load(&irq_seen[s]), atomic_load(&issued[s]));
+    }
+    CHECK(atomic_load(&stamp_regress) == 0, "%s: stamp cell went backwards or to 0 %llu time(s)", c->tag, (unsigned long long)atomic_load(&stamp_regress));
+    CHECK(atomic_load(&wb_bad) == 0, "%s: %llu stamp(s) were visible before their write-back", c->tag, (unsigned long long)atomic_load(&wb_bad));
+    CHECK(atomic_load(&obs_n) > 0, "%s: the guest observed no stamp", c->tag);
+    CHECK(atomic_load(&works_released) == atomic_load(&works_made), "%s: work objects made %llu, released %llu", c->tag, (unsigned long long)atomic_load(&works_made), (unsigned long long)atomic_load(&works_released));
+    CHECK(G->depth == 0, "%s: lagfx_mu depth %d at rest", c->tag, G->depth);
+    CHECK(atomic_load(&wbg.seq) % 2 == 0, "%s: a write-back group was left open", c->tag);
+    CHECK(atomic_load(&G->st_rd_run) > 0, "%s: the worker never ran", c->tag);
+    CHECK(atomic_load(&G->st_rd_catchup) <= atomic_load(&G->st_catchup), "%s: rd_catchup %llu exceeds catchup %llu", c->tag, (unsigned long long)atomic_load(&G->st_rd_catchup), (unsigned long long)atomic_load(&G->st_catchup));
+    char ls[1800]; hv_pvg_lagfx_lockstat(G, ls, sizeof ls);
+    printf("INFO host harness %s: load %.0f ms fence %u us: %llu held commands fed, %llu redriven; redrive calls by the worker %llu (%llu of those inside its catch-up), %llu calls made no progress (dependency not met); worker runs %llu, worker catch-up polls %llu, all catch-up polls %llu, tick polls %llu skipped %llu;"
+           " vCPU accesses %llu: mean %.1f us max %.2f ms (>1ms %llu, >5ms %llu, >20ms %llu); lagfx_mu wait_max %.2f ms hold_max %.2f ms; worker release->retake gap n=%llu min %.2f us mean %.2f us max %.1f us; feeder inserts %llu; guest stamps %llu\n",
+           c->tag, load_ms, c->fence_us, fed, cons, (unsigned long long)atomic_load(&rd_calls_worker), (unsigned long long)atomic_load(&rd_calls_cu), (unsigned long long)atomic_load(&rd_noprog), (unsigned long long)atomic_load(&G->st_rd_run), (unsigned long long)atomic_load(&G->st_rd_catchup),
+           (unsigned long long)atomic_load(&G->st_catchup), (unsigned long long)atomic_load(&G->st_polls), (unsigned long long)atomic_load(&G->st_skip),
+           (unsigned long long)atomic_load(&vl_n), atomic_load(&vl_n) ? (double)atomic_load(&vl_sum) / 1e3 / (double)atomic_load(&vl_n) : 0.0, (double)atomic_load(&vl_max) / 1e6, (unsigned long long)atomic_load(&vl_gt1), (unsigned long long)atomic_load(&vl_gt5), (unsigned long long)atomic_load(&vl_gt20),
+           (double)atomic_load(&G->st_wait_max_ns) / 1e6, (double)atomic_load(&G->st_hold_max_ns) / 1e6,
+           (unsigned long long)atomic_load(&gap_n), atomic_load(&gap_n) ? (double)atomic_load(&gap_min_ns) / 1e3 : 0.0, atomic_load(&gap_n) ? (double)atomic_load(&gap_sum_ns) / 1e3 / (double)atomic_load(&gap_n) : 0.0, (double)atomic_load(&gap_max_ns) / 1e3,
+           (unsigned long long)atomic_load(&feed_ops), (unsigned long long)atomic_load(&obs_n));
+    printf("  %s", ls);
+    /* (b) the hard bound: no vCPU gfx access may wait without limit under continuous work. A drain-class hold is ~fence (1 ms); allow generous slack for a loaded CI host, but a starved access would be unbounded */
+    CHECK(atomic_load(&vl_max) < 500ull * 1000000ull, "%s: a vCPU gfx access took %.1f ms (starvation under continuous GPU work)", c->tag, (double)atomic_load(&vl_max) / 1e6);
+    CHECK(atomic_load(&vl_n) > 100, "%s: the vCPUs completed only %llu accesses in %.0f ms (starved)", c->tag, (unsigned long long)atomic_load(&vl_n), load_ms);
+    hv_pvg_lagfx_destroy(G);
+}
+
+/* (d) destroy while the worker is INSIDE g_catchup's poll (waiting on the mock fence): the worker is inside g_enter, so destroy waits for it, the device is freed only after, and the worker is joined. */
+static void shutdown_catchup_test(int cycles) {
+    unsigned long long hits = 0, after_close = 0; double worst_ms = 0;
+    for (int cy = 0; cy < cycles; cy++) {
+        new_world(1, HV_LK_NARROW_GPU);
+        rd_reset(1500, 500, 1);                 /* every redrive leaves an owed poll: the worker always has a catch-up to pay */
+        atomic_store(&feed_stop, 0); feed_depth = 6; feed_gap_us = 50;
+        pthread_t tk, v0, v1, sg, gu[NSLOT], fd;
+        for (int s = 0; s < NSLOT; s++) pthread_create(&gu[s], NULL, t_guest, (void *)(intptr_t)(SLOT0 + s));
+        pthread_create(&tk, NULL, t_tick, NULL); pthread_create(&v0, NULL, t_vcpu_lat, (void *)(intptr_t)0); pthread_create(&v1, NULL, t_vcpu_lat, (void *)(intptr_t)1); pthread_create(&sg, NULL, t_signal, NULL);
+        pthread_create(&fd, NULL, t_feeder, NULL);
+        int seen = 0;
+        for (int k = 0; k < 20000 && !seen; k++) { seen = atomic_load(&rd_in_cu); if (!seen) usleep(50); }   /* the worker is inside the catch-up redrive right now */
+        if (cy % 3 == 1) usleep(200);           /* vary the phase a little */
+        uint64_t t0 = hv_lk_now();
+        hv_pvg_lagfx_destroy(G);
+        double d_ms = (double)(hv_lk_now() - t0) / 1e6; if (d_ms > worst_ms) worst_ms = d_ms;
+        CHECK(seen, "shutdown-catchup cycle %d: the worker never reached the catch-up redrive (test not exercising)", cy);
+        CHECK(atomic_load(&G->inflight) == 0 && G->rd_on == 0 && G->dev == NULL, "shutdown-catchup cycle %d: after destroy inflight=%d rd_on=%d dev=%p (worker not joined / device not freed)", cy, atomic_load(&G->inflight), G->rd_on, (void *)G->dev);
+        uint32_t c1[NSLOT], c2[NSLOT];
+        for (int s = 0; s < NSLOT; s++) c1[s] = cell((uint32_t)(SLOT0 + s));
+        usleep(30000);
+        for (int s = 0; s < NSLOT; s++) c2[s] = cell((uint32_t)(SLOT0 + s));
+        for (int s = 0; s < NSLOT; s++) CHECK(c1[s] == c2[s], "shutdown-catchup cycle %d slot %d: a stamp was written after destroy returned (%u -> %u)", cy, s, c1[s], c2[s]);
+        atomic_store(&stop_all, 1); atomic_store(&feed_stop, 1);
+        pthread_join(fd, NULL); pthread_join(tk, NULL); pthread_join(v0, NULL); pthread_join(v1, NULL); pthread_join(sg, NULL); for (int s = 0; s < NSLOT; s++) pthread_join(gu[s], NULL);
+        CHECK(atomic_load(&works_released) == atomic_load(&works_made), "shutdown-catchup cycle %d: work objects made %llu, released %llu", cy, (unsigned long long)atomic_load(&works_made), (unsigned long long)atomic_load(&works_released));
+        CHECK(atomic_load(&rd_ctx_bad) == 0, "shutdown-catchup cycle %d: %llu context violation(s)", cy, (unsigned long long)atomic_load(&rd_ctx_bad));
+        hits += atomic_load(&rd_calls_cu); after_close += atomic_load(&rd_cu_after_close);
+        feed_depth = 3; feed_gap_us = 100;
+    }
+    CHECK(after_close > 0, "shutdown-catchup: no catch-up redrive was still running when destroy set closing (%llu cycles): the race window was not hit", (unsigned long long)cycles);
+    printf("INFO host harness shutdown-catchup: %d cycles, destroy issued while the worker sat inside the catch-up redrive (%llu catch-up redrives in total, %llu of them still running after `closing` was set); destroy took at most %.1f ms; worker joined, device freed, no stamp after destroy, every work object released once\n", cycles, hits, after_close, worst_ms);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     int iters = argc > 1 ? atoi(argv[1]) : 1;
@@ -462,7 +851,11 @@ int main(int argc, char **argv) {
     alarm((unsigned)(120 + iters * 60));
     printf("test_lagfx_lock: %d iteration(s), TSan build: %s (the library itself is NOT instrumented)\n", iters, UNDER_TSAN ? "yes" : "no");
     for (int it = 0; it < iters; it++) {
-        for (int mode = 0; mode < 2; mode++) {
+        const char *only = getenv("LL_ONLY");   /* LL_ONLY=redrive: just the redrive-worker measurements (for comparing builds of the glue) */
+        if (!only || !strstr(only, "redrive")) { hold_meaning_test(); st_max_test(); gl_budget_test(); catchup_once_test(); catchup_concurrent_test(); }
+        { RdCfg a = { "redrive-continuous-1ms", 1000, 1500, 700 }, b = { "redrive-continuous-4ms", 4000, 3000, 700 }; redrive_storm(&a); redrive_storm(&b); }
+        if (!only || !strstr(only, "redrive")) shutdown_catchup_test(UNDER_TSAN ? 8 : 16);
+        for (int mode = 0; mode < 2 && !(only && strstr(only, "redrive")); mode++) {
             storm(mode, 150, 1500, 6000, "storm-long-fence");   /* drains hold lagfx_mu 1.5 ms; GPU work often outlives the drain: the tick / catch-up must retire it */
             storm(mode, 300, 0, 3000, "storm-async");           /* no wait inside the drain: completion is the tick's job only */
             stop_test(mode);

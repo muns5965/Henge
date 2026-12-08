@@ -86,7 +86,9 @@ typedef struct HvXhci {
     uint32_t rhead, rtail;
     uint8_t state[8];      /* modifiers, reserved, six keys: the current report */
     uint64_t delivered;
-    uint64_t coalesced;   /* reports that did not fit the full queue and were folded into the newest queued one (the final key state is never dropped) */
+    uint64_t coalesced;   /* queue full: reports dropped because they equalled their neighbour (no transition lost) */
+    uint64_t kbd_refused; /* queue full of key transitions: new report refused (x->state keeps it; the next report carries it) */
+    uint8_t kdel[8];      /* last delivered keyboard report (predecessor of the queue head) */
     /* guest-consumption evidence (research: input path); all counters only grow, read them with __atomic loads from any thread */
     uint64_t key_events;       /* hv_xhci_key calls that changed or re-sent state (usage != 0): what the host UI / injector asked for */
     uint64_t reports_queued;   /* reports put in the queue (key_events - coalesced) */
@@ -98,6 +100,8 @@ typedef struct HvXhci {
     /* The USB tablet (only when nports == 2): 6-byte reports [buttons, X lo, X hi, Y lo, Y hi, wheel], X and Y 0..0x7fff absolute, wheel signed relative (QEMU usb-tablet). */
     uint8_t treports[HV_XHCI_REPORTS][8];
     uint32_t thead, ttail;
+    uint8_t tdel_btn;      /* buttons of the last delivered tablet report (predecessor of the queue head) */
+    uint64_t tab_refused;  /* queue full of button transitions: new report refused and counted */
     uint8_t tbuttons;      /* bit0 left, bit1 right, bit2 middle */
     uint16_t tx, ty;       /* current absolute position, 0..0x7fff */
     uint64_t tab_events, tab_reports_queued, tab_coalesced, tab_delivered, tab_in_doorbells, tab_starved_polls, tab_xfer_events, tab_erdp_at_first;

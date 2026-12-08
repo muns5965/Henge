@@ -277,17 +277,43 @@ static void tablet_tests(void) {
       for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
       hv_xhci_poll(x);
       EXPECT(x->thead == x->ttail && x->tab_delivered == d0 + HV_XHCI_REPORTS, "after the guest posts enough buffers the whole backlog drains"); }
-    /* full tablet queue (guest not reading): a button DOWN then UP collapse into the newest report. Characterised: the press is LOST, the final state is never stuck */
-    { for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_tablet_abs(x, 1000 + (int)i, 500);
+    /* full tablet queue (guest not reading). Before the fix move+down+up collapsed into ONE report (the click vanished). Now: moves merge/drop, button transitions and their order survive. */
+    { EXPECT(x->tbuttons == 0 && x->tdel_btn == 0 && hv_xhci_tablet_pending(x) == 0, "precondition: empty queue, no button held");
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_tablet_abs(x, 1000 + (int)i, 500);
       uint64_t c0 = x->tab_coalesced; hv_xhci_tablet_abs(x, 2000, 700); hv_xhci_tablet_button(x, 0, 1); hv_xhci_tablet_button(x, 0, 0);
-      const uint8_t *last = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS]; int anydown = 0; for (unsigned i = x->thead; i != x->ttail; i++) if (x->treports[i % HV_XHCI_REPORTS][0] & 1) anydown = 1;
-      EXPECT(hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS && x->tab_coalesced == c0 + 3 && x->tbuttons == 0 && last[0] == 0 && last[1] == (2000 & 0xff) && last[2] == (2000 >> 8) && !anydown,
-             "full queue: move+down+up coalesce into the newest report: final position kept, button state released (no stuck button), the click itself is lost and counted (coalesced +3)");
-      hv_xhci_tablet_button(x, 0, 1);
-      EXPECT(x->tbuttons == 1 && (x->treports[(x->ttail - 1) % HV_XHCI_REPORTS][0] & 1), "full queue: a button DOWN alone still shows in the newest report (state, never dropped)");
+      unsigned n = HV_XHCI_REPORTS;
+      const uint8_t *e2 = x->treports[(x->ttail - 3) % HV_XHCI_REPORTS], *e1 = x->treports[(x->ttail - 2) % HV_XHCI_REPORTS], *e0 = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+      EXPECT(hv_xhci_tablet_pending(x) == n && x->tab_refused == 0 && x->tab_coalesced == c0 + 3 && x->tbuttons == 0, "full queue: move merged into the newest move, then 2 oldest moves dropped; nothing refused (coalesced +3)");
+      EXPECT(e2[0] == 0 && e2[1] == (2000 & 0xff) && e2[2] == (2000 >> 8) && e1[0] == 1 && e1[1] == (2000 & 0xff) && e1[2] == (2000 >> 8) && e0[0] == 0 && e0[1] == (2000 & 0xff) && e0[2] == (2000 >> 8),
+             "the last three reports are: move to 2000 (btn 0), DOWN at 2000, UP at 2000 - the click survives in order");
+      EXPECT(x->treports[x->thead % HV_XHCI_REPORTS][1] == (uint8_t)((1000 + 2) & 0xff) && x->treports[x->thead % HV_XHCI_REPORTS][2] == (uint8_t)((1000 + 2) >> 8), "the two OLDEST moves (1000, 1001) were the ones dropped");
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
+      hv_xhci_poll(x); EXPECT(hv_xhci_tablet_pending(x) == 0 && x->tdel_btn == 0, "backlog drained"); }
+    /* drag with a full queue: DOWN, 255 moves, extra moves, UP: button state and position order preserved */
+    { hv_xhci_tablet_button(x, 0, 1);
+      for (unsigned i = 0; i < HV_XHCI_REPORTS - 1; i++) hv_xhci_tablet_abs(x, 3000 + (int)i, 900);
+      uint64_t c0 = x->tab_coalesced; hv_xhci_tablet_abs(x, 4000, 950); hv_xhci_tablet_abs(x, 4100, 960);
+      EXPECT(hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS && x->tab_coalesced == c0 + 2 && x->tab_refused == 0 && (x->treports[x->thead % HV_XHCI_REPORTS][0] & 1) && x->treports[(x->ttail - 1) % HV_XHCI_REPORTS][1] == (4100 & 0xff),
+             "drag, queue full: the DOWN stays at the head; extra moves merge into the newest drag move (newest position kept)");
       hv_xhci_tablet_button(x, 0, 0);
+      const uint8_t *up = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS], *dn = x->treports[x->thead % HV_XHCI_REPORTS];
+      int ok = 1; for (unsigned i = x->thead + 1; i != x->ttail - 1; i++) if (x->treports[i % HV_XHCI_REPORTS][0] != 1) ok = 0;
+      EXPECT(hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS && dn[0] == 1 && up[0] == 0 && up[1] == (4100 & 0xff) && ok && x->tab_refused == 0, "drag, queue full: UP appended after the final drag position (oldest drag move dropped), head is still the DOWN, everything between is button-down moves");
       for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
       hv_xhci_poll(x); EXPECT(hv_xhci_tablet_pending(x) == 0, "backlog drained"); }
+    /* a queue of pure button transitions cannot make room: the new report is refused and counted, never merged */
+    { for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_tablet_button(x, 0, (int)(i & 1) ^ 1);   /* down,up,... ends with up */
+      uint8_t before[8]; memcpy(before, x->treports[(x->ttail - 1) % HV_XHCI_REPORTS], 8);
+      hv_xhci_tablet_abs(x, 5000, 5);   /* newest is an UP transition: cannot be overwritten */
+      hv_xhci_tablet_button(x, 0, 1);
+      char st[2048]; hv_xhci_tablet_status(x, st, sizeof st);
+      EXPECT(x->tab_refused == 2 && hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS && !memcmp(before, x->treports[(x->ttail - 1) % HV_XHCI_REPORTS], 8) && strstr(st, " refused=2 ") && x->tbuttons == 1,
+             "all-transition queue: move and DOWN refused (tab_refused 2, shown as refused=2 in the tablet status line), queued reports untouched, state tracks the latest request");
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
+      hv_xhci_poll(x); EXPECT(hv_xhci_tablet_pending(x) == 0, "backlog drained");
+      hv_xhci_tablet_button(x, 0, 0);
+      for (unsigned i = 0, pn = hv_xhci_tablet_pending(x); i < pn; i++) g_post_in(x, 2, 0);
+      hv_xhci_poll(x); }
     /* the pure scale function behind hv_vm_mouse_abs: round to nearest, corners exact, never out of range */
     { EXPECT(hv_xhci_tablet_scale(0, 1920) == 0 && hv_xhci_tablet_scale(1919, 1920) == 0x7fff && hv_xhci_tablet_scale(960, 1920) == 16392 && hv_xhci_tablet_scale(1, 1920) == 17 && hv_xhci_tablet_scale(2, 1920) == 34,
              "hv_xhci_tablet_scale: corners 0 and 0x7fff, centre 16392, 1 px = 17 units (rounded 17.07)");
@@ -351,7 +377,7 @@ int main(void) {
     x = mk_ready();
     for (unsigned i = 0; i < HV_XHCI_REPORTS + 6; i++) hv_xhci_key(x, 5, (int)(i & 1) ^ 1);   /* 262 changes, the last (i=261) is a key-up */
     post(0, 8); hv_xhci_poll(x);
-    EXPECT(x->coalesced == 6 && pend(x) == HV_XHCI_REPORTS - 8 && x->delivered == 8, "256 queued + 6 coalesced; 8 buffers drain 8 reports");
+    EXPECT(x->kbd_refused == 3 && x->coalesced == 3 && pend(x) == HV_XHCI_REPORTS - 8 && x->delivered == 8, "256 queued (all key transitions); of 6 more, the 3 downs are REFUSED (never merged), the 3 ups equal the newest (key already up) and are dropped; 8 buffers drain 8 reports");
     for (unsigned i = 8; i < HV_XHCI_REPORTS; i += 8) { post(i, 8); hv_xhci_poll(x); if (i + 8 >= 256) break; }
     EXPECT(x->delivered == 256 && !pend(x) && gmem[BUFS + 16 * 255 + 2] == 0, "after the guest posts enough buffers all 256 reports arrive and the last one is the key-up (no stuck key)");
     free(x);
@@ -374,7 +400,28 @@ int main(void) {
     for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_key(x, 4, (int)(i & 1) ^ 1);   /* fills the queue, ends with an up */
     EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 0, "queue filled exactly, nothing coalesced");
     hv_xhci_key(x, 4, 1); hv_xhci_key(x, 4, 0);
-    EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 2 && !rep(x, HV_XHCI_REPORTS - 1)[2], "full queue: final state (key up) survives in the newest report; 2 coalesced");
+    EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 1 && x->kbd_refused == 1 && !rep(x, HV_XHCI_REPORTS - 1)[2] && rep(x, HV_XHCI_REPORTS - 2)[2] == 4 && x->state[2] == 0,
+           "full queue of pure transitions: new down refused and counted (kbd_refused 1; before the fix it overwrote the newest up), the following up equals the newest report and is dropped (coalesced 1), no queued report overwritten, key state released");
+    { char st[2048]; hv_xhci_input_status(x, st, sizeof st); EXPECT(strstr(st, " refused=1 "), "refused counter shown in the xhci-input status line"); }
+    /* the state of a refused report is not lost: once a slot frees, the next report carries it */
+    hv_xhci_key(x, 6, 1);   /* refused too (state {6}) */
+    memcpy(x->kdel, x->reports[x->rhead % HV_XHCI_REPORTS], 8); x->rhead++;   /* one report drains (what run_ep_in does for a posted buffer) */
+    hv_xhci_key(x, 7, 1);
+    EXPECT(pend(x) == HV_XHCI_REPORTS && rep(x, HV_XHCI_REPORTS - 1)[2] == 6 && rep(x, HV_XHCI_REPORTS - 1)[3] == 7, "after a slot frees, the next report carries the state of the earlier refused one (6 and 7 held)");
+    free(x); x = mk();
+    /* 255 identical 'key 4 held' reports + Enter-like key 5 down + key 5 up. Before the fix the up replaced the 5-down report: the press vanished. Now the OLDEST duplicate is dropped instead. */
+    for (unsigned i = 0; i < HV_XHCI_REPORTS - 1; i++) hv_xhci_key(x, 4, 1);
+    hv_xhci_key(x, 5, 1);
+    EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 0, "255 duplicates + key 5 down fill the queue");
+    hv_xhci_key(x, 5, 0);
+    EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 1 && x->kbd_refused == 0 && rep(x, HV_XHCI_REPORTS - 2)[2] == 4 && rep(x, HV_XHCI_REPORTS - 2)[3] == 5 && rep(x, HV_XHCI_REPORTS - 1)[2] == 4 && !rep(x, HV_XHCI_REPORTS - 1)[3] && rep(x, 0)[2] == 4,
+           "full queue: key 5 DOWN report survives, followed by its UP report (the oldest duplicate was dropped to make room); order kept");
+    hv_xhci_key(x, 4, 0);   /* the up of key 4 is a transition: dropping one more duplicate makes room */
+    EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 2 && !rep(x, HV_XHCI_REPORTS - 1)[2] && rep(x, HV_XHCI_REPORTS - 2)[2] == 4, "key 4 up appended after a second duplicate was dropped");
+    free(x); x = mk();
+    for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_key(x, 4, (int)(i & 1) ^ 1);
+    hv_xhci_key(x, 0xe0, 0);   /* a no-change event (modifier not held): the state equals the newest queued report */
+    EXPECT(pend(x) == HV_XHCI_REPORTS && x->coalesced == 1 && x->kbd_refused == 0, "full queue: a report equal to the newest one is dropped as a duplicate, nothing lost");
     free(x); x = mk();
     hv_xhci_key_linux(x, 111, 1);
     EXPECT(rep(x, 0)[2] == 0x4c, "KEY_DELETE (111) -> 0x4c (was unmapped)");

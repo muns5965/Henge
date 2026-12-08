@@ -454,6 +454,20 @@ static void recovery_tests(void) {
       EXPECT(x->kbd_refused == refused_k && x->tab_refused == refused_t && x->kbd_resync_sent == sent_k && x->tab_resync_sent == sent_t && x->kseq_q == seq_q && x->kseq_d == seq_d && x->key_events == ev,
              "step2: counters and sequence numbers are not rewound by a reset");
       EXPECT(x->dev[0].slot == 0 && x->dev[1].slot == 0, "step2: device slots are gone (guest must re-enumerate), as before");
+      /* reset generation (USB reset linkage with the input injector): +1 per reset, after the state was cleared, never rewound, accessor is NULL-safe */
+      { uint64_t g1 = hv_xhci_reset_gen(x);
+        EXPECT(hv_xhci_reset_gen(NULL) == 0 && g1 >= 1 && g1 == x->reset_gen, "reset gen: the HCRST above bumped it (gen=%llu), the accessor reads the field, NULL gives 0", (unsigned long long)g1);
+        hv_xhci_key(x, 5, 1); hv_xhci_poll(x);
+        bar_write(&x->pci, 0, OP + 0, 2, 4);   /* second HCRST */
+        EXPECT(hv_xhci_reset_gen(x) == g1 + 1 && !memcmp(x->state, zero8, 8), "reset gen: every HCRST adds exactly 1 and the key state it guards is already clear when the new value is visible");
+        hv_xhci_key(x, 5, 1); hv_xhci_key(x, 5, 0);
+        EXPECT(hv_xhci_reset_gen(x) == g1 + 1, "reset gen: key traffic, delivery and counters do not change it");
+        hv_xhci_configure(x, 0, 1);
+        EXPECT(hv_xhci_reset_gen(x) == g1 + 2, "reset gen: hv_xhci_configure (a reset of ports and device state) counts as one");
+        hv_xhci_key(x, 5, 1); hv_xhci_key(x, 5, 0);
+        x->dev[0].slot = 1; x->dev[0].ep_running[KBD_DCI_IN] = 1; x->dev[0].ep[KBD_DCI_IN].dequeue = KR; x->dev[0].ep[KBD_DCI_IN].ccs = 1; x->dev[0].configured = 1;   /* reconnect: the guest configures again */
+        uint64_t d1 = x->delivered; post_at(KR, KB, 0, 3); hv_xhci_poll(x);
+        EXPECT(hv_xhci_reset_gen(x) == g1 + 2 && x->delivered == d1 + 2, "reset gen: reconnect after the reset (configured again) delivers new reports and leaves the generation alone"); }
       /* after the reset no ghost press comes back: re-ready the endpoints, one key, one delivery */
       x->dev[0].slot = 1; x->dev[0].ep_running[KBD_DCI_IN] = 1; x->dev[0].ep[KBD_DCI_IN].dequeue = KR + 16 * 1; x->dev[0].ep[KBD_DCI_IN].ccs = 1;
       uint64_t d0 = x->delivered;

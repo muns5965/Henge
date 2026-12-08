@@ -170,6 +170,7 @@ static int inj_tablet_pending(void *ctx) { (void)ctx; return (int)hv_vm_tablet_p
 static uint64_t inj_key_queued(void *ctx) { (void)ctx; return hv_vm_key_seq_queued(); }
 static uint64_t inj_key_delivered(void *ctx) { (void)ctx; return hv_vm_key_seq_delivered(); }
 static void inj_key_cancel(void *ctx) { (void)ctx; hv_vm_key_release_all(); }
+static uint64_t inj_reset_gen(void *ctx) { (void)ctx; return hv_vm_usb_reset_gen(); }
 static int g_overlay;   /* --pointer-overlay: paint the HOST's tracked pointer into the frame FILE copy (host/pointer_overlay.h). Host-drawn: it moves even if the guest ignores the mouse. */
 static unsigned long g_overlay_drawn, g_overlay_skipped;
 static void inj_log(void *ctx, const char *line) {
@@ -859,6 +860,7 @@ int main(int argc, char **argv) {
     { HvInputSink isk = {hv_vm_key, hv_vm_mouse_move, hv_vm_mouse_button, hv_vm_mouse_wheel, hv_vm_mouse_hwheel, g_usb_tablet ? hv_vm_mouse_abs : NULL}; hv_inject_init(&g_inj, &isk, inj_log, NULL); g_inj_on = 1;
       hv_inject_set_abs_pending(&g_inj, inj_tablet_pending, NULL);
       hv_inject_set_key_delivery(&g_inj, inj_key_queued, inj_key_delivered, inj_key_cancel, NULL);
+      hv_inject_set_reset_gen(&g_inj, inj_reset_gen, NULL);
       hv_inject_set_paths(&g_inj, bd && bd->usb, "no virtual xhci HID keyboard device (board.usb is NULL)", bd && bd->mouse, "no virtual mouse device (board.mouse is NULL)"); }
     /* Android runner only: while the guest has not taken the mouse events (no buffer posted yet, or it is slow), merge the pending motion groups and never drop a button/SYN edge on overflow
        (devices/virtio_input.h). Device default stays OFF for macOS/iOS/Linux. */
@@ -985,7 +987,7 @@ int main(int argc, char **argv) {
     screen_history_final();
     black_watch_final();
     frame_capture_final();   /* the picture of the last moment, before the machine is stopped */
-    if (g_inj_on) hv_inject_release_all(&g_inj);   /* keys / button the injector still holds (Tap/Hold experiment) are let go before the machine stops */
+    if (g_inj_on) hv_inject_release_all_wait(&g_inj, HV_INJECT_RELEASE_WAIT_MS);   /* bounded (<= 200 ms) wait for the UP reports to reach the guest; abandoned and counted otherwise. */ /* keys / button the injector still holds (Tap/Hold experiment) are let go before the machine stops */
     if (!atomic_load(&g_exited)) hv_vm_stop();
     double ts = now();
     while (!atomic_load(&g_exited) && (now() - ts) * 1000 < (double)stop_wait_ms) usleep(2000);

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
+#include <unistd.h>
 
 enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3, J_DOWN = 4, J_UP = 5, J_KDOWN = 6, J_KUP = 7 };
 /* Linux input codes (the numbers hv_vm_key takes; the same table host/key_map_table.h maps Android keys to). */
@@ -117,11 +119,51 @@ void hv_inject_release_all(HvInject *j) {
 
 void hv_inject_device_reset(HvInject *j) {
     int n = (j->held_btn ? 1 : 0) + hold_count(j);
-    for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) n++;
+    int tap = j->active && j->cur.kind == J_KEY;
+    if (tap) j->tap_reset_cancelled++;   /* a tap in flight: counted, no UP, no cancel (the reset already cleared the host state); not a delivery failure, so tap_undelivered stays */
+    if (!tap) for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) n++;   /* a tap's own keys are counted by tap_reset_cancelled, not here */
     memset(j->held_key, 0, sizeof j->held_key); memset(j->hold_key, 0, sizeof j->hold_key); j->held_btn = 0;
-    if (j->active && j->cur.kind == J_KEY) j->active = 0;   /* a tap waiting for a report the reset discarded */
+    if (tap) j->active = 0;   /* a tap waiting for a report the reset discarded */
     j->released_on_reset += (uint64_t)n;
-    say(j, "USB device reset: %d held key(s)/button forgotten (the guest sees none), nothing sent", n);
+    say(j, "USB device reset%s: %d held key(s)/button forgotten (the guest sees none), %s, nothing sent", j->resetting_gen ? " (controller generation changed)" : "", n, tap ? "the tap in flight is cancelled (tap_reset_cancelled)" : "no tap in flight");
+}
+void hv_inject_set_reset_gen(HvInject *j, uint64_t (*gen)(void *), void *ctx) { j->reset_gen = gen; j->reset_ctx = ctx; j->reset_seen = gen ? gen(ctx) : 0; }
+/* one poll: a changed generation = the controller was reset since the last look; several resets in between are ONE forget (the state is "nothing held" either way) and counted as the generations seen */
+static void poll_reset(HvInject *j) {
+    if (!j->reset_gen) return;
+    uint64_t g = j->reset_gen(j->reset_ctx);
+    if (g == j->reset_seen) return;
+    j->resets_seen += g - j->reset_seen; j->reset_seen = g;
+    j->resetting_gen = 1; hv_inject_device_reset(j); j->resetting_gen = 0;
+}
+
+int hv_inject_release_all_wait(HvInject *j, int max_wait_ms) {
+    poll_reset(j);   /* a reset since the last tick already emptied the guest's state: nothing of it to release or wait for */
+    int hooks = j->kseq_queued && j->kseq_delivered;
+    uint64_t q0 = hooks ? j->kseq_queued(j->kseq_ctx) : 0;
+    hv_inject_release_all(j);
+    if (max_wait_ms > HV_INJECT_RELEASE_WAIT_MS) max_wait_ms = HV_INJECT_RELEASE_WAIT_MS;
+    if (max_wait_ms < 0) max_wait_ms = 0;
+    j->exit_wait_ms = 0;
+    if (!hooks) { j->exit_released_unknown++; say(j, "exit release: no delivery hooks, UP reports sent, delivery unknown (no wait)"); return -1; }
+    uint64_t target = j->kseq_queued(j->kseq_ctx);
+    if (target == q0) { say(j, "exit release: no key report was needed (nothing pressed on the host side)"); return -1; }
+    uint64_t gen0 = j->reset_gen ? j->reset_gen(j->reset_ctx) : 0;
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    int delivered = 0, ms = 0;
+    for (;;) {
+        if (j->kseq_delivered(j->kseq_ctx) >= target) { delivered = 1; break; }
+        if (j->reset_gen && j->reset_gen(j->reset_ctx) != gen0) break;   /* a reset discards the queued reports */
+        struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+        ms = (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (ms >= max_wait_ms) break;
+        usleep(1000);
+    }
+    j->exit_wait_ms = ms;
+    if (delivered) { j->exit_released_delivered++; say(j, "exit release: UP report #%llu delivered to the guest buffer after %d ms (the guest application is not known to have acted)", (unsigned long long)target, ms); return 1; }
+    j->exit_released_abandoned++;
+    say(j, "exit release: UP report #%llu NOT delivered within %d ms (bound %d ms) or dropped by a reset: ABANDONED, the machine is stopped anyway", (unsigned long long)target, ms, max_wait_ms);
+    return 0;
 }
 void hv_inject_set_abs_pending(HvInject *j, int (*pending)(void *ctx), void *ctx) { j->abs_pending = pending; j->abs_pending_ctx = ctx; }
 
@@ -297,6 +339,7 @@ static void tap_recover(HvInject *j) {
 }
 
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
+    poll_reset(j);
     hv_touch_pointer(&j->touch, known, px, py);
     {   /* an absolute job owns the pointer: the relative closed loop must not move it - neither while it runs nor in the cycle that is about to start it */
         int abs_now = j->active && j->abs_job;

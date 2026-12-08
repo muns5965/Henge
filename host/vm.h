@@ -207,6 +207,7 @@ void hv_vm_mouse_wheel(int dy);
 unsigned hv_vm_tablet_pending(void);   /* USB tablet reports queued for the guest and not yet delivered (0 = none, or no tablet) */
 uint64_t hv_vm_key_seq_queued(void);      /* newest queued keyboard report number (Tap experiment) */
 uint64_t hv_vm_key_seq_delivered(void);   /* newest keyboard report number handed to the guest */
+uint64_t hv_vm_usb_reset_gen(void);        /* xHCI controller reset generation (0 without a USB controller); changes when the guest/host reset the controller and its key/button state was cleared */
 void hv_vm_key_release_all(void);         /* drop undelivered keyboard reports and release the pressed keys */
 int hv_vm_mouse_abs(int x, int y, int dw, int dh);   /* 1 = report sent to the present USB tablet, 0 = no tablet (nothing sent) */
 void hv_vm_mouse_hwheel(int dx);

@@ -98,6 +98,7 @@ typedef struct HvXhci {
     /* per-report sequence (step 4): every report put in the queue gets the next number (kseq_q, 1-based, rseq[] parallel to reports[]); kseq_d = number of the newest report DELIVERED (all older ones are delivered or
        were dropped as duplicates, the order is kept). Read both with __atomic loads from any thread (hv_xhci_key_seq_*). Unlike guest_consumed these name ONE report. */
     uint64_t kseq_q, kseq_d, rseq[HV_XHCI_REPORTS], kbd_cancelled;
+    uint64_t reset_gen;        /* controller reset GENERATION: +1 (atomic, release) at the end of every reset() (HCRST, hv_xhci_configure); never cleared. Read with hv_xhci_reset_gen */
     /* guest-consumption evidence (research: input path); all counters only grow, read them with __atomic loads from any thread */
     uint64_t key_events;       /* hv_xhci_key calls that changed or re-sent state (usage != 0): what the host UI / injector asked for */
     uint64_t reports_queued;   /* reports put in the queue (key_events - coalesced) */
@@ -127,6 +128,8 @@ uint64_t hv_xhci_key(HvXhci *x, uint8_t usage, int down);
 /* Any thread: newest report number queued / newest report number delivered to the guest (copied into a buffer, event posted). delivered >= n means report n reached the guest (or was a dropped duplicate). */
 uint64_t hv_xhci_key_seq_queued(const HvXhci *x);
 uint64_t hv_xhci_key_seq_delivered(const HvXhci *x);
+/* Any thread: the controller reset generation (starts at the number of resets so far; +1 per reset, AFTER the key/button state was cleared, so a reader that sees a new value sees the cleared state). A holder of host-side key/button state (the input injector) polls it and forgets what a reset discarded. */
+uint64_t hv_xhci_reset_gen(const HvXhci *x);
 /* Any thread (recovery / abort): the host-side keyboard goes to "nothing pressed": desired state cleared, UNDELIVERED reports dropped (the guest never sees them), and one all-zero report queued if the guest's last delivered state had keys down. Counted in kbd_cancelled. */
 void hv_xhci_key_release_all(HvXhci *x);
 /* The same, by Linux input key code (what the host UI produces). */

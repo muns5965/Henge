@@ -672,6 +672,7 @@ static void reset(HvXhci *x) {
     x->tbuttons = 0; x->tdel_btn = 0; x->tdel_x = x->tx; x->tdel_y = x->ty;
     x->thead = x->ttail = 0; x->tab_resync_pending = 0; x->twheel_carry = 0;
     pthread_mutex_unlock(&x->mu);
+    __atomic_add_fetch(&x->reset_gen, 1, __ATOMIC_RELEASE);   /* after the state is cleared: a poller that sees the new generation sees the cleared state */
     update_irq(x);
 }
 
@@ -882,6 +883,7 @@ static uint64_t kbd_queue_full(HvXhci *x, const uint8_t *s) {
 }
 
 uint64_t hv_xhci_key_seq_queued(const HvXhci *x) { return x ? __atomic_load_n(&x->kseq_q, __ATOMIC_ACQUIRE) : 0; }
+uint64_t hv_xhci_reset_gen(const HvXhci *x) { return x ? __atomic_load_n(&x->reset_gen, __ATOMIC_ACQUIRE) : 0; }
 uint64_t hv_xhci_key_seq_delivered(const HvXhci *x) { return x ? __atomic_load_n(&x->kseq_d, __ATOMIC_ACQUIRE) : 0; }
 
 uint64_t hv_xhci_key(HvXhci *x, uint8_t usage, int down) {

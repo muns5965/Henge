@@ -36,6 +36,7 @@
 #define HV_INJECT_ABS_TOL_PX 6   /* absolute pointer: trustworthy guest feedback farther than this (guest px) from the target after the settle time -> the position report is sent once more before the button */
 #define HV_INJECT_TAP_MIN_HOLD_MS 20   /* EXPERIMENT: minimum time a tapped key stays down after its DOWN report was delivered (initial test value; env G7_INJECT_TAP_HOLD_MS / HV_INJECT_TAP_HOLD_MS, or hv_inject_set_tap_times) */
 #define HV_INJECT_TAP_DETECT_MS 100    /* EXPERIMENT: a tapped key's DOWN report not delivered after this long = delivery failure, recovery instead of the normal UP (initial test value; env ..._TAP_DETECT_MS) */
+#define HV_INJECT_RELEASE_WAIT_MS 200   /* upper bound of the wait in hv_inject_release_all_wait (runner exit): longer requests are clamped */
 #define HV_INJECT_HELD_MAX_MS 20000   /* a left button held by "down" with no command for this long is released (the app died or lost the finger) */
 
 typedef struct { int kind; int x, y; int count; uint16_t codes[HV_INJECT_STEPS]; int ncodes; char text[40]; } HvInjectJob;
@@ -58,6 +59,10 @@ typedef struct HvInject {
     int tap, tap_hold_ms, tap_detect_ms; uint64_t (*kseq_queued)(void *ctx); uint64_t (*kseq_delivered)(void *ctx); void (*kcancel)(void *ctx); void *kseq_ctx;
     uint64_t tap_seq; int hold_key[HV_INJECT_STEPS]; int64_t hold_ms;
     uint64_t taps, tap_ok, tap_undelivered, tap_not_queued, tap_recovered_cancel, tap_recovered_up, hold_downs, hold_ups, hold_guard_released, released_on_reset; int tap_nohook_noted;
+    /* USB reset linkage: reset_gen(ctx) = hv_xhci_reset_gen. Polled in every tick; a change = the controller was reset (guest sees no key/button) -> hv_inject_device_reset semantics. */
+    uint64_t (*reset_gen)(void *ctx); void *reset_ctx; uint64_t reset_seen; int resetting_gen; uint64_t resets_seen, tap_reset_cancelled;
+    /* runner exit (hv_inject_release_all_wait): release reports the guest took / that were abandoned (not delivered within the bound, or discarded by a reset, or no hooks to tell) */
+    uint64_t exit_released_delivered, exit_released_abandoned, exit_released_unknown; int exit_wait_ms;
     unsigned stale_seen;               /* how many times hv_touch decided the guest pointer feedback is frozen (logged once each) */
 } HvInject;
 
@@ -82,8 +87,14 @@ int hv_inject_busy(const HvInject *j);
 void hv_inject_set_tap(HvInject *j, int on);
 void hv_inject_set_tap_times(HvInject *j, int hold_ms, int detect_ms);
 void hv_inject_set_key_delivery(HvInject *j, uint64_t (*queued)(void *ctx), uint64_t (*delivered)(void *ctx), void (*cancel)(void *ctx), void *ctx);
-/* Release every key and the button this injector holds (shutdown / app exit): UP events through the sink. */
+/* Release every key and the button this injector holds (shutdown / app exit): UP events through the sink. Never waits. */
 void hv_inject_release_all(HvInject *j);
+/* Same, then waits AT MOST min(max_wait_ms, HV_INJECT_RELEASE_WAIT_MS) ms (wall clock, 1 ms steps) until the key delivery hook says the newest UP report reached the guest, and counts the outcome in
+   exit_released_delivered / exit_released_abandoned (timeout or controller reset during the wait) / exit_released_unknown (no hooks: nothing can be known, no wait). Logs one line. The mouse button has no per-report
+   number: its UP is sent but not waited for. Returns 1 delivered, 0 abandoned, -1 nothing to wait for / unknown. */
+int hv_inject_release_all_wait(HvInject *j, int max_wait_ms);
+/* hook for the xHCI reset generation (hv_xhci_reset_gen); NULL = none. The current value is taken as the baseline: only a LATER change counts as a reset. */
+void hv_inject_set_reset_gen(HvInject *j, uint64_t (*gen)(void *ctx), void *ctx);
 /* The USB device was reset (the guest sees no key and no button any more): forget what this injector holds WITHOUT sending anything, and give up a tap that waits for a report the reset discarded. */
 void hv_inject_device_reset(HvInject *j);
 /* Android key NAME to Linux code (0 = unknown). Exposed for the test. */

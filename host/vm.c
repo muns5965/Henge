@@ -1156,6 +1156,7 @@ unsigned hv_vm_tablet_pending(void) { return board.usb ? hv_xhci_tablet_pending(
 /* Injector Tap hooks (experiment G7_INJECT_TAP): sequence number of the newest queued / delivered keyboard report, and a cancel that drops undelivered reports and releases the keys. 0 without a controller. */
 uint64_t hv_vm_key_seq_queued(void) { return board.usb ? hv_xhci_key_seq_queued(board.usb) : 0; }
 uint64_t hv_vm_key_seq_delivered(void) { return board.usb ? hv_xhci_key_seq_delivered(board.usb) : 0; }
+uint64_t hv_vm_usb_reset_gen(void) { return board.usb ? hv_xhci_reset_gen(board.usb) : 0; }
 void hv_vm_key_release_all(void) { if (board.usb) hv_xhci_key_release_all(board.usb); }
 
 int hv_vm_mouse_abs(int x, int y, int dw, int dh) {

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 #include "../host/input_inject.h"
 #include "../devices/xhci.h"
 
@@ -49,6 +50,13 @@ static void trun(HvInject *j, int ms) { for (int i = 0; i < ms / 5; i++) { kdeli
 static void tapfresh(HvInject *j, int lag, int hooks) { HvInputSink s = {kt, mv, bt, NULL, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; kq = kd = 0; klag = lag; ncancel = 0; kt_refuse = 0;
     hv_inject_set_tap(j, 1); if (hooks) hv_inject_set_key_delivery(j, hq, hd, hc, NULL); }
 static long long evt(const char *tag) { const char *p = strstr(ev, tag); long long t = -1; if (p && strchr(p, '@')) sscanf(strchr(p, '@'), "@%lld", &t); return t; }
+
+/* ---- USB reset generation + runner exit: simulated xHCI generation counter and a delivered counter that follows a script ---- */
+static uint64_t rg; static int hdcalls, hd_deliver_at, hd_bump_at;   /* hd2: delivered = queued after hd_deliver_at calls (0 = never); hd_bump_at: the "controller" resets at that call (0 = never) */
+static uint64_t rgh(void *c) { (void)c; return rg; }
+static uint64_t hd2(void *c) { (void)c; hdcalls++; if (hd_bump_at && hdcalls == hd_bump_at) rg++; if (hd_deliver_at && hdcalls >= hd_deliver_at) kd = kq; return kd; }
+static int64_t wall_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void rgfresh(HvInject *j, int lag, int hooks) { tapfresh(j, lag, hooks); rg = 5; hdcalls = hd_deliver_at = hd_bump_at = 0; hv_inject_set_reset_gen(j, rgh, NULL); }   /* baseline: generation 5 */
 
 int main(void) {
     HvInject j; char m[100];
@@ -470,6 +478,76 @@ int main(void) {
       EXPECT(ncancel == 0 && j.tap_recovered_up == 1 && count("K30^") == 1 && count("K42^") == 0, "hold + failing tap: the tap key gets a plain release, shift stays held, no cancel"); }
     /* keys of a rejected path stay rejected in tap mode */
     { tapfresh(&j, 0, 1); hv_inject_set_paths(&j, 0, "no USB keyboard", 1, NULL); EXPECT(hv_inject_command(&j, "keydown a", T, m, sizeof m) == -2 && hv_inject_command(&j, "keyup a", T, m, sizeof m) == -2, "no keyboard path: keydown / keyup answer REJECTED (-2) like key"); }
+
+    /* ---- USB reset linkage ---- */
+    { /* Hold + held button during a controller reset: forgotten, nothing sent, logged ONCE, the next ticks are quiet */
+      rgfresh(&j, 0, 1); hv_inject_command(&j, "keydown shift", T, m, sizeof m); hv_inject_command(&j, "keydown ctrl", T, m, sizeof m); hv_inject_command(&j, "down 100 100", T, m, sizeof m); trun(&j, 3000);
+      int before = count("K") + count("B");
+      EXPECT(j.hold_key[0] && j.hold_key[1] && j.held_btn == 1 && j.resets_seen == 0, "reset: setup, two held keys and the held button, no reset seen (baseline generation is not a reset)");
+      rg++; trun(&j, 100);
+      EXPECT(count("K") + count("B") == before && !j.hold_key[0] && !j.hold_key[1] && !j.held_btn && j.released_on_reset == 3 && j.resets_seen == 1 && ncancel == 0, "reset: Hold keys + button dropped WITHOUT sending UP (events %d -> %d), released_on_reset=3, resets_seen=1, no cancel", before, count("K") + count("B"));
+      { int n = 0; for (const char *q = lg; (q = strstr(q, "USB device reset")); q++) n++; EXPECT(n == 1, "reset: logged exactly once (%d line) although many ticks followed", n); }
+      /* two resets between two ticks = one forget, both generations counted */
+      hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 20); rg += 2; trun(&j, 20);
+      EXPECT(j.resets_seen == 3 && !j.hold_key[0] && j.released_on_reset == 4, "reset: two resets between ticks = one forget (released_on_reset 4), resets_seen counts both generations (3)");
+      /* reconnect: the guest configured again, normal Hold works again and keyup is balanced within the new epoch */
+      hv_inject_command(&j, "keydown b", T, m, sizeof m); trun(&j, 50); hv_inject_command(&j, "keyup b", T, m, sizeof m); trun(&j, 50);
+      EXPECT(count("K48v") == 1 && count("K48^") == 1 && j.hold_key[0] == 0 && j.resets_seen == 3, "reset: after the reset a new keydown/keyup works (reconnect), no further reset seen");
+      /* a keyup after the reset for a key forgotten by it is a no-op and sends no stray UP */
+      hv_inject_command(&j, "keydown c", T, m, sizeof m); trun(&j, 20); rg++; trun(&j, 20); int k1 = count("K"); hv_inject_command(&j, "keyup c", T, m, sizeof m); trun(&j, 20);
+      EXPECT(count("K") == k1 && count("K46^") == 0, "reset: keyup of a key the reset already forgot sends no stray UP");
+      /* abort after a reset: nothing left to release, nothing sent */
+      hv_inject_command(&j, "keydown d", T, m, sizeof m); trun(&j, 20); rg++; trun(&j, 20); int k2 = count("K"); hv_inject_command(&j, "abort", T, m, sizeof m); trun(&j, 20);
+      EXPECT(count("K") == k2 && !hv_inject_busy(&j), "reset: abort after a reset sends nothing (the held list is already empty)");
+      /* abort BEFORE the next tick sees the reset: the UP goes out (harmless on the fresh controller), then the tick sees the new generation with nothing held */
+      hv_inject_command(&j, "keydown e", T, m, sizeof m); trun(&j, 20); rg++; hv_inject_command(&j, "abort", T, m, sizeof m); trun(&j, 20);
+      EXPECT(count("K18^") == 1 && j.hold_key[0] == 0 && !hv_inject_busy(&j), "reset: abort racing the reset (before the poll) releases once; the later poll finds nothing held (benign extra UP on the new controller)"); }
+    { /* tap in flight during a reset: DOWN sent, never delivered (the reset discarded it) */
+      rgfresh(&j, -1, 1); hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 30);
+      EXPECT(j.active && j.phase == 5 && count("K28v") == 1, "tap/reset: setup, DOWN sent and waiting for its report");
+      rg++; trun(&j, 20);
+      EXPECT(!hv_inject_busy(&j) && j.tap_reset_cancelled == 1 && ncancel == 0 && count("K28^") == 0 && j.tap_undelivered == 0 && j.released_on_reset == 0 && strstr(lg, "tap in flight is cancelled"), "tap/reset: tap cancelled by the reset (counted tap_reset_cancelled=1), no UP, no cancel call, not counted as a delivery failure, injector free");
+      trun(&j, 400); EXPECT(j.tap_undelivered == 0 && j.tap_recovered_cancel == 0 && ncancel == 0, "tap/reset: the old 100 ms detector does not fire afterwards");
+      klag = 0; hv_inject_command(&j, "key tab", T, m, sizeof m); trun(&j, 300);
+      EXPECT(j.tap_ok == 1 && count("K15v") == 1 && count("K15^") == 1, "tap/reset: reconnect, the next tap is a normal delivered tap"); }
+    { /* tap in flight in HOLD mode: held shift is forgotten too, the tap does not send its UP afterwards */
+      rgfresh(&j, -1, 1); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20); hv_inject_command(&j, "key a", T, m, sizeof m); trun(&j, 30); int b4 = count("K");
+      rg++; trun(&j, 400);
+      EXPECT(count("K") == b4 && j.tap_reset_cancelled == 1 && j.released_on_reset == 1 && !hv_inject_busy(&j) && ncancel == 0, "hold+tap/reset: shift forgotten, tap cancelled, no UP of either key sent"); }
+    { /* default behaviour: no tap mode, no reset hook -> exactly as before; hook present but default mode: an idle reset sends nothing */
+      fresh(&j); hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 200);
+      EXPECT(!strncmp(ev, "K28v@", 5) && strstr(ev, ";K28^@") && count("K") == 2 && j.reset_gen == NULL && j.resets_seen == 0, "default: no tap, no hooks: key enter = down 40 ms up (unchanged), reset polling inactive");
+      fresh(&j); rg = 9; hv_inject_set_reset_gen(&j, rgh, NULL); hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 200); rg++; run(&j, 1, 100);
+      EXPECT(count("K") == 2 && keys_balanced(ev) && j.resets_seen == 1 && j.released_on_reset == 0 && j.tap == 0, "default: with the hook (runner wiring) but no G7_INJECT_TAP, a normal key still balances and an idle reset sends nothing");
+      fresh(&j); rg = 9; hv_inject_set_reset_gen(&j, rgh, NULL); hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 20); rg++; run(&j, 1, 200);
+      EXPECT(count("K28v") == 1 && count("K28^") == 0 && !hv_inject_busy(&j), "default: a fixed-timing key in flight during a reset is dropped without UP (the reset released it on the guest side; not a stuck key)");
+      fresh(&j); hv_inject_set_reset_gen(&j, NULL, NULL); hv_inject_command(&j, "click 960 397", T, m, sizeof m); run(&j, 1, 3000); EXPECT(count("B0v") == 1 && count("B0^") == 1, "default: click unchanged with the hook cleared again"); }
+    /* ---- runner exit: bounded wait for the UP reports ---- */
+    { /* delivered at once (guest consumes) */
+      rgfresh(&j, 0, 1); hv_inject_set_key_delivery(&j, hq, hd2, hc, NULL); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20); hd_deliver_at = 3; kd = 0;
+      int64_t t0 = wall_ms(); int r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS); int64_t dt = wall_ms() - t0;
+      EXPECT(r == 1 && j.exit_released_delivered == 1 && j.exit_released_abandoned == 0 && count("K42^") == 1 && dt < 100 && strstr(lg, "delivered to the guest buffer"), "exit: UP delivered -> returns 1 after %lld ms, counted delivered, logged", (long long)dt); }
+    { /* never delivered: waits at most the bound (200 ms), abandons, counts */
+      rgfresh(&j, 0, 1); hv_inject_set_key_delivery(&j, hq, hd2, hc, NULL); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20); hd_deliver_at = 0;
+      int64_t t0 = wall_ms(); int r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS); int64_t dt = wall_ms() - t0;
+      EXPECT(r == 0 && j.exit_released_abandoned == 1 && j.exit_released_delivered == 0 && count("K42^") == 1 && dt >= 190 && dt < 400 && strstr(lg, "ABANDONED"), "exit: never delivered -> abandoned after %lld ms (bound %d), UP still sent once, counted, logged", (long long)dt, HV_INJECT_RELEASE_WAIT_MS);
+      /* a request for more than the constant is clamped; 0 = no wait */
+      rgfresh(&j, 0, 1); hv_inject_set_key_delivery(&j, hq, hd2, hc, NULL); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20);
+      t0 = wall_ms(); hv_inject_release_all_wait(&j, 60000); dt = wall_ms() - t0; EXPECT(dt < 400 && j.exit_released_abandoned == 1, "exit: a request of 60000 ms is clamped to the constant (took %lld ms)", (long long)dt);
+      rgfresh(&j, 0, 1); hv_inject_set_key_delivery(&j, hq, hd2, hc, NULL); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20);
+      t0 = wall_ms(); hv_inject_release_all_wait(&j, 0); dt = wall_ms() - t0; EXPECT(dt < 50 && j.exit_released_abandoned == 1 && count("K42^") == 1, "exit: max_wait 0 sends the UP and does not wait (%lld ms), counted abandoned", (long long)dt); }
+    { /* a controller reset during the wait: the queued reports are gone, stop waiting at once */
+      rgfresh(&j, 0, 1); hv_inject_set_key_delivery(&j, hq, hd2, hc, NULL); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20); hd_bump_at = 4;
+      int64_t t0 = wall_ms(); int r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS); int64_t dt = wall_ms() - t0;
+      EXPECT(r == 0 && j.exit_released_abandoned == 1 && dt < 100, "exit: controller reset during the wait -> abandoned at once (%lld ms), not the full bound", (long long)dt); }
+    { /* nothing held: nothing sent, no wait; no hooks: sent, unknown, no wait; reset before exit: nothing to release */
+      rgfresh(&j, 0, 1); int64_t t0 = wall_ms(); int r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS); EXPECT(r == -1 && wall_ms() - t0 < 50 && count("K") == 0 && j.exit_released_abandoned == 0 && j.exit_released_delivered == 0, "exit: nothing held -> no report, no wait, no counter");
+      tapfresh(&j, 0, 0); hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 20); t0 = wall_ms(); r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS);
+      EXPECT(r == -1 && wall_ms() - t0 < 50 && j.exit_released_unknown == 1 && count("K30^") == 1 && strstr(lg, "delivery unknown"), "exit: no hooks -> UP sent, outcome unknown, counted, no wait");
+      rgfresh(&j, 0, 1); hv_inject_set_key_delivery(&j, hq, hd2, hc, NULL); hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 20); int k0 = count("K"); rg++;
+      t0 = wall_ms(); r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS); EXPECT(r == -1 && wall_ms() - t0 < 50 && count("K") == k0 && j.released_on_reset == 1, "exit: a reset the tick had not seen yet is applied first: held list forgotten, no UP, no wait");
+      /* plain release_all never waits and keeps its old behaviour */
+      rgfresh(&j, 0, 1); hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 20); t0 = wall_ms(); hv_inject_release_all(&j); EXPECT(wall_ms() - t0 < 50 && count("K30^") == 1, "exit: hv_inject_release_all (old API) unchanged, no wait"); }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

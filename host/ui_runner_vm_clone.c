@@ -985,6 +985,7 @@ int main(int argc, char **argv) {
     screen_history_final();
     black_watch_final();
     frame_capture_final();   /* the picture of the last moment, before the machine is stopped */
+    if (g_inj_on) hv_inject_release_all(&g_inj);   /* keys / button the injector still holds (Tap/Hold experiment) are let go before the machine stops */
     if (!atomic_load(&g_exited)) hv_vm_stop();
     double ts = now();
     while (!atomic_load(&g_exited) && (now() - ts) * 1000 < (double)stop_wait_ms) usleep(2000);

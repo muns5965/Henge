@@ -224,9 +224,12 @@ static void tablet_tests(void) {
       EXPECT(x->dev[1].ctl.get_dev_desc >= 2 && x->dev[1].ctl.get_report_desc == 1 && x->dev[1].ctl.set_config == 1 && x->dev[1].ctl.set_protocol == 2 && x->dev[1].ctl.total == x->dev[1].ctl.get_dev_desc + x->dev[1].ctl.get_cfg_desc + x->dev[1].ctl.get_str_desc + x->dev[1].ctl.get_report_desc + x->dev[1].ctl.set_config + x->dev[1].ctl.set_idle + x->dev[1].ctl.set_protocol + x->dev[1].ctl.set_report + x->dev[1].ctl.get_report + x->dev[1].ctl.other,
              "tablet ep0 counters are its own and add up to the number of requests"); }
     /* ---- reports ---- */
+    EXPECT(hv_xhci_tablet_pending(x) == 0 && hv_xhci_tablet_pending(NULL) == 0, "tablet pending: 0 before any report");
     hv_xhci_tablet_abs(x, 0x4000, 0x2000);
+    EXPECT(hv_xhci_tablet_pending(x) == 1, "tablet pending: 1 after a position report is queued, until the guest has a buffer");
     { uint64_t b0 = g_post_in(x, 2, 0);
       hv_xhci_poll(x);
+      EXPECT(hv_xhci_tablet_pending(x) == 0, "tablet pending: 0 once the report was copied into the guest's buffer and the event posted");
       EXPECT(x->tab_delivered == 1 && gmem[b0] == 0 && gmem[b0 + 1] == 0x00 && gmem[b0 + 2] == 0x40 && gmem[b0 + 3] == 0x00 && gmem[b0 + 4] == 0x20 && gmem[b0 + 5] == 0 && gmem[b0 + 6] == 0xee,
              "absolute move to (0x4000, 0x2000): 6-byte report [buttons 0, X lo 00, X hi 40, Y lo 00, Y hi 20, wheel 0], 7th byte untouched");
       uint32_t ev[4]; int ok = 0; while (g_next_event(ev)) if (((ev[3] >> 10) & 0x3f) == TRB_TRANSFER_EVENT && ((ev[3] >> 16) & 0x1f) == TAB_DCI_IN && (ev[3] >> 24) == 2 && (ev[2] >> 24) == CC_SHORT_PACKET) ok++;

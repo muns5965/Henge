@@ -43,6 +43,9 @@ typedef struct HvInject {
     /* input paths: set by the runner from the machine it really built (default both 1). A path that is 0 makes key / click / dclick answer -2 (REJECTED) and nothing is queued or counted as sent. */
     int key_ok, mouse_ok; char key_why[96], mouse_why[96]; uint64_t rejected_no_path;
     int gw, gh; int space_note_w, space_note_h, space_note_dw, space_note_dh; uint64_t pos_lines;   /* guest pointer space (0 = unknown); the last pair announced; position report lines written */
+    /* OPT-IN (default OFF = the fixed settle as before): HV_INJECT_FAST=1 or hv_inject_set_fast(). When the caller also gave hv_inject_set_abs_pending(), an absolute move/click whose guest pointer feedback is NOT trustworthy
+       stops waiting the fixed settle time as soon as the tablet reports no queued report left (the xHCI has copied it into the guest's buffer and posted the transfer event); the fixed time stays the upper bound. A job with trusted feedback, strict mode or a re-send keeps the old timing. Finished key jobs also let the next queued job start in the same tick. */
+    int fast; int (*abs_pending)(void *ctx); void *abs_pending_ctx; int in_chain; uint64_t fast_early;
     unsigned stale_seen;               /* how many times hv_touch decided the guest pointer feedback is frozen (logged once each) */
 } HvInject;
 
@@ -56,6 +59,9 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now_ms);
 /* The pixel space of the guest's own pointer (what the feedback x,y is measured in; the display mode the guest was told). When it differs from the picture size the app sent with "display W H",
    targets are scaled into it, so the closed loop compares like with like. 0,0 / out of range = unknown: the app's picture size is used (as before). */
 void hv_inject_set_guest_space(HvInject *j, int w, int h);
+/* fast = 1: see HvInject.fast. pending(ctx) returns the number of tablet reports still queued on the host (0 = all handed to the guest); NULL = no early release. */
+void hv_inject_set_fast(HvInject *j, int on);
+void hv_inject_set_abs_pending(HvInject *j, int (*pending)(void *ctx), void *ctx);
 int hv_inject_busy(const HvInject *j);
 /* Android key NAME to Linux code (0 = unknown). Exposed for the test. */
 uint16_t hv_inject_key_code(const char *name);

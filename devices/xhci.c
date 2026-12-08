@@ -915,6 +915,8 @@ static void tab_queue(HvXhci *x, int dz) {
     }
 }
 
+unsigned hv_xhci_tablet_pending(const HvXhci *x) { return x ? (unsigned)(__atomic_load_n(&x->ttail, __ATOMIC_ACQUIRE) - __atomic_load_n(&x->thead, __ATOMIC_ACQUIRE)) : 0; }
+
 static void tab_flush(HvXhci *x) { hv_machine_wake(x->m); }
 
 void hv_xhci_tablet_abs(HvXhci *x, int ax, int ay) {

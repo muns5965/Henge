@@ -40,6 +40,7 @@ void hv_inject_init(HvInject *j, const HvInputSink *sink, void (*log)(void *, co
     if (sink) j->sink = *sink;
     j->log = log; j->log_ctx = log_ctx; j->dw = 1920; j->dh = 1080;
     j->key_ok = j->mouse_ok = 1;
+    { const char *e = getenv("HV_INJECT_FAST"); if (!e || !e[0]) e = getenv("G7_INJECT_FAST"); j->fast = e && e[0] && strcmp(e, "0"); }   /* G7_INJECT_FAST: the clone runner scrubs every HV_* variable before this runs */
     hv_touch_init(&j->touch, sink);
     hv_touch_set_display(&j->touch, j->dw, j->dh);
     hv_touch_set_view(&j->touch, 0, 0, (float)(j->dw - 1), (float)(j->dh - 1));   /* view pixels = guest pixels: x maps to x */
@@ -73,6 +74,20 @@ void hv_inject_set_guest_space(HvInject *j, int w, int h) {
     if (j->gw == w && j->gh == h) return;
     j->gw = w; j->gh = h;
     apply_space(j);
+}
+
+void hv_inject_set_fast(HvInject *j, int on) { j->fast = on ? 1 : 0; }
+void hv_inject_set_abs_pending(HvInject *j, int (*pending)(void *ctx), void *ctx) { j->abs_pending = pending; j->abs_pending_ctx = ctx; }
+
+/* The settle wait of an absolute report is over early only in the opt-in fast mode, for a first send (no re-send yet), without strict mode, when the guest's feedback cannot be judged anyway (so the old
+   code would have gone ahead after the fixed time without checking) and the host has nothing left queued for the guest. Anything else: the old fixed/backed-off time. */
+static int abs_settle_early(HvInject *j) {
+    if (!j->fast || !j->abs_pending || j->strict || j->abs_retry) return 0;
+    HvTouchDiag d; hv_touch_diag(&j->touch, &d);
+    if (d.pointer_confirmed && !d.feedback_stale) return 0;
+    if (j->abs_pending(j->abs_pending_ctx) != 0) return 0;
+    j->fast_early++;
+    return 1;
 }
 
 static int push(HvInject *j, const HvInjectJob *job) {
@@ -244,7 +259,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         }
     }
     if (j->abs_job && c->kind == J_MOVE && j->phase == 3) {   /* absolute move: judged after the settle time, with the same re-send rule as a click (backoff, checked return, deadline) */
-        if (now - j->phase_ms < ((int64_t)HV_INJECT_ABS_SETTLE_MS << (j->abs_retry < 5 ? j->abs_retry : 5))) return;
+        if (now - j->phase_ms < ((int64_t)HV_INJECT_ABS_SETTLE_MS << (j->abs_retry < 5 ? j->abs_retry : 5)) && !abs_settle_early(j)) return;
         HvTouchDiag md; hv_touch_diag(&j->touch, &md);
         int tw = j->gw > 0 ? j->gw : j->dw, th = j->gh > 0 ? j->gh : j->dh;
         double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
@@ -272,6 +287,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         } else if (now - j->phase_ms >= HV_INJECT_KEY_MS) {
             for (int i = c->ncodes - 1; i >= 0; i--) { if (j->sink.key) j->sink.key(c->codes[i], 0); j->held_key[i] = 0; j->keys_up++; say(j, "key up code %u", c->codes[i]); }
             finish(j);
+            if (j->fast && !j->in_chain && j->qhead != j->qtail) { j->in_chain = 1; hv_inject_tick(j, known, px, py, now); j->in_chain = 0; }   /* the next queued job starts now, not one loop pass later */
         }
         return;
     }
@@ -324,7 +340,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     }
     case 2:
         if (j->abs_wait) {
-            if (now - j->phase_ms < ((int64_t)HV_INJECT_ABS_SETTLE_MS << (j->abs_retry < 5 ? j->abs_retry : 5))) break;   /* 20, 40, 80 ... 640 ms: a stalled guest is not flooded with position reports */
+            if (now - j->phase_ms < ((int64_t)HV_INJECT_ABS_SETTLE_MS << (j->abs_retry < 5 ? j->abs_retry : 5)) && !abs_settle_early(j)) break;   /* 20, 40, 80 ... 640 ms: a stalled guest is not flooded with position reports */
             /* the report is ordered before the button (one FIFO), but the guest may not have moved yet (a stalled device lock can take seconds). With trustworthy guest feedback that disagrees,
                the position is re-sent every settle interval until the arrive deadline; the click only goes once the feedback agrees. Without feedback nothing can be checked (unchanged behaviour). */
             HvTouchDiag ad; hv_touch_diag(&j->touch, &ad);

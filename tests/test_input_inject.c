@@ -22,6 +22,7 @@ static void bt(int b, int d) { char s[48]; snprintf(s, sizeof s, "B%d%c(%d,%d)@%
 static void lgf(void *c, const char *l) { (void)c; if (strlen(lg) + strlen(l) + 2 >= sizeof lg) return; strcat(lg, l); strcat(lg, "\n"); }
 static void run(HvInject *j, int feedback, int ms) { for (int i = 0; i < ms / 5; i++) { hv_inject_tick(j, feedback, gx, gy, T); T += 5; } }
 static void fresh(HvInject *j) { HvInputSink s = {k, mv, bt, NULL, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; }
+static int fpend(void *c) { return *(int *)c; }
 static int count(const char *needle) { int n = 0; for (const char *p = ev; (p = strstr(p, needle)); p++) n++; return n; }
 
 int main(void) {
@@ -226,6 +227,26 @@ int main(void) {
     fresh(&j); abs_present = 1; { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; hv_inject_init(&j, &sa, lgf, NULL); lg[0] = 0; nev = 0; ev[0] = 0; gx = gy = 10; }
     hv_inject_command(&j, "click 960 540", T, m, sizeof m); run(&j, 1, 600);
     EXPECT(strstr(lg, "INPUT-POS at_button_down:") && strstr(lg, "path=absolute"), "absolute path: the position line names the path");
+    /* opt-in fast mode (HV_INJECT_FAST / hv_inject_set_fast): early release of the fixed 20 ms settle only without trusted guest feedback and with no tablet report left queued; default unchanged */
+    { static int pend;
+      HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; long long ta, tb; const char *p;
+#define SETTLE_RUN(fastv, pendv, fb, setcb) do { abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); j.fast = (fastv); if (setcb) hv_inject_set_abs_pending(&j, fpend, &pend); pend = (pendv); hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; run(&j, (fb), 300); \
+        ta = tb = -1; if ((p = strstr(ev, "A("))) sscanf(strchr(p, '@'), "@%lld", &ta); if ((p = strstr(ev, "B0v("))) sscanf(strchr(p, '@'), "@%lld", &tb); } while (0)
+      SETTLE_RUN(0, 0, 0, 1); EXPECT(ta > 0 && tb - ta >= HV_INJECT_ABS_SETTLE_MS, "default: button waits the fixed settle after the position report (%lld ms)", tb - ta);
+      SETTLE_RUN(1, 0, 0, 1); EXPECT(ta > 0 && tb >= ta && tb - ta < HV_INJECT_ABS_SETTLE_MS && count("B0v") == 1 && j.fast_early >= 1, "fast, no feedback, nothing pending: button goes before the fixed settle (%lld ms), once", tb - ta);
+      { const char *a = strstr(ev, "A("), *b = strstr(ev, "B0v("); EXPECT(a && b && a < b, "fast: position report still precedes the button"); }
+      SETTLE_RUN(1, 1, 0, 1); EXPECT(tb - ta >= HV_INJECT_ABS_SETTLE_MS, "fast but a report is still queued: full settle kept (%lld ms)", tb - ta);
+      SETTLE_RUN(1, 0, 0, 0); EXPECT(tb - ta >= HV_INJECT_ABS_SETTLE_MS, "fast without a pending callback: full settle kept (%lld ms)", tb - ta);
+      SETTLE_RUN(1, 0, 1, 1); EXPECT(tb - ta >= HV_INJECT_ABS_SETTLE_MS, "fast but the guest feedback is trusted: old timing and feedback check kept (%lld ms)", tb - ta);
+      abs_present = 1; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_set_abs_pending(&j, fpend, &pend); pend = 0; j.fast = 1; hv_inject_command(&j, "strict on", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; run(&j, 0, 300);
+      EXPECT(j.fast_early == 0, "fast + strict: no early release");
+      setenv("HV_INJECT_FAST", "1", 1); fresh(&j); EXPECT(j.fast == 1, "HV_INJECT_FAST=1 turns fast on"); setenv("HV_INJECT_FAST", "0", 1); fresh(&j); EXPECT(j.fast == 0, "HV_INJECT_FAST=0 leaves it off"); unsetenv("HV_INJECT_FAST"); fresh(&j); EXPECT(j.fast == 0, "default is off");
+      /* key jobs back to back */
+      fresh(&j); hv_inject_command(&j, "key left", T, m, sizeof m); hv_inject_command(&j, "key right", T, m, sizeof m); run(&j, 1, 400);
+      { long long u1 = -1, d2 = -1; if ((p = strstr(ev, "K105^"))) sscanf(strchr(p, '@'), "@%lld", &u1); if ((p = strstr(ev, "K106v"))) sscanf(strchr(p, '@'), "@%lld", &d2); EXPECT(u1 > 0 && d2 > u1, "default: next key starts after the previous key up (up@%lld down@%lld)", u1, d2); }
+      fresh(&j); j.fast = 1; hv_inject_command(&j, "key left", T, m, sizeof m); hv_inject_command(&j, "key right", T, m, sizeof m); run(&j, 1, 400);
+      { long long u1 = -1, d2 = -1; if ((p = strstr(ev, "K105^"))) sscanf(strchr(p, '@'), "@%lld", &u1); if ((p = strstr(ev, "K106v"))) sscanf(strchr(p, '@'), "@%lld", &d2); EXPECT(u1 > 0 && d2 == u1 && count("K") == 4 && strstr(ev, "K105^") < strstr(ev, "K106v"), "fast: next key starts in the same tick as the previous key up, order kept (up@%lld down@%lld)", u1, d2); }
+    }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

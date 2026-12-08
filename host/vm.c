@@ -1152,6 +1152,8 @@ static int use_tablet(void) {
     return g_path_tablet = tablet_pointer();
 }
 /* The injector's absolute path (only wired when the USB tablet is the pointer): guest pixel x,y of a dw x dh display -> the tablet's 0..0x7fff space in one report. */
+unsigned hv_vm_tablet_pending(void) { return board.usb ? hv_xhci_tablet_pending(board.usb) : 0; }
+
 int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
     if (!use_tablet() || dw < 2 || dh < 2) return 0;
     x = x < 0 ? 0 : x > dw - 1 ? dw - 1 : x;

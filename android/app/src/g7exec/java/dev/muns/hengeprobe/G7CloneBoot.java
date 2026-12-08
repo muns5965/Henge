@@ -151,6 +151,7 @@ public final class G7CloneBoot {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
         lagfxEnv(pb.environment(), c);
         lockEnv(pb.environment());
+        pb.environment().remove("G7_INJECT_FAST"); if (G7CloneBoot.injectFast) pb.environment().put("G7_INJECT_FAST", "1");
         // The Turnip runner needs libadrenotools.so from its own folder; a process started with exec does not search the app's native library directory (device log: CANNOT LINK EXECUTABLE ... libadrenotools.so not found).
         if (!c.isEmpty() && (c.get(0).endsWith("/" + LIB_NAME_TU) || c.get(0).endsWith("/" + LIB_NAME_NET_TU))) {
             pb.environment().put("LD_LIBRARY_PATH", new File(c.get(0)).getParent());
@@ -235,6 +236,8 @@ public final class G7CloneBoot {
     static volatile int capturePassPreset = 0;
     /** Performance experiment, default OFF: the library writes capture files on a worker (LAGFX_CAPTURE_ASYNC=1). Its own queue limits (48 MiB per exec, 64 MiB queued) are below the capture budgets, so they are raised with it. */
     static volatile boolean captureAsync = false;
+    /** G7_INJECT_FAST=1 (input experiment, default OFF): the injector ends the absolute-move settle early when nothing is queued for the guest, and starts the next key job in the same tick. */
+    static volatile boolean injectFast = false;
     /** "lo-hi" for a valid preset index (closed range, lo >= 1, lo <= hi), else null (= no window). */
     static String capturePassValue(int preset) {
         if (preset <= 0 || preset >= CAPTURE_PASS_RANGES.length) return null;

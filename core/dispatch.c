@@ -32,7 +32,10 @@ void hv_flush_blocks(HvMachine *m) {
     }
     m->stats.block_flushes++;
     m->stats.flushed_blocks += (uint64_t)m->nblocks; /* what this drops, to tell a code region too small for the working set (every flush drops a full region) from other causes */
-    m->stats.flushed_words += (uint64_t)m->jit.used;
+    { /* hv_jit_reserve adds to `used` even when it refuses (the region is then full), so used can read past the end: count what was really handed out */
+        size_t cap = m->jit.limit && m->jit.limit < m->jit.capacity ? m->jit.limit : m->jit.capacity;
+        m->stats.flushed_words += (uint64_t)(m->jit.used < cap ? m->jit.used : cap);
+    }
     /* g7-jit2: what was live (published, direct size) against what was reserved (flushed_words), per flush. Under tr_mu. */
     m->stats.live_words_at_flush_sum += m->stats.epoch_live_words;
     if (m->stats.epoch_live_words > m->stats.live_words_at_flush_max) m->stats.live_words_at_flush_max = m->stats.epoch_live_words;
@@ -153,6 +156,17 @@ static void note_flush_request(HvMachine *m, uint64_t *cause) {
     if (__atomic_load_n(&m->stw_active, __ATOMIC_RELAXED)) __atomic_add_fetch(&m->stats.flush_req_during_stw, 1, __ATOMIC_RELAXED);
 }
 
+/* g7-jit4 (additive, --stats only): what each published block was relative to earlier ones (core/jitstats.h hv_jstat_classify), and
+   how the dispatcher's chain() ended. Written under tr_mu (classes) or with relaxed atomics (chain). */
+static uint64_t jstat_class[HV_JCLASS_N];
+static struct {
+    uint64_t same, xpage_ok, xpage_addend_mismatch, xpage_busy_or_stale, site_out_of_range, cond_not_retargeted;
+} chain_ct;
+#define CHAIN_COUNT(f) do { if (m->stats_interval) __atomic_add_fetch(&chain_ct.f, 1, __ATOMIC_RELAXED); } while (0)
+
+/* g7-jit4 (--stats only): how a dispatcher lookup was answered. One record per CPU on its own cache lines, written only by that CPU's thread. */
+static struct { uint64_t jc_hit, hash_hit; char pad[112]; } __attribute__((aligned(128))) lk_ct[HV_MAX_CPUS];
+
 /* Exact "translated before" set (HV_STATS_EXACT=<thousands of entries>), and the hashed bitmaps; both under tr_mu. */
 static HvJstatExact jstat_exact;
 static int jstat_exact_on = -1;
@@ -169,13 +183,17 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     uint32_t j = (uint32_t)((va >> 2) ^ (va >> 18) ^ ((uint64_t)flags << 13)) & ((1u << HV_JC_BITS) - 1);
     __typeof__(cpu->pc_state->jc[0]) *jc = cpu->pc_state->jc;
     HvBlock *c = jc[j].va == va ? jc[j].b : NULL;
-    if (c && c->pa == pa && c->flags == flags && c->ram->page_gen[c->pg] == c->gen) return c;
+    if (c && c->pa == pa && c->flags == flags && c->ram->page_gen[c->pg] == c->gen) {
+        if (m->stats_interval) lk_ct[cpu->index % HV_MAX_CPUS].jc_hit++;
+        return c;
+    }
     uint32_t h = hash_of(va, pa, flags);
     HvRam *ram = hv_ram_lookup(m, pa);
     uint64_t pg = (pa - ram->pa) >> HV_TLB_PAGE_BITS;
     uint32_t gen = __atomic_load_n(&ram->page_gen[pg], __ATOMIC_ACQUIRE);
     HvBlock *b = find(m, h, va, pa, flags, gen);
     if (b) {
+        if (m->stats_interval) lk_ct[cpu->index % HV_MAX_CPUS].hash_hit++;
         jc[j].va = va, jc[j].b = b;
         return b;
     }
@@ -295,9 +313,11 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
         m->stats.published_words += placed_words;
         m->stats.epoch_live_words += placed_words;
         /* Was this code translated before? Hashed bitmaps (never cleared, no page generation), so approximate. */
-        static uint64_t seen_va[HV_JSTAT_BITMAP_WORDS], seen_vapa[HV_JSTAT_BITMAP_WORDS];
+        static uint64_t seen_va[HV_JSTAT_BITMAP_WORDS], seen_vapa[HV_JSTAT_BITMAP_WORDS], seen_pa_nf[HV_JSTAT_BITMAP_WORDS], seen_va_x[HV_JSTAT_BITMAP_WORDS];
         int again_va = hv_jstat_bitmap_test_set(seen_va, hv_jstat_hash_va(va, flags));
         int again_vapa = hv_jstat_bitmap_test_set(seen_vapa, hv_jstat_hash_vapa(va, pa, flags));
+        jstat_class[hv_jstat_classify(hv_jstat_bitmap_test_set(seen_va_x, hv_jstat_hash_va_x(va, flags)), again_vapa,
+                                      hv_jstat_bitmap_test_set(seen_pa_nf, hv_jstat_hash_vapa_nf(va, pa)))]++; /* not again_va: that hash mixes flags into low VA bits, see jitstats.h */
         if (again_va) m->stats.retrans_va++;
         if (again_vapa) m->stats.retrans_vapa++;
         if (again_vapa) m->stats.retranslation_ticks += emit_ticks;
@@ -801,6 +821,21 @@ static void print_stats(HvCpu *cpu, int force) {
                         (unsigned long long)s->exact_again_same_gen, (unsigned long long)s->exact_again_new_gen, (unsigned long long)s->exact_bitmap_false,
                         (unsigned long long)s->exact_gap[0], (unsigned long long)s->exact_gap[1], (unsigned long long)s->exact_gap[2], (unsigned long long)s->exact_gap[3], (unsigned long long)s->exact_gap[4]);
         }
+        {
+            uint64_t jh = 0, hh = 0;
+            for (int i = 0; i < HV_MAX_CPUS; i++) jh += lk_ct[i].jc_hit, hh += lk_ct[i].hash_hit;
+            fprintf(stderr, "  g7-jit4 dispatcher lookups: front cache (jc) hits %llu, block hash hits %llu, translated %llu (%.1f%% of lookups hit the front cache)\n", (unsigned long long)jh,
+                    (unsigned long long)hh, (unsigned long long)s->translations, 100.0 * (double)jh / (double)(jh + hh + s->translations + 1));
+        }
+        fprintf(stderr, "  g7-jit4 published blocks by kind (approximate): new %llu, same key again %llu, same code other state flags %llu, same VA+flags other PA %llu\n",
+                (unsigned long long)jstat_class[HV_JCLASS_NEW], (unsigned long long)jstat_class[HV_JCLASS_AGAIN], (unsigned long long)jstat_class[HV_JCLASS_FLAGS_ONLY],
+                (unsigned long long)jstat_class[HV_JCLASS_OTHER_PA]);
+        fprintf(stderr, "  g7-jit4 exits emitted (every emit): same-page slot %llu, other-page slot %llu, other page unchained %llu, no slot left %llu, indirect %llu, returns by table %llu; "
+                        "chain(): same-page %llu, other-page %llu (refused: addend %llu, busy or stale %llu), B out of range %llu, cond not retargeted %llu\n",
+                (unsigned long long)hv_xit_stats.same_page, (unsigned long long)hv_xit_stats.xpage_chain, (unsigned long long)hv_xit_stats.xpage_nochain,
+                (unsigned long long)hv_xit_stats.no_slot, (unsigned long long)hv_xit_stats.indirect, (unsigned long long)hv_xit_stats.returns,
+                (unsigned long long)chain_ct.same, (unsigned long long)chain_ct.xpage_ok, (unsigned long long)chain_ct.xpage_addend_mismatch,
+                (unsigned long long)chain_ct.xpage_busy_or_stale, (unsigned long long)chain_ct.site_out_of_range, (unsigned long long)chain_ct.cond_not_retargeted);
         fprintf(stderr, "  cache drops/s: full %.0f, ASID %.0f, user VA %.0f, kernel VA %.0f, code %.0f (whole user half %.0f, filter full %.0f, big user range %.0f)\n", RATE(reset_why[0]),
                 RATE(reset_why[1]), RATE(reset_why[2]), RATE(reset_why[3]), RATE(reset_why[4]), RATE(reset_why[5]), RATE(reset_why[6]), RATE(reset_why[7]));
         { /* block hash health: chain lengths and how much of it is stale */
@@ -931,10 +966,14 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
            check names, and not a stale one (see hv_invalidate_code). */
         uint64_t page_pa = b->pa & ~((1ull << HV_TLB_PAGE_BITS) - 1);
         uint64_t host = (uint64_t)(uintptr_t)(b->ram->host + (page_pa - b->ram->pa));
-        if (host - (b->va & ~((1ull << HV_TLB_PAGE_BITS) - 1)) != xa) return;
+        if (host - (b->va & ~((1ull << HV_TLB_PAGE_BITS) - 1)) != xa) {
+            CHAIN_COUNT(xpage_addend_mismatch);
+            return;
+        }
         pthread_mutex_lock(&m->tr_mu);
         if (__atomic_load_n(&b->ram->page_gen[b->pg], __ATOMIC_ACQUIRE) != b->gen || m->slot_xpa[idx]) {
             pthread_mutex_unlock(&m->tr_mu);
+            CHAIN_COUNT(xpage_busy_or_stale);
             return;
         }
         m->slot_xpa[idx] = page_pa | 1;
@@ -946,7 +985,10 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
             uint32_t insn = 0x14000000u | (uint32_t)(off & 0x3ffffff);
             hv_jit_write(&m->jit, site, &insn, 4);
             hv_jit_finish(&m->jit, site, 1);
+        } else {
+            CHAIN_COUNT(site_out_of_range);
         }
+        CHAIN_COUNT(xpage_ok);
         m->stats.chained++;
         if (m->stats_interval) m->stats.xchained++;
         pthread_mutex_unlock(&m->tr_mu);
@@ -960,6 +1002,8 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
         uint32_t insn = 0x14000000u | (uint32_t)(off & 0x3ffffff);
         hv_jit_write(&m->jit, site, &insn, 4);
         hv_jit_finish(&m->jit, site, 1);
+    } else {
+        CHAIN_COUNT(site_out_of_range);
     }
     uint32_t *cond = m->slot_cond[idx];
     if (cond) { /* the conditional branch to that stub, too */
@@ -967,8 +1011,11 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
         if (hv_branch_retarget(&insn, b->code - cond)) {
             hv_jit_write(&m->jit, cond, &insn, 4);
             hv_jit_finish(&m->jit, cond, 1);
+        } else {
+            CHAIN_COUNT(cond_not_retargeted);
         }
     }
+    CHAIN_COUNT(same);
     m->stats.chained++;
 }
 

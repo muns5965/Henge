@@ -33,6 +33,29 @@ static inline uint32_t hv_jstat_hash_va(uint64_t va, uint32_t flags) {
 static inline uint32_t hv_jstat_hash_vapa(uint64_t va, uint64_t pa, uint32_t flags) {
     return (uint32_t)((((va >> 2) ^ flags) * 0x9e3779b97f4a7c15ull ^ pa * 0xc2b2ae3d27d4eb4full) >> 40);
 }
+/* hv_jstat_hash_va above XORs the flags into the low bits of the instruction index before it multiplies, so (VA, flags) and
+   (VA ^ 4 * (f1 ^ f2), the other flags) hash alike: two different blocks 4 or 8 bytes apart under different state flags look
+   like one, and retrans_va counts a first translation as "again" (tests/test_jit_counters.c measures it). It is kept bit for bit
+   because the figures of earlier runs were made with it; the classification below uses this one, which keeps them apart. */
+static inline uint32_t hv_jstat_hash_va_x(uint64_t va, uint32_t flags) {
+    return (uint32_t)(((va >> 2) * 0x9e3779b97f4a7c15ull ^ (uint64_t)flags * 0xc2b2ae3d27d4eb4full) >> 40);
+}
+/* g7-jit4 (additive): the same (VA, PA) without the flags, to tell "translated again only because the state flags differ" (FP/SIMD
+   trap, SP select, PAN: the same code twice) from the other repeats. The existing two hashes above are untouched. */
+static inline uint32_t hv_jstat_hash_vapa_nf(uint64_t va, uint64_t pa) {
+    return (uint32_t)(((va >> 2) * 0x9e3779b97f4a7c15ull ^ pa * 0xc2b2ae3d27d4eb4full) >> 40);
+}
+/* What a block just published is, given what the three bitmaps said BEFORE it was added (each is a "was already set"):
+   again_va = (VA, flags) seen; again_vapa = (VA, PA, flags) seen; seen_pa = (VA, PA) seen under any flags.
+   Exclusive, checked in this order. All approximate the way the bitmaps are (no false negatives). */
+enum { HV_JCLASS_NEW, HV_JCLASS_AGAIN, HV_JCLASS_FLAGS_ONLY, HV_JCLASS_OTHER_PA, HV_JCLASS_N };
+static inline int hv_jstat_classify(int again_va, int again_vapa, int seen_pa) {
+    if (again_vapa) return HV_JCLASS_AGAIN;      /* same key again: a flush, a changed page, or a lost race */
+    if (seen_pa) return HV_JCLASS_FLAGS_ONLY;    /* same code at the same place, other state flags */
+    if (again_va) return HV_JCLASS_OTHER_PA;     /* the same VA and flags now backed by another physical page */
+    return HV_JCLASS_NEW;
+}
+
 /* 1 if the bit was already set; sets it. */
 static inline int hv_jstat_bitmap_test_set(uint64_t *bm, uint32_t h) {
     int was = (int)(bm[h >> 6] >> (h & 63) & 1);

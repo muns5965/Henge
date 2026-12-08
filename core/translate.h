@@ -58,4 +58,17 @@ uint32_t hv_translate_last_words(void);
 
 int hv_branch_retarget(uint32_t *w, int64_t off);
 
+/* g7-jit4 (additive diagnostics, no behaviour): how the direct-branch exits of translated blocks were emitted, counted when a
+   block is EMITTED (translation time: every emit counts, duplicates and blocks lost to a flush included; nothing runs at guest
+   speed). Relaxed atomics; read by the --stats line and by tests/test_jit_chain.c. */
+typedef struct HvXitStats {
+    uint64_t same_page;      /* direct exit to the block's own 16 KB page: gets a chain slot */
+    uint64_t xpage_chain;    /* direct exit to another page with a mapping check: gets a chain slot (slot_xa != 0) */
+    uint64_t xpage_nochain;  /* direct exit to another page the translator could not map now (or HV_NO_XCHAIN, no_ijc): looked up by VA every time */
+    uint64_t no_slot;        /* wanted a slot, none left until the next flush (max_slots): looked up by VA every time */
+    uint64_t indirect;       /* BR/BLR and returns that miss the return table: indirect-branch cache */
+    uint64_t returns;        /* RET through the return-address table (use_ras) */
+} HvXitStats;
+extern HvXitStats hv_xit_stats;
+
 #endif

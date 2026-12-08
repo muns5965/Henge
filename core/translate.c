@@ -390,6 +390,9 @@ static int use_xjump(void) {
     return v;
 }
 
+HvXitStats hv_xit_stats;
+#define XIT_COUNT(f) __atomic_add_fetch(&hv_xit_stats.f, 1, __ATOMIC_RELAXED)
+
 static void put_branch_exit(Emit *e, uint64_t target, int plain) {
     int check = !(plain && (target > e->cur_pc || plain == 2) && !check_exits_always());
     int p0 = e->in_cold;
@@ -400,6 +403,11 @@ static void put_branch_exit(Emit *e, uint64_t target, int plain) {
     if (same_page || xa) {
         slot_index = __atomic_fetch_add(&e->m->nslots, 1, __ATOMIC_RELAXED); /* translations run in parallel */
         if (slot_index >= e->m->max_slots) slot_index = ~0u; /* out of slots until the next flush: no chaining */
+        if (slot_index == ~0u) XIT_COUNT(no_slot);
+        else if (same_page) XIT_COUNT(same_page);
+        else XIT_COUNT(xpage_chain);
+    } else {
+        XIT_COUNT(xpage_nochain);
     }
     if (slot_index == ~0u) {
         /* Another page may be remapped under us, so look it up by VA instead of chaining. */
@@ -868,6 +876,7 @@ static void translate_branch_reg(Emit *e, uint32_t insn, uint64_t pc) {
     int rn = (insn >> 5) & 0x1f;
     if (opc == 2 && ((insn >> 11) & 0x1f) == 1) rn = 30; /* RETAA, RETAB: the Rn field is all ones, the target is x30 */
     if (opc == 2 && rn == 30 && use_ras(e)) { /* RET, the usual way out of a function */
+        XIT_COUNT(returns);
         put_return(e);
         return;
     }
@@ -877,6 +886,7 @@ static void translate_branch_reg(Emit *e, uint32_t insn, uint64_t pc) {
         if (use_ras(e)) put_call(e, pc + 4);
         else put_lit(e, 30, pc + 4);
     }
+    XIT_COUNT(indirect);
     put_ijc_jump(e, 1);
 }
 

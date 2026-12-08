@@ -266,6 +266,7 @@ int hv_cow_open_fds(HvCow **out, int base_fd, int overlay_fd, int lock_fd, uint6
     if (flock(lfd, LOCK_EX | LOCK_NB) != 0) { e = errno; goto fail; }   /* the COW paths fail CLOSED on any lock error (the raw hv_disk_open keeps its older tolerance for file systems without flock) */
     if (full_pread(ofd, h, sizeof h, 0) != 0 || memcmp(h, HDR_MAGIC, 8) != 0 || get32(h + HDR_CRC_AT) != crc32_of(h, HDR_CRC_AT) || get32(h + 8) != HV_COW_BLOCK) { e = EINVAL; goto fail; }
     if (fstat(bfd, &bs) != 0) { e = errno; goto fail; }
+    { int fl = fcntl(bfd, F_GETFL); if (fl < 0 || (fl & O_ACCMODE) != O_RDONLY) { e = EBADF; goto fail; } }   /* the base is read-only by contract: a writable descriptor is refused (item #42) */
     uint64_t size = get64(h + 16), nblocks, bbytes, doff, fp;
     layout(size, &nblocks, &bbytes, &doff);
     if (get64(h + 48) != offset || (uint64_t)bs.st_size != get64(h + 24) || (uint64_t)HV_MTIM(bs).tv_sec != get64(h + 32) || (uint64_t)HV_MTIM(bs).tv_nsec != get64(h + 40)) { e = ESTALE; goto fail; }

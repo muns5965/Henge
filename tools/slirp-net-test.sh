@@ -23,4 +23,37 @@ for m in mask dns net host; do
   if G7NET_MUTATE=$m "$OUT/test_slirp_net" > "$OUT/mut_$m.log" 2>&1; then echo "FAILED  mutation '$m' was NOT detected"; rc=1; else echo "OK  mutation '$m' detected: $(grep -c '^FAIL' "$OUT/mut_$m.log") failing checks"; fi
 done
 [ $rc = 0 ] && echo "OK  all mutations detected"
+
+# ---- part 2: the REAL host/net_slirp.c (hv_net_attach, net thread, DNS hook, share route) driven by tests/test_slirp_attach.c ----
+# Needs an unprivileged user+mount+net namespace (private resolv.conf -> a fake resolver on 127.0.0.1:53, privileged ports, loopback only; nothing leaves the box).
+# With libslirp < 4.9 headers tests/slirp_compat47.h lets net_slirp.c compile unchanged (see that file for what that does and does not prove).
+SHIM=""; echo '#include <libslirp.h>
+#if SLIRP_CHECK_VERSION(4,9,0)
+#error NEW
+#endif' | $CC -x c -E $INC - >/dev/null 2>&1 && SHIM="-include tests/slirp_compat47.h"
+if ! unshare -rmn true 2>/dev/null; then echo "SKIPPED  part 2 (real hv_net_attach): unshare -rmn not permitted here; NOT run"; exit $([ $rc = 0 ] && echo 2 || echo $rc); fi
+RES="$OUT/resolv.conf"; echo "nameserver 127.0.0.1" > "$RES"
+build_att() {  # build_att <net_slirp.c> <exe>
+  $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC $SHIM -Icore -Ihost -Idevices tests/test_slirp_attach.c "$1" host/dns_proxy.c -o "$2" $LIBS -lpthread
+}
+run_att() { G7ATT_NS=1 timeout 120 unshare -rmn sh -c "mount --bind '$RES' /etc/resolv.conf && exec '$1'"; }
+build_att host/net_slirp.c "$OUT/test_slirp_attach" || { echo "FAILED  build of the attach test"; exit 1; }
+echo "== attach baseline (real hv_net_attach)"; run_att "$OUT/test_slirp_attach" > "$OUT/att_base.log" 2>&1; arc=$?; tail -3 "$OUT/att_base.log"
+[ $arc = 0 ] || { echo "FAILED  attach baseline (rc $arc), see $OUT/att_base.log"; exit 1; }
+# mutations of a COPY of net_slirp.c (the original is never edited): each must make the attach test fail
+mutate() {  # name sed-expr
+  sed "$2" host/net_slirp.c > "$OUT/net_slirp_$1.c"
+  cmp -s host/net_slirp.c "$OUT/net_slirp_$1.c" && { echo "FAILED  mutation '$1' changed nothing (pattern drifted)"; rc=1; return; }
+  build_att "$OUT/net_slirp_$1.c" "$OUT/att_$1" || { echo "FAILED  mutation '$1' does not build"; rc=1; return; }
+  echo "== attach mutation: $1 (must FAIL)"
+  if run_att "$OUT/att_$1" > "$OUT/att_mut_$1.log" 2>&1; then echo "FAILED  attach mutation '$1' was NOT detected"; rc=1; else echo "OK  attach mutation '$1' detected: $(grep -c '^FAIL' "$OUT/att_mut_$1.log") failing checks"; fi
+}
+mutate lease 's/"10.0.2.15", &cfg.vdhcp_start/"10.0.2.16", \&cfg.vdhcp_start/'
+mutate dnsaddr 's/"10.0.2.3", &cfg.vnameserver/"10.0.2.4", \&cfg.vnameserver/'
+mutate gateway 's/"10.0.2.2", &cfg.vhost/"10.0.2.9", \&cfg.vhost/'
+mutate noproxy 's/if (hv_dns_proxy_take(frame, len, dns_send)) return;//'
+mutate backpressure 's/if (!hv_virtio_net_receive(net, f.data, f.len)) return;/(void)hv_virtio_net_receive(net, f.data, f.len);/'
+mutate shareport 's/slirp_add_unix(slirp, share_socket, &addr, 80)/slirp_add_unix(slirp, share_socket, \&addr, 81)/'
+mutate nowake 's/if (push(&to_guest, buf, (uint32_t)len)) hv_machine_wake(machine);/push(\&to_guest, buf, (uint32_t)len);/'
+[ $rc = 0 ] && echo "OK  attach mutations all detected"
 exit $rc

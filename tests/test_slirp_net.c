@@ -307,7 +307,7 @@ int main(void) {
         /* wrong DNS address: the proxy must NOT take it (it is only for the configured resolver) */
         ql = dns_query_frame(q, "localhost", 1, ip4("10.0.2.99"));
         CHECK(hv_dns_proxy_take(q, ql, dns_cb) == 0, "query to a non-configured address (10.0.2.99) is not taken by the proxy");
-        SKIP("libslirp's own DNS forwarder (HV_DNS_PROXY=0 path) and the proxy's hand-back path need a reachable host name server; not available offline");
+        SKIP("libslirp's own DNS forwarder (HV_DNS_PROXY=0 path): covered against a local fake resolver by tests/test_slirp_attach.c, not here");
     }
 
     /* ---- 4. TCP through the NAT to a host loopback listener (10.0.2.2 -> host) ---- */

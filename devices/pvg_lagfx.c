@@ -42,8 +42,10 @@ static struct { HvPvgLagfx *g; HvPvgLagfxPerf v; } s_perf_final;
 static atomic_int s_perf_final_ok;
 static void perf_map(const lagfx_perf_snapshot_t *s, HvPvgLagfxPerf *o);
 static void rd_start(HvPvgLagfx *g);
+static int g_catchup(HvPvgLagfx *g);
 
 #define HV_PVG_LAGFX_POLL_MIN_NS 1000000ll   /* completions are polled at most once per millisecond */
+typedef struct { atomic_ullong n, waited, wait_ns, wait_max_ns; } LagfxWaitStat;
 struct HvPvgLagfx {
     HvMachine *m;
     HvGic *gic;
@@ -72,14 +74,17 @@ struct HvPvgLagfx {
     pthread_mutex_t rd_mu;  /* leaf lock: protects rd_flag and the condition variable only; nothing else is taken while it is held */
     pthread_cond_t rd_cv;
     int rd_flag;            /* a redrive is owed (under rd_mu) */
-    atomic_ullong st_rd_defer, st_rd_run;
+    atomic_ullong st_rd_defer, st_rd_run, st_rd_catchup;
     /* statistics (relaxed): mu acquisitions / contended, longest hold and wait; tick polls tried / skipped, the longest run of consecutive skips and the longest time without a completed poll */
     atomic_ullong st_acq, st_contended, st_wait_ns, st_wait_max_ns, st_hold_max_ns;
     atomic_ullong st_try, st_skip, st_skip_run, st_skip_run_max, st_gap_max_ns, st_catchup, st_polls;
     atomic_llong last_poll_done_ns;
     /* per-register read statistics of the two guest reads that can wait for a drain (relaxed atomics, no lock): 0x1018 (stamp / status bitmask) and 0x100c (root read pointer).
        wait = time blocked on lagfx_mu only (0 when it was free); with the gfx window under dev_mu (default) the vCPU waited for dev_mu first and that wait is NOT here (see g7-lock). */
-    struct { atomic_ullong n, waited, wait_ns, wait_max_ns; } rd_1018, rd_100c;
+    LagfxWaitStat rd_1018, rd_100c;
+    /* the same accounting for every OTHER gfx-window access (with G7_LOCK_NARROW bit 2 all of them block on lagfx_mu during a drain / fence wait): the ISR read 0x1014, the doorbell
+       writes 0x1008 / 0x1020, every other read, every other write. Appended to the g7-lagfx-mu line after rd_run. */
+    LagfxWaitStat rd_1014, wr_db, rd_other, wr_other;
     uint64_t hold_t0;       /* owner only */
 };
 
@@ -116,11 +121,14 @@ static bool g_trylock(HvPvgLagfx *g) {
     return true;
 }
 static void g_unlock(HvPvgLagfx *g) {
-    if (--g->depth == 0) {
+    int outer = --g->depth == 0;
+    uint64_t t0 = 0;
+    if (outer) {
         hv_wbg_section_end(g->wbg);   /* still the owner: the next lock holder cannot have written in between */
-        st_max(&g->st_hold_max_ns, g_now() - g->hold_t0);
+        t0 = g->hold_t0;              /* owner-only field: read it before the unlock */
     }
     pthread_mutex_unlock(&g->mu);
+    if (outer) st_max(&g->st_hold_max_ns, g_now() - t0);   /* the clock read and the max compare are no longer inside the critical section (the measured hold now includes the unlock itself) */
 }
 
 /* Teardown guard. A vCPU thread can be inside lagfx_mmio_write() (and the library inside one of this file's callbacks) while another thread destroys the
@@ -370,12 +378,15 @@ static void *rd_main(void *arg) {
         atomic_store_explicit(&g->last_poll_done_ns, (long long)g_now(), memory_order_relaxed);
         atomic_fetch_add_explicit(&g->st_rd_run, 1, memory_order_relaxed);
         g_unlock(g);
+        /* a tick that found lagfx_mu busy (this very redrive) left an owed poll: pay it now, on this thread (it holds no dev_mu, and is inside g_enter so destroy waits for it), instead of up to one tick (10 ms) later */
+        if (g_catchup(g)) atomic_fetch_add_explicit(&g->st_rd_catchup, 1, memory_order_relaxed);
         g_leave(g);
     }
     return NULL;
 }
 static void rd_start(HvPvgLagfx *g) {
-    if (!(hv_lk_narrow() & HV_LK_NARROW_GPU) || !lagfx_device_poll_completions_ex) return;
+    if (!(hv_lk_narrow() & HV_LK_NARROW_GPU)) return;
+    if (!lagfx_device_poll_completions_ex) { fprintf(stderr, "hengevm: lagfx: redrive worker disabled: library lacks poll_completions_ex (G7_LOCK_NARROW bit 2: the tick keeps the full poll under dev_mu)\n"); return; }
     pthread_mutex_init(&g->rd_mu, NULL);
     pthread_cond_init(&g->rd_cv, NULL);
     if (pthread_create(&g->rd_thr, NULL, rd_main, g) == 0) g->rd_on = 1;
@@ -428,21 +439,24 @@ void hv_pvg_lagfx_root_ptrs(HvPvgLagfx *g, uint32_t *wp, uint32_t *rp) {
 }
 
 /* A tick that could not poll left the work in the library's completion queue (nothing is dropped there); this pays the debt on the thread that just released lagfx_mu. */
-static void g_catchup(HvPvgLagfx *g) {
-    if (!atomic_load_explicit(&g->poll_owed, memory_order_acquire)) return;
-    if (!g_trylock(g)) return;   /* someone else holds it: they, or the next tick, pay */
+static int g_catchup(HvPvgLagfx *g) {   /* 1 when this call paid an owed poll */
+    int paid = 0;
+    if (!atomic_load_explicit(&g->poll_owed, memory_order_acquire)) return 0;
+    if (!g_trylock(g)) return 0;   /* someone else holds it: they, or the next tick, pay */
     if (atomic_exchange(&g->poll_owed, 0)) {
+        paid = 1;
         if (g->dev) lagfx_device_poll_completions(g->dev);
         atomic_fetch_add_explicit(&g->st_catchup, 1, memory_order_relaxed);
         atomic_store_explicit(&g->last_poll_done_ns, (long long)g_now(), memory_order_relaxed);
     }
     g_unlock(g);
+    return paid;
 }
 
 /* 0x1018 and 0x100c are NOT pure status reads in the library (src/doorbell.c doorbell_handle_read): both first retire finished GPU work (stamp cell + write-back + IRQ),
    0x1018 then does an atomic exchange-and-clear of the stamp bitmask, 0x100c runs the root ring and returns its read pointer. That is why they take lagfx_mu and can wait for a drain
    (up to the fence bound). These counters only measure it; they change nothing. See docs/research/device-lock-narrowing-design.md section 9. */
-static void rd_note(__typeof__(((HvPvgLagfx *)0)->rd_1018) *r, uint64_t wait_ns) {
+static void rd_note(LagfxWaitStat *r, uint64_t wait_ns) {
     atomic_fetch_add_explicit(&r->n, 1, memory_order_relaxed);
     if (wait_ns) { atomic_fetch_add_explicit(&r->waited, 1, memory_order_relaxed); atomic_fetch_add_explicit(&r->wait_ns, wait_ns, memory_order_relaxed); st_max(&r->wait_max_ns, wait_ns); }
 }
@@ -452,7 +466,7 @@ uint64_t hv_pvg_lagfx_read(HvPvgLagfx *g, uint64_t off) {
     uint64_t w = g_lock(g);
     uint64_t v = lagfx_mmio_read(g->dev, off);
     g_unlock(g);
-    if (off == 0x1018) rd_note(&g->rd_1018, w); else if (off == 0x100c) rd_note(&g->rd_100c, w);
+    rd_note(off == 0x1018 ? &g->rd_1018 : off == 0x100c ? &g->rd_100c : off == 0x1014 ? &g->rd_1014 : &g->rd_other, w);
     g_catchup(g);
     g_leave(g);
     return v;
@@ -466,9 +480,10 @@ void hv_pvg_lagfx_signal_display(HvPvgLagfx *g, uint32_t bits) {
 
 void hv_pvg_lagfx_write(HvPvgLagfx *g, uint64_t off, uint64_t value) {
     if (!g_enter(g)) return;
-    g_lock(g);
+    uint64_t w = g_lock(g);
     lagfx_mmio_write(g->dev, off, (uint32_t)value);
     g_unlock(g);
+    rd_note((off == 0x1008 || off == 0x1020) ? &g->wr_db : &g->wr_other, w);
     g_catchup(g);
     g_leave(g);
 }
@@ -530,16 +545,20 @@ void hv_pvg_lagfx_poll(HvPvgLagfx *g) {
     g_leave(g);
 }
 
-/* One line for the runner's gfx diagnostic: "g7-lagfx-mu: acq=.. contended=.. wait_ms=.. wait_max_ms=.. hold_max_ms=.. tick_try=.. skip=.. skip_run_max=.. gap_max_ms=.. catchup=.. lost=.. r1018_n=.. r1018_waited=.. r1018_wait_ms=.. r1018_wait_max_ms=.. r100c_n=.. r100c_waited=.. r100c_wait_ms=.. r100c_wait_max_ms=.. rd_on=.. rd_defer=.. rd_run=.." */
+#define LSTAT_ARGS(f) , (unsigned long long)atomic_load(&g->f.n), (unsigned long long)atomic_load(&g->f.waited), (double)atomic_load(&g->f.wait_ns) / 1e6, (double)atomic_load(&g->f.wait_max_ns) / 1e6
+/* One line for the runner's gfx diagnostic: "g7-lagfx-mu: acq=.. contended=.. wait_ms=.. wait_max_ms=.. hold_max_ms=.. tick_try=.. skip=.. skip_run_max=.. gap_max_ms=.. catchup=.. lost=.. r1018_n=.. r1018_waited=.. r1018_wait_ms=.. r1018_wait_max_ms=.. r100c_n=.. r100c_waited=.. r100c_wait_ms=.. r100c_wait_max_ms=.. rd_on=.. rd_defer=.. rd_run=.. then per class {r1014,wdb,rother,wother}_{n,waited,wait_ms,wait_max_ms}" (wdb = writes to 0x1008/0x1020; rother/wother = every other read / write) */
 size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap) {
     if (!g || !out || !cap) return 0;
-    int n = snprintf(out, cap, "g7-lagfx-mu: acq=%llu contended=%llu wait_ms=%.1f wait_max_ms=%.2f hold_max_ms=%.2f tick_try=%llu tick_skip=%llu skip_run_max=%llu gap_max_ms=%.2f catchup=%llu polls=%llu lost=%d r1018_n=%llu r1018_waited=%llu r1018_wait_ms=%.2f r1018_wait_max_ms=%.2f r100c_n=%llu r100c_waited=%llu r100c_wait_ms=%.2f r100c_wait_max_ms=%.2f rd_on=%d rd_defer=%llu rd_run=%llu\n",
+    int n = snprintf(out, cap, "g7-lagfx-mu: acq=%llu contended=%llu wait_ms=%.1f wait_max_ms=%.2f hold_max_ms=%.2f tick_try=%llu tick_skip=%llu skip_run_max=%llu gap_max_ms=%.2f catchup=%llu polls=%llu lost=%d r1018_n=%llu r1018_waited=%llu r1018_wait_ms=%.2f r1018_wait_max_ms=%.2f r100c_n=%llu r100c_waited=%llu r100c_wait_ms=%.2f r100c_wait_max_ms=%.2f rd_on=%d rd_defer=%llu rd_run=%llu"
+                     " r1014_n=%llu r1014_waited=%llu r1014_wait_ms=%.2f r1014_wait_max_ms=%.2f wdb_n=%llu wdb_waited=%llu wdb_wait_ms=%.2f wdb_wait_max_ms=%.2f"
+                     " rother_n=%llu rother_waited=%llu rother_wait_ms=%.2f rother_wait_max_ms=%.2f wother_n=%llu wother_waited=%llu wother_wait_ms=%.2f wother_wait_max_ms=%.2f rd_catchup=%llu\n",
                      (unsigned long long)atomic_load(&g->st_acq), (unsigned long long)atomic_load(&g->st_contended), (double)atomic_load(&g->st_wait_ns) / 1e6, (double)atomic_load(&g->st_wait_max_ns) / 1e6,
                      (double)atomic_load(&g->st_hold_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_try), (unsigned long long)atomic_load(&g->st_skip), (unsigned long long)atomic_load(&g->st_skip_run_max),
                      (double)atomic_load(&g->st_gap_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_catchup), (unsigned long long)atomic_load(&g->st_polls), atomic_load(&g->lost_seen),
                      (unsigned long long)atomic_load(&g->rd_1018.n), (unsigned long long)atomic_load(&g->rd_1018.waited), (double)atomic_load(&g->rd_1018.wait_ns) / 1e6, (double)atomic_load(&g->rd_1018.wait_max_ns) / 1e6,
                      (unsigned long long)atomic_load(&g->rd_100c.n), (unsigned long long)atomic_load(&g->rd_100c.waited), (double)atomic_load(&g->rd_100c.wait_ns) / 1e6, (double)atomic_load(&g->rd_100c.wait_max_ns) / 1e6,
-                     g->rd_on, (unsigned long long)atomic_load(&g->st_rd_defer), (unsigned long long)atomic_load(&g->st_rd_run));
+                     g->rd_on, (unsigned long long)atomic_load(&g->st_rd_defer), (unsigned long long)atomic_load(&g->st_rd_run)
+                     LSTAT_ARGS(rd_1014) LSTAT_ARGS(wr_db) LSTAT_ARGS(rd_other) LSTAT_ARGS(wr_other), (unsigned long long)atomic_load(&g->st_rd_catchup));
     return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
 }
 

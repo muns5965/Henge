@@ -372,10 +372,17 @@ static void storm(int lock_mode, int ndrain, unsigned wait_us, unsigned lat_us, 
     { /* P0-2 counters: exactly the reads made here, nothing waited (no drain is running) */
         unsigned long long a0 = atomic_load(&G->rd_1018.n), b0 = atomic_load(&G->rd_100c.n);
         for (int k = 0; k < 3; k++) { (void)hv_pvg_lagfx_read(G, 0x1018); (void)hv_pvg_lagfx_read(G, 0x100c); (void)hv_pvg_lagfx_read(G, 0x1014); }
+        unsigned long long c0 = atomic_load(&G->rd_1014.n), d0 = atomic_load(&G->wr_db.n), e0 = atomic_load(&G->rd_other.n), f0 = atomic_load(&G->wr_other.n);
+        (void)hv_pvg_lagfx_read(G, 0x1014); (void)hv_pvg_lagfx_read(G, 0x1000); (void)hv_pvg_lagfx_read(G, 0x1040);
+        hv_pvg_lagfx_write(G, 0x1008, 0); hv_pvg_lagfx_write(G, 0x1020, 0); hv_pvg_lagfx_write(G, 0x1004, 0);
+        CHECK(atomic_load(&G->rd_1014.n) == c0 + 1 && atomic_load(&G->rd_other.n) == e0 + 2 && atomic_load(&G->wr_db.n) == d0 + 2 && atomic_load(&G->wr_other.n) == f0 + 1,
+              "%s own_lock=%d: class counters moved by 1014=%llu rother=%llu wdb=%llu wother=%llu, expected 1 / 2 / 2 / 1", tag, lock_mode, (unsigned long long)(atomic_load(&G->rd_1014.n) - c0), (unsigned long long)(atomic_load(&G->rd_other.n) - e0), (unsigned long long)(atomic_load(&G->wr_db.n) - d0), (unsigned long long)(atomic_load(&G->wr_other.n) - f0));
         CHECK(atomic_load(&G->rd_1018.n) == a0 + 3 && atomic_load(&G->rd_100c.n) == b0 + 3, "%s own_lock=%d: read counters moved by %llu / %llu, expected 3 / 3", tag, lock_mode, (unsigned long long)(atomic_load(&G->rd_1018.n) - a0), (unsigned long long)(atomic_load(&G->rd_100c.n) - b0));
     }
-    char ls[600]; hv_pvg_lagfx_lockstat(G, ls, sizeof ls);
+    char ls[1800]; hv_pvg_lagfx_lockstat(G, ls, sizeof ls);
     CHECK(strstr(ls, " r1018_n=") && strstr(ls, " r100c_wait_max_ms="), "%s own_lock=%d: the g7-lagfx-mu line lacks the per-register read fields: %s", tag, lock_mode, ls);
+    CHECK(strstr(ls, " r1014_n=") && strstr(ls, " wdb_wait_max_ms=") && strstr(ls, " rother_waited=") && strstr(ls, " wother_wait_ms=") && strstr(ls, " rd_run=") < strstr(ls, " r1014_n="), "%s own_lock=%d: the g7-lagfx-mu line lacks the appended class fields (or they precede rd_run): %s", tag, lock_mode, ls);
+    if (wait_us) CHECK(atomic_load(&G->st_hold_max_ns) >= (unsigned long long)wait_us * 1000ull, "%s own_lock=%d: hold_max %.2f ms is below the %u us a drain slept inside lagfx_mu (hold accounting lost after the unlock move)", tag, lock_mode, (double)atomic_load(&G->st_hold_max_ns) / 1e6, wait_us);
     unsigned long long skips = atomic_load(&G->st_skip);
     if (lock_mode && wait_us) CHECK(skips > 0, "%s own_lock=1: no tick poll ever failed the trylock although drains held lagfx_mu for %u us (the retry path was not exercised)", tag, wait_us);
     printf("INFO host harness %s own_lock=%d: wall %.0f ms, %d commands x %d slots (drain holds lagfx_mu %u us, GPU latency up to %u us), guest observed %llu stamps, irqs %llu; dev_mu gpu_doorbell: %llu acquisitions, hold sum %.1f ms max %.2f ms; tick: hold max %.2f ms; other-device vCPU lock wait (dev_mu): %llu ops, mean %.1f us, max %.2f ms\n  %s",

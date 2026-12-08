@@ -1075,7 +1075,14 @@ void hv_pvg_lite_complete(HvPvgLite *p, uint32_t ch, uint32_t stamp) {
     }
     uint64_t buf = (uint64_t)reg(p, 0x1030) << 14;
     uint32_t *s = buf ? guest32(p, buf + 4 * ch) : NULL;
-    if (s) __atomic_store_n(s, stamp, __ATOMIC_RELEASE);
+    if (s) {
+        /* Monotonic (libapplegfx-vulkan CLAUDE.md "Stamps are monotonic. Never write 0 ... predicate >= target"; docs/arm64-litmus.md "wrap-aware >=, never backwards for an acquire reader").
+           Metal completion handlers run on arbitrary threads, so a notice for an older stamp can arrive after a newer one: it must not lower the cell (a guest that already saw the newer
+           stamp may have released what it covered, and one still waiting for a stamp in between would not be released by a lower value). A signed difference makes this wrap-aware; an equal
+           stamp stores nothing (the status bit and the interrupt below are still raised for it). The library's own cell policy (src/protocol/stamp.c) never lowers the cell either. */
+        uint32_t cur = __atomic_load_n(s, __ATOMIC_ACQUIRE);
+        while ((int32_t)(stamp - cur) > 0 && !__atomic_compare_exchange_n(s, &cur, stamp, 1, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {}
+    }
     /* The interrupt now, from this thread: the GIC wakes the CPU it goes to. Left for
        CPU 0's next poll this could wait for its timer, up to 10 ms if it is idle, and
        the guest waits for this between the many batches of work in a frame. */

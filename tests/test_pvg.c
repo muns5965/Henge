@@ -314,11 +314,9 @@ static void s_complete(void) {
     EXPECT(Rg(0x1018) == 1u << 2, "[existing] a notice after the status was read sets the bit again");
     hv_pvg_lite_complete(dev, 2, 30);
     hv_pvg_lite_complete(dev, 2, 25);   /* a late, older stamp */
-    EXPECT(stamp_of(2) == 25, "[existing] an older stamp after a newer one replaces it (observed: the stamp goes %u, not kept at 30)", stamp_of(2));
-    printf("[FINDING] [correctness] hv_pvg_lite_complete stores the stamp unconditionally: a late or reversed notice moves a channel's stamp BACKWARD; the guest's wait on stamp 30 would see 25.\n"
-           "          Apple's worker completes in order, so this is not reached today; an asynchronous or multi-queue backend would have to keep order itself (or the device must clamp). Not changed here.\n");
+    EXPECT(stamp_of(2) == 30, "[correctness] an older stamp after a newer one does not lower the cell (cell %u; was 25 before the monotonic compare-exchange in hv_pvg_lite_complete; tests/test_stamp_complete.c has the full set)", stamp_of(2));
     hv_pvg_lite_complete(dev, 3, 7);
-    EXPECT(stamp_of(3) == 7 && stamp_of(2) == 25, "[existing] channels' stamps are independent");
+    EXPECT(stamp_of(3) == 7 && stamp_of(2) == 30, "[existing] channels' stamps are independent");
     /* before the guest named the stamp page: nothing to store to */
     dev_new(1);
     W(0x1030, 0);

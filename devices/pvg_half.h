@@ -117,7 +117,7 @@ static inline int hv_margin_probe(uint32_t w, uint32_t h, const void *rgha, uint
         const int a0 = hv_margin_zero(t[3]);
         if (a0) o->a0++;
         for (int c = 0; c < 4; c++) { if ((t[c] & 0x7fffu) > 0x7c00u) o->nan_c[c]++; else if ((t[c] & 0x7fffu) == 0x7c00u) o->inf_c[c]++; }
-        {   /* alpha-independent statistics: same rules as lagfx_a64_cap_margin_probe (tests/test_margin_probe.c shares its vectors) */
+        {   /* alpha-independent statistics: same rules as lagfx_a64_cap_margin_probe (tests/test_margin_probe.c re-runs the lagfx cases; the magnitude signature below is Henge-only) */
             const float fr = hv_half_to_float(t[0]), fg = hv_half_to_float(t[1]), fb = hv_half_to_float(t[2]), fa = hv_half_to_float(t[3]);
             if (fr >= 1.0f) o->r_sat++;
             if (fr > 1.0f) o->r_gt1++;
@@ -139,7 +139,7 @@ static inline int hv_margin_probe(uint32_t w, uint32_t h, const void *rgha, uint
     return 1;
 }
 /* Log-filter signature: for every statistic that matters (not only r_gt0_a0) the order of magnitude (0 = none, else 1 + floor(log2)), so a frame whose red or NaN count appears, vanishes or
- * jumps by a factor of two is logged even when r_gt0_a0 did not change. Same rule as lagfx (tests share the vectors). */
+ * jumps by a factor of two is logged even when r_gt0_a0 did not change. Henge-only: lagfx has the statistics but no signature function. */
 static inline uint64_t hv_margin_mag(uint32_t v) { uint64_t b = 0; while (v) { b++; v >>= 1; } return b; }
 static inline uint64_t hv_margin_sig(const HvMarginProbe *m) {
     uint32_t nan = m->nan_c[0] + m->nan_c[1] + m->nan_c[2] + m->nan_c[3], inf = m->inf_c[0] + m->inf_c[1] + m->inf_c[2] + m->inf_c[3];

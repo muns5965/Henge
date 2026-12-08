@@ -1083,7 +1083,8 @@ void hv_pvg_lite_complete(HvPvgLite *p, uint32_t ch, uint32_t stamp) {
            stamp may have released what it covered, and one still waiting for a stamp in between would not be released by a lower value). A signed difference makes this wrap-aware; an equal
            stamp stores nothing (the status bit and the interrupt below are still raised for it). The library's own cell policy (src/protocol/stamp.c) never lowers the cell either. */
         uint32_t cur = __atomic_load_n(s, __ATOMIC_ACQUIRE);
-        while ((int32_t)(stamp - cur) > 0 && !__atomic_compare_exchange_n(s, &cur, stamp, 1, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {}
+        /* Never 0 (the cell's "not yet written" value): a signed difference alone would store 0 over 0xFFFFFF00 (+0x100), so a zero stamp is skipped explicitly. */
+        while (stamp != 0 && (int32_t)(stamp - cur) > 0 && !__atomic_compare_exchange_n(s, &cur, stamp, 1, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {}
     }
     /* The interrupt now, from this thread: the GIC wakes the CPU it goes to. Left for
        CPU 0's next poll this could wait for its timer, up to 10 ms if it is idle, and

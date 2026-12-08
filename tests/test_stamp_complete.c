@@ -62,6 +62,25 @@ static void t_wrap(void) {
     *(uint32_t *)(pgp(fifo_pn) + 8) = 0xFFFFFF00u;
     hv_pvg_lite_complete(dev, 2, 0xFFFFFE00u);
     CHK(stamp_of(2) == 0xFFFFFF00u, "wrap: an older stamp below the cell is not stored (cell=%08x)", stamp_of(2));
+    /* never 0: 0xFFFFFF00 -> 0 is a +0x100 signed step but the cell must not become 0 */
+    *(uint32_t *)(pgp(fifo_pn) + 8) = 0xFFFFFF00u;
+    hv_pvg_lite_complete(dev, 2, 0u);
+    CHK(stamp_of(2) == 0xFFFFFF00u, "never 0: a zero stamp over 0xFFFFFF00 is not stored (cell=%08x)", stamp_of(2));
+    *(uint32_t *)(pgp(fifo_pn) + 8) = 0xFFFFFFFFu;
+    hv_pvg_lite_complete(dev, 2, 1u);
+    CHK(stamp_of(2) == 1u, "wrap: 0xFFFFFFFF -> 1 is newer and stored (cell=%08x)", stamp_of(2));
+    *(uint32_t *)(pgp(fifo_pn) + 8) = 0u;
+    hv_pvg_lite_complete(dev, 2, 0x100u);
+    CHK(stamp_of(2) == 0x100u, "first valid stamp over an empty cell is stored (cell=%08x)", stamp_of(2));
+    *(uint32_t *)(pgp(fifo_pn) + 8) = 0u;
+    hv_pvg_lite_complete(dev, 2, 0u);
+    CHK(stamp_of(2) == 0u, "zero over an empty cell stays 0 (cell=%08x)", stamp_of(2));
+    *(uint32_t *)(pgp(fifo_pn) + 8) = 0x10u;
+    hv_pvg_lite_complete(dev, 2, 0x10u + 0x7FFFFFFFu);
+    CHK(stamp_of(2) == 0x10u + 0x7FFFFFFFu, "2^31 boundary: a step of 2^31-1 is newer (cell=%08x)", stamp_of(2));
+    *(uint32_t *)(pgp(fifo_pn) + 8) = 0x10u;
+    hv_pvg_lite_complete(dev, 2, 0x10u + 0x80000000u);
+    CHK(stamp_of(2) == 0x10u, "2^31 boundary: a step of exactly 2^31 is ambiguous and not stored (cell=%08x)", stamp_of(2));
 }
 
 /* ---- no stamp page / invalid channel (unchanged behaviour) ---- */

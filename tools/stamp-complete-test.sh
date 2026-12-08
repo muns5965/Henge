@@ -1,6 +1,6 @@
 #!/bin/bash
 # hv_pvg_lite_complete stamp contract (monotonic, wrap-aware): tests/test_stamp_complete.c against the REAL devices/pvg_lite.c. Host (Linux) only, no Metal. Usage: tools/stamp-complete-test.sh <build dir>
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:?dir}; rm -rf "$OUT"; mkdir -p "$OUT"
 for san in "" "-fsanitize=address,undefined"; do

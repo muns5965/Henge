@@ -381,6 +381,9 @@ static void run_ep0(HvXhci *x, HvXhciDev *dv) {
     }
 }
 
+static void kbd_resync(HvXhci *x);
+static void tab_resync(HvXhci *x);
+
 /* Give waiting key reports to the interrupt IN endpoint's posted transfers. */
 static void run_ep_in(HvXhci *x) {
     HvXhciDev *dv = &x->dev[HV_XHCI_DEV_KEYBOARD];
@@ -399,10 +402,12 @@ static void run_ep_in(HvXhci *x) {
         uint32_t n = want < 8 ? want : 8;
         wr(x, buf, x->reports[x->rhead % HV_XHCI_REPORTS], n);
         memcpy(x->kdel, x->reports[x->rhead % HV_XHCI_REPORTS], 8);
+        __atomic_store_n(&x->kseq_d, x->rseq[x->rhead % HV_XHCI_REPORTS], __ATOMIC_RELEASE);
         x->rhead++;
         x->delivered++;
         if (__atomic_add_fetch(&x->kbd_events, 1, __ATOMIC_RELAXED) == 1) x->erdp_at_first_kbd = __atomic_load_n(&x->erdp_writes, __ATOMIC_RELAXED);
         transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, KBD_DCI_IN);
+        kbd_resync(x);   /* a slot is free now: a refused state goes out as ONE report (see kbd_resync) */
     }
     if (x->rhead != x->rtail) __atomic_add_fetch(&x->starved_polls, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&x->mu);
@@ -425,11 +430,12 @@ static void run_tab_in(HvXhci *x) {
         uint32_t want = trb[2] & 0x1ffff;
         uint32_t n = want < TAB_REPORT_LEN ? want : TAB_REPORT_LEN;
         wr(x, buf, x->treports[x->thead % HV_XHCI_REPORTS], n);
-        x->tdel_btn = x->treports[x->thead % HV_XHCI_REPORTS][0];
+        { const uint8_t *dr = x->treports[x->thead % HV_XHCI_REPORTS]; x->tdel_btn = dr[0]; x->tdel_x = (uint16_t)(dr[1] | dr[2] << 8); x->tdel_y = (uint16_t)(dr[3] | dr[4] << 8); }
         x->thead++;
         x->tab_delivered++;
         if (__atomic_add_fetch(&x->tab_xfer_events, 1, __ATOMIC_RELAXED) == 1) x->tab_erdp_at_first = __atomic_load_n(&x->erdp_writes, __ATOMIC_RELAXED);
         transfer_event(x, at, n < want ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, TAB_DCI_IN);
+        tab_resync(x);
     }
     if (x->thead != x->ttail) __atomic_add_fetch(&x->tab_starved_polls, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&x->mu);
@@ -656,6 +662,16 @@ static void reset(HvXhci *x) {
         x->dev[i].idle = 0;
     }
     for (int p = 0; p < x->nports; p++) x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (uint32_t)SPEED_FULL << PORT_SPEED_SHIFT | 7u << PORT_PLS_SHIFT;
+    /* The devices are re-enumerated: the guest starts with NO device state. Reports queued for the old endpoints are dropped, the delivered state (kdel, tdel_*) is "nothing pressed", the desired state is
+       released too (a key still held on the host would otherwise come back as a ghost press through the resync after the guest's next enumeration; the host's own later UP is then a harmless no-op), and
+       the refused / resync-pending flags and the carried wheel go with them. The tablet POSITION (tx, ty) is kept: it is where the pointer is, not a pressed state, and the delivered position follows it.
+       Counters and the sequence numbers only ever grow (a waiter on a pre-reset report sees it never delivered); they are NOT cleared. */
+    pthread_mutex_lock(&x->mu);
+    memset(x->state, 0, sizeof x->state); memset(x->kdel, 0, sizeof x->kdel);
+    x->rhead = x->rtail = 0; x->kbd_resync_pending = 0;
+    x->tbuttons = 0; x->tdel_btn = 0; x->tdel_x = x->tx; x->tdel_y = x->ty;
+    x->thead = x->ttail = 0; x->tab_resync_pending = 0; x->twheel_carry = 0;
+    pthread_mutex_unlock(&x->mu);
     update_irq(x);
 }
 
@@ -823,25 +839,53 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
     }
 }
 
+/* Put the report `s` (the DESIRED state) at the tail with the next sequence number. Caller holds x->mu and has checked there is room. Returns the sequence number. */
+static uint64_t kbd_append(HvXhci *x, const uint8_t *s) {
+    uint64_t q = x->kseq_q + 1;
+    x->rseq[x->rtail % HV_XHCI_REPORTS] = q;
+    memcpy(x->reports[x->rtail++ % HV_XHCI_REPORTS], s, 8);
+    __atomic_add_fetch(&x->reports_queued, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&x->kseq_q, q, __ATOMIC_RELEASE);
+    return q;
+}
+
+/* The newest QUEUED state: the tail of the queue, or the delivered state when nothing waits. Caller holds x->mu. */
+static const uint8_t *kbd_queued_state(const HvXhci *x) { return x->rtail != x->rhead ? x->reports[(x->rtail - 1) % HV_XHCI_REPORTS] : x->kdel; }
+
+/* Called (x->mu held) after a delivery freed a slot: when an earlier report was refused (kbd_resync_pending) and DESIRED (x->state) differs from the newest QUEUED state, queue ONE report carrying
+   DESIRED. This restores pressed/released state; it deliberately does not replay refused individual keystrokes. */
+static void kbd_resync(HvXhci *x) {
+    if (!x->kbd_resync_pending) return;
+    if (!memcmp(kbd_queued_state(x), x->state, 8)) { x->kbd_resync_pending = 0; return; }
+    if (x->rtail - x->rhead >= HV_XHCI_REPORTS) return;
+    kbd_append(x, x->state);
+    x->kbd_resync_pending = 0; x->kbd_resync_sent++;
+}
+
 /* Queue full (the guest has not posted buffers). Every report is a whole key STATE and each state that differs from its predecessor is a key down/up transition that must reach the guest in order, so
    a differing report is never overwritten or merged. Allowed: a report equal to the newest queued one is dropped (nothing lost); else the OLDEST queued report equal to its predecessor (a pure duplicate;
-   the predecessor of the head is the last delivered state) is removed to make room. If the queue is all transitions the new report is refused and counted (kbd_refused); x->state already holds it, so
-   the next report carries it. Caller holds x->mu. */
-static void kbd_queue_full(HvXhci *x, const uint8_t *s) {
-    if (!memcmp(x->reports[(x->rtail - 1) % HV_XHCI_REPORTS], s, 8)) { x->coalesced++; return; }
+   the predecessor of the head is the last delivered state) is removed to make room. If the queue is all transitions the new report is refused and counted (kbd_refused); x->state (DESIRED) already holds
+   it and kbd_resync_pending is set: the first delivery that frees a slot queues one resync report with the then-desired state (kbd_resync). Returns the sequence number carrying `s`, 0 = refused.
+   Caller holds x->mu. */
+static uint64_t kbd_queue_full(HvXhci *x, const uint8_t *s) {
+    if (!memcmp(x->reports[(x->rtail - 1) % HV_XHCI_REPORTS], s, 8)) { x->coalesced++; x->kbd_resync_pending = 0; return x->rseq[(x->rtail - 1) % HV_XHCI_REPORTS]; }
     for (uint32_t i = x->rhead; i != x->rtail; i++) {
         const uint8_t *pred = i == x->rhead ? x->kdel : x->reports[(i - 1) % HV_XHCI_REPORTS];
         if (memcmp(x->reports[i % HV_XHCI_REPORTS], pred, 8)) continue;
-        for (uint32_t j = i; j + 1 != x->rtail; j++) memcpy(x->reports[j % HV_XHCI_REPORTS], x->reports[(j + 1) % HV_XHCI_REPORTS], 8);
+        for (uint32_t j = i; j + 1 != x->rtail; j++) { memcpy(x->reports[j % HV_XHCI_REPORTS], x->reports[(j + 1) % HV_XHCI_REPORTS], 8); x->rseq[j % HV_XHCI_REPORTS] = x->rseq[(j + 1) % HV_XHCI_REPORTS]; }
         x->rtail--; x->coalesced++;
-        memcpy(x->reports[x->rtail++ % HV_XHCI_REPORTS], s, 8); __atomic_add_fetch(&x->reports_queued, 1, __ATOMIC_RELAXED);
-        return;
+        x->kbd_resync_pending = 0;
+        return kbd_append(x, s);
     }
-    x->kbd_refused++;
+    x->kbd_refused++; x->kbd_resync_pending = 1;
+    return 0;
 }
 
-void hv_xhci_key(HvXhci *x, uint8_t usage, int down) {
-    if (!x || !usage) return;
+uint64_t hv_xhci_key_seq_queued(const HvXhci *x) { return x ? __atomic_load_n(&x->kseq_q, __ATOMIC_ACQUIRE) : 0; }
+uint64_t hv_xhci_key_seq_delivered(const HvXhci *x) { return x ? __atomic_load_n(&x->kseq_d, __ATOMIC_ACQUIRE) : 0; }
+
+uint64_t hv_xhci_key(HvXhci *x, uint8_t usage, int down) {
+    if (!x || !usage) return 0;
     pthread_mutex_lock(&x->mu);
     uint8_t *s = x->state;
     if (usage >= 0xe0 && usage <= 0xe7) { /* modifiers live in byte 0 */
@@ -859,8 +903,23 @@ void hv_xhci_key(HvXhci *x, uint8_t usage, int down) {
         }
     }
     __atomic_add_fetch(&x->key_events, 1, __ATOMIC_RELAXED);
-    if (x->rtail - x->rhead < HV_XHCI_REPORTS) { memcpy(x->reports[x->rtail++ % HV_XHCI_REPORTS], s, 8); __atomic_add_fetch(&x->reports_queued, 1, __ATOMIC_RELAXED); }
-    else kbd_queue_full(x, s);
+    uint64_t seq;
+    if (x->rtail - x->rhead < HV_XHCI_REPORTS) { seq = kbd_append(x, s); x->kbd_resync_pending = 0; }   /* this report carries DESIRED: nothing is owed */
+    else seq = kbd_queue_full(x, s);
+    pthread_mutex_unlock(&x->mu);
+    hv_machine_wake(x->m);
+    return seq;
+}
+
+/* Recovery / abort: nothing pressed any more. The undelivered reports are dropped (the guest never sees a half-finished press); if the guest's last delivered state has keys down one all-zero report releases them. */
+void hv_xhci_key_release_all(HvXhci *x) {
+    if (!x) return;
+    static const uint8_t zero[8];
+    pthread_mutex_lock(&x->mu);
+    memset(x->state, 0, 8);
+    x->rhead = x->rtail;
+    x->kbd_resync_pending = 0; x->kbd_cancelled++;
+    if (memcmp(x->kdel, zero, 8)) kbd_append(x, zero);
     pthread_mutex_unlock(&x->mu);
     hv_machine_wake(x->m);
 }
@@ -896,10 +955,10 @@ size_t hv_xhci_input_status(const HvXhci *x, char *buf, size_t n) {
     unsigned long long kev = L(kbd_events), ew = L(erdp_writes), e0 = L(erdp_at_first_kbd), dl = L(delivered);
     unsigned pending = (unsigned)(__atomic_load_n(&x->rtail, __ATOMIC_RELAXED) - __atomic_load_n(&x->rhead, __ATOMIC_RELAXED));
     const char *v = kev == 0 ? "no_buffer" : ew > e0 ? "yes" : "no";
-    int w = snprintf(buf, n, "xhci-input: configured=%d kbd_slot=%d ep_in_running=%d key_events=%llu reports_queued=%llu coalesced=%llu refused=%llu delivered=%llu pending=%u in_doorbells=%llu "
+    int w = snprintf(buf, n, "xhci-input: configured=%d kbd_slot=%d ep_in_running=%d key_events=%llu reports_queued=%llu coalesced=%llu refused=%llu resync=%llu delivered=%llu pending=%u in_doorbells=%llu "
                      "starved_polls=%llu kbd_events=%llu erdp_writes=%llu erdp_writes_after_first_kbd_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves an application acted) "
                      "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu set_report=%llu get_report=%llu other=%llu stalled=%llu desc_types_asked=0x%x (HID descriptors are read only if get_report_desc>0) intr: force_intr0=%d remapped=%llu dropped_unset_ring=%llu",
-                     x->dev[0].configured, x->dev[0].slot, x->dev[0].slot ? x->dev[0].ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), L(kbd_refused), dl, pending, L(in_doorbells),
+                     x->dev[0].configured, x->dev[0].slot, x->dev[0].slot ? x->dev[0].ep_running[KBD_DCI_IN] : 0, L(key_events), L(reports_queued), L(coalesced), L(kbd_refused), L(kbd_resync_sent), dl, pending, L(in_doorbells),
                      L(starved_polls), kev, ew, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v,
                      L(dev[0].ctl.total), L(dev[0].ctl.get_dev_desc), L(dev[0].ctl.get_cfg_desc), L(dev[0].ctl.get_str_desc), L(dev[0].ctl.get_report_desc), L(dev[0].ctl.set_config), L(dev[0].ctl.set_idle), L(dev[0].ctl.set_protocol), L(dev[0].ctl.set_report), L(dev[0].ctl.get_report), L(dev[0].ctl.other), L(dev[0].ctl.stalled),
                      (unsigned)__atomic_load_n(&x->dev[0].ctl.desc_types_seen, __ATOMIC_RELAXED),
@@ -919,22 +978,28 @@ void hv_xhci_poll(HvXhci *x) {
 int hv_xhci_tablet_present(const HvXhci *x) { return x && x->nports > 1; }
 int hv_xhci_tablet_ready(const HvXhci *x) { return x && x->nports > 1 && x->dev[1].slot != 0 && x->dev[1].configured != 0 && x->dev[1].ep_running[TAB_DCI_IN] != 0; }   /* addressed, configured AND its interrupt IN endpoint is running: reports can really be taken */
 
-/* Queue one report from the current state; `dz` is the wheel delta of THIS report only. Caller holds x->mu. Normal path: append. When the queue is full (the guest consumes nothing) a report whose buttons
-   differ from its predecessor is a button DOWN/UP transition and is never overwritten or merged (the position it carries and the order are kept). Allowed: (1) the new report has the same buttons as the
-   newest queued report and that one is itself move-only (same buttons as its predecessor): replace it with the new one, wheel deltas add up, clamped; (2) otherwise drop the OLDEST queued move-only report
-   without wheel (predecessor of the head = buttons of the last delivered report) and append; (3) the queue is all transitions: refuse the new report and count it (tab_refused). */
+/* Queue one report from the current state; `dz` is the wheel delta of THIS report only. Caller holds x->mu. WHEEL RULES (step 3): one call's delta is clamped to +-127 (documented API limit; the cut-off part
+   is counted in tab_wheel_clamped); notches carried from a refused report (twheel_carry) ride on this report as far as +-127 allows and the rest stays carried; a merge into a queued report happens only when
+   the SUM fits in +-127 (otherwise nothing is merged and the new report is appended / replaces an older move), so no delta is lost or counted twice. Normal path: append. When the queue is full (the guest
+   consumes nothing) a report whose buttons differ from its predecessor is a button DOWN/UP transition and is never overwritten or merged (the position it carries and the order are kept). Allowed: (1) the
+   new report has the same buttons as the newest queued report and that one is itself move-only (same buttons as its predecessor, so a merge never crosses a button-state difference): replace it with the
+   new one, wheel deltas add up (only if the sum fits); (2) otherwise drop the OLDEST queued move-only report without wheel (predecessor of the head = buttons of the last delivered report) and append; (3) the
+   queue is all transitions: refuse the new report and count it (tab_refused); its wheel delta goes to twheel_carry and tab_resync_pending is set (see tab_resync). */
 static void tab_queue(HvXhci *x, int dz) {
     uint8_t rp[8] = {x->tbuttons, (uint8_t)x->tx, (uint8_t)(x->tx >> 8), (uint8_t)x->ty, (uint8_t)(x->ty >> 8), 0, 0, 0};
-    if (dz > 127) dz = 127; else if (dz < -127) dz = -127;
+    if (dz > 127) { x->tab_wheel_clamped += (uint64_t)(dz - 127); dz = 127; } else if (dz < -127) { x->tab_wheel_clamped += (uint64_t)(-127 - dz); dz = -127; }
+    if (x->twheel_carry) {   /* earlier refused notches ride along, the part that does not fit stays carried */
+        int tot = dz + x->twheel_carry; dz = tot > 127 ? 127 : tot < -127 ? -127 : tot; x->twheel_carry = tot - dz;
+    }
     rp[5] = (uint8_t)(int8_t)dz;
-    if (x->ttail - x->thead < HV_XHCI_REPORTS) { memcpy(x->treports[x->ttail++ % HV_XHCI_REPORTS], rp, 8); __atomic_add_fetch(&x->tab_reports_queued, 1, __ATOMIC_RELAXED); return; }
+    if (x->ttail - x->thead < HV_XHCI_REPORTS) { memcpy(x->treports[x->ttail++ % HV_XHCI_REPORTS], rp, 8); __atomic_add_fetch(&x->tab_reports_queued, 1, __ATOMIC_RELAXED); x->tab_resync_pending = 0; return; }
     uint32_t L = x->ttail - 1;
     uint8_t *last = x->treports[L % HV_XHCI_REPORTS];
     uint8_t lpred = L == x->thead ? x->tdel_btn : x->treports[(L - 1) % HV_XHCI_REPORTS][0];
-    if (last[0] == lpred && rp[0] == last[0]) {
-        int sum = (int8_t)last[5] + dz; if (sum > 127) sum = 127; else if (sum < -127) sum = -127;
+    int sum = (int8_t)last[5] + dz;
+    if (last[0] == lpred && rp[0] == last[0] && sum >= -127 && sum <= 127) {
         memcpy(last, rp, 8); last[5] = (uint8_t)(int8_t)sum;
-        x->tab_coalesced++;
+        x->tab_coalesced++; x->tab_resync_pending = 0;
         return;
     }
     for (uint32_t i = x->thead; i != x->ttail; i++) {
@@ -944,9 +1009,30 @@ static void tab_queue(HvXhci *x, int dz) {
         for (uint32_t j = i; j + 1 != x->ttail; j++) memcpy(x->treports[j % HV_XHCI_REPORTS], x->treports[(j + 1) % HV_XHCI_REPORTS], 8);
         x->ttail--; x->tab_coalesced++;
         memcpy(x->treports[x->ttail++ % HV_XHCI_REPORTS], rp, 8); __atomic_add_fetch(&x->tab_reports_queued, 1, __ATOMIC_RELAXED);
+        x->tab_resync_pending = 0;
         return;
     }
-    x->tab_refused++;
+    x->tab_refused++; x->tab_resync_pending = 1;   /* DESIRED (tbuttons, tx, ty) already holds the request; tab_resync sends it once a delivery frees a slot */
+    x->twheel_carry += dz;                         /* the wheel notches of the refused report are kept, not dropped */
+}
+
+/* The newest QUEUED tablet state (buttons, x, y): the tail of the queue, or the delivered state when nothing waits. Caller holds x->mu. */
+static void tab_queued_state(const HvXhci *x, uint8_t *btn, uint16_t *px, uint16_t *py) {
+    if (x->ttail != x->thead) { const uint8_t *t = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS]; *btn = t[0]; *px = (uint16_t)(t[1] | t[2] << 8); *py = (uint16_t)(t[3] | t[4] << 8); }
+    else { *btn = x->tdel_btn; *px = x->tdel_x; *py = x->tdel_y; }
+}
+
+/* Called (x->mu held) after a tablet delivery freed a slot. When a report was refused (tab_resync_pending) and DESIRED differs from the newest QUEUED state, or refused wheel notches are carried, queue ONE
+   report carrying DESIRED (buttons + position) and up to +-127 carried notches. Restores pressed/released buttons, the pointer position and the wheel; refused individual clicks are not replayed. */
+static void tab_resync(HvXhci *x) {
+    if (!x->tab_resync_pending && !x->twheel_carry) return;
+    uint8_t qb; uint16_t qx, qy; tab_queued_state(x, &qb, &qx, &qy);
+    if (!x->twheel_carry && qb == x->tbuttons && qx == x->tx && qy == x->ty) { x->tab_resync_pending = 0; return; }
+    if (x->ttail - x->thead >= HV_XHCI_REPORTS) return;
+    int dz = x->twheel_carry > 127 ? 127 : x->twheel_carry < -127 ? -127 : x->twheel_carry; x->twheel_carry -= dz;
+    uint8_t rp[8] = {x->tbuttons, (uint8_t)x->tx, (uint8_t)(x->tx >> 8), (uint8_t)x->ty, (uint8_t)(x->ty >> 8), (uint8_t)(int8_t)dz, 0, 0};
+    memcpy(x->treports[x->ttail++ % HV_XHCI_REPORTS], rp, 8); __atomic_add_fetch(&x->tab_reports_queued, 1, __ATOMIC_RELAXED);
+    x->tab_resync_pending = 0; x->tab_resync_sent++;
 }
 
 unsigned hv_xhci_tablet_pending(const HvXhci *x) { return x ? (unsigned)(__atomic_load_n(&x->ttail, __ATOMIC_ACQUIRE) - __atomic_load_n(&x->thead, __ATOMIC_ACQUIRE)) : 0; }
@@ -1013,10 +1099,10 @@ size_t hv_xhci_tablet_status(const HvXhci *x, char *buf, size_t n) {
     unsigned pending = (unsigned)(__atomic_load_n(&x->ttail, __ATOMIC_RELAXED) - __atomic_load_n(&x->thead, __ATOMIC_RELAXED));
     const char *v = kev == 0 ? "no_buffer" : ew > e0 ? "yes" : "no";
     const HvXhciDev *d = &x->dev[HV_XHCI_DEV_TABLET];
-    int w = snprintf(buf, n, "xhci-tablet: configured=%d slot=%d ep_in_running=%d protocol=%d idle=%d pos=%u,%u buttons=%u events=%llu reports_queued=%llu coalesced=%llu refused=%llu delivered=%llu pending=%u in_doorbells=%llu "
+    int w = snprintf(buf, n, "xhci-tablet: configured=%d slot=%d ep_in_running=%d protocol=%d idle=%d pos=%u,%u buttons=%u events=%llu reports_queued=%llu coalesced=%llu refused=%llu resync=%llu delivered=%llu pending=%u in_doorbells=%llu "
                      "starved_polls=%llu xfer_events=%llu erdp_writes_after_first_tablet_event=%llu guest_consumed=%s (yes = the guest xHCI driver read the completion event; never proves a pointer moved on screen) "
                      "ep0: requests=%llu get_dev_desc=%llu get_cfg_desc=%llu get_str_desc=%llu get_report_desc=%llu set_config=%llu set_idle=%llu set_protocol=%llu get_report=%llu other=%llu stalled=%llu",
-                     d->configured, d->slot, d->slot ? d->ep_running[TAB_DCI_IN] : 0, d->protocol, d->idle, (unsigned)x->tx, (unsigned)x->ty, (unsigned)x->tbuttons, L(tab_events), L(tab_reports_queued), L(tab_coalesced), L(tab_refused), L(tab_delivered), pending, L(tab_in_doorbells),
+                     d->configured, d->slot, d->slot ? d->ep_running[TAB_DCI_IN] : 0, d->protocol, d->idle, (unsigned)x->tx, (unsigned)x->ty, (unsigned)x->tbuttons, L(tab_events), L(tab_reports_queued), L(tab_coalesced), L(tab_refused), L(tab_resync_sent), L(tab_delivered), pending, L(tab_in_doorbells),
                      L(tab_starved_polls), kev, kev ? (ew > e0 ? ew - e0 : 0ull) : 0ull, v,
                      (unsigned long long)d->ctl.total, (unsigned long long)d->ctl.get_dev_desc, (unsigned long long)d->ctl.get_cfg_desc, (unsigned long long)d->ctl.get_str_desc, (unsigned long long)d->ctl.get_report_desc,
                      (unsigned long long)d->ctl.set_config, (unsigned long long)d->ctl.set_idle, (unsigned long long)d->ctl.set_protocol, (unsigned long long)d->ctl.get_report, (unsigned long long)d->ctl.other, (unsigned long long)d->ctl.stalled);

@@ -6,7 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
-enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3, J_DOWN = 4, J_UP = 5 };
+enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3, J_DOWN = 4, J_UP = 5, J_KDOWN = 6, J_KUP = 7 };
 /* Linux input codes (the numbers hv_vm_key takes; the same table host/key_map_table.h maps Android keys to). */
 static const struct { const char *name; uint16_t code; } KEYS[] = {
     {"enter", 28}, {"tab", 15}, {"space", 57}, {"esc", 1}, {"up", 103}, {"down", 108}, {"left", 105}, {"right", 106},
@@ -35,12 +35,23 @@ static void say(HvInject *j, const char *fmt, ...) {
     j->log(j->log_ctx, b);
 }
 
+/* HV_<name> if set and non-empty, else G7_<name> (same rule as HV_INJECT_FAST / G7_INJECT_FAST) */
+static const char *env2(const char *name) {
+    char b[64]; snprintf(b, sizeof b, "HV_%s", name); const char *e = getenv(b);
+    if (!e || !e[0]) { snprintf(b, sizeof b, "G7_%s", name); e = getenv(b); }
+    return e;
+}
+
 void hv_inject_init(HvInject *j, const HvInputSink *sink, void (*log)(void *, const char *), void *log_ctx) {
     memset(j, 0, sizeof *j);
     if (sink) j->sink = *sink;
     j->log = log; j->log_ctx = log_ctx; j->dw = 1920; j->dh = 1080;
     j->key_ok = j->mouse_ok = 1;
     { const char *e = getenv("HV_INJECT_FAST"); if (!e || !e[0]) e = getenv("G7_INJECT_FAST"); j->fast = e && e[0] && strcmp(e, "0"); }   /* G7_INJECT_FAST: the clone runner scrubs every HV_* variable before this runs */
+    /* EXPERIMENT tap/hold: read like G7_INJECT_FAST (HV_ first, then G7_: the clone runner scrubs HV_*); default OFF */
+    { const char *e = env2("INJECT_TAP"); j->tap = e && e[0] && strcmp(e, "0"); }
+    j->tap_hold_ms = HV_INJECT_TAP_MIN_HOLD_MS; j->tap_detect_ms = HV_INJECT_TAP_DETECT_MS;
+    { const char *e = env2("INJECT_TAP_HOLD_MS"); if (e && atoi(e) > 0) j->tap_hold_ms = atoi(e); e = env2("INJECT_TAP_DETECT_MS"); if (e && atoi(e) > 0) j->tap_detect_ms = atoi(e); }
     hv_touch_init(&j->touch, sink);
     hv_touch_set_display(&j->touch, j->dw, j->dh);
     hv_touch_set_view(&j->touch, 0, 0, (float)(j->dw - 1), (float)(j->dh - 1));   /* view pixels = guest pixels: x maps to x */
@@ -77,6 +88,41 @@ void hv_inject_set_guest_space(HvInject *j, int w, int h) {
 }
 
 void hv_inject_set_fast(HvInject *j, int on) { j->fast = on ? 1 : 0; }
+void hv_inject_set_tap(HvInject *j, int on) { j->tap = on ? 1 : 0; }
+void hv_inject_set_tap_times(HvInject *j, int hold_ms, int detect_ms) { if (hold_ms > 0) j->tap_hold_ms = hold_ms; if (detect_ms > 0) j->tap_detect_ms = detect_ms; }
+void hv_inject_set_key_delivery(HvInject *j, uint64_t (*queued)(void *), uint64_t (*delivered)(void *), void (*cancel)(void *), void *ctx) {
+    if (!queued || !delivered || !cancel) { j->kseq_queued = NULL; j->kseq_delivered = NULL; j->kcancel = NULL; j->kseq_ctx = NULL; return; }
+    j->kseq_queued = queued; j->kseq_delivered = delivered; j->kcancel = cancel; j->kseq_ctx = ctx;
+}
+
+/* ---- EXPERIMENT hold keys (keydown / keyup) ---- */
+static int hold_count(const HvInject *j) { int n = 0; for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->hold_key[i]) n++; return n; }
+/* release one held key (code) or all (code 0); returns how many were released */
+static int hold_release(HvInject *j, int code) {
+    int n = 0;
+    for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->hold_key[i] && (!code || j->hold_key[i] == code)) {
+        if (j->sink.key) j->sink.key((uint16_t)j->hold_key[i], 0);
+        j->keys_up++; j->hold_ups++; n++; j->hold_key[i] = 0;
+    }
+    return n;
+}
+
+void hv_inject_release_all(HvInject *j) {
+    if (j->held_btn && j->sink.mouse_button) { j->sink.mouse_button(0, 0); j->btn_up++; }
+    for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) { if (j->sink.key) j->sink.key((uint16_t)j->held_key[i], 0); j->keys_up++; }
+    hold_release(j, 0);
+    memset(j->held_key, 0, sizeof j->held_key); j->held_btn = 0; j->active = 0; j->qhead = j->qtail = 0;
+    say(j, "release_all: every held key and button released, jobs dropped");
+}
+
+void hv_inject_device_reset(HvInject *j) {
+    int n = (j->held_btn ? 1 : 0) + hold_count(j);
+    for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) n++;
+    memset(j->held_key, 0, sizeof j->held_key); memset(j->hold_key, 0, sizeof j->hold_key); j->held_btn = 0;
+    if (j->active && j->cur.kind == J_KEY) j->active = 0;   /* a tap waiting for a report the reset discarded */
+    j->released_on_reset += (uint64_t)n;
+    say(j, "USB device reset: %d held key(s)/button forgotten (the guest sees none), nothing sent", n);
+}
 void hv_inject_set_abs_pending(HvInject *j, int (*pending)(void *ctx), void *ctx) { j->abs_pending = pending; j->abs_pending_ctx = ctx; }
 
 /* The settle wait of an absolute report is over early only in the opt-in fast mode, for a first send (no re-send yet), without strict mode, when the guest's feedback cannot be judged anyway (so the old
@@ -98,6 +144,7 @@ static int push(HvInject *j, const HvInjectJob *job) {
 
 int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, size_t cap) {
     if (j->held_btn) j->held_ms = now_ms;   /* any command while the button is held counts as the sender being alive (stuck-button guard) */
+    if (hold_count(j)) j->hold_ms = now_ms;   /* the same for held keys (stuck-key guard) */
 #define REFUSE(...) do { if (msg && cap) snprintf(msg, cap, __VA_ARGS__); j->refused++; return -1; } while (0)
     char w[16] = "", a[48] = ""; int x = 0, y = 0;
     int n = sscanf(line, "%15s %47s", w, a);
@@ -106,6 +153,7 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
     if (!strcmp(w, "abort")) {
         if (j->held_btn && j->sink.mouse_button) { j->sink.mouse_button(0, 0); j->btn_up++; }   /* counted, so downs and ups still balance after an abort */
         for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) { if (j->sink.key) j->sink.key((uint16_t)j->held_key[i], 0); j->keys_up++; }
+        hold_release(j, 0);   /* keys held by keydown too */
         memset(j->held_key, 0, sizeof j->held_key); j->held_btn = 0; j->active = 0; j->qhead = j->qtail = 0;
         say(j, "abort: jobs dropped, held button/keys released");
         if (msg && cap) snprintf(msg, cap, "aborted");
@@ -125,8 +173,9 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         if (msg && cap) snprintf(msg, cap, "display %dx%d", dw, dh);
         return 0;
     }
-    if ((!strcmp(w, "key") && !j->key_ok) || ((!strcmp(w, "click") || !strcmp(w, "dclick") || !strcmp(w, "move") || !strcmp(w, "down") || !strcmp(w, "up")) && !j->mouse_ok)) {
-        const char *why = !strcmp(w, "key") ? j->key_why : j->mouse_why;
+    int is_key_cmd = !strcmp(w, "key") || !strcmp(w, "keydown") || !strcmp(w, "keyup");
+    if ((is_key_cmd && !j->key_ok) || ((!strcmp(w, "click") || !strcmp(w, "dclick") || !strcmp(w, "move") || !strcmp(w, "down") || !strcmp(w, "up")) && !j->mouse_ok)) {
+        const char *why = is_key_cmd ? j->key_why : j->mouse_why;
         if (msg && cap) snprintf(msg, cap, "%s; input cannot reach the guest", why);
         j->rejected_no_path++;
         return -2;
@@ -143,6 +192,18 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         }
         if (!job.ncodes) REFUSE("key needs a name");
         job.kind = J_KEY; snprintf(job.text, sizeof job.text, "key %.34s", a);
+    } else if (!strcmp(w, "keydown") || !strcmp(w, "keyup")) {   /* EXPERIMENT: explicit hold */
+        if (!j->tap) REFUSE("%s needs the experiment tap mode (G7_INJECT_TAP=1)", w);
+        if (n < 2) REFUSE("%s needs a key name%s", w, w[3] == 'u' ? " or all" : "");
+        int up = w[3] == 'u';
+        if (up && !strcasecmp(a, "all")) job.count = 1;   /* count 1 = all */
+        else { uint16_t c = hv_inject_key_code(a); if (!c) REFUSE("unknown key name '%s'", a); job.codes[0] = c; job.ncodes = 1; }
+        job.kind = up ? J_KUP : J_KDOWN; snprintf(job.text, sizeof job.text, "%s %.30s", w, a);
+        if (up && (j->qtail - j->qhead >= HV_INJECT_QUEUE || (!j->active && j->qhead == j->qtail))) {   /* a release is never refused for a full queue, and an idle injector releases at once */
+            int cnt = hold_release(j, job.count ? 0 : job.codes[0]);
+            say(j, "%s: %d held key(s) released at once", job.text, cnt); if (msg && cap) snprintf(msg, cap, "%s done", job.text); j->jobs_done++;
+            return 0;
+        }
     } else if (!strcmp(w, "click") || !strcmp(w, "dclick")) {
         job.kind = J_CLICK; job.count = w[0] == 'd' ? 2 : 1;
         if (n >= 2) {
@@ -221,6 +282,20 @@ static void report_pos(HvInject *j, const char *tag, int64_t now) {
 
 static void finish(HvInject *j) { j->active = 0; j->jobs_done++; }
 
+/* The delivery-failure detector fired (or no report was queued for the DOWN): NO normal UP. The undelivered reports are dropped so the guest never sees a half press and the keyboard state is released; with other
+   keys held by keydown only this tap's own keys get an UP (the cancel would release theirs too). Counted in tap_undelivered / tap_recovered_*. */
+static void tap_recover(HvInject *j) {
+    HvInjectJob *c = &j->cur;
+    j->tap_undelivered++;
+    int holding = hold_count(j);
+    if (holding) { for (int i = c->ncodes - 1; i >= 0; i--) { if (j->sink.key) j->sink.key(c->codes[i], 0); j->keys_up++; } j->tap_recovered_up++; }
+    else { j->kcancel(j->kseq_ctx); j->tap_recovered_cancel++; j->keys_up += (uint64_t)c->ncodes; }
+    memset(j->held_key, 0, sizeof j->held_key);
+    say(j, "tap RECOVERY: DOWN report #%llu not delivered within %d ms (or never queued): no normal UP sent; %s (tap_undelivered=%llu)", (unsigned long long)j->tap_seq, j->tap_detect_ms,
+        holding ? "this tap's keys released" : "undelivered key reports cancelled, keyboard state released", (unsigned long long)j->tap_undelivered);
+    finish(j);
+}
+
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     hv_touch_pointer(&j->touch, known, px, py);
     {   /* an absolute job owns the pointer: the relative closed loop must not move it - neither while it runs nor in the cycle that is about to start it */
@@ -234,6 +309,10 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     if (j->held_btn && !j->active && j->qhead == j->qtail && now - j->held_ms > HV_INJECT_HELD_MAX_MS) {
         if (j->sink.mouse_button) j->sink.mouse_button(0, 0);
         j->held_btn = 0; j->btn_up++; say(j, "stuck-button guard: no command for %d ms while the left button was held: released", HV_INJECT_HELD_MAX_MS);
+    }
+    if (hold_count(j) && now - j->hold_ms > HV_INJECT_HELD_MAX_MS && !(j->active && j->cur.kind == J_KEY)) {
+        int cnt = hold_release(j, 0); j->hold_guard_released += (uint64_t)cnt;
+        say(j, "stuck-key guard: no command for %d ms while %d key(s) were held by keydown: released", HV_INJECT_HELD_MAX_MS, cnt);
     }
     if (!j->active) {
         if (j->qhead == j->qtail) return;
@@ -280,9 +359,42 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         else say(j, "up: no button was held");
         finish(j); return;
     }
+    if (c->kind == J_KDOWN) {
+        int have = 0, slot = -1;
+        for (int i = 0; i < HV_INJECT_STEPS; i++) { if (j->hold_key[i] == c->codes[0]) have = 1; if (slot < 0 && !j->hold_key[i]) slot = i; }
+        if (have) say(j, "keydown code %u: already held", c->codes[0]);
+        else if (slot < 0) say(j, "keydown code %u: too many held keys, not sent", c->codes[0]);
+        else { if (j->sink.key) j->sink.key(c->codes[0], 1); j->hold_key[slot] = c->codes[0]; j->keys_down++; j->hold_downs++; j->hold_ms = now; say(j, "keydown code %u: HELD until keyup / abort / reset / guard", c->codes[0]); }
+        finish(j); return;
+    }
+    if (c->kind == J_KUP) {
+        int cnt = hold_release(j, c->count ? 0 : c->codes[0]);
+        say(j, "%s: %d held key(s) released", c->text, cnt);
+        finish(j); return;
+    }
     if (c->kind == J_KEY) {
+        int tap_on = j->tap && j->kseq_queued && j->kseq_delivered && j->kcancel;
+        if (j->tap && !tap_on && !j->tap_nohook_noted) { j->tap_nohook_noted = 1; say(j, "tap mode is ON but the runner gave no key-delivery hooks: keys keep the fixed %d ms down time (nothing is waited for)", HV_INJECT_KEY_MS); }
+        if (tap_on && j->phase >= 5) {   /* TAP: 5 = DOWN sent, waiting for THAT report to be delivered; 6 = delivered, holding */
+            if (j->phase == 5) {
+                if (j->kseq_delivered(j->kseq_ctx) >= j->tap_seq) { j->tap_ok++; say(j, "tap: DOWN report #%llu delivered after %lld ms: holding %d ms", (unsigned long long)j->tap_seq, (long long)(now - j->phase_ms), j->tap_hold_ms); j->phase = 6; j->phase_ms = now; }
+                else if (now - j->phase_ms >= j->tap_detect_ms) { tap_recover(j); return; }
+            } else if (now - j->phase_ms >= j->tap_hold_ms) {
+                for (int i = c->ncodes - 1; i >= 0; i--) { if (j->sink.key) j->sink.key(c->codes[i], 0); j->held_key[i] = 0; j->keys_up++; say(j, "key up code %u (tap held %lld ms after delivery)", c->codes[i], (long long)(now - j->phase_ms)); }
+                finish(j);
+                if (j->fast && !j->in_chain && j->qhead != j->qtail) { j->in_chain = 1; hv_inject_tick(j, known, px, py, now); j->in_chain = 0; }
+            }
+            return;
+        }
         if (j->phase == 0) {
+            uint64_t q0 = tap_on ? j->kseq_queued(j->kseq_ctx) : 0;
             for (int i = 0; i < c->ncodes; i++) { if (j->sink.key) j->sink.key(c->codes[i], 1); j->held_key[i] = c->codes[i]; j->keys_down++; say(j, "key down code %u -> hv_vm_key (virtual USB HID keyboard report queued)", c->codes[i]); }
+            if (tap_on) {
+                j->taps++; j->tap_seq = j->kseq_queued(j->kseq_ctx);
+                j->phase = 5; j->phase_ms = now;
+                if (j->tap_seq == q0) { j->tap_not_queued++; tap_recover(j); return; }   /* no report was queued for the DOWN (refused / unmapped): nothing to wait for */
+                return;
+            }
             j->phase = 1; j->phase_ms = now;
         } else if (now - j->phase_ms >= HV_INJECT_KEY_MS) {
             for (int i = c->ncodes - 1; i >= 0; i--) { if (j->sink.key) j->sink.key(c->codes[i], 0); j->held_key[i] = 0; j->keys_up++; say(j, "key up code %u", c->codes[i]); }

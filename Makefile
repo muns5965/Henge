@@ -207,6 +207,11 @@ test-xhci-keys: tests/test_xhci_keys.c tests/test_virtio_input_events.c devices/
 	$(B)/test_virtio_input_events
 .PHONY: test-xhci-keys
 
+test-input-inject: tests/test_input_inject.c host/input_inject.c host/input_inject.h host/touch_input.c devices/xhci.h | $(B)
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wno-unused-parameter tests/test_input_inject.c host/input_inject.c host/touch_input.c -o $(B)/test_input_inject -lpthread -lm
+	$(B)/test_input_inject
+.PHONY: test-input-inject
+
 test-pointer-overlay: tests/test_pointer_overlay.c host/pointer_overlay.h | $(B)
 	$(CC) $(CFLAGS) tests/test_pointer_overlay.c -o $(B)/test_pointer_overlay
 	$(B)/test_pointer_overlay

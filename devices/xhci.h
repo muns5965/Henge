@@ -89,6 +89,15 @@ typedef struct HvXhci {
     uint64_t coalesced;   /* queue full: reports dropped because they equalled their neighbour (no transition lost) */
     uint64_t kbd_refused; /* queue full of key transitions: new report refused (x->state keeps it; the next report carries it) */
     uint8_t kdel[8];      /* last delivered keyboard report (predecessor of the queue head) */
+    /* KEYBOARD STATE MODEL (step 1). Three states of the same 8-byte report: DESIRED = x->state (what the host UI / injector asked for, always the newest request), QUEUED = the newest report in the queue
+       (or kdel when the queue is empty), DELIVERED = kdel (copied into a guest buffer, transfer event posted). A refused report leaves DESIRED != QUEUED and sets kbd_resync_pending; when delivery makes room,
+       ONE resync report carrying DESIRED is queued (kbd_resync_sent). That restores the PRESSED/RELEASED state (a refused UP no longer leaves a key down); it does NOT replay each refused individual
+       keystroke or click (a refused DOWN+UP pair that cancelled out is simply never seen by the guest). */
+    int kbd_resync_pending;
+    uint64_t kbd_resync_sent;
+    /* per-report sequence (step 4): every report put in the queue gets the next number (kseq_q, 1-based, rseq[] parallel to reports[]); kseq_d = number of the newest report DELIVERED (all older ones are delivered or
+       were dropped as duplicates, the order is kept). Read both with __atomic loads from any thread (hv_xhci_key_seq_*). Unlike guest_consumed these name ONE report. */
+    uint64_t kseq_q, kseq_d, rseq[HV_XHCI_REPORTS], kbd_cancelled;
     /* guest-consumption evidence (research: input path); all counters only grow, read them with __atomic loads from any thread */
     uint64_t key_events;       /* hv_xhci_key calls that changed or re-sent state (usage != 0): what the host UI / injector asked for */
     uint64_t reports_queued;   /* reports put in the queue (key_events - coalesced) */
@@ -101,6 +110,10 @@ typedef struct HvXhci {
     uint8_t treports[HV_XHCI_REPORTS][8];
     uint32_t thead, ttail;
     uint8_t tdel_btn;      /* buttons of the last delivered tablet report (predecessor of the queue head) */
+    uint16_t tdel_x, tdel_y;   /* position of the last delivered tablet report. TABLET STATE MODEL: DESIRED = tbuttons + tx,ty, QUEUED = newest queued report (or the delivered one), DELIVERED = tdel_*; see the keyboard note above: ONE resync report (tab_resync_sent) restores buttons + position (and any carried wheel), it does not replay refused clicks. */
+    int tab_resync_pending;
+    int twheel_carry;      /* wheel notches of a REFUSED report, not lost: they ride on the next report (resync or normal), at most 127 per report */
+    uint64_t tab_resync_sent, tab_wheel_clamped;   /* tab_wheel_clamped: notches cut off by the +-127 limit of ONE hv_xhci_tablet_wheel call (documented clamp, counted) */
     uint64_t tab_refused;  /* queue full of button transitions: new report refused and counted */
     uint8_t tbuttons;      /* bit0 left, bit1 right, bit2 middle */
     uint16_t tx, ty;       /* current absolute position, 0..0x7fff */
@@ -108,8 +121,14 @@ typedef struct HvXhci {
 } HvXhci;
 
 HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus);
-/* Any thread: a key went down or up (HID usage page 7 usage, e.g. 4 = A; 0xe0-0xe7 are modifiers). */
-void hv_xhci_key(HvXhci *x, uint8_t usage, int down);
+/* Any thread: a key went down or up (HID usage page 7 usage, e.g. 4 = A; 0xe0-0xe7 are modifiers). Returns the sequence number of the queued report that carries this state (see kseq_q), or 0 when
+   nothing carries it yet (ignored / refused: the state is kept and one resync report follows when the queue has room). Callers that ignore the value are unchanged. */
+uint64_t hv_xhci_key(HvXhci *x, uint8_t usage, int down);
+/* Any thread: newest report number queued / newest report number delivered to the guest (copied into a buffer, event posted). delivered >= n means report n reached the guest (or was a dropped duplicate). */
+uint64_t hv_xhci_key_seq_queued(const HvXhci *x);
+uint64_t hv_xhci_key_seq_delivered(const HvXhci *x);
+/* Any thread (recovery / abort): the host-side keyboard goes to "nothing pressed": desired state cleared, UNDELIVERED reports dropped (the guest never sees them), and one all-zero report queued if the guest's last delivered state had keys down. Counted in kbd_cancelled. */
+void hv_xhci_key_release_all(HvXhci *x);
 /* The same, by Linux input key code (what the host UI produces). */
 void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down);
 /* CPU thread: hand waiting reports to the guest. */

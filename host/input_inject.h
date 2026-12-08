@@ -15,6 +15,12 @@
      down X Y            move to X,Y the same way, then press and HOLD the left button (drag: send "move X Y" while held)
      up                  release the held left button (also "abort", and a guard releases it after HV_INJECT_HELD_MAX_MS without any command)
      abort               forget the running and queued jobs (a held button or key is released)
+   EXPERIMENT mode only (default OFF; G7_INJECT_TAP=1 / HV_INJECT_TAP=1 or hv_inject_set_tap(); without it these two are refused and "key" keeps its fixed 40 ms down time):
+     keydown NAME        press one key and keep it down (HOLD) until "keyup NAME", "keyup all", "abort", a USB reset / shutdown release, or the stuck-key guard (HV_INJECT_HELD_MAX_MS without any command)
+     keyup NAME|all      release it (all = every key held by keydown)
+     key NAME in tap mode = TAP: DOWN, then wait until THAT down report has been delivered to the guest (per-report sequence, not guest_consumed), hold at least tap_hold_ms, then UP. tap_detect_ms is only a
+                         delivery-failure detector: if the DOWN report is not delivered by then, NO normal UP is sent; the key state is recovered (cancel of the undelivered reports, or a plain release when other keys
+                         are held) and counted (tap_undelivered). The two times are TEST VALUES, not tuned or claimed optimal.
    The preset coordinates are in host/input_inject.h's callers only (the Java screen); nothing here knows a screen. */
 #include <stddef.h>
 #include <stdint.h>
@@ -28,6 +34,8 @@
 #define HV_INJECT_DOUBLE_GAP_MS 150
 #define HV_INJECT_ABS_SETTLE_MS 20   /* absolute pointer: wait this long between the position report and the button, so the guest has the position first */
 #define HV_INJECT_ABS_TOL_PX 6   /* absolute pointer: trustworthy guest feedback farther than this (guest px) from the target after the settle time -> the position report is sent once more before the button */
+#define HV_INJECT_TAP_MIN_HOLD_MS 20   /* EXPERIMENT: minimum time a tapped key stays down after its DOWN report was delivered (initial test value; env G7_INJECT_TAP_HOLD_MS / HV_INJECT_TAP_HOLD_MS, or hv_inject_set_tap_times) */
+#define HV_INJECT_TAP_DETECT_MS 100    /* EXPERIMENT: a tapped key's DOWN report not delivered after this long = delivery failure, recovery instead of the normal UP (initial test value; env ..._TAP_DETECT_MS) */
 #define HV_INJECT_HELD_MAX_MS 20000   /* a left button held by "down" with no command for this long is released (the app died or lost the finger) */
 
 typedef struct { int kind; int x, y; int count; uint16_t codes[HV_INJECT_STEPS]; int ncodes; char text[40]; } HvInjectJob;
@@ -46,6 +54,10 @@ typedef struct HvInject {
     /* OPT-IN (default OFF = the fixed settle as before): HV_INJECT_FAST=1 or hv_inject_set_fast(). When the caller also gave hv_inject_set_abs_pending(), an absolute move/click whose guest pointer feedback is NOT trustworthy
        stops waiting the fixed settle time as soon as the tablet reports no queued report left (the xHCI has copied it into the guest's buffer and posted the transfer event); the fixed time stays the upper bound. A job with trusted feedback, strict mode or a re-send keeps the old timing. Finished key jobs also let the next queued job start in the same tick. */
     int fast; int (*abs_pending)(void *ctx); void *abs_pending_ctx; int in_chain; uint64_t fast_early;
+    /* EXPERIMENT (default OFF): tap with delivery wait + explicit key hold. See the command list above. The hooks come from the runner (hv_inject_set_key_delivery); without them tap mode keeps the old fixed timing. */
+    int tap, tap_hold_ms, tap_detect_ms; uint64_t (*kseq_queued)(void *ctx); uint64_t (*kseq_delivered)(void *ctx); void (*kcancel)(void *ctx); void *kseq_ctx;
+    uint64_t tap_seq; int hold_key[HV_INJECT_STEPS]; int64_t hold_ms;
+    uint64_t taps, tap_ok, tap_undelivered, tap_not_queued, tap_recovered_cancel, tap_recovered_up, hold_downs, hold_ups, hold_guard_released, released_on_reset; int tap_nohook_noted;
     unsigned stale_seen;               /* how many times hv_touch decided the guest pointer feedback is frozen (logged once each) */
 } HvInject;
 
@@ -63,6 +75,17 @@ void hv_inject_set_guest_space(HvInject *j, int w, int h);
 void hv_inject_set_fast(HvInject *j, int on);
 void hv_inject_set_abs_pending(HvInject *j, int (*pending)(void *ctx), void *ctx);
 int hv_inject_busy(const HvInject *j);
+/* EXPERIMENT tap/hold. on = 1 enables tap mode and the keydown/keyup commands (also G7_INJECT_TAP / HV_INJECT_TAP at init). Times in ms (<= 0 keeps the current value).
+   hooks: queued(ctx) = newest key report number queued (hv_xhci_key_seq_queued), delivered(ctx) = newest report number delivered to the guest (hv_xhci_key_seq_delivered), cancel(ctx) = drop undelivered key
+   reports and release everything on the host side (hv_xhci_key_release_all). All three or none; the injector is the only key sender while tap mode is used (a report queued by another thread between
+   the two reads would be mistaken for the tap's own). */
+void hv_inject_set_tap(HvInject *j, int on);
+void hv_inject_set_tap_times(HvInject *j, int hold_ms, int detect_ms);
+void hv_inject_set_key_delivery(HvInject *j, uint64_t (*queued)(void *ctx), uint64_t (*delivered)(void *ctx), void (*cancel)(void *ctx), void *ctx);
+/* Release every key and the button this injector holds (shutdown / app exit): UP events through the sink. */
+void hv_inject_release_all(HvInject *j);
+/* The USB device was reset (the guest sees no key and no button any more): forget what this injector holds WITHOUT sending anything, and give up a tap that waits for a report the reset discarded. */
+void hv_inject_device_reset(HvInject *j);
 /* Android key NAME to Linux code (0 = unknown). Exposed for the test. */
 uint16_t hv_inject_key_code(const char *name);
 #endif

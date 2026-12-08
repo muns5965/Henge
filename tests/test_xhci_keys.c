@@ -310,7 +310,11 @@ static void tablet_tests(void) {
       EXPECT(x->tab_refused == 2 && hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS && !memcmp(before, x->treports[(x->ttail - 1) % HV_XHCI_REPORTS], 8) && strstr(st, " refused=2 ") && x->tbuttons == 1,
              "all-transition queue: move and DOWN refused (tab_refused 2, shown as refused=2 in the tablet status line), queued reports untouched, state tracks the latest request");
       for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
-      hv_xhci_poll(x); EXPECT(hv_xhci_tablet_pending(x) == 0, "backlog drained");
+      hv_xhci_poll(x);
+      { const uint8_t *rs = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+        EXPECT(hv_xhci_tablet_pending(x) == 1 && x->tab_resync_sent == 1 && rs[0] == 1 && (rs[1] | rs[2] << 8) == 5000 && rs[5] == 0 && !x->tab_resync_pending,
+               "step 1: after the 256 queued reports drained, ONE resync report (left DOWN at 5000,5, wheel 0) carries the refused desired state; the 2 refused calls are not replayed individually"); }
+      g_post_in(x, 2, 0); hv_xhci_poll(x); EXPECT(hv_xhci_tablet_pending(x) == 0, "backlog drained");
       hv_xhci_tablet_button(x, 0, 0);
       for (unsigned i = 0, pn = hv_xhci_tablet_pending(x); i < pn; i++) g_post_in(x, 2, 0);
       hv_xhci_poll(x); }
@@ -351,6 +355,181 @@ static void tablet_tests(void) {
       char kst[1500]; hv_xhci_input_status(x, kst, sizeof kst);
       EXPECT(strstr(kst, "delivered=12") && strstr(kst, "kbd_slot=1"), "keyboard status line unchanged in shape and independent of the tablet"); }
     free(x);
+}
+
+/* ===================== state recovery / reset / wheel / sequence tests (steps 1-4) ===================== */
+#define KR 0x20000u   /* keyboard IN ring (room for 1024 TRBs) */
+#define TR 0x30000u   /* tablet IN ring */
+static HvXhci *mk_dual(void) {
+    HvXhci *x = calloc(1, sizeof *x); pthread_mutex_init(&x->mu, NULL); x->pci.opaque = x; memset(gmem, 0, sizeof gmem);
+    hv_xhci_configure(x, 0, 1);
+    x->dev[0].slot = 1; x->dev[0].ep_running[KBD_DCI_IN] = 1; x->dev[0].ep[KBD_DCI_IN].dequeue = KR; x->dev[0].ep[KBD_DCI_IN].ccs = 1; x->dev[0].configured = 1;
+    x->dev[1].slot = 2; x->dev[1].ep_running[TAB_DCI_IN] = 1; x->dev[1].ep[TAB_DCI_IN].dequeue = TR; x->dev[1].ep[TAB_DCI_IN].ccs = 1; x->dev[1].configured = 1;
+    x->intr[0].erstsz = 1; x->intr[0].erstba = 0x3000; x->intr[0].seg_base = EVR; x->intr[0].seg_size = 16; x->intr[0].pcs = 1;
+    uint64_t ent[2] = {EVR, 16}; memcpy(gmem + 0x3000, ent, 16);
+    return x;
+}
+/* the guest posts TRBs [from, from+n) on a ring at `ring`, buffers at `bufs` + 16*i */
+static void post_at(uint64_t ring, uint64_t bufs, unsigned from, unsigned n) {
+    for (unsigned i = from; i < from + n; i++) { uint32_t t[4] = {(uint32_t)(bufs + 16 * i), 0, 8, (uint32_t)TRB_NORMAL << 10 | 1u | 1u << 5}; memcpy(gmem + ring + 16 * i, t, 16); }
+}
+#define KB 0x60000u
+#define TB 0x70000u
+static const uint8_t *kbuf(unsigned i) { return gmem + KB + 16 * i; }
+static const uint8_t *tbuf(unsigned i) { return gmem + TB + 16 * i; }
+
+static unsigned rnd_next(uint32_t *r) { *r = *r * 1103515245u + 12345u; return (*r >> 8) & 0xffffff; }
+static void recovery_tests(void) {
+    static const uint8_t zero8[8];
+    /* ---- step 1, keyboard: a refused UP no longer leaves the key pressed in the guest ---- */
+    { HvXhci *x = mk_dual();
+      for (unsigned i = 0; i < HV_XHCI_REPORTS - 1; i++) hv_xhci_key(x, 4, (int)(i & 1) ^ 1);   /* 255 transitions, the last one is a DOWN of key 4 */
+      hv_xhci_key(x, 9, 1);                                                                       /* 256: {4,9} */
+      uint64_t refused_seq = hv_xhci_key(x, 9, 0);                                                /* UP of 9: queue all transitions -> refused */
+      uint64_t refused_seq2 = hv_xhci_key(x, 4, 0);                                               /* UP of 4: refused */
+      uint64_t ke = x->key_events;
+      EXPECT(x->kbd_refused == 2 && refused_seq == 0 && refused_seq2 == 0 && x->kbd_resync_pending && x->state[2] == 0 && x->state[3] == 0 && x->rtail - x->rhead == HV_XHCI_REPORTS,
+             "step1 kbd: 2 UPs refused (return seq 0), desired state = nothing pressed, resync pending, queue untouched");
+      EXPECT(!memcmp(kbd_queued_state(x), (uint8_t[8]){0, 0, 4, 9, 0, 0, 0, 0}, 8), "queued state still {4,9} while desired is {}: DESIRED != QUEUED");
+      post_at(KR, KB, 0, 1); hv_xhci_poll(x);
+      EXPECT(x->delivered == 1 && x->kbd_resync_sent == 1 && !x->kbd_resync_pending && x->rtail - x->rhead == HV_XHCI_REPORTS && !memcmp(x->reports[(x->rtail - 1) % HV_XHCI_REPORTS], zero8, 8),
+             "step1 kbd: the first delivery frees a slot and ONE resync report with the desired (empty) state is queued at the tail, exactly once");
+      post_at(KR, KB, 1, HV_XHCI_REPORTS); hv_xhci_poll(x);
+      EXPECT(x->delivered == HV_XHCI_REPORTS + 1 && x->rtail == x->rhead && !memcmp(kbuf(HV_XHCI_REPORTS), zero8, 8) && !memcmp(x->kdel, zero8, 8) && x->kbd_resync_sent == 1 && x->key_events == ke,
+             "step1 kbd: guest drains everything -> its LAST report is all-zero (key released) with no new key event from the host; resync_sent stays 1");
+      { char st[2048]; hv_xhci_input_status(x, st, sizeof st); EXPECT(strstr(st, " refused=2 resync=1 "), "step1 kbd: status line shows refused=2 resync=1"); }
+      free(x); }
+    /* nothing owed when desired == queued: refused down + later up that cancel out -> no resync (documented: individual keystrokes are not replayed) */
+    { HvXhci *x = mk_dual();
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_key(x, 4, (int)(i & 1) ^ 1);   /* ends with an UP: queued state {} */
+      hv_xhci_key(x, 6, 1); hv_xhci_key(x, 6, 0);   /* refused DOWN, then the UP equals the newest queued report: dropped as duplicate */
+      EXPECT(x->kbd_refused == 1 && !x->kbd_resync_pending, "step1 kbd: a refused tap whose UP restores the queued state leaves nothing pending");
+      post_at(KR, KB, 0, 2); hv_xhci_poll(x);
+      EXPECT(x->kbd_resync_sent == 0 && x->delivered == 2, "step1 kbd: no resync report is sent when desired == queued (the refused 6-tap is NOT replayed)");
+      free(x); }
+    /* the refused state is replaced by a later event instead of being sent twice */
+    { HvXhci *x = mk_dual();
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_key(x, 4, (int)(i & 1) ^ 1);
+      hv_xhci_key(x, 6, 1);   /* refused, pending */
+      post_at(KR, KB, 0, 1); hv_xhci_poll(x);   /* resync with {6} queued */
+      EXPECT(x->kbd_resync_sent == 1 && x->reports[(x->rtail - 1) % HV_XHCI_REPORTS][2] == 6, "step1 kbd: a refused DOWN is restored as one report carrying the pressed key");
+      hv_xhci_key(x, 6, 0);   /* queue full again: all transitions -> refused, pending again */
+      post_at(KR, KB, 1, 3); hv_xhci_poll(x);
+      EXPECT(x->kbd_resync_sent == 2 && !memcmp(kbd_queued_state(x), zero8, 8), "step1 kbd: refused again later -> a second, separate resync (counter 2)");
+      free(x); }
+    /* ---- step 1, tablet ---- */
+    { HvXhci *x = mk_dual();
+      for (unsigned i = 0; i < HV_XHCI_REPORTS - 1; i++) hv_xhci_tablet_button(x, 0, (int)(i & 1) ^ 1);   /* 255 transitions ending with left DOWN */
+      hv_xhci_tablet_button(x, 2, 1);          /* 256th: left+middle */
+      hv_xhci_tablet_button(x, 2, 0);          /* refused */
+      hv_xhci_tablet_abs(x, 7000, 9);          /* refused (state moves with it) */
+      hv_xhci_tablet_button(x, 0, 0);          /* refused: UP */
+      EXPECT(x->tab_refused == 3 && x->tab_resync_pending && x->tbuttons == 0 && x->tx == 7000, "step1 tab: UP of middle, a move and UP of left refused; desired = no buttons at 7000,9");
+      post_at(TR, TB, 0, 1); hv_xhci_poll(x);
+      { const uint8_t *rs = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+        EXPECT(x->tab_resync_sent == 1 && !x->tab_resync_pending && rs[0] == 0 && (rs[1] | rs[2] << 8) == 7000 && (rs[3] | rs[4] << 8) == 9 && rs[5] == 0, "step1 tab: ONE resync report (buttons 0, position 7000,9, wheel 0) queued after the first delivery"); }
+      post_at(TR, TB, 1, HV_XHCI_REPORTS); hv_xhci_poll(x);
+      EXPECT(x->tab_delivered == HV_XHCI_REPORTS + 1 && x->thead == x->ttail && tbuf(HV_XHCI_REPORTS)[0] == 0 && x->tdel_btn == 0 && x->tdel_x == 7000 && x->tdel_y == 9 && x->tab_events == HV_XHCI_REPORTS + 3,
+             "step1 tab: guest drains -> last report has no button pressed, delivered position 7000,9, no new host event");
+      { char st[2048]; hv_xhci_tablet_status(x, st, sizeof st); EXPECT(strstr(st, " refused=3 resync=1 "), "step1 tab: status line shows refused=3 resync=1"); }
+      free(x); }
+    /* ---- step 2: controller reset (HCRST write) clears delivered state, pending flags, queues and desired state; counters stay ---- */
+    { HvXhci *x = mk_dual();
+      for (unsigned i = 0; i < HV_XHCI_REPORTS - 1; i++) { hv_xhci_key(x, 4, (int)(i & 1) ^ 1); hv_xhci_tablet_button(x, 0, (int)(i & 1) ^ 1); }
+      hv_xhci_key(x, 9, 1); hv_xhci_tablet_button(x, 2, 1);
+      hv_xhci_key(x, 9, 0); hv_xhci_tablet_button(x, 2, 0);   /* both refused: pending flags set */
+      hv_xhci_tablet_abs(x, 1234, 55);
+      post_at(KR, KB, 0, 1); post_at(TR, TB, 0, 1); hv_xhci_poll(x);   /* deliver 1 each (key 4 DOWN, left DOWN): kdel / tdel_btn are now non-zero, a resync was queued */
+      x->twheel_carry = 5;
+      hv_xhci_key(x, 5, 1); hv_xhci_tablet_button(x, 1, 1);   /* held right now: desired non-zero */
+      uint64_t refused_k = x->kbd_refused, refused_t = x->tab_refused, sent_k = x->kbd_resync_sent, sent_t = x->tab_resync_sent, seq_q = x->kseq_q, seq_d = x->kseq_d, ev = x->key_events;
+      EXPECT(sent_k == 1 && sent_t == 1 && x->kdel[2] == 4 && x->tdel_btn == 1 && x->state[2] != 0 && x->tbuttons != 0, "step2 setup: delivered state non-zero (key 4 / left), resync counted, desired state non-zero");
+      x->kbd_resync_pending = 1; x->tab_resync_pending = 1;
+      bar_write(&x->pci, 0, OP + 0, 2, 4);   /* HCRST */
+      static const uint8_t zero8[8];
+      EXPECT(x->rhead == x->rtail && x->thead == x->ttail && !memcmp(x->kdel, zero8, 8) && x->tdel_btn == 0 && !memcmp(x->state, zero8, 8) && x->tbuttons == 0,
+             "step2: reset empties both queues, zeroes delivered (kdel, tdel_btn) and desired (state, tbuttons) state");
+      EXPECT(!x->kbd_resync_pending && !x->tab_resync_pending && x->twheel_carry == 0, "step2: refused-pending flags and the carried wheel are cleared");
+      EXPECT(x->tx == 1234 && x->ty == 55 && x->tdel_x == 1234 && x->tdel_y == 55, "step2: the pointer position is kept and the delivered position follows it");
+      EXPECT(x->kbd_refused == refused_k && x->tab_refused == refused_t && x->kbd_resync_sent == sent_k && x->tab_resync_sent == sent_t && x->kseq_q == seq_q && x->kseq_d == seq_d && x->key_events == ev,
+             "step2: counters and sequence numbers are not rewound by a reset");
+      EXPECT(x->dev[0].slot == 0 && x->dev[1].slot == 0, "step2: device slots are gone (guest must re-enumerate), as before");
+      /* after the reset no ghost press comes back: re-ready the endpoints, one key, one delivery */
+      x->dev[0].slot = 1; x->dev[0].ep_running[KBD_DCI_IN] = 1; x->dev[0].ep[KBD_DCI_IN].dequeue = KR + 16 * 1; x->dev[0].ep[KBD_DCI_IN].ccs = 1;
+      uint64_t d0 = x->delivered;
+      hv_xhci_key(x, 7, 1); hv_xhci_key(x, 7, 0); post_at(KR, KB, 1, 3); hv_xhci_poll(x);
+      EXPECT(x->rtail == x->rhead && x->delivered == d0 + 2 && kbuf(1)[2] == 7 && kbuf(1)[3] == 0 && !memcmp(kbuf(2), zero8, 8), "step2: after reset the first reports are exactly the new key down and up (no ghost of the earlier held keys 5 / 9)");
+      free(x); }
+    /* ---- step 4 (xhci side): per-report sequence numbers and release_all ---- */
+    { HvXhci *x = mk_dual();
+      uint64_t s1 = hv_xhci_key(x, 4, 1), s2 = hv_xhci_key(x, 4, 0), s3 = hv_xhci_key(x, 5, 1);
+      EXPECT(s1 == 1 && s2 == 2 && s3 == 3 && hv_xhci_key_seq_queued(x) == 3 && hv_xhci_key_seq_delivered(x) == 0, "step4: reports get consecutive numbers 1,2,3; nothing delivered yet (delivered seq 0)");
+      post_at(KR, KB, 0, 1); hv_xhci_poll(x);
+      EXPECT(hv_xhci_key_seq_delivered(x) == 1 && hv_xhci_key_seq_delivered(x) < s2, "step4: one buffer -> delivered seq 1 only: a waiter for report #2 is NOT released by report #1 (per-report, not cumulative)");
+      post_at(KR, KB, 1, 2); hv_xhci_poll(x);
+      EXPECT(hv_xhci_key_seq_delivered(x) == 3, "step4: delivered seq follows the reports in order (3)");
+      EXPECT(hv_xhci_key(NULL, 4, 1) == 0 && hv_xhci_key_seq_queued(NULL) == 0 && hv_xhci_key(x, 0, 1) == 0, "step4: NULL controller / usage 0 return 0");
+      free(x); }
+    { HvXhci *x = mk_dual();
+      hv_xhci_key(x, 4, 1); post_at(KR, KB, 0, 1); hv_xhci_poll(x);   /* key 4 DOWN delivered: the guest has it pressed */
+      uint64_t sq = hv_xhci_key(x, 5, 1);                              /* 5 DOWN queued, undelivered */
+      hv_xhci_key_release_all(x);
+      EXPECT(x->kbd_cancelled == 1 && x->rtail - x->rhead == 1 && !memcmp(x->reports[x->rhead % HV_XHCI_REPORTS], (uint8_t[8]){0}, 8) && x->state[2] == 0 && sq == 2 && hv_xhci_key_seq_queued(x) == 3,
+             "step4: release_all drops the undelivered 5-DOWN report and queues ONE all-zero report because the guest holds key 4 (cancelled=1)");
+      post_at(KR, KB, 1, 2); hv_xhci_poll(x);
+      EXPECT(x->delivered == 2 && !memcmp(x->kdel, (uint8_t[8]){0}, 8) && hv_xhci_key_seq_delivered(x) == 3, "step4: the guest ends with nothing pressed and never saw key 5");
+      hv_xhci_key_release_all(x);
+      EXPECT(x->rtail == x->rhead && x->kbd_cancelled == 2, "step4: release_all with nothing delivered-pressed queues nothing");
+      free(x); }
+    /* ---- step 3: wheel merge never loses or duplicates a notch, never merges across a button-state difference ---- */
+    { HvXhci *x = mk_dual();
+      for (unsigned i = 0; i < HV_XHCI_REPORTS - 1; i++) hv_xhci_tablet_abs(x, 100 + (int)i, 50);
+      hv_xhci_tablet_wheel(x, 100);   /* 256th report: move-only with wheel 100 */
+      uint64_t c0 = x->tab_coalesced;
+      hv_xhci_tablet_wheel(x, 100);   /* 100 + 100 > 127: must NOT merge (would lose 73) */
+      const uint8_t *l1 = x->treports[(x->ttail - 2) % HV_XHCI_REPORTS], *l0 = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+      EXPECT((int8_t)l1[5] == 100 && (int8_t)l0[5] == 100 && x->tab_coalesced == c0 + 1 && x->tab_refused == 0 && hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS,
+             "step3: wheel 100 + 100 does not merge (sum would clamp, 73 lost): the older wheel report stays 100, an oldest wheel-free move was dropped, the new report carries 100");
+      hv_xhci_tablet_wheel(x, 27);    /* 100 + 27 = 127 fits: merges into the newest */
+      l0 = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+      EXPECT((int8_t)l0[5] == 127 && x->tab_refused == 0, "step3: 100 + 27 = 127 fits and is merged into the newest wheel report (127 exactly)");
+      { int tot0 = 0; for (uint32_t i = x->thead; i != x->ttail; i++) tot0 += (int8_t)x->treports[i % HV_XHCI_REPORTS][5];
+        hv_xhci_tablet_wheel(x, -127); hv_xhci_tablet_wheel(x, -1); hv_xhci_tablet_wheel(x, -127);   /* 127-127=0 merges; 0-1=-1 merges; -1-127=-128 does NOT merge (int8 range) */
+        int tot1 = 0; for (uint32_t i = x->thead; i != x->ttail; i++) tot1 += (int8_t)x->treports[i % HV_XHCI_REPORTS][5];
+        EXPECT(tot1 - tot0 == -255 && x->tab_refused == 0 && (int8_t)x->treports[(x->ttail - 1) % HV_XHCI_REPORTS][5] == -127, "step3: negative side: -127, -1, -127 add exactly -255 to the queue total; -1 + -127 (= -128) is not merged"); }
+      free(x); }
+    { HvXhci *x = mk_dual();   /* never merge a move across a button-state difference */
+      for (unsigned i = 0; i < HV_XHCI_REPORTS - 2; i++) hv_xhci_tablet_abs(x, 100 + (int)i, 50);
+      hv_xhci_tablet_button(x, 0, 1);       /* 255th: DOWN transition */
+      hv_xhci_tablet_abs(x, 3000, 60);      /* 256th: move with the button held (move-only) */
+      uint8_t snap[8]; memcpy(snap, x->treports[(x->ttail - 1) % HV_XHCI_REPORTS], 8);
+      uint64_t c0 = x->tab_coalesced;
+      hv_xhci_tablet_button(x, 0, 0);       /* UP: buttons differ from the newest move-only report: no merge, oldest wheel-free move dropped */
+      const uint8_t *l1 = x->treports[(x->ttail - 2) % HV_XHCI_REPORTS], *l0 = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS];
+      EXPECT(!memcmp(l1, snap, 8) && l1[0] == 1 && l0[0] == 0 && (l0[1] | l0[2] << 8) == 3000 && x->tab_coalesced == c0 + 1 && x->tab_refused == 0,
+             "step3: UP is not merged into the move that was made with the button held: that report keeps buttons=1, the UP follows as its own report");
+      free(x); }
+    /* randomised invariant check over a long run with a starving and a draining guest: every accepted wheel notch arrives exactly once, and the final delivered state equals the desired state */
+    { HvXhci *x = mk_dual();
+      uint32_t r = 12345; int64_t fed = 0; unsigned kpost = 0, tpost = 0; unsigned guard = 0;
+#define RND() rnd_next(&r)
+      for (unsigned it = 0; it < 6000; it++) {
+          unsigned op = RND() % 100;
+          if (op < 25) hv_xhci_tablet_abs(x, (int)(RND() % 0x8000), (int)(RND() % 0x8000));
+          else if (op < 40) hv_xhci_tablet_button(x, (int)(RND() % 3), (int)(RND() & 1));
+          else if (op < 62) { int dz = (int)(RND() % 401) - 200; if (dz) { int c = dz > 127 ? 127 : dz < -127 ? -127 : dz; fed += c; } hv_xhci_tablet_wheel(x, dz); }
+          else if (op < 75) hv_xhci_key(x, (uint8_t)(4 + RND() % 6), (int)(RND() & 1));
+          else if (kpost < 3500 && tpost < 3500) { unsigned n = RND() % 24, m = RND() % 24; post_at(KR, KB, kpost, n); kpost += n; post_at(TR, TB, tpost, m); tpost += m; hv_xhci_poll(x); }
+      }
+      while ((x->rhead != x->rtail || x->thead != x->ttail || x->twheel_carry) && guard++ < 1000 && kpost < 4000 && tpost < 4000) { post_at(KR, KB, kpost, 8); kpost += 8; post_at(TR, TB, tpost, 8); tpost += 8; hv_xhci_poll(x); }
+      int64_t got = 0; for (unsigned i = 0; i < x->tab_delivered; i++) got += (int8_t)tbuf(i)[5];
+      EXPECT(x->thead == x->ttail && x->rhead == x->rtail && x->twheel_carry == 0, "step3 random: everything drained (queues empty, no wheel carried)");
+      EXPECT(got == fed, "step3 random: sum of delivered wheel notches (%lld) == sum of accepted notches (%lld): none lost, none duplicated (refused=%llu coalesced=%llu resync=%llu)", (long long)got, (long long)fed, (unsigned long long)x->tab_refused, (unsigned long long)x->tab_coalesced, (unsigned long long)x->tab_resync_sent);
+      EXPECT(x->tdel_btn == x->tbuttons && x->tdel_x == x->tx && x->tdel_y == x->ty, "step3 random: the guest's last tablet report equals the desired buttons and position (no stuck button, no stale position)");
+      EXPECT(!memcmp(x->kdel, x->state, 8), "step3 random: the guest's last keyboard report equals the desired key state (no stuck key); refused=%llu resync=%llu", (unsigned long long)x->kbd_refused, (unsigned long long)x->kbd_resync_sent);
+      EXPECT(x->tab_refused > 0 && x->tab_resync_sent > 0, "step3 random: the run really exercised refusal and resync on the tablet (refused>0, resync>0)");
+#undef RND
+      free(x); }
 }
 
 int main(void) {
@@ -524,6 +703,7 @@ int main(void) {
       free(a); free(b); free(c); free(d); }
     free(x);
     tablet_tests();
+    recovery_tests();
     printf(bad ? "FAIL: %d\n" : "ALL PASS\n", bad);
     return bad != 0;
 }

@@ -37,6 +37,19 @@ static int btn_alt_ok(const char *e) { int down = 0; for (const char *p = e; *p;
 /* every button down is preceded (since the previous button event) by a position report, and downs and ups alternate */
 static int pos_btn_order_ok(const char *e) { int seen_a = 0, down = 0; for (const char *p = e; *p; p++) { if (p == e || p[-1] == ';') { if (*p == 'A') seen_a = 1; else if (*p == 'B' && p[2] == 'v') { if (!seen_a || down) return 0; down = 1; seen_a = 0; } else if (*p == 'B' && p[2] == '^') { if (!down) return 0; down = 0; } } } return !down; }
 
+
+/* ---- EXPERIMENT tap / hold: a simulated key queue (kq = newest queued report number, kd = newest delivered) with a configurable delivery lag ---- */
+static uint64_t kq, kd; static int64_t qt[4096]; static int klag; static int ncancel, kt_refuse;
+static void kt(uint16_t c, int d) { k(c, d); if (!kt_refuse) { kq++; qt[kq] = T; } }
+static uint64_t hq(void *c) { (void)c; return kq; }
+static uint64_t hd(void *c) { (void)c; return kd; }
+static void hc(void *c) { (void)c; ncancel++; char b[32]; snprintf(b, sizeof b, "C@%lld", (long long)T); rec(b); }
+static void kdeliver(void) { while (klag >= 0 && kd < kq && T - qt[kd + 1] >= klag) kd++; }
+static void trun(HvInject *j, int ms) { for (int i = 0; i < ms / 5; i++) { kdeliver(); hv_inject_tick(j, 1, gx, gy, T); T += 5; } }
+static void tapfresh(HvInject *j, int lag, int hooks) { HvInputSink s = {kt, mv, bt, NULL, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; kq = kd = 0; klag = lag; ncancel = 0; kt_refuse = 0;
+    hv_inject_set_tap(j, 1); if (hooks) hv_inject_set_key_delivery(j, hq, hd, hc, NULL); }
+static long long evt(const char *tag) { const char *p = strstr(ev, tag); long long t = -1; if (p && strchr(p, '@')) sscanf(strchr(p, '@'), "@%lld", &t); return t; }
+
 int main(void) {
     HvInject j; char m[100];
     fresh(&j);
@@ -394,6 +407,69 @@ int main(void) {
       /* the injector hands the sink the app pixel and the app picture size unchanged (the scaling is the tablet's fraction); the guest-space scaling only changes the arrival comparison */
       { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_set_guest_space(&j, 1920, 1080); hv_inject_command(&j, "display 960 540", T, m, sizeof m); hv_inject_command(&j, "move 959 539", T, m, sizeof m); run(&j, 0, 100);
         EXPECT(count("A(959,539,960x540)") == 1, "injector -> sink: app pixel 959,539 and the app picture size 960x540 (corner stays the corner): %s", ev); } }
+
+    /* ======== EXPERIMENT tap / hold (default OFF) ======== */
+    { unsetenv("HV_INJECT_TAP"); unsetenv("G7_INJECT_TAP"); fresh(&j);
+      EXPECT(j.tap == 0 && j.tap_hold_ms == HV_INJECT_TAP_MIN_HOLD_MS && j.tap_detect_ms == HV_INJECT_TAP_DETECT_MS, "tap: default OFF, constants %d / %d ms (test values, not tuned)", HV_INJECT_TAP_MIN_HOLD_MS, HV_INJECT_TAP_DETECT_MS);
+      EXPECT(hv_inject_command(&j, "keydown a", T, m, sizeof m) == -1 && hv_inject_command(&j, "keyup a", T, m, sizeof m) == -1, "tap off: keydown / keyup are refused (%s)", m);
+      hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 200);
+      { long long d = evt("K28v"), u = evt("K28^"); EXPECT(d > 0 && u - d >= HV_INJECT_KEY_MS && u - d < HV_INJECT_KEY_MS + 20, "tap off: key keeps its fixed %d ms down time (%lld ms)", HV_INJECT_KEY_MS, u - d); }
+      setenv("G7_INJECT_TAP", "1", 1); fresh(&j); EXPECT(j.tap == 1, "G7_INJECT_TAP=1 turns tap mode on (the clone runner scrubs HV_*)");
+      setenv("HV_INJECT_TAP", "0", 1); fresh(&j); EXPECT(j.tap == 0, "HV_INJECT_TAP=0 wins over G7_INJECT_TAP (same rule as FAST)");
+      unsetenv("HV_INJECT_TAP"); setenv("G7_INJECT_TAP_HOLD_MS", "33", 1); setenv("G7_INJECT_TAP_DETECT_MS", "77", 1); fresh(&j);
+      EXPECT(j.tap_hold_ms == 33 && j.tap_detect_ms == 77, "the two times are overridable by env (33 / 77 ms here)");
+      unsetenv("G7_INJECT_TAP"); unsetenv("G7_INJECT_TAP_HOLD_MS"); unsetenv("G7_INJECT_TAP_DETECT_MS"); }
+    /* tap: DOWN, wait for THAT report, hold >= hold_ms after delivery, UP */
+    { tapfresh(&j, 30, 1); hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 300);
+      long long d = evt("K28v"), u = evt("K28^");
+      EXPECT(d > 0 && u - d >= 30 + HV_INJECT_TAP_MIN_HOLD_MS && u - d < 30 + HV_INJECT_TAP_MIN_HOLD_MS + 15 && j.tap_ok == 1 && j.tap_undelivered == 0 && ncancel == 0,
+             "tap: delivery after 30 ms, UP only %d ms after delivery (DOWN->UP %lld ms), no recovery", HV_INJECT_TAP_MIN_HOLD_MS, u - d);
+      tapfresh(&j, 0, 1); hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 200); d = evt("K28v"); u = evt("K28^");
+      EXPECT(u - d >= HV_INJECT_TAP_MIN_HOLD_MS && u - d < HV_INJECT_TAP_MIN_HOLD_MS + 15, "tap: already delivered -> the minimum hold (%lld ms) still applies", u - d);
+      tapfresh(&j, 0, 1); hv_inject_command(&j, "key shift+tab", T, m, sizeof m); trun(&j, 300);
+      EXPECT(count("K") == 4 && strstr(ev, "K42v") < strstr(ev, "K15v") && strstr(ev, "K15^") < strstr(ev, "K42^") && keys_balanced(ev) && j.tap_seq == 2, "tap shift+tab: waits for the LAST down report (#2), ups in reverse order: %s", ev); }
+    /* the 100 ms detector: not delivered -> no normal UP, recovery (cancel) and a count */
+    { tapfresh(&j, -1, 1); hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 400);
+      long long d = evt("K28v"), c = evt("C");
+      EXPECT(count("K28^") == 0 && ncancel == 1 && c - d >= HV_INJECT_TAP_DETECT_MS && c - d < HV_INJECT_TAP_DETECT_MS + 15 && j.tap_undelivered == 1 && j.tap_recovered_cancel == 1 && !hv_inject_busy(&j) && strstr(lg, "tap RECOVERY"),
+             "tap: DOWN never delivered -> at %lld ms the detector runs recovery (cancel x%d), NO normal UP, counted tap_undelivered=%llu, injector free again", c - d, ncancel, (unsigned long long)j.tap_undelivered);
+      hv_inject_set_tap_times(&j, 20, 40); hv_inject_command(&j, "key tab", T, m, sizeof m); trun(&j, 300); EXPECT(j.tap_undelivered == 2 && evt("K15v") > 0 && count("K15^") == 0 && ncancel == 2, "tap: detect time is changeable (40 ms here), second failure counted");
+      /* an OLDER delivered report must not satisfy the wait (no cumulative counter): delivered = 5, the DOWN is report #6 and stays undelivered */
+      tapfresh(&j, -1, 1); kq = kd = 5; hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 300);
+      EXPECT(j.tap_seq == 6 && kd == 5 && j.tap_ok == 0 && j.tap_undelivered == 1 && count("K28^") == 0, "tap: earlier delivered reports (kd=5) do not release report #6");
+      /* delivered just before the detector fires (lag 90 ms < 100): still a normal tap */
+      tapfresh(&j, 90, 1); hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 400); EXPECT(j.tap_ok == 1 && j.tap_undelivered == 0 && count("K28^") == 1, "tap: delivery at 90 ms (before the 100 ms detector) is still a normal tap");
+      /* nothing queued for the DOWN (refused by the device): immediate recovery, no wait, no UP */
+      tapfresh(&j, 0, 1); kt_refuse = 1; hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 50);
+      EXPECT(j.tap_not_queued == 1 && j.tap_undelivered == 1 && ncancel == 1 && count("K28^") == 0, "tap: DOWN produced no report -> recovery at once (tap_not_queued=1)");
+      /* no hooks: old fixed timing and a log line, nothing waited for */
+      tapfresh(&j, -1, 0); hv_inject_command(&j, "key enter", T, m, sizeof m); trun(&j, 200); { long long d2 = evt("K28v"), u2 = evt("K28^"); EXPECT(u2 - d2 >= HV_INJECT_KEY_MS && u2 - d2 < HV_INJECT_KEY_MS + 15 && strstr(lg, "no key-delivery hooks"), "tap on without hooks: fixed %d ms as before, and the log says so", HV_INJECT_KEY_MS); } }
+    /* hold: explicit DOWN / UP */
+    { tapfresh(&j, 0, 1); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 500);
+      EXPECT(count("K42v") == 1 && count("K42^") == 0 && j.hold_key[0] == 42, "hold: keydown sends DOWN once and keeps the key down (no UP for 500 ms)");
+      hv_inject_command(&j, "key a", T, m, sizeof m); trun(&j, 400);
+      EXPECT(count("K30v") == 1 && count("K30^") == 1 && count("K42^") == 0 && j.tap_ok == 1, "hold: a tap of another key works while shift is held (shift+a), shift stays down");
+      hv_inject_command(&j, "keyup shift", T, m, sizeof m); trun(&j, 50);
+      EXPECT(count("K42^") == 1 && keys_balanced(ev) && j.hold_key[0] == 0, "hold: keyup releases it, nothing held");
+      hv_inject_command(&j, "keydown ctrl", T, m, sizeof m); hv_inject_command(&j, "keydown alt", T, m, sizeof m); trun(&j, 50); hv_inject_command(&j, "keyup all", T, m, sizeof m); trun(&j, 50);
+      EXPECT(count("K29^") == 1 && count("K56^") == 1 && keys_balanced(ev), "hold: keyup all releases every held key");
+      hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 50); hv_inject_command(&j, "abort", T, m, sizeof m);
+      EXPECT(count("K30^") == 2 && keys_balanced(ev), "hold: abort releases a held key");
+      hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 50); hv_inject_release_all(&j);
+      EXPECT(keys_balanced(ev), "hold: release_all (shutdown) releases a held key");
+      hv_inject_command(&j, "keydown b", T, m, sizeof m); trun(&j, 50); int before = count("K"); hv_inject_device_reset(&j); trun(&j, 50);
+      EXPECT(count("K") == before && j.released_on_reset == 1 && j.hold_key[0] == 0, "hold: USB reset forgets the held key without sending anything (the guest sees none)");
+      /* the stuck-key guard */
+      hv_inject_command(&j, "keydown c", T, m, sizeof m); trun(&j, HV_INJECT_HELD_MAX_MS - 1000); EXPECT(count("K46^") == 0, "stuck-key guard: still held before the limit");
+      hv_inject_command(&j, "display 1920 1080", T, m, sizeof m);   /* any command = the sender is alive */
+      trun(&j, HV_INJECT_HELD_MAX_MS - 1000); EXPECT(count("K46^") == 0, "stuck-key guard: a command resets the timer");
+      trun(&j, 2500); EXPECT(count("K46^") == 1 && j.hold_guard_released == 1 && strstr(lg, "stuck-key guard"), "stuck-key guard: released after %d ms without any command", HV_INJECT_HELD_MAX_MS);
+      EXPECT(hv_inject_command(&j, "keydown bogus", T, m, sizeof m) == -1 && hv_inject_command(&j, "keydown", T, m, sizeof m) == -1, "keydown with a bad / missing name is refused");
+      /* a failing tap while another key is held: only the tap's own key is released (no cancel that would drop the held key) */
+      tapfresh(&j, -1, 1); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20); hv_inject_command(&j, "key a", T, m, sizeof m); trun(&j, 300);
+      EXPECT(ncancel == 0 && j.tap_recovered_up == 1 && count("K30^") == 1 && count("K42^") == 0, "hold + failing tap: the tap key gets a plain release, shift stays held, no cancel"); }
+    /* keys of a rejected path stay rejected in tap mode */
+    { tapfresh(&j, 0, 1); hv_inject_set_paths(&j, 0, "no USB keyboard", 1, NULL); EXPECT(hv_inject_command(&j, "keydown a", T, m, sizeof m) == -2 && hv_inject_command(&j, "keyup a", T, m, sizeof m) == -2, "no keyboard path: keydown / keyup answer REJECTED (-2) like key"); }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

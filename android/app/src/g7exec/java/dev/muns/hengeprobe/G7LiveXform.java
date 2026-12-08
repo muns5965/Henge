@@ -11,7 +11,11 @@ public final class G7LiveXform {
     private double zoom = 1.0, panX, panY;   // pan: view pixels the picture is moved from its centred place
 
     public void setView(int viewW, int viewH) { vw = viewW; vh = viewH; clamp(); }
-    public void setSource(int srcW, int srcH) { sw = srcW; sh = srcH; clamp(); }
+    /** A source of another size is another display mode (640x1136 boot framebuffer -> 1920x1080 PVG surface): the zoom and pan the user set for the old picture do not belong to it, so it starts fit and centred. The same size again (every new frame) keeps them. */
+    public void setSource(int srcW, int srcH) {
+        if (sw > 0 && sh > 0 && (srcW != sw || srcH != sh)) { zoom = 1.0; panX = panY = 0; }
+        sw = srcW; sh = srcH; clamp();
+    }
     public boolean ready() { return vw > 0 && vh > 0 && sw > 0 && sh > 0; }
     public double zoom() { return zoom; }
     public void reset() { zoom = 1.0; panX = panY = 0; }

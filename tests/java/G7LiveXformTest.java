@@ -61,6 +61,21 @@ public class G7LiveXformTest {
             }
             check(n > 100 && bad == 0, "9 guest points round-trip exactly through draw position and touch inverse (" + n + " touchable points checked, " + bad + " off)");
         }
+        // display mode switch while zoomed: 640x1136 boot framebuffer -> 1920x1080 PVG surface must start fit and centred (expected values from the FIT_CENTER arithmetic, not from G7LiveXform)
+        {
+            int[][] views = { {3120, 1440}, {1440, 3120}, {2400, 1080} };   // 3120x1440 = assumed S26 Ultra panel (not in the logs); the others are the file's own test sizes
+            for (int[] vw : views) {
+                G7LiveXform x = new G7LiveXform(); x.setView(vw[0], vw[1]); x.setSource(640, 1136);
+                x.zoomAt(vw[0] / 2.0, vw[1] / 2.0, 4.0); x.pan(1e5, 1e5);   // the user zoomed in on the boot picture and pushed it to a corner
+                x.setSource(640, 1136);   // same size again (every new frame): zoom and pan stay
+                check(x.zoom() == 4.0, "same-size frame keeps the zoom (" + vw[0] + "x" + vw[1] + ")");
+                x.setSource(1920, 1080);
+                double sc = Math.min(vw[0] / 1920.0, vw[1] / 1080.0), el = (vw[0] - 1920 * sc) / 2.0, et = (vw[1] - 1080 * sc) / 2.0;
+                check(x.zoom() == 1.0 && Math.abs(x.left() - el) < 1e-6 && Math.abs(x.top() - et) < 1e-6 && Math.abs(x.scale() - sc) < 1e-9, "boot 640x1136 -> PVG 1920x1080 while zoomed: fit and centred in " + vw[0] + "x" + vw[1] + " (left " + x.left() + " top " + x.top() + " want " + el + "," + et + ")");
+            }
+            G7LiveXform f = new G7LiveXform(); f.setView(3120, 1440); f.setSource(640, 1136); f.setSource(1920, 1080);
+            check(Math.abs(f.left() - 280.0) < 1e-9 && f.top() == 0.0, "unzoomed boot -> PVG: 1920x1080 centred (left 280, top 0) in 3120x1440");
+        }
         // keys of the soft keyboard
         check("a".equals(G7InputMap.charToChord('a')) && "shift+a".equals(G7InputMap.charToChord('A')) && "space".equals(G7InputMap.charToChord(' ')) && "shift+1".equals(G7InputMap.charToChord('!')), "chars: letters, shift, space, symbols");
         check(G7InputMap.charToChord('한') == null, "a Hangul character has no key: null");

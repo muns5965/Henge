@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "../host/input_inject.h"
+#include "../devices/xhci.h"
 
 static int bad;
 #define EXPECT(c, ...) do { int ok_ = !!(c); printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) bad++; } while (0)
@@ -24,6 +26,16 @@ static void run(HvInject *j, int feedback, int ms) { for (int i = 0; i < ms / 5;
 static void fresh(HvInject *j) { HvInputSink s = {k, mv, bt, NULL, NULL, NULL}; hv_inject_init(j, &s, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; gx = gy = 10; T = 1000; }
 static int fpend(void *c) { return *(int *)c; }
 static int count(const char *needle) { int n = 0; for (const char *p = ev; (p = strstr(p, needle)); p++) n++; return n; }
+
+/* ---- helpers for the saturation tests: parse the recorder string ev (events "K<code>v@t;" / "K<code>^@t;" / "B<btn>v(x,y)@t;" / "A(x,y,WxH)@t;") ---- */
+/* keys: an up only for a key that is down, a down only for a key that is not down, nothing down at the end (a split pair or a stuck key makes this 0) */
+static int keys_balanced(const char *e) { int dn[256] = {0}; for (const char *p = e; *p; p++) { if (*p == 'K' && (p == e || p[-1] == ';')) { int c = atoi(p + 1); const char *q = p + 1; while (*q >= '0' && *q <= '9') q++; if (c < 0 || c > 255) return 0; if (*q == 'v') { if (dn[c]) return 0; dn[c] = 1; } else if (*q == '^') { if (!dn[c]) return 0; dn[c] = 0; } } } for (int i = 0; i < 256; i++) if (dn[i]) return 0; return 1; }
+/* each chord "mod+key": the modifier goes down before the key and comes up after it, in every repetition */
+static int chord_ok(const char *e, int mod, int key) { int state = 0; for (const char *p = e; *p; p++) { if (!(*p == 'K' && (p == e || p[-1] == ';'))) continue; int c = atoi(p + 1); const char *q = p + 1; while (*q >= '0' && *q <= '9') q++; int d = *q == 'v';
+    if (state == 0 && d && c == mod) state = 1; else if (state == 1 && d && c == key) state = 2; else if (state == 2 && !d && c == key) state = 3; else if (state == 3 && !d && c == mod) state = 0; else return 0; } return state == 0; }
+static int btn_alt_ok(const char *e) { int down = 0; for (const char *p = e; *p; p++) if (*p == 'B' && (p == e || p[-1] == ';')) { if (p[2] == 'v') { if (down) return 0; down = 1; } else if (p[2] == '^') { if (!down) return 0; down = 0; } } return !down; }
+/* every button down is preceded (since the previous button event) by a position report, and downs and ups alternate */
+static int pos_btn_order_ok(const char *e) { int seen_a = 0, down = 0; for (const char *p = e; *p; p++) { if (p == e || p[-1] == ';') { if (*p == 'A') seen_a = 1; else if (*p == 'B' && p[2] == 'v') { if (!seen_a || down) return 0; down = 1; seen_a = 0; } else if (*p == 'B' && p[2] == '^') { if (!down) return 0; down = 0; } } } return !down; }
 
 int main(void) {
     HvInject j; char m[100];
@@ -247,6 +259,141 @@ int main(void) {
       fresh(&j); j.fast = 1; hv_inject_command(&j, "key left", T, m, sizeof m); hv_inject_command(&j, "key right", T, m, sizeof m); run(&j, 1, 400);
       { long long u1 = -1, d2 = -1; if ((p = strstr(ev, "K105^"))) sscanf(strchr(p, '@'), "@%lld", &u1); if ((p = strstr(ev, "K106v"))) sscanf(strchr(p, '@'), "@%lld", &d2); EXPECT(u1 > 0 && d2 == u1 && count("K") == 4 && strstr(ev, "K105^") < strstr(ev, "K106v"), "fast: next key starts in the same tick as the previous key up, order kept (up@%lld down@%lld)", u1, d2); }
     }
+    /* ======== Round 2 (Agent D): queue saturation, early-click safety with fast injection, coordinate normalisation ======== */
+    /* ---- 1) saturation. A job is accepted or refused AS A WHOLE (a key's down+up is ONE job), so a refusal can never leave a key or button held. ---- */
+    { char big[48];
+      /* 40 arrow keys before the first tick: exactly HV_INJECT_QUEUE accepted, the rest refused and counted; every accepted key is a down+up pair */
+      fresh(&j); int acc = 0, rej = 0; for (int i = 0; i < 40; i++) { if (hv_inject_command(&j, "key down", T, m, sizeof m) == 0) acc++; else rej++; }
+      EXPECT(acc == HV_INJECT_QUEUE && rej == 40 - HV_INJECT_QUEUE && j.refused == (uint64_t)rej && j.refused_full == (uint64_t)rej && strstr(m, "queue full"), "same key x40 before any tick: %d accepted (= queue), %d refused as queue full (counter %llu)", acc, rej, (unsigned long long)j.refused_full);
+      run(&j, 1, 3000);
+      EXPECT(count("K108v") == HV_INJECT_QUEUE && count("K108^") == HV_INJECT_QUEUE && keys_balanced(ev) && j.keys_down == j.keys_up && !hv_inject_busy(&j), "the accepted jobs ran as full down/up pairs, strictly alternating, nothing held (down=%llu up=%llu)", (unsigned long long)j.keys_down, (unsigned long long)j.keys_up);
+      EXPECT(strstr(lg, "REFUSED as a whole") != NULL, "a queue-full refusal is logged");
+      /* 100 key presses per second (command every 10 ms, tick every 5 ms) for 3 s, default and fast: some refused, never a split pair */
+      for (int fastv = 0; fastv < 2; fastv++) {
+          fresh(&j); j.fast = fastv; int a2 = 0, r2 = 0;
+          for (int i = 0; i < 300; i++) { if (hv_inject_command(&j, i & 1 ? "key left" : "key right", T, m, sizeof m) == 0) a2++; else r2++; run(&j, 1, 10); }
+          run(&j, 1, 2000);
+          EXPECT(r2 > 0 && a2 + r2 == 300 && (uint64_t)r2 == j.refused_full && count("K105v") + count("K106v") == a2 && count("K105^") + count("K106^") == a2 && keys_balanced(ev) && !hv_inject_busy(&j),
+                 "%s: 300 alternating left/right at 100/s: %d accepted, %d refused whole; every accepted press has its up; strict down/up alternation; nothing held", fastv ? "fast" : "default", a2, r2);
+      }
+      /* modifiers held: shift+left x 30: refused jobs send neither the modifier nor the key; accepted ones release in reverse order */
+      fresh(&j); acc = 0; for (int i = 0; i < 30; i++) if (hv_inject_command(&j, "key shift+left", T, m, sizeof m) == 0) acc++;
+      EXPECT(acc == HV_INJECT_QUEUE && count("K") == 0, "shift+left x30: %d accepted, a refused job has sent nothing (no half-chord)", acc);
+      run(&j, 1, 4000);
+      EXPECT(count("K42v") == acc && count("K42^") == acc && count("K105v") == acc && count("K105^") == acc && keys_balanced(ev) && chord_ok(ev, 42, 105), "every accepted shift+left: shift down, left down, left up, shift up; shift never left held");
+      /* different keys + ctrl+shift chords + moves interleaved (key, move, key, move ...: moves cannot coalesce across keys) */
+      fresh(&j); int ak = 0, am = 0, rk = 0, rm = 0;
+      for (int i = 0; i < 40; i++) {
+          if (hv_inject_command(&j, i % 3 == 0 ? "key ctrl+shift+a" : i % 3 == 1 ? "key tab" : "key up", T, m, sizeof m) == 0) ak++; else rk++;
+          snprintf(big, sizeof big, "move %d %d", 100 + i, 200 + i);
+          if (hv_inject_command(&j, big, T, m, sizeof m) == 0) am++; else rm++;
+      }
+      EXPECT(ak == HV_INJECT_QUEUE / 2 && rk == 40 - ak && rm == 0 && j.qtail - j.qhead == HV_INJECT_QUEUE && j.refused_full == (uint64_t)rk, "keys and moves alternating: 8 keys + 8 moves fill the 16 slots; later keys are refused whole (%d), later moves replace the queue-tail move instead of being refused (%d accepted)", rk, am);
+      run(&j, 1, 8000);
+      EXPECT(keys_balanced(ev) && j.keys_down == j.keys_up && count("B") == 0 && !hv_inject_busy(&j), "mixed burst drained: no key held, no button ever sent");
+      /* a refused DOWN (queue full) followed by UP: the release is accepted, nothing was pressed, nothing is held; order of the accepted ones is the order they were given */
+      fresh(&j); for (int i = 0; i < HV_INJECT_QUEUE; i++) hv_inject_command(&j, "key enter", T, m, sizeof m);
+      EXPECT(hv_inject_command(&j, "down 100 100", T, m, sizeof m) == -1 && hv_inject_command(&j, "click 5 5", T, m, sizeof m) == -1, "queue full: down and click are refused whole");
+      EXPECT(hv_inject_command(&j, "up", T, m, sizeof m) == 0, "queue full: the release is still accepted");
+      run(&j, 1, 4000);
+      EXPECT(count("B") == 0 && !j.held_btn && keys_balanced(ev), "the refused down never pressed anything (no B event), the release was a harmless no-op");
+      /* DOWN already pressed, then a key flood (some refused), then UP: exactly one down and one up, down before up, nothing stuck */
+      fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); run(&j, 1, 1500); for (int i = 0; i < 30; i++) hv_inject_command(&j, "key tab", T, m, sizeof m);
+      hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 8000);
+      EXPECT(count("B0v") == 1 && count("B0^") == 1 && strstr(ev, "B0v") < strstr(ev, "B0^") && !j.held_btn && keys_balanced(ev) && j.btn_down == j.btn_up, "held down, flood of keys (queue full), up: one down then one up, no button held, keys balanced");
+      /* DOWN still queued behind a full queue, then UP: the release cancels the waiting down (by design): no button event at all, nothing held, keys intact */
+      fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); for (int i = 0; i < 30; i++) hv_inject_command(&j, "key tab", T, m, sizeof m);
+      hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 3000);
+      EXPECT(count("B") == 0 && !j.held_btn && keys_balanced(ev) && count("K15v") == HV_INJECT_QUEUE - 1, "queued down + full queue + up: the pending down is cancelled, no button was ever pressed, %d keys ran in pairs", count("K15v"));
+      /* abort mid-burst: a key that is down is released, the queue is emptied, counters balance */
+      fresh(&j); for (int i = 0; i < 10; i++) hv_inject_command(&j, "key ctrl+shift+a", T, m, sizeof m); run(&j, 1, 20);
+      EXPECT(count("K29v") == 1 && count("K30v") == 1 && count("K30^") == 0, "mid-chord: modifiers and key are down");
+      hv_inject_command(&j, "abort", T, m, sizeof m); run(&j, 1, 400);
+      EXPECT(count("K29^") == 1 && count("K42^") == 1 && count("K30^") == 1 && keys_balanced(ev) && j.keys_down == j.keys_up && !hv_inject_busy(&j) && count("K29v") == 1, "abort mid-chord releases every held key once, drops the rest (counters balance: down=%llu up=%llu)", (unsigned long long)j.keys_down, (unsigned long long)j.keys_up);
+      fresh(&j); hv_inject_command(&j, "down 300 200", T, m, sizeof m); run(&j, 1, 1500); hv_inject_command(&j, "abort", T, m, sizeof m);
+      EXPECT(j.btn_down == 1 && j.btn_up == 1, "abort of a held button is counted as an up (btn_down=%llu btn_up=%llu)", (unsigned long long)j.btn_down, (unsigned long long)j.btn_up);
+      /* identical consecutive moves coalesce (they never fill the queue); identical keys must NOT coalesce (repeat presses are meant) */
+      fresh(&j); for (int i = 0; i < 50; i++) hv_inject_command(&j, "move 500 400", T, m, sizeof m);
+      EXPECT(j.refused == 0 && j.qtail - j.qhead == 1, "50 identical moves: one queued job, none refused");
+      fresh(&j); for (int i = 0; i < 5; i++) hv_inject_command(&j, "key down", T, m, sizeof m); EXPECT(j.qtail - j.qhead == 5, "5 identical key presses stay 5 jobs"); }
+
+    /* ---- 2) early-click safety (fast injection). pend = what hv_vm_tablet_pending would say. ---- */
+    { static int pend; HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; long long ta, tb; const char *p;
+#define FASTJ(fastv, strictv, withcb) do { abs_present = 1; ab_lag = 0; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nev = 0; ev[0] = 0; lg[0] = 0; T = 1000; nmv = 0; gx = gy = 10; j.fast = (fastv); if (withcb) hv_inject_set_abs_pending(&j, fpend, &pend); \
+        hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); if (strictv) hv_inject_command(&j, "strict on", T, m, sizeof m); } while (0)
+#define TIMES() do { ta = tb = -1; if ((p = strstr(ev, "A("))) sscanf(strchr(p, '@'), "@%lld", &ta); if ((p = strstr(ev, "B0v("))) sscanf(strchr(p, '@'), "@%lld", &tb); } while (0)
+      /* pending > 0 for ever (guest never takes the report): the click still goes after the fixed settle, once, report before button (never blocked, never early) */
+      pend = 5; FASTJ(1, 0, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 400); TIMES();
+      EXPECT(ta > 0 && tb - ta >= HV_INJECT_ABS_SETTLE_MS && count("B0v") == 1 && count("B0^") == 1 && j.fast_early == 0 && strstr(ev, "A(") < strstr(ev, "B0v"), "fast, tablet pending>0 for ever: no early release, one click after the fixed settle (%lld ms), position before button", tb - ta);
+      /* pending drops to 0 only after 10 ms: the button waits until then (not before), still before the fixed settle */
+      FASTJ(1, 0, 1); pend = 1; hv_inject_command(&j, "click 400 300", T, m, sizeof m);
+      for (int i = 0; i < 400 / 5; i++) { if (T >= 1010) pend = 0; hv_inject_tick(&j, 0, gx, gy, T); T += 5; } TIMES();
+      EXPECT(tb - ta >= 10 && tb - ta < HV_INJECT_ABS_SETTLE_MS && count("B0v") == 1 && j.fast_early >= 1, "fast: pending reaches 0 after 10 ms -> button goes then (%lld ms), not before", tb - ta);
+      /* strict: pending 0 is not proof; no click without confirmed arrival, early release never used */
+      pend = 0; FASTJ(1, 1, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 0, 3000);
+      EXPECT(count("B0v") == 0 && j.fast_early == 0 && j.strict_skipped == 1, "fast + strict + pending 0 + no feedback: no click, no early release");
+      /* trusted feedback agrees: normal timing, one click; feedback disagrees (guest has not moved): re-sent, click only after agreement */
+      pend = 0; FASTJ(1, 0, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = 400; gy = 300; run(&j, 1, 400); TIMES();
+      EXPECT(tb - ta >= HV_INJECT_ABS_SETTLE_MS && j.fast_early == 0 && count("B0v") == 1, "fast + trusted agreeing feedback: fixed settle kept (%lld ms)", tb - ta);
+      pend = 0; FASTJ(1, 0, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); ab_lag = 2; run(&j, 1, 1500); ab_lag = 0;
+      { const char *a3 = strstr(ev, "A(400,300"); EXPECT(j.fast_early == 0 && j.abs_resent == 2 && count("B0v") == 1 && a3 && strstr(ev, "B0v") > strrchr(ev, 'A') - 0 && gx == 400, "fast + trusted but disagreeing feedback: %d re-sends, the click only after the guest agreed: %s", j.abs_resent, ev); }
+      /* stale (frozen) feedback = not trusted: early release allowed, but strict still refuses */
+      pend = 0; FASTJ(1, 0, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); ab_lag = 100000; hv_inject_tick(&j, 1, gx, gy, T); T += 5; j.touch.stale = 1; run(&j, 1, 300); TIMES();
+      EXPECT(tb >= ta && tb - ta < HV_INJECT_ABS_SETTLE_MS && count("B0v") == 1 && j.fast_early >= 1, "fast + frozen feedback (untrusted) + pending 0: early release, one click (%lld ms)", tb - ta); ab_lag = 0;
+      pend = 0; FASTJ(1, 1, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); ab_lag = 100000; hv_inject_tick(&j, 1, gx, gy, T); T += 5; j.touch.stale = 1; run(&j, 1, 3000);
+      EXPECT(count("B0v") == 0 && j.fast_early == 0, "fast + strict + frozen feedback: no click"); ab_lag = 0;
+      /* tablet unplugged / not ready: the relative closed loop is used, fast never releases early, and a click still happens once the pointer is there */
+      pend = 0; FASTJ(1, 0, 1); abs_present = 0; hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 3000);
+      EXPECT(count("A(") == 0 && nmv > 0 && j.fast_early == 0 && count("B0v") == 1 && abs(gx - 400) <= 2 && abs(gy - 300) <= 2 && strstr(lg, "no USB tablet usable now"), "fast + no tablet: relative path, no early release, one click at %d,%d", gx, gy);
+      abs_present = 1;
+      /* tablet lost during the settle (the re-send is refused): relative fallback, one click, no early release afterwards */
+      pend = 0; FASTJ(1, 0, 1); hv_inject_command(&j, "click 400 300", T, m, sizeof m); ab_lag = 1; ab_fail_after = 1; run(&j, 1, 4000); ab_lag = 0; ab_fail_after = -1;
+      EXPECT(strstr(lg, "no longer usable") && count("B0v") == 1 && count("B0^") == 1 && abs(gx - 400) <= 2, "fast + tablet lost mid-job: falls back, exactly one click");
+      /* queue full with fast: later clicks refused whole; every accepted click is position -> down -> up, in that order, never two downs in a row */
+      pend = 0; FASTJ(1, 0, 1); int ac = 0; for (int i = 0; i < 30; i++) { char c[40]; snprintf(c, sizeof c, "click %d %d", 100 + 10 * i, 100 + 5 * i); if (hv_inject_command(&j, c, T, m, sizeof m) == 0) ac++; }
+      run(&j, 0, 6000);
+      EXPECT(ac == HV_INJECT_QUEUE && count("B0v") == ac && count("B0^") == ac && pos_btn_order_ok(ev) && !j.held_btn, "fast + full queue: %d accepted, 14 refused; each click = A, down, up in order, none lost or doubled", ac);
+      /* drag with fast on: down, moves, up -> A B0v A ... B0^, up after the last move */
+      pend = 0; FASTJ(1, 0, 1); hv_inject_command(&j, "down 100 100", T, m, sizeof m); hv_inject_command(&j, "move 200 150", T, m, sizeof m); hv_inject_command(&j, "move 500 300", T, m, sizeof m); hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 0, 600);
+      { const char *p1 = strstr(ev, "A(100,100"), *p2 = strstr(ev, "B0v"), *p3 = strstr(ev, "A(500,300"), *p4 = strstr(ev, "B0^");
+        EXPECT(p1 && p2 && p3 && p4 && p1 < p2 && p2 < p3 && p3 < p4 && count("B0v") == 1 && count("B0^") == 1 && !j.held_btn, "fast drag: position, down, absolute moves, up (moves coalesced to the last): %s", ev); }
+      /* dclick with fast: second click waits the double gap */
+      pend = 0; FASTJ(1, 0, 1); hv_inject_command(&j, "dclick 700 700", T, m, sizeof m); run(&j, 0, 800);
+      EXPECT(count("B0v") == 2 && count("B0^") == 2 && count("A(700,700") == 1 && btn_alt_ok(ev), "fast dclick: one position, two down/up pairs alternating");
+      /* a key chain in fast mode cannot split a pair either (up and the next down in one tick, different reports) */
+      FASTJ(1, 0, 1); for (int i = 0; i < 6; i++) hv_inject_command(&j, "key left", T, m, sizeof m); run(&j, 0, 1000);
+      EXPECT(count("K105v") == 6 && count("K105^") == 6 && keys_balanced(ev), "fast key chain, same key x6: 6 strict down/up pairs");
+    }
+
+    /* ---- 3) coordinate normalisation: app pixel -> tablet units (hv_xhci_tablet_scale = what hv_vm_mouse_abs sends) -> guest pixel the guest decodes ---- */
+    { const int W[] = {800, 1280, 1920, 2560, 3840}, H[] = {600, 800, 1080, 1600, 2160}; int all_better = 1, all_range = 1, all_corner = 1, centre_ok = 1;
+      for (int s = 0; s < 5; s++) for (int axis = 0; axis < 2; axis++) {
+          int size = axis ? H[s] : W[s], span = size - 1; double e_tr = 0, e_rd = 0; long mis_tr_f = 0, mis_rd_f = 0, mis_tr_r = 0, mis_rd_r = 0, mis_ce_f = 0;
+          for (int px = 0; px < size; px++) {
+              long vt = (long long)px * 0x7fff / span, vr = hv_xhci_tablet_scale(px, size), vc = ((long long)px * 0x7fff + span - 1) / span;
+              if (vr < 0 || vr > 0x7fff) all_range = 0;
+              double rt = (double)vt * span / 0x7fff - px, rr = (double)vr * span / 0x7fff - px; if (fabs(rt) > e_tr) e_tr = fabs(rt); if (fabs(rr) > e_rd) e_rd = fabs(rr);
+              if ((vt * span) / 0x7fff != px) mis_tr_f++;                 /* guest floors v*(size-1)/0x7fff */
+              if ((vr * span) / 0x7fff != px) mis_rd_f++;
+              if ((vt * span * 2 + 0x7fff) / (2 * 0x7fff) != px) mis_tr_r++;   /* guest rounds it */
+              if ((vr * span * 2 + 0x7fff) / (2 * 0x7fff) != px) mis_rd_r++;
+              if ((vc * span) / 0x7fff != px) mis_ce_f++;
+          }
+          if (!(e_rd < e_tr) || mis_rd_r != 0 || mis_rd_f > mis_tr_f || mis_tr_r != 0) all_better = 0;
+          if (hv_xhci_tablet_scale(0, size) != 0 || hv_xhci_tablet_scale(span, size) != 0x7fff || hv_xhci_tablet_scale(-5, size) != 0 || hv_xhci_tablet_scale(size + 50, size) != 0x7fff) all_corner = 0;
+          printf("INFO %s %4d: max |decode-pixel| (real number) truncation %.4f px, rounding %.4f px; pixels wrong if the guest FLOORS: trunc %ld, round %ld, ceil %ld of %d; if the guest ROUNDS: trunc %ld, round %ld\n", axis ? "height" : "width ", size, e_tr, e_rd, mis_tr_f, mis_rd_f, mis_ce_f, size, mis_tr_r, mis_rd_r);
+      }
+      EXPECT(all_better, "5 resolutions x 2 axes: rounding has half the worst-case error of truncation, exact if the guest rounds, and never more floor-misses than truncation");
+      EXPECT(all_range, "every pixel of every size maps into 0..0x7fff (no negative, no overflow)");
+      EXPECT(all_corner, "corners exact: pixel 0 -> 0, last pixel -> 0x7fff; out-of-range pixels clamp");
+      for (int s = 0; s < 5; s++) { int v = hv_xhci_tablet_scale(W[s] / 2, W[s]); double dec = (double)v * (W[s] - 1) / 0x7fff; if (fabs(dec - W[s] / 2) > 0.1) centre_ok = 0; }
+      EXPECT(centre_ok && hv_xhci_tablet_scale(5, 1) == 0 && hv_xhci_tablet_scale(5, 0) == 0, "centre decodes within 0.1 px at every size; size < 2 is 0 (the caller refuses it)");
+      /* the injector end to end: guest pixel decoded by the guest vs the pixel the app asked for, with the app picture != guest space (960x540 app, 1920x1080 guest): the report is a fraction of the picture, so the guest lands on the scaled pixel */
+      { int sx[] = {0, 1, 479, 480, 959}; int ok = 1; for (int i = 0; i < 5; i++) { int v = hv_xhci_tablet_scale(sx[i], 960); double gpx = (double)v * (1920 - 1) / 0x7fff, want = (double)sx[i] * (1920 - 1) / (960 - 1); if (fabs(gpx - want) > 0.1) ok = 0; printf("INFO app 960 -> guest 1920: app px %3d -> v=%5d -> guest px %.3f (ideal %.3f)\n", sx[i], v, gpx, want); }
+        EXPECT(ok, "app 960x540 picture on a 1920x1080 guest: tablet fraction decodes within 0.1 guest px of x*(1919)/(959)"); }
+      /* the injector hands the sink the app pixel and the app picture size unchanged (the scaling is the tablet's fraction); the guest-space scaling only changes the arrival comparison */
+      { HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); hv_inject_set_guest_space(&j, 1920, 1080); hv_inject_command(&j, "display 960 540", T, m, sizeof m); hv_inject_command(&j, "move 959 539", T, m, sizeof m); run(&j, 0, 100);
+        EXPECT(count("A(959,539,960x540)") == 1, "injector -> sink: app pixel 959,539 and the app picture size 960x540 (corner stays the corner): %s", ev); } }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

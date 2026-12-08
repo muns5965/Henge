@@ -112,6 +112,13 @@ void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down);
 void hv_xhci_poll(HvXhci *x);
 /* Tablet (no-ops unless the controller was configured with the tablet). Any thread. Positions are 0..HV_XHCI_TABLET_MAX. */
 #define HV_XHCI_TABLET_MAX 0x7fff
+/* Pixel p of a display `size` pixels wide (p clamped to 0..size-1) -> tablet units 0..HV_XHCI_TABLET_MAX, ROUNDED to nearest (half up): 0 -> 0 and size-1 -> 0x7fff exactly, never out of range. The guest decodes pixel = v*(size-1)/0x7fff;
+   rounding halves the worst-case error of the old truncation (see tests/test_input_inject.c). size < 2 -> 0. Pure: no VM needed. */
+static inline int hv_xhci_tablet_scale(int p, int size) {
+    if (size < 2) return 0;
+    long long span = size - 1; if (p < 0) p = 0; else if (p > size - 1) p = size - 1;
+    return (int)(((long long)p * HV_XHCI_TABLET_MAX + span / 2) / span);
+}
 #define HV_XHCI_TAB_LEFT 1
 #define HV_XHCI_TAB_RIGHT 2
 #define HV_XHCI_TAB_MIDDLE 4

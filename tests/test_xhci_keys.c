@@ -277,6 +277,22 @@ static void tablet_tests(void) {
       for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
       hv_xhci_poll(x);
       EXPECT(x->thead == x->ttail && x->tab_delivered == d0 + HV_XHCI_REPORTS, "after the guest posts enough buffers the whole backlog drains"); }
+    /* full tablet queue (guest not reading): a button DOWN then UP collapse into the newest report. Characterised: the press is LOST, the final state is never stuck */
+    { for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) hv_xhci_tablet_abs(x, 1000 + (int)i, 500);
+      uint64_t c0 = x->tab_coalesced; hv_xhci_tablet_abs(x, 2000, 700); hv_xhci_tablet_button(x, 0, 1); hv_xhci_tablet_button(x, 0, 0);
+      const uint8_t *last = x->treports[(x->ttail - 1) % HV_XHCI_REPORTS]; int anydown = 0; for (unsigned i = x->thead; i != x->ttail; i++) if (x->treports[i % HV_XHCI_REPORTS][0] & 1) anydown = 1;
+      EXPECT(hv_xhci_tablet_pending(x) == HV_XHCI_REPORTS && x->tab_coalesced == c0 + 3 && x->tbuttons == 0 && last[0] == 0 && last[1] == (2000 & 0xff) && last[2] == (2000 >> 8) && !anydown,
+             "full queue: move+down+up coalesce into the newest report: final position kept, button state released (no stuck button), the click itself is lost and counted (coalesced +3)");
+      hv_xhci_tablet_button(x, 0, 1);
+      EXPECT(x->tbuttons == 1 && (x->treports[(x->ttail - 1) % HV_XHCI_REPORTS][0] & 1), "full queue: a button DOWN alone still shows in the newest report (state, never dropped)");
+      hv_xhci_tablet_button(x, 0, 0);
+      for (unsigned i = 0; i < HV_XHCI_REPORTS; i++) g_post_in(x, 2, 0);
+      hv_xhci_poll(x); EXPECT(hv_xhci_tablet_pending(x) == 0, "backlog drained"); }
+    /* the pure scale function behind hv_vm_mouse_abs: round to nearest, corners exact, never out of range */
+    { EXPECT(hv_xhci_tablet_scale(0, 1920) == 0 && hv_xhci_tablet_scale(1919, 1920) == 0x7fff && hv_xhci_tablet_scale(960, 1920) == 16392 && hv_xhci_tablet_scale(1, 1920) == 17 && hv_xhci_tablet_scale(2, 1920) == 34,
+             "hv_xhci_tablet_scale: corners 0 and 0x7fff, centre 16392, 1 px = 17 units (rounded 17.07)");
+      int ok = 1; for (int sz = 2; sz <= 4096; sz++) { int prev = -1; for (int p = 0; p < sz; p++) { int v = hv_xhci_tablet_scale(p, sz); if (v < 0 || v > 0x7fff || v < prev) ok = 0; prev = v; } if (hv_xhci_tablet_scale(0, sz) != 0 || hv_xhci_tablet_scale(sz - 1, sz) != 0x7fff) ok = 0; }
+      EXPECT(ok, "every size 2..4096: 0 -> 0, last -> 0x7fff, monotonic, always within 0..0x7fff"); }
     /* a doorbell for the keyboard slot never serves the tablet queue and vice versa */
     { hv_xhci_tablet_abs(x, 7, 7); hv_xhci_key_linux(x, 28, 1);
       uint64_t kb = g_post_in(x, 1, 1);

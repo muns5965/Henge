@@ -1158,7 +1158,7 @@ int hv_vm_mouse_abs(int x, int y, int dw, int dh) {
     if (!use_tablet() || dw < 2 || dh < 2) return 0;
     x = x < 0 ? 0 : x > dw - 1 ? dw - 1 : x;
     y = y < 0 ? 0 : y > dh - 1 ? dh - 1 : y;
-    hv_xhci_tablet_abs(board.usb, (int)((long long)x * 0x7fff / (dw - 1)), (int)((long long)y * 0x7fff / (dh - 1)));
+    hv_xhci_tablet_abs(board.usb, hv_xhci_tablet_scale(x, dw), hv_xhci_tablet_scale(y, dh));   /* round to nearest (was truncation: up to 1 unit low, so a guest that floors the decode landed 1 px short); corners stay 0 and 0x7fff */
     return 1;
 }
 

@@ -39,7 +39,7 @@ typedef struct HvInject {
     HvInjectJob q[HV_INJECT_QUEUE]; int qhead, qtail;
     HvInjectJob cur; int active, phase, clicks_done; int64_t phase_ms, start_ms; int held_btn; int64_t held_ms; int abs_moves, abs_retry, abs_resent, abs_mismatch, abs_wait, abs_job, abs_denied; int arrive_confirmed; int strict; int strict_skipped; int held_key[HV_INJECT_STEPS]; int dw, dh;
     /* counters (what this module itself called, NOT what the guest did) */
-    uint64_t jobs_done, keys_down, keys_up, btn_down, btn_up, refused;
+    uint64_t jobs_done, keys_down, keys_up, btn_down, btn_up, refused, refused_full;   /* refused = every refusal (syntax too); refused_full = only those because the queue was full */
     /* input paths: set by the runner from the machine it really built (default both 1). A path that is 0 makes key / click / dclick answer -2 (REJECTED) and nothing is queued or counted as sent. */
     int key_ok, mouse_ok; char key_why[96], mouse_why[96]; uint64_t rejected_no_path;
     int gw, gh; int space_note_w, space_note_h, space_note_dw, space_note_dh; uint64_t pos_lines;   /* guest pointer space (0 = unknown); the last pair announced; position report lines written */

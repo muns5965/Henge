@@ -104,8 +104,8 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
     if (n < 1) REFUSE("empty command");
     HvInjectJob job; memset(&job, 0, sizeof job);
     if (!strcmp(w, "abort")) {
-        if (j->held_btn && j->sink.mouse_button) j->sink.mouse_button(0, 0);
-        for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i] && j->sink.key) j->sink.key((uint16_t)j->held_key[i], 0);
+        if (j->held_btn && j->sink.mouse_button) { j->sink.mouse_button(0, 0); j->btn_up++; }   /* counted, so downs and ups still balance after an abort */
+        for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) { if (j->sink.key) j->sink.key((uint16_t)j->held_key[i], 0); j->keys_up++; }
         memset(j->held_key, 0, sizeof j->held_key); j->held_btn = 0; j->active = 0; j->qhead = j->qtail = 0;
         say(j, "abort: jobs dropped, held button/keys released");
         if (msg && cap) snprintf(msg, cap, "aborted");
@@ -189,7 +189,7 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         if (j->qhead == j->qtail && j->active && j->cur.kind == J_MOVE) { j->cur = job; j->phase = 0; say(j, "retarget: %s", job.text); if (msg && cap) snprintf(msg, cap, "retargeted %s", job.text); return 0; }
         if (j->qhead != j->qtail && j->q[(j->qtail - 1) % HV_INJECT_QUEUE].kind == J_MOVE) { j->q[(j->qtail - 1) % HV_INJECT_QUEUE] = job; if (msg && cap) snprintf(msg, cap, "queued %s (replaced the older move)", job.text); return 0; }
     }
-    if (push(j, &job) != 0) REFUSE("queue full");
+    if (push(j, &job) != 0) { j->refused_full++; say(j, "queue full (%d jobs waiting): %s REFUSED as a whole (nothing of it was sent; refused_full=%llu)", HV_INJECT_QUEUE, job.text, (unsigned long long)j->refused_full); REFUSE("queue full"); }   /* a job is accepted or refused as a whole: a key's down and up are one job, so a refusal can never leave a key or button held */
     say(j, "queued: %s (display %dx%d)", job.text, j->dw, j->dh);
     if (msg && cap) snprintf(msg, cap, "queued %s", job.text);
     return 0;

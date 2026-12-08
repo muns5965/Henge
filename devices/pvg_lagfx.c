@@ -24,6 +24,17 @@
 /* lagfx_device_gpu_lost(): 1 once the library's Vulkan device is latched lost (VK_ERROR_DEVICE_LOST or a fence that never signals). Newer libraries only: weak, absent = never lost as far as the display policy knows. */
 extern int lagfx_device_gpu_lost(lagfx_device_t *device) __attribute__((weak));
 
+/* lagfx_device_take_display_bits(): the guest's ISR read (register 0x1014) without the library lock: ONE atomic exchange-and-clear of the display cause bits (+ relaxed counters), nothing else.
+   lagfx_mmio_read(0x1014) does the same exchange but also runs lagfx_diag_mmio (periodic statistics that read library state a drain is changing), which is why the glue cannot call it without lagfx_mu.
+   Newer libraries only: weak, absent = every 0x1014 read keeps taking lagfx_mu (old behaviour). Only matters with G7_LOCK_NARROW bit 2 (the default path holds dev_mu around the access anyway). */
+extern uint32_t lagfx_device_take_display_bits(lagfx_device_t *device) __attribute__((weak));
+static atomic_int s_isr_lockfree = -1;   /* -1 unread; HV_LAGFX_ISR_LOCKFREE / G7_LAGFX_ISR_LOCKFREE=0 turns the lock-free ISR read off (A/B on a device) */
+static int pvg_isr_lockfree(void) {
+    int v = atomic_load_explicit(&s_isr_lockfree, memory_order_relaxed);
+    if (v < 0) { v = lagfx_device_take_display_bits && hv_lk_env_flag("HV_LAGFX_ISR_LOCKFREE", "G7_LAGFX_ISR_LOCKFREE", 1) != 0; atomic_store_explicit(&s_isr_lockfree, v, memory_order_relaxed); }
+    return v;
+}
+
 /* lagfx_device_perf_snapshot(): lock-free counter snapshot (include/libapplegfx-vulkan.h). Newer libraries only: weak, absent = the perf columns stay empty. */
 extern int lagfx_device_perf_snapshot(lagfx_device_t *device, lagfx_perf_snapshot_t *out) __attribute__((weak));
 /* lagfx_device_wb_audit_json(): the write-back audit summary as one JSON object (lock-free, bounded). Newer libraries only: weak, absent = no audit file. */
@@ -86,6 +97,8 @@ struct HvPvgLagfx {
        writes 0x1008 / 0x1020, every other read, every other write. Appended to the g7-lagfx-mu line after rd_run. */
     LagfxWaitStat rd_1014, wr_db, rd_other, wr_other;
     uint64_t hold_t0;       /* owner only */
+    /* write-back diff (G7_LAGFX_WB_DIFF=1, default off): bulk write_memory calls seen / bytes in them / bytes NOT stored because the guest already held exactly those bytes. Written under lagfx_mu (the library's write_memory runs with it held), relaxed. */
+    atomic_ullong st_wbd_calls, st_wbd_bytes, st_wbd_skipped;
 };
 
 /* Lock order (the one deadlock risk of this file; read before changing anything here).
@@ -188,12 +201,45 @@ static bool cb_read_memory(void *opaque, uint64_t gpa, uint64_t length, void *ds
     return true;
 }
 
+/* G7_LAGFX_WB_DIFF=1 (default OFF): a bulk write-back copies only the 4 KiB chunks whose bytes differ from what the guest already holds. The same bytes written again (the library writes back a surface per exec / per swap; the
+   same swap can be written back more than once) cost a read-compare instead of a store: no dirty cache lines, no write-back group opened (so a frame pump copy in flight is not discarded for nothing), no hv_dma_written.
+   Same final bytes as the plain copy (the harness checks it byte for byte); the only difference is when a guest CPU rewrites those bytes between the compare and the store (a race the plain copy has too: the order of two
+   unsynchronised writers). Stamp cells (4 bytes) and every write below one chunk take the plain path. */
+#define HV_WBD_CHUNK 4096u
+static atomic_int s_wb_diff = -1;
+static int pvg_wb_diff(void) {
+    int v = atomic_load_explicit(&s_wb_diff, memory_order_relaxed);
+    if (v < 0) { v = hv_lk_env_flag("HV_LAGFX_WB_DIFF", "G7_LAGFX_WB_DIFF", 0) != 0; atomic_store_explicit(&s_wb_diff, v, memory_order_relaxed); }
+    return v;
+}
+static void wb_diff_copy(HvPvgLagfx *g, void *dst_, const void *src_, uint64_t used, uint64_t length) {
+    uint8_t *dst = dst_; const uint8_t *src = src_;
+    uint64_t run = 0, run_len = 0, skipped = 0; int opened = 0;
+    for (uint64_t off = 0; off < length; off += HV_WBD_CHUNK) {
+        uint64_t n = length - off < HV_WBD_CHUNK ? length - off : HV_WBD_CHUNK;
+        if (memcmp(dst + off, src + off, n) == 0) {
+            skipped += n;
+            if (run_len) { hv_dma_written(g->m, used + run, run_len); run_len = 0; }
+            continue;
+        }
+        if (!opened) { hv_wbg_write(g->wbg, length); opened = 1; }   /* the group opens before the first store, exactly as the plain path opens it before its only store */
+        memcpy(dst + off, src + off, n);
+        if (!run_len) run = off;
+        run_len += n;
+    }
+    if (run_len) hv_dma_written(g->m, used + run, run_len);
+    atomic_fetch_add_explicit(&g->st_wbd_calls, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g->st_wbd_bytes, length, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g->st_wbd_skipped, skipped, memory_order_relaxed);
+}
+
 static bool cb_write_memory(void *opaque, uint64_t gpa, uint64_t length, const void *srcbuf) {
     HvPvgLagfx *g = opaque;
     if (!srcbuf || length == 0) return length == 0;
     uint64_t used;
     void *dst = lagfx_ptr(g, gpa, length, &used);
     if (!dst) return false;
+    if (length >= HV_WBD_CHUNK && pvg_wb_diff()) { wb_diff_copy(g, dst, srcbuf, used, length); return true; }
     hv_wbg_write(g->wbg, length);   /* opens a write-back group for a bulk write (only with the frame pump's narrow path on; NULL otherwise) */
     if (length == 4 && ((uintptr_t)dst & 3u) == 0) {
         /* a stamp cell (or any aligned word): ONE release store, so every byte this thread wrote into guest memory before it (a surface write-back) is visible to a guest vCPU on another
@@ -467,6 +513,15 @@ static void rd_note(LagfxWaitStat *r, uint64_t wait_ns) {
 
 uint64_t hv_pvg_lagfx_read(HvPvgLagfx *g, uint64_t off) {
     if (!g_enter(g)) return 0;
+    if (off == 0x1014 && pvg_isr_lockfree()) {
+        /* the ISR read: an atomic exchange-and-clear, so it must not queue behind a drain / fence wait that holds lagfx_mu (the guest vCPU would sit in its interrupt handler for the whole drain).
+           It touches no state that lagfx_mu protects; a drain that signals display bits concurrently is ordered by the atomic itself (a bit is returned by this read or the next, never lost). */
+        uint32_t v = lagfx_device_take_display_bits(g->dev);
+        rd_note(&g->rd_1014, 0);
+        g_catchup(g);
+        g_leave(g);
+        return v;
+    }
     uint64_t w = g_lock(g);
     uint64_t v = lagfx_mmio_read(g->dev, off);
     g_unlock(g);
@@ -555,14 +610,15 @@ size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap) {
     if (!g || !out || !cap) return 0;
     int n = snprintf(out, cap, "g7-lagfx-mu: acq=%llu contended=%llu wait_ms=%.1f wait_max_ms=%.2f hold_max_ms=%.2f tick_try=%llu tick_skip=%llu skip_run_max=%llu gap_max_ms=%.2f catchup=%llu polls=%llu lost=%d r1018_n=%llu r1018_waited=%llu r1018_wait_ms=%.2f r1018_wait_max_ms=%.2f r100c_n=%llu r100c_waited=%llu r100c_wait_ms=%.2f r100c_wait_max_ms=%.2f rd_on=%d rd_defer=%llu rd_run=%llu"
                      " r1014_n=%llu r1014_waited=%llu r1014_wait_ms=%.2f r1014_wait_max_ms=%.2f wdb_n=%llu wdb_waited=%llu wdb_wait_ms=%.2f wdb_wait_max_ms=%.2f"
-                     " rother_n=%llu rother_waited=%llu rother_wait_ms=%.2f rother_wait_max_ms=%.2f wother_n=%llu wother_waited=%llu wother_wait_ms=%.2f wother_wait_max_ms=%.2f rd_catchup=%llu\n",
+                     " rother_n=%llu rother_waited=%llu rother_wait_ms=%.2f rother_wait_max_ms=%.2f wother_n=%llu wother_waited=%llu wother_wait_ms=%.2f wother_wait_max_ms=%.2f rd_catchup=%llu wbd_calls=%llu wbd_mib=%.2f wbd_skipped_mib=%.2f\n",
                      (unsigned long long)atomic_load(&g->st_acq), (unsigned long long)atomic_load(&g->st_contended), (double)atomic_load(&g->st_wait_ns) / 1e6, (double)atomic_load(&g->st_wait_max_ns) / 1e6,
                      (double)atomic_load(&g->st_hold_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_try), (unsigned long long)atomic_load(&g->st_skip), (unsigned long long)atomic_load(&g->st_skip_run_max),
                      (double)atomic_load(&g->st_gap_max_ns) / 1e6, (unsigned long long)atomic_load(&g->st_catchup), (unsigned long long)atomic_load(&g->st_polls), atomic_load(&g->lost_seen),
                      (unsigned long long)atomic_load(&g->rd_1018.n), (unsigned long long)atomic_load(&g->rd_1018.waited), (double)atomic_load(&g->rd_1018.wait_ns) / 1e6, (double)atomic_load(&g->rd_1018.wait_max_ns) / 1e6,
                      (unsigned long long)atomic_load(&g->rd_100c.n), (unsigned long long)atomic_load(&g->rd_100c.waited), (double)atomic_load(&g->rd_100c.wait_ns) / 1e6, (double)atomic_load(&g->rd_100c.wait_max_ns) / 1e6,
                      g->rd_on, (unsigned long long)atomic_load(&g->st_rd_defer), (unsigned long long)atomic_load(&g->st_rd_run)
-                     LSTAT_ARGS(rd_1014) LSTAT_ARGS(wr_db) LSTAT_ARGS(rd_other) LSTAT_ARGS(wr_other), (unsigned long long)atomic_load(&g->st_rd_catchup));
+                     LSTAT_ARGS(rd_1014) LSTAT_ARGS(wr_db) LSTAT_ARGS(rd_other) LSTAT_ARGS(wr_other), (unsigned long long)atomic_load(&g->st_rd_catchup),
+                     (unsigned long long)atomic_load(&g->st_wbd_calls), (double)atomic_load(&g->st_wbd_bytes) / 1048576.0, (double)atomic_load(&g->st_wbd_skipped) / 1048576.0);
     return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
 }
 

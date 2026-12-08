@@ -34,6 +34,9 @@
 /* the library's internals (the same -I and defines as the library's own unit tests) */
 #include "protocol/state.h"
 #include "protocol/arm64_completion.h"
+#include "protocol/protocol.h"
+#include "protocol/arm64_resources.h"
+#include "vulkan/command.h"
 #include "device.h"
 #include "vulkan/instance.h"
 
@@ -95,6 +98,19 @@ static int t_mutex_unlock(pthread_mutex_t *m);
 #undef pthread_mutex_lock
 #undef pthread_mutex_trylock
 #undef pthread_mutex_unlock
+/* lagfx_device_take_display_bits(): when the library under test does not have it yet (no LAGFX_HAVE_TAKE_DISPLAY_BITS in its header) this harness provides the SAME function the proposed lagfx hunk adds
+   (one acquire exchange-and-clear of pending_displays_bitmask, the same counters as doorbell.c's 0x1014 read), so the glue's lock-free ISR path is exercised; the output says which one ran. */
+#ifdef LAGFX_HAVE_TAKE_DISPLAY_BITS
+#define LL_TAKE_BITS_SRC "library"
+#else
+#define LL_TAKE_BITS_SRC "EMULATED by the harness (the library does not export it yet)"
+uint32_t lagfx_device_take_display_bits(lagfx_device_t *device) {
+    lagfx_protocol_t *p = device ? (lagfx_protocol_t *)device->protocol_state : NULL;
+    uint32_t mask = p ? atomic_exchange_explicit(&p->pending_displays_bitmask, 0u, memory_order_acquire) : 0u;
+    if (p) { atomic_fetch_add_explicit(&p->db_reads, 1u, memory_order_relaxed); if (mask) atomic_fetch_add_explicit(&p->db_nonzero, 1u, memory_order_relaxed); }
+    return mask;
+}
+#endif
 
 /* ---- the guest layout ---- */
 #define NSLOT 2
@@ -561,6 +577,7 @@ static void gl_budget_test(void) {
     atomic_store(&G->st_acq, ~0ull); atomic_store(&G->st_contended, ~0ull); atomic_store(&G->st_wait_ns, ~0ull); atomic_store(&G->st_wait_max_ns, ~0ull); atomic_store(&G->st_hold_max_ns, ~0ull);
     atomic_store(&G->st_try, ~0ull); atomic_store(&G->st_skip, ~0ull); atomic_store(&G->st_skip_run, ~0ull); atomic_store(&G->st_skip_run_max, ~0ull); atomic_store(&G->st_gap_max_ns, ~0ull);
     atomic_store(&G->st_catchup, ~0ull); atomic_store(&G->st_polls, ~0ull); atomic_store(&G->st_rd_defer, ~0ull); atomic_store(&G->st_rd_run, ~0ull); atomic_store(&G->st_rd_catchup, ~0ull);
+    atomic_store(&G->st_wbd_calls, ~0ull); atomic_store(&G->st_wbd_bytes, ~0ull); atomic_store(&G->st_wbd_skipped, ~0ull);
     LagfxWaitStat *ws[6] = { &G->rd_1018, &G->rd_100c, &G->rd_1014, &G->wr_db, &G->rd_other, &G->wr_other };
     for (int i = 0; i < 6; i++) { atomic_store(&ws[i]->n, ~0ull); atomic_store(&ws[i]->waited, ~0ull); atomic_store(&ws[i]->wait_ns, ~0ull); atomic_store(&ws[i]->wait_max_ns, ~0ull); }
     atomic_store(&G->lost_seen, -2147483647 - 1); G->rd_on = -2147483647 - 1;   /* the widest %d: 11 characters */
@@ -841,6 +858,335 @@ static void shutdown_catchup_test(int cycles) {
     printf("INFO host harness shutdown-catchup: %d cycles, destroy issued while the worker sat inside the catch-up redrive (%llu catch-up redrives in total, %llu of them still running after `closing` was set); destroy took at most %.1f ms; worker joined, device freed, no stamp after destroy, every work object released once\n", cycles, hits, after_close, worst_ms);
 }
 
+
+/* ======================= guest-buffer mirror cost (P0-1): what the per-exec re-read of unlisted buffers (lagfx c8c246a) copies and costs =======================
+   The REAL library path (lagfx_a64_res_begin / lagfx_a64_res_object / lagfx_a64_res_end, the same calls as the library's arm64-buffer-mirror-unit) on lavapipe, with realistic buffer shapes:
+     frame   : 6 uniform buffers (16 KiB), 4 vertex buffers (256 KiB), 2 index buffers (64 KiB) per exec, the guest rewrites ONE uniform page per exec (what a draw loop does)
+     heap-8  : one 8 MiB MTLBuffer heap that the draws suballocate from, the guest rewrites one page per exec
+     heap-32 : the same, 32 MiB
+     stream  : 4 MiB vertex stream, every page rewritten every exec (the worst case: nothing can be skipped)
+   Per exec it reports bytes the library READ from the guest, pages it WROTE into the mirror (only a library with LAGFX_A64_STATS_PAGE_DIFF can say: otherwise "all"), the mean wall time of the whole
+   exec (begin, every object lookup, end) and whether wgen moved. Correctness (freshness) is asserted on EVERY exec for EVERY buffer, performance is only printed (host harness, lavapipe, NOT the device). */
+#define MB_MEM (96u << 20)
+#define MB_ROOT 16u
+#define MB_TOP 17u
+#define MB_LEAF 18u
+#define MB_DATA0 32u
+#define MB_NVPN 4000u
+#define MB_VA_PAY 0x4000u
+static uint8_t *mb_mem;
+static bool mb_rd(void *o, uint64_t gpa, uint64_t len, void *dst) { (void)o; if (gpa + len > MB_MEM) return false; memcpy(dst, mb_mem + gpa, len); return true; }
+static bool mb_wr(void *o, uint64_t gpa, uint64_t len, const void *src) { (void)o; if (gpa + len > MB_MEM) return false; memcpy(mb_mem + gpa, src, len); return true; }
+static void mb_irq(void *o, uint32_t v) { (void)o; (void)v; }
+static lagfx_task_t *mb_ctask(void *o, uint64_t s, void **p) { (void)o; (void)s; (void)p; return NULL; }
+static void mb_dtask(void *o, lagfx_task_t *t) { (void)o; (void)t; }
+static bool mb_map(void *a, lagfx_task_t *t, uint64_t o, const lagfx_physical_range_t *r, size_t c, bool ro) { (void)a; (void)t; (void)o; (void)r; (void)c; (void)ro; return true; }
+static bool mb_unmap(void *a, lagfx_task_t *t, uint64_t o, uint64_t l) { (void)a; (void)t; (void)o; (void)l; return true; }
+static void mb_put32(uint64_t gpa, uint32_t v) { memcpy(mb_mem + gpa, &v, 4); }
+static uint8_t *mb_va(uint64_t va) { return mb_mem + ((uint64_t)(MB_DATA0 + (va >> 14)) << 14) + (va & 0x3fff); }
+static void mb_va_write(uint64_t va, const void *src, uint32_t n) { const uint8_t *s = src; while (n) { uint32_t in = (uint32_t)(va & 0x3fff), c = 0x4000 - in < n ? 0x4000 - in : n; memcpy(mb_va(va), s, c); va += c; s += c; n -= c; } }
+typedef struct { uint32_t ref, vpn, pages; uint8_t fill[1]; } MbBuf;
+static void mb_put_buf(uint32_t ref, uint32_t pay_off, uint64_t len, uint32_t vpage) {
+    uint8_t h[16] = {0}; memcpy(h, &len, 8); memcpy(h + 8, &vpage, 4); mb_va_write(MB_VA_PAY + pay_off, h, 16);
+    uint64_t addr = MB_VA_PAY + pay_off; uint32_t e[3] = { 1u | 16u << 8, (uint32_t)addr, (uint32_t)(addr >> 32) };
+    mb_va_write(0x100u + ref * 12u, e, 12);
+}
+static void mb_fill(uint32_t vpn, uint32_t pages, uint8_t v) { for (uint32_t i = 0; i < pages; i++) memset(mb_va((uint64_t)(vpn + i) << 14), v, 0x4000); }
+static bool mb_all(const uint8_t *m, uint64_t n, uint8_t v) { for (uint64_t i = 0; i < n; i += 64) if (m[i] != v || m[i + 63] != v) return false; return m[n - 1] == v; }
+typedef struct { const char *name; uint32_t n; uint32_t pages[16]; uint32_t rewrite; /* 0 none, 1 one page of the first buffer, 2 every page of every buffer */ } MbScn;
+static void mirror_cost_one(lagfx_device_t *dev, const MbScn *sc, unsigned execs, int *bad_out) {
+    memset(mb_mem, 0, MB_MEM);
+    lagfx_protocol_t *p = calloc(1, sizeof *p);
+    p->magic = LAGFX_PROTOCOL_MAGIC; p->dev = dev; p->ring_page_shift = 14; p->protocol_mode = LAGFX_PROTO_ARM64_VMAPPLE;
+    mb_put32((uint64_t)MB_ROOT << 14, MB_TOP); mb_put32(((uint64_t)MB_ROOT << 14) + 4, 2); mb_put32((uint64_t)MB_TOP << 14, MB_LEAF);
+    for (uint32_t v = 0; v < MB_NVPN; v++) mb_put32(((uint64_t)MB_LEAF << 14) + 4u * v, MB_DATA0 + v);
+    lagfx_task_entry_t *t = lagfx_protocol_alloc_task_slot(p);
+    t->id = 1; t->live = true; t->root_page_pfn = MB_ROOT; t->lists_set = true; t->objects_addr = 0x100; t->objects_len = 0;
+    uint32_t vpn[16], next = 16;
+    for (uint32_t i = 0; i < sc->n; i++) { vpn[i] = next; next += sc->pages[i]; mb_put_buf(2u + i, 0x200u + 0x20u * i, (uint64_t)sc->pages[i] << 14, vpn[i]); mb_fill(vpn[i], sc->pages[i], (uint8_t)(0x10 + i)); }
+    uint64_t tot_pages = 0; for (uint32_t i = 0; i < sc->n; i++) tot_pages += sc->pages[i];
+    uint8_t gen_v[16]; for (uint32_t i = 0; i < sc->n; i++) gen_v[i] = (uint8_t)(0x10 + i);
+    static uint64_t wall_v[256], up_v[256]; uint64_t up_prev = 0; uint32_t nolist[2] = {0, 0}; uint64_t prev_w[16] = {0}; uint64_t wall_sum = 0, wall_max = 0, wgen_moved = 0, wall_n = 0; uint64_t base_up_ns = 0, base_pages_c = 0, base_pages_s = 0, base_rr = 0, base_rrb = 0, base_hash = 0; int bad = 0;
+    for (unsigned e = 0; e < execs + 2; e++) {
+        if (e >= 1) {   /* the guest CPU's writes between execs */
+            if (sc->rewrite == 1) { gen_v[0] = (uint8_t)(gen_v[0] + 1); mb_fill(vpn[0] + (e % sc->pages[0]), 1, gen_v[0]); }
+            else if (sc->rewrite == 2) for (uint32_t i = 0; i < sc->n; i++) { gen_v[i] = (uint8_t)(gen_v[i] + 1); mb_fill(vpn[i], sc->pages[i], gen_v[i]); }
+        }
+        uint64_t t0 = hv_lk_now();
+        lagfx_a64_rexec_t *x = lagfx_a64_res_begin(p, 1, (const uint8_t *)nolist, 0);
+        lagfx_a64_obj_t *o[16];
+        for (uint32_t i = 0; i < sc->n; i++) { o[i] = lagfx_a64_res_object(x, 2u + i); }
+        { int er = (int)lagfx_a64_res_end(x); if (er != LAGFX_A64_DONE) { bad++; if (bad < 3) fprintf(stderr, "mirror-cost: %s exec %u: res_end returned %d\n", sc->name, e, er); } }
+        uint64_t dt = hv_lk_now() - t0;
+        for (uint32_t i = 0; i < sc->n; i++) {   /* freshness: the mirror holds exactly what the guest holds NOW (every page, every exec) */
+            if (!o[i] || !o[i]->map) { bad++; if (bad < 3) fprintf(stderr, "mirror-cost: %s buffer %u exec %u: object %p map %p kind %d len %llu pages %d hv %d stale %d entry %08x %08x %08x task %u ref %u gen %llu\n", sc->name, i, e, (void *)o[i], o[i] ? (void *)o[i]->map : NULL, o[i] ? o[i]->kind : -1, o[i] ? (unsigned long long)o[i]->length : 0ull, o[i] ? o[i]->has_pages : -1, o[i] ? o[i]->host_valid : -1, o[i] ? o[i]->guest_stale : -1, o[i] ? o[i]->entry[0] : 0, o[i] ? o[i]->entry[1] : 0, o[i] ? o[i]->entry[2] : 0, o[i] ? o[i]->task : 0, o[i] ? o[i]->ref : 0, o[i] ? (unsigned long long)o[i]->gen : 0ull); continue; }
+            const uint8_t *m = o[i]->map;
+            for (uint32_t pg = 0; pg < sc->pages[i]; pg++) {
+                uint8_t want = *mb_va(((uint64_t)(vpn[i] + pg)) << 14);
+                if (!mb_all(m + ((uint64_t)pg << 14), 0x4000, want)) { bad++; break; }
+            }
+        }
+        const lagfx_a64_stats_t *st = lagfx_a64_res_stats(p);
+        uint64_t up_now = st->upload_ns;
+        if (e == 1) {   /* warm-up (creation + first upload, then the first re-read) is over: measure from here */
+            base_up_ns = st->upload_ns; base_rr = st->unlisted_rereads; base_rrb = st->unlisted_reread_bytes;
+#ifdef LAGFX_A64_STATS_PAGE_DIFF
+            base_pages_c = st->upload_pages_copied; base_pages_s = st->upload_pages_skipped; base_hash = st->life_hash_calls;
+#endif
+        }
+        if (e >= 2) { wall_v[wall_n] = dt; up_v[wall_n] = st->upload_ns - up_prev; wall_sum += dt; wall_n++; if (dt > wall_max) wall_max = dt; for (uint32_t i = 0; i < sc->n; i++) if (o[i] && o[i]->wgen != prev_w[i]) wgen_moved++; }
+        for (uint32_t i = 0; i < sc->n; i++) prev_w[i] = o[i] ? o[i]->wgen : 0;
+        up_prev = up_now;
+    }
+    const lagfx_a64_stats_t *st = lagfx_a64_res_stats(p);
+    for (uint64_t a = 1; a < wall_n; a++) { uint64_t kw = wall_v[a], ku = up_v[a]; uint64_t b = a; while (b && wall_v[b - 1] > kw) wall_v[b] = wall_v[b - 1], b--; wall_v[b] = kw; b = a; while (b && up_v[b - 1] > ku) up_v[b] = up_v[b - 1], b--; up_v[b] = ku; }
+    double per = wall_n ? (double)wall_v[wall_n / 2] / 1e3 : 0, up_med = wall_n ? (double)up_v[wall_n / 2] / 1e3 : 0;   /* medians: the host is shared and the mean follows its noise */
+    unsigned long long rr = st->unlisted_rereads - base_rr, rrb = st->unlisted_reread_bytes - base_rrb;
+    double up_us = up_med;
+#ifdef LAGFX_A64_STATS_PAGE_DIFF
+    unsigned long long pc = st->upload_pages_copied - base_pages_c, ps = st->upload_pages_skipped - base_pages_s;
+    printf("INFO host harness mirror-cost %-8s: %2u buffers, %6.2f MiB total, rewrite=%u: per exec: read %.2f MiB from guest in %llu unlisted re-reads, wrote %.2f MiB into the mirror (%llu of %llu pages), exec wall MEDIAN %.1f us (max %.1f), guest->mirror loop MEDIAN %.1f us, wgen moved %.1f of %u buffers, life-hash calls %llu; freshness errors %d\n",
+           sc->name, sc->n, (double)tot_pages * 16384.0 / 1048576.0, sc->rewrite, (double)rrb / 1048576.0 / (double)execs, rr / execs, (double)pc * 16384.0 / 1048576.0 / (double)execs, pc / execs, (pc + ps) / execs, per, (double)wall_max / 1e3, up_us, (double)wgen_moved / (double)execs, sc->n,
+           (unsigned long long)(st->life_hash_calls - base_hash), bad);
+#else
+    printf("INFO host harness mirror-cost %-8s: %2u buffers, %6.2f MiB total, rewrite=%u: per exec: read AND wrote %.2f MiB (%llu unlisted re-reads; this library has no page-diff counters: every page is copied), exec wall MEDIAN %.1f us (max %.1f), guest->mirror loop MEDIAN %.1f us, wgen moved %.1f of %u buffers; freshness errors %d\n",
+           sc->name, sc->n, (double)tot_pages * 16384.0 / 1048576.0, sc->rewrite, (double)rrb / 1048576.0 / (double)execs, rr / execs, per, (double)wall_max / 1e3, up_us, (double)wgen_moved / (double)execs, sc->n, bad);
+#endif
+    (void)base_pages_c; (void)base_up_ns; (void)base_pages_s; (void)base_hash;
+    *bad_out += bad;
+    lagfx_a64_res_destroy(p);
+    free(p);
+}
+static void mirror_cost_test(void) {
+    mb_mem = calloc(1, MB_MEM);
+    lagfx_device_descriptor_t d; memset(&d, 0, sizeof d);
+    d.shell.opaque = (void *)0xfeedu; d.shell.create_task = mb_ctask; d.shell.destroy_task = mb_dtask; d.shell.map_memory = mb_map; d.shell.unmap_memory = mb_unmap;
+    d.shell.read_memory = mb_rd; d.shell.write_memory = mb_wr; d.shell.raise_interrupt = mb_irq; d.thread_count = 2;
+    static lagfx_device_ext_t ext = LAGFX_DEVICE_EXT_INIT;
+    char *err = NULL;
+    setenv("LAGFX_ARM64_EXEC", "1", 1);
+    lagfx_device_t *dev = lagfx_device_new_v2(&d, &ext, &err);
+    if (!dev || !dev->vk || !dev->vk->initialized) { printf("INFO host harness mirror-cost: SKIPPED (no Vulkan device on this host)\n"); if (dev) lagfx_device_free(dev); free(mb_mem); return; }
+    static const MbScn scn[] = {
+        { "frame",   12, { 1, 1, 1, 1, 1, 1, 16, 16, 16, 16, 4, 4 }, 1 },
+        { "frame-0", 12, { 1, 1, 1, 1, 1, 1, 16, 16, 16, 16, 4, 4 }, 0 },
+        { "heap-8",   1, { 512 }, 1 },
+        { "heap-32",  1, { 2048 }, 1 },
+        { "stream",   1, { 256 }, 2 },
+    };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof scn / sizeof scn[0]; i++) mirror_cost_one(dev, &scn[i], i >= 3 ? 24 : 60, &bad);
+    CHECK(bad == 0, "mirror-cost: %d freshness / completion error(s): an unlisted buffer did not hold the guest's current bytes", bad);
+    lagfx_device_free(dev); free(mb_mem);
+}
+
+/* ======================= Narrow 0 / 1 / 2 / 3: where does a vCPU wait? (P0-2) =======================
+   Question: with G7_LOCK_NARROW bit 2 the other devices no longer wait for dev_mu during a drain; does the wait just move to lagfx_mu for every gfx access?
+   Model (deterministic schedule, absolute CLOCK_MONOTONIC deadlines; HOST HARNESS with the mock GPU, not the device):
+     drain thread : one drain every 6 ms, each holding the library 2 ms (the bounded fence wait of a real drain) = the library is busy 33 % of the time; bit 2 off: under dev_mu (machine dispatch), on: lagfx_mu only
+     gfx vCPU     : an access to the gfx window every 250 us: ISR read 0x1014, shadow-register read 0x1500, register write 0x1004 (in turn); bit 2 off: dev_mu first (the machine's dispatch), on: lagfx_mu only
+     other device : a vCPU taking dev_mu (xhci class) every 250 us; the wait is what it lost to GPU work
+     tick         : the CPU-0 tick every 500 us (dev_mu + lagfx_mu trylock)
+     frame pump   : every 16.7 ms an 8 MiB frame copy: bit 1 off: all of it under dev_mu; bit 1 on: 20 us under dev_mu (snapshot), the copy outside
+   Reported per class: n, mean, p50, p99, max, share of accesses longer than 500 us. The 0x1014 read is run twice with bit 2 on: through lagfx_mu (as before) and lock-free (new). */
+enum { LB_N = 8192 };
+typedef struct { uint64_t v[LB_N]; unsigned n; } LatBuf;
+static void lb_add(LatBuf *b, uint64_t ns) { if (b->n < LB_N) b->v[b->n++] = ns; }
+static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
+typedef struct { unsigned n; double mean_us, p50_us, p99_us, max_us, gt500, stall; } LatSum;   /* stall: share of the run this probe spent blocked */
+static LatSum lb_sum(LatBuf *b, double run_ns) {
+    LatSum r; memset(&r, 0, sizeof r);
+    if (!b->n) return r;
+    qsort(b->v, b->n, sizeof b->v[0], cmp_u64);
+    double sum = 0; unsigned gt = 0;
+    for (unsigned i = 0; i < b->n; i++) { sum += (double)b->v[i]; if (b->v[i] > 500000) gt++; }
+    r.n = b->n; r.mean_us = sum / b->n / 1e3; r.p50_us = (double)b->v[b->n / 2] / 1e3; r.p99_us = (double)b->v[b->n * 99 / 100] / 1e3; r.max_us = (double)b->v[b->n - 1] / 1e3; r.gt500 = (double)gt / b->n; r.stall = sum / run_ns;
+    return r;
+}
+static void sleep_until(uint64_t abs_ns) { struct timespec ts = { (time_t)(abs_ns / 1000000000ull), (long)(abs_ns % 1000000000ull) }; clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL); }
+static uint64_t mx_t0, mx_end; static unsigned mx_hold_us;
+static LatBuf mx_isr, mx_rd, mx_wr, mx_dev;
+static _Atomic uint64_t mx_pump_n, mx_pump_hold_max;
+static uint8_t *mx_frame;
+static void *mx_drain(void *a) {
+    (void)a; uint64_t next = mx_t0 + 1000000; unsigned k = 0;
+    while (next < mx_end && !atomic_load(&stop_all)) { sleep_until(next); run_job(SLOT0 + (int)(k++ & 1), mx_hold_us, 0); next += 6000000; }
+    return NULL;
+}
+static void *mx_gfx(void *a) {
+    (void)a; uint64_t next = mx_t0 + 500000; unsigned k = 0;
+    while (next < mx_end && !atomic_load(&stop_all)) {
+        sleep_until(next); next += 250000; while (next < hv_lk_now()) next += 250000;   /* no catch-up burst: one access per slot a blocked vCPU could have made */
+        unsigned cls = k++ % 3;
+        uint64_t t0 = hv_lk_now();
+        if (!own_lock) hv_dev_lock_cls(&M, HV_LK_GPU);
+        if (cls == 0) (void)hv_pvg_lagfx_read(G, 0x1014); else if (cls == 1) (void)hv_pvg_lagfx_read(G, 0x1500); else hv_pvg_lagfx_write(G, 0x1004, 0);
+        if (!own_lock) hv_dev_unlock(&M);
+        uint64_t dt = hv_lk_now() - t0;
+        lb_add(cls == 0 ? &mx_isr : cls == 1 ? &mx_rd : &mx_wr, dt);
+    }
+    return NULL;
+}
+static void *mx_dev_t(void *a) {
+    (void)a; uint64_t next = mx_t0 + 600000;
+    while (next < mx_end && !atomic_load(&stop_all)) {
+        sleep_until(next); next += 250000; while (next < hv_lk_now()) next += 250000;
+        uint64_t t0 = hv_lk_now(); hv_dev_lock_cls(&M, HV_LK_XHCI); uint64_t w = hv_lk_now() - t0; hv_dev_unlock(&M); lb_add(&mx_dev, w);
+    }
+    return NULL;
+}
+static void *mx_tick(void *a) {
+    (void)a; uint64_t next = mx_t0;
+    while (next < mx_end && !atomic_load(&stop_all)) { sleep_until(next); next += 500000; hv_dev_lock_cls(&M, HV_LK_TICK); hv_pvg_lagfx_poll(G); hv_dev_unlock(&M); }
+    return NULL;
+}
+static void *mx_pump(void *a) {
+    (void)a; uint64_t next = mx_t0 + 2000000; uint8_t *src = ram + 0x800000; size_t n = 8u << 20;
+    while (next < mx_end && !atomic_load(&stop_all)) {
+        sleep_until(next); next += 16700000;
+        uint64_t t0 = hv_lk_now();
+        hv_dev_lock_cls(&M, HV_LK_PUMP);
+        if (hv_lk_narrow() & HV_LK_NARROW_PUMP) { uint64_t t1 = hv_lk_now(); while (hv_lk_now() - t1 < 20000) {} hv_dev_unlock(&M); memcpy(mx_frame, src, n); }
+        else { memcpy(mx_frame, src, n); hv_dev_unlock(&M); }
+        uint64_t h = hv_lk_now() - t0; (void)h;
+        atomic_fetch_add(&mx_pump_n, 1);
+    }
+    return NULL;
+}
+typedef struct { LatSum isr, rd, wr, dev; double isr_wait_ms; unsigned long long lagfx_waited; } MxRes;
+static MxRes matrix_one(unsigned narrow, int lockfree, unsigned run_ms) {
+    own_lock = 0;
+    new_world((narrow & HV_LK_NARROW_GPU) != 0, narrow);   /* bit 2 -> own_lock, the worker; bit 1 is the pump model above */
+    atomic_store(&s_isr_lockfree, lockfree);
+    mx_hold_us = 2000; atomic_store(&mx_pump_n, 0);
+    memset(&mx_isr, 0, sizeof mx_isr); memset(&mx_rd, 0, sizeof mx_rd); memset(&mx_wr, 0, sizeof mx_wr); memset(&mx_dev, 0, sizeof mx_dev);
+    mx_t0 = hv_lk_now() + 5000000; mx_end = mx_t0 + (uint64_t)run_ms * 1000000ull;
+    pthread_t th[5];
+    pthread_create(&th[0], NULL, mx_drain, NULL); pthread_create(&th[1], NULL, mx_gfx, NULL); pthread_create(&th[2], NULL, mx_dev_t, NULL); pthread_create(&th[3], NULL, mx_tick, NULL); pthread_create(&th[4], NULL, mx_pump, NULL);
+    for (int i = 0; i < 5; i++) pthread_join(th[i], NULL);
+    usleep(20000);   /* the tick / catch-up retire what is left */
+    MxRes r; memset(&r, 0, sizeof r);
+    { double rn = (double)(mx_end - mx_t0); r.isr = lb_sum(&mx_isr, rn); r.rd = lb_sum(&mx_rd, rn); r.wr = lb_sum(&mx_wr, rn); r.dev = lb_sum(&mx_dev, rn); }
+    r.isr_wait_ms = (double)atomic_load(&G->rd_1014.wait_ns) / 1e6; r.lagfx_waited = atomic_load(&G->rd_1014.waited) + atomic_load(&G->rd_other.waited) + atomic_load(&G->wr_other.waited);
+    CHECK(G->depth == 0, "matrix: lagfx_mu depth %d at rest", G->depth);
+    if (getenv("LL_DBG")) fprintf(stderr, "matrix dbg: narrow %u lf %d jobs %d hold_max %.2f ms acq %llu contended %llu pumps %llu\n", narrow, lockfree, atomic_load(&job_ran), (double)atomic_load(&G->st_hold_max_ns) / 1e6, (unsigned long long)atomic_load(&G->st_acq), (unsigned long long)atomic_load(&G->st_contended), (unsigned long long)atomic_load(&mx_pump_n));
+    hv_pvg_lagfx_destroy(G);
+    return r;
+}
+static void narrow_matrix_test(void) {
+    mx_frame = malloc(8u << 20);
+    MxRes r[4][2];
+    for (unsigned n = 0; n < 4; n++) for (int lf = 0; lf < 2; lf++) {
+        if (!(n & HV_LK_NARROW_GPU) && lf) { r[n][lf] = r[n][0]; continue; }   /* bit 2 off: the machine's dev_mu is held around the access, the lock-free read changes nothing there */
+        r[n][lf] = matrix_one(n, lf, 700);
+    }
+    printf("INFO host harness narrow-matrix (library busy 2 ms of every 6 ms; gfx access / other-device lock every 250 us; us; 0x1014 lock-free source: %s)\n", LL_TAKE_BITS_SRC);
+    printf("INFO   [stall = share of the run the probe spent blocked; one probe access per 250 us slot, no catch-up bursts]\n");
+    printf("INFO   narrow mode / ISR read 0x1014: n, mean us, p99 us, max ms, stall | shadow read 0x1500: mean, max ms, stall | write 0x1004: mean, max ms, stall | other device dev_mu wait: mean us, p99 us, max ms, stall\n");
+    for (unsigned n = 0; n < 4; n++) for (int lf = 0; lf < 2; lf++) {
+        if (!(n & HV_LK_NARROW_GPU) && lf) continue;
+        const MxRes *x = &r[n][lf];
+        printf("INFO   %u %-12s %-16s %-12s ISR %4u %7.1f %7.1f %6.2f %5.1f%% | rd %7.1f %6.2f %5.1f%% | wr %7.1f %6.2f %5.1f%% | dev %7.1f %7.1f %6.2f %5.1f%%\n", n, (n & 1) ? "pump-narrow" : "pump-in-lock", (n & 2) ? "gfx-self-locked" : "gfx-in-dev_mu",
+               (n & 2) ? (lf ? "ISR-lock-free" : "ISR-lagfx_mu") : "ISR-dev_mu", x->isr.n, x->isr.mean_us, x->isr.p99_us, x->isr.max_us / 1e3, x->isr.stall * 100, x->rd.mean_us, x->rd.max_us / 1e3, x->rd.stall * 100, x->wr.mean_us, x->wr.max_us / 1e3, x->wr.stall * 100,
+               x->dev.mean_us, x->dev.p99_us, x->dev.max_us / 1e3, x->dev.stall * 100);
+    }
+    /* what the numbers must show (wide margins: the host is shared, and under TSan / ASan the 8 MiB frame copy of the pump model is slow, so the GPU effect is isolated with the pump narrowed: 1 vs 3).
+       Bit 2 off the library is busy 33 % of the time under dev_mu. */
+    CHECK(r[1][0].dev.stall > 0.05, "matrix: with the gfx window under dev_mu other devices should stall behind drains (stall only %.1f%% of the run)", r[1][0].dev.stall * 100);
+    CHECK(r[3][0].dev.stall * 4 < r[1][0].dev.stall, "matrix: other-device stall with bit 2 (%.1f%%) is not 4x below bit 0 (%.1f%%), pump narrowed in both", r[3][0].dev.stall * 100, r[1][0].dev.stall * 100);
+    CHECK(r[3][0].isr.stall > 0.02 && r[3][0].rd.stall > 0.02 && r[3][0].wr.stall > 0.02, "matrix: with bit 2 the gfx accesses themselves must still queue behind a drain on lagfx_mu (ISR %.1f%% rd %.1f%% wr %.1f%%): the wait moved, it did not vanish", r[3][0].isr.stall * 100, r[3][0].rd.stall * 100, r[3][0].wr.stall * 100);
+    CHECK(r[3][1].isr.stall * 10 < r[3][0].isr.stall, "matrix: the lock-free ISR read stall %.2f%% is not 10x below the lagfx_mu one %.1f%%", r[3][1].isr.stall * 100, r[3][0].isr.stall * 100);
+    CHECK(r[3][1].isr.max_us < 2000.0 && r[3][1].isr.p99_us < 1000.0, "matrix: a lock-free ISR read took up to %.0f us (p99 %.0f us): it waited behind a drain?", r[3][1].isr.max_us, r[3][1].isr.p99_us);
+    free(mx_frame);
+}
+/* The lock-free ISR read returns exactly what the locked one does: bits signalled from other threads while it runs are all seen once, none twice, none lost; the counters move the same way. */
+static _Atomic int eq_go; static _Atomic uint32_t eq_sig_bits, eq_seen_bits; static _Atomic uint64_t eq_sigs, eq_dup;
+static void *eq_signaller(void *a) { (void)a; for (int i = 0; i < 40000 && !atomic_load(&stop_all); i++) { uint32_t bit = 1u << (i & 3); atomic_fetch_or(&eq_sig_bits, bit); hv_pvg_lagfx_signal_display(G, bit); if ((i & 63) == 0) usleep(10); } atomic_store(&eq_go, 2); return NULL; }
+static void lockfree_isr_equiv_test(void) {
+    for (int lf = 0; lf < 2; lf++) {
+        new_world(1, HV_LK_NARROW_GPU);
+        atomic_store(&s_isr_lockfree, lf); atomic_store(&eq_go, 1); atomic_store(&eq_sig_bits, 0); atomic_store(&eq_seen_bits, 0);
+        lagfx_protocol_t *pp = G->dev->protocol_state;
+        unsigned long long reads0 = atomic_load(&pp->db_reads), nz0 = atomic_load(&pp->db_nonzero), n0 = atomic_load(&G->rd_1014.n);
+        pthread_t sg; pthread_create(&sg, NULL, eq_signaller, NULL);
+        uint32_t acc = 0; unsigned long long rd = 0;
+        while (atomic_load(&eq_go) != 2) { uint32_t v = (uint32_t)hv_pvg_lagfx_read(G, 0x1014); acc |= v; rd++; if ((v & ~0xfu) != 0) atomic_fetch_add(&eq_dup, 1); }
+        pthread_join(sg, NULL);
+        acc |= (uint32_t)hv_pvg_lagfx_read(G, 0x1014); rd++;
+        CHECK(acc == 0xfu && atomic_load(&eq_sig_bits) == 0xfu, "isr-equiv lockfree=%d: bits seen 0x%x, signalled 0x%x", lf, acc, atomic_load(&eq_sig_bits));
+        CHECK(hv_pvg_lagfx_read(G, 0x1014) == 0, "isr-equiv lockfree=%d: a bit was returned twice (still pending after the final read)", lf);
+        CHECK(atomic_load(&pp->db_reads) - reads0 == rd + 1 && atomic_load(&G->rd_1014.n) - n0 == rd + 1, "isr-equiv lockfree=%d: reads counted %llu / %llu, made %llu", lf, (unsigned long long)(atomic_load(&pp->db_reads) - reads0), (unsigned long long)(atomic_load(&G->rd_1014.n) - n0), rd + 1);
+        CHECK(atomic_load(&pp->db_nonzero) > nz0, "isr-equiv lockfree=%d: no non-zero read was counted", lf);
+        printf("INFO host harness isr-equiv lockfree=%d (%s): %llu ISR reads while 40000 display bits were signalled from another thread: all four bits seen, none lost or repeated, db_reads moved by the number of reads\n", lf, lf ? LL_TAKE_BITS_SRC : "through lagfx_mu", rd);
+        hv_pvg_lagfx_destroy(G);
+    }
+}
+
+/* ======================= write-back diff (G7_LAGFX_WB_DIFF): the same bytes written back again =======================
+   The library's write_memory callback (cb_write_memory, the glue's) is called directly with 8 MiB "surface write-backs" into guest RAM. Plain path: one memcpy + one hv_dma_written per call; diff path: 4 KiB chunks
+   that already hold the bytes are not stored. Checked: the guest bytes after every call are exactly the source (both modes, every scenario), the write-back group (hv_wbg) opens iff something was stored, hv_dma_written is
+   called only for stored ranges, the 4-byte stamp cell path is untouched. Timed (median of 25): identical rewrite, one 4 KiB chunk changed, every byte changed. HOST numbers, DRAM of this x86 host. */
+static uint64_t wbd_time(int diff, const uint8_t *src, uint64_t gpa, uint64_t len, int reps, uint64_t *med) {
+    uint64_t v[64]; atomic_store(&s_wb_diff, diff);
+    for (int i = 0; i < reps; i++) { uint64_t t0 = hv_lk_now(); cb_write_memory(G, gpa, len, src); hv_wbg_section_end(&wbg); v[i] = hv_lk_now() - t0; }
+    for (int a = 1; a < reps; a++) { uint64_t k = v[a]; int b = a; while (b && v[b - 1] > k) v[b] = v[b - 1], b--; v[b] = k; }
+    *med = v[reps / 2]; return v[0];
+}
+static void wb_diff_test(void) {
+    new_world(1, 0);
+    enum { LEN = 8 << 20 };
+    uint8_t *a = malloc(LEN), *b = malloc(LEN);
+    for (uint32_t i = 0; i < LEN; i++) a[i] = (uint8_t)(i * 31u + (i >> 12)), b[i] = (uint8_t)(a[i] ^ 0x5au);
+    const uint64_t gpa = RB + 0x800000, off_odd = 20000;
+    for (int diff = 0; diff < 2; diff++) {
+        atomic_store(&s_wb_diff, diff);
+        memset(ram + 0x800000, 0, LEN);
+        uint64_t g0 = atomic_load(&wbg.groups), d0 = atomic_load(&dma_calls), sk0 = atomic_load(&G->st_wbd_skipped);
+        /* (1) first write-back: every chunk differs */
+        CHECK(cb_write_memory(G, gpa, LEN, a), "wb-diff %d: write failed", diff); hv_wbg_section_end(&wbg);
+        CHECK(memcmp(ram + 0x800000, a, LEN) == 0, "wb-diff %d: bytes differ after the first write-back", diff);
+        CHECK(atomic_load(&wbg.groups) == g0 + 1, "wb-diff %d: first write-back opened %llu groups", diff, (unsigned long long)(atomic_load(&wbg.groups) - g0));
+        /* (2) the same bytes again */
+        uint64_t g1 = atomic_load(&wbg.groups), d1 = atomic_load(&dma_calls);
+        CHECK(cb_write_memory(G, gpa, LEN, a), "wb-diff %d: rewrite failed", diff); hv_wbg_section_end(&wbg);
+        CHECK(memcmp(ram + 0x800000, a, LEN) == 0, "wb-diff %d: bytes differ after the identical rewrite", diff);
+        if (diff) CHECK(atomic_load(&wbg.groups) == g1 && atomic_load(&dma_calls) == d1 && atomic_load(&G->st_wbd_skipped) - sk0 >= LEN, "wb-diff 1: an identical rewrite opened a group (%llu) / called hv_dma_written (%llu) / skipped only %llu bytes", (unsigned long long)(atomic_load(&wbg.groups) - g1), (unsigned long long)(atomic_load(&dma_calls) - d1), (unsigned long long)(atomic_load(&G->st_wbd_skipped) - sk0));
+        else CHECK(atomic_load(&wbg.groups) == g1 + 1 && atomic_load(&dma_calls) == d1 + 1, "wb-diff 0: the plain path must open a group and report the write (groups +%llu dma +%llu)", (unsigned long long)(atomic_load(&wbg.groups) - g1), (unsigned long long)(atomic_load(&dma_calls) - d1));
+        /* (3) one 4 KiB chunk in the middle changes (and the tail is not a multiple of the chunk: a 20000 byte write at an odd length) */
+        memcpy(b, a, LEN); memset(b + (3u << 20), 0xee, 4096);
+        uint64_t sk1 = atomic_load(&G->st_wbd_skipped), d2 = atomic_load(&dma_calls);
+        CHECK(cb_write_memory(G, gpa, LEN, b), "wb-diff %d: partial rewrite failed", diff); hv_wbg_section_end(&wbg);
+        CHECK(memcmp(ram + 0x800000, b, LEN) == 0, "wb-diff %d: bytes differ after the one-chunk change", diff);
+        if (diff) CHECK(atomic_load(&G->st_wbd_skipped) - sk1 == (uint64_t)LEN - 4096 && atomic_load(&dma_calls) == d2 + 1, "wb-diff 1: one changed chunk: skipped %llu, dma calls %llu (expected %llu / 1)", (unsigned long long)(atomic_load(&G->st_wbd_skipped) - sk1), (unsigned long long)(atomic_load(&dma_calls) - d2), (unsigned long long)LEN - 4096);
+        { uint8_t odd[20000]; for (unsigned i = 0; i < sizeof odd; i++) odd[i] = (uint8_t)(i + diff); memset(ram + 0x800000 + off_odd, 0x11, sizeof odd);
+          memcpy(ram + 0x800000 + off_odd, odd, 4096 * 2);   /* the first two chunks already hold their bytes, the 3rd and the 3616-byte tail do not */
+          CHECK(cb_write_memory(G, gpa + off_odd, sizeof odd, odd), "wb-diff %d: odd length failed", diff); hv_wbg_section_end(&wbg);
+          CHECK(memcmp(ram + 0x800000 + off_odd, odd, sizeof odd) == 0, "wb-diff %d: bytes differ after the 20000-byte write (tail chunk)", diff); }
+        /* (4) the stamp cell is still ONE aligned release store and never counted */
+        uint64_t c0 = atomic_load(&G->st_wbd_calls); uint32_t stamp = 0x12345678u + (uint32_t)diff;
+        CHECK(cb_write_memory(G, RB + 0x1000, 4, &stamp) && *(uint32_t *)(ram + 0x1000) == stamp && atomic_load(&G->st_wbd_calls) == c0, "wb-diff %d: the 4-byte stamp path changed", diff);
+    }
+    /* timing, fresh content each scenario */
+    uint64_t med[2][3], first[2][3];
+    for (int diff = 0; diff < 2; diff++) {
+        memset(ram + 0x800000, 0, LEN); cb_write_memory(G, gpa, LEN, a);
+        first[diff][0] = wbd_time(diff, a, gpa, LEN, 25, &med[diff][0]);                         /* identical */
+        memcpy(b, a, LEN); memset(b + (3u << 20), 0xee, 4096);
+        { uint64_t v[25]; atomic_store(&s_wb_diff, diff); for (int i = 0; i < 25; i++) { b[(3u << 20) + (uint32_t)i] ^= 1; uint64_t t0 = hv_lk_now(); cb_write_memory(G, gpa, LEN, b); hv_wbg_section_end(&wbg); v[i] = hv_lk_now() - t0; }   /* one chunk differs every time */
+          for (int x = 1; x < 25; x++) { uint64_t k = v[x]; int y = x; while (y && v[y - 1] > k) v[y] = v[y - 1], y--; v[y] = k; } med[diff][1] = v[12]; first[diff][1] = v[0]; }
+        { uint64_t v[25]; atomic_store(&s_wb_diff, diff); for (int i = 0; i < 25; i++) { const uint8_t *src = (i & 1) ? a : b; uint64_t t0 = hv_lk_now(); cb_write_memory(G, gpa, LEN, src); hv_wbg_section_end(&wbg); v[i] = hv_lk_now() - t0; }   /* a and b differ in every chunk */
+          for (int x = 1; x < 25; x++) { uint64_t k = v[x]; int y = x; while (y && v[y - 1] > k) v[y] = v[y - 1], y--; v[y] = k; } med[diff][2] = v[12]; first[diff][2] = v[0]; }
+    }
+    for (uint32_t i = 0; i < LEN; i++) b[i] = (uint8_t)(a[i] ^ 0x5au);   /* b differs from a in EVERY byte */
+    { uint64_t v[25]; for (int diff = 0; diff < 2; diff++) { atomic_store(&s_wb_diff, diff); for (int i = 0; i < 25; i++) { const uint8_t *src = (i & 1) ? a : b; uint64_t t0 = hv_lk_now(); cb_write_memory(G, gpa, LEN, src); hv_wbg_section_end(&wbg); v[i] = hv_lk_now() - t0; }
+          for (int x = 1; x < 25; x++) { uint64_t k = v[x]; int y = x; while (y && v[y - 1] > k) v[y] = v[y - 1], y--; v[y] = k; } med[diff][2] = v[12]; first[diff][2] = v[0]; } }
+    printf("INFO host harness wb-diff (8 MiB write-back, median of 25, ms; min in brackets): identical rewrite plain %.2f [%.2f] -> diff %.2f [%.2f]; one 4 KiB chunk changed plain %.2f [%.2f] -> diff %.2f [%.2f]; every byte changed plain %.2f [%.2f] -> diff %.2f [%.2f]; bytes equal in every case, default is OFF\n",
+           (double)med[0][0] / 1e6, (double)first[0][0] / 1e6, (double)med[1][0] / 1e6, (double)first[1][0] / 1e6, (double)med[0][1] / 1e6, (double)first[0][1] / 1e6, (double)med[1][1] / 1e6, (double)first[1][1] / 1e6, (double)med[0][2] / 1e6, (double)first[0][2] / 1e6, (double)med[1][2] / 1e6, (double)first[1][2] / 1e6);
+    atomic_store(&s_wb_diff, 0);
+    free(a); free(b);
+    hv_pvg_lagfx_destroy(G);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     int iters = argc > 1 ? atoi(argv[1]) : 1;
@@ -851,7 +1197,18 @@ int main(int argc, char **argv) {
     alarm((unsigned)(120 + iters * 60));
     printf("test_lagfx_lock: %d iteration(s), TSan build: %s (the library itself is NOT instrumented)\n", iters, UNDER_TSAN ? "yes" : "no");
     for (int it = 0; it < iters; it++) {
-        const char *only = getenv("LL_ONLY");   /* LL_ONLY=redrive: just the redrive-worker measurements (for comparing builds of the glue) */
+        const char *only = getenv("LL_ONLY");
+        if (only && strstr(only, "mirror")) {
+            const char *pre = getenv("LL_PRE");   /* debugging aid: which earlier tests run in this process before the mirror measurement */
+            if (pre && strstr(pre, "hold")) hold_meaning_test();
+            if (pre && strstr(pre, "gl")) gl_budget_test();
+            if (pre && strstr(pre, "once")) catchup_once_test();
+            if (pre && strstr(pre, "conc")) catchup_concurrent_test();
+            if (pre && strstr(pre, "storm")) { RdCfg a = { "redrive-continuous-1ms", 1000, 1500, 700 }; redrive_storm(&a); }
+            if (pre && strstr(pre, "shut")) shutdown_catchup_test(4);
+            mirror_cost_test(); break; }
+        if (only && strstr(only, "wbdiff")) { wb_diff_test(); break; }
+        if (only && strstr(only, "matrix")) { lockfree_isr_equiv_test(); narrow_matrix_test(); break; }   /* LL_ONLY=redrive: just the redrive-worker measurements (for comparing builds of the glue) */
         if (!only || !strstr(only, "redrive")) { hold_meaning_test(); st_max_test(); gl_budget_test(); catchup_once_test(); catchup_concurrent_test(); }
         { RdCfg a = { "redrive-continuous-1ms", 1000, 1500, 700 }, b = { "redrive-continuous-4ms", 4000, 3000, 700 }; redrive_storm(&a); redrive_storm(&b); }
         if (!only || !strstr(only, "redrive")) shutdown_catchup_test(UNDER_TSAN ? 8 : 16);
@@ -861,6 +1218,7 @@ int main(int argc, char **argv) {
             stop_test(mode);
             lost_test(mode);
         }
+        if (!only) { if (getenv("LL_MIRROR_FIRST")) mirror_cost_test(); wb_diff_test(); lockfree_isr_equiv_test(); if (!bad) narrow_matrix_test(); if (!bad && !getenv("LL_MIRROR_FIRST")) mirror_cost_test(); }
         if (bad) break;
     }
     printf("%s test_lagfx_lock\n", bad ? "FAIL" : "PASS");

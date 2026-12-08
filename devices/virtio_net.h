@@ -17,4 +17,7 @@ HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6
 /* Returns 0 if the guest had no receive buffer posted (the caller keeps the frame for later). */
 int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len);
 
+/* Guest-visible link state (config status bit 0); raises a config-change interrupt when it changes. Nothing calls it yet (see docs/research/g7-net-install-path-2026-12-09.md). */
+void hv_virtio_net_set_link(HvVirtioNet *n, int up);
+
 #endif

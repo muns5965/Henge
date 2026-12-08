@@ -46,6 +46,16 @@ int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len) {
     return 1;
 }
 
+/* The link state the guest reads from the device config (status bit 0, VIRTIO_NET_S_LINK_UP). Default after create is UP, as before. A change raises a config-change interrupt so the driver
+   re-reads it. LINK UP only means "cable plugged": it says nothing about DHCP, DNS or the internet (host/net_status.h reports those). */
+void hv_virtio_net_set_link(HvVirtioNet *n, int up) {
+    uint16_t status = up ? 1 : 0, old;
+    memcpy(&old, n->vio.config + 6, 2);
+    if (old == status) return;
+    memcpy(n->vio.config + 6, &status, 2);
+    hv_virtio_config_changed(&n->vio);
+}
+
 HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6]) {
     HvVirtioNet *n = calloc(1, sizeof *n);
     HvVirtio *v = &n->vio;

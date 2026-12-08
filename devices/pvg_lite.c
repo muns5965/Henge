@@ -722,6 +722,8 @@ static void margin_probe_log(const char *path, const uint8_t *raw, uint64_t raw_
     int e = atomic_load(&en);
     if (e < 0) {
         const char *v = getenv("HV_MARGIN_PROBE"); const char *r = getenv("HV_MARGIN_RECT");
+        if (!v) v = getenv("G7_MARGIN_PROBE");   /* the Android runner removes every HV_* variable from its environment (hv_runner_scrub_env); the launcher sets the G7_* spelling */
+        if (!r) r = getenv("G7_MARGIN_RECT");
         if (r) sscanf(r, "%u,%u,%u,%u", &rect[0], &rect[1], &rect[2], &rect[3]);
         e = v && v[0] == '1' && !v[1]; atomic_store(&en, e);
     }

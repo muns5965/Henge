@@ -2859,3 +2859,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Process note: I ran git checkout on a source file while it held uncommitted edits and lost them once; re-applied and re-tested before commit.
 - Not touched (as the review says, stop widening diagnostics): RT1 first-bad draw, A2Xghfc -13, stamp contract, PSO remaining states.
 - Pin: lagfx a125ad6 (LAGFX_SHA and G7_LAGFX_SHA both). CI/APK/cert for it unverified.
+
+375. 2026-12-08 - review of ledger 374 (GPT) + role redistribution; CI reported by the reviewer, not seen by me (gh API 403 in this session).
+- Reviewer-reported (unverified here): Android CI run 47946623001 for Henge 5605d693 / lagfx a125ad6 succeeded, LAGFX_SHA and G7_LAGFX_SHA match, iOS IPA failed; APK certificate/hash/versionCode not yet read. I did not check the iOS failure: whether it is pre-existing or caused by this pin is OPEN.
+- Accepted from the review: diagnostics are frozen at ledger 374 (no new statistics/log formats); known residual: probe log filter uses magnitude buckets, so a same-count change of channel/position is not logged; watched detail lines and watched summaries share the watched_extra_bytes counter (summaries get +64 KiB), not fully independent pools. Capacity (live_scratch_cap/*raw_cap) is passed as buf_bytes; filled bytes are a separate question (Agent H checks).
+- Process rule adopted: never run git checkout on a file with uncommitted edits (I lost edits once in ledger 374 work); mutation checks only by reversible edit or on copies.
+- Agents started (background, no commits by agents; integrator commits): A RT1 FP16 first-bad draw; B PSO audit excluding blend/MRT; C A2Xghfc -13 bundles (PSO35/42), d32/u1/u3/u4/u8 pixel tests; E stamp contract, D1/D4/D3 (real 0x25 path), write-back; G slirp 4.9+, real hv_net_attach, COW protection; H independent verification of a125ad6/5605d693 and diagnostics reachability without adb. D (metal2vulkan) stays blocked; F waits for device raw FP16 data.
+- No results are recorded in this entry; each agent's hand-back will be verified before being counted.

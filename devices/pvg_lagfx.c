@@ -379,7 +379,7 @@ static void rd_start(HvPvgLagfx *g) {
     pthread_mutex_init(&g->rd_mu, NULL);
     pthread_cond_init(&g->rd_cv, NULL);
     if (pthread_create(&g->rd_thr, NULL, rd_main, g) == 0) g->rd_on = 1;
-    else fprintf(stderr, "hengevm: lagfx: redrive worker not started; the tick keeps the full poll under dev_mu\\n");
+    else fprintf(stderr, "hengevm: lagfx: redrive worker not started; the tick keeps the full poll under dev_mu\n");
 }
 static void rd_stop(HvPvgLagfx *g) {   /* closing is already set and no call is inside any more */
     if (!g->rd_on) return;

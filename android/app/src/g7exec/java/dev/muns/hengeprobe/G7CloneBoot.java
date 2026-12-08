@@ -233,6 +233,8 @@ public final class G7CloneBoot {
     static final int[][] CAPTURE_PASS_RANGES = { { 0, 0 }, { 55, 100 }, { 55, 130 } };
     static final long[] CAPTURE_PASS_TOTAL_MIB = { 0, 768, 1024 };
     static volatile int capturePassPreset = 0;
+    /** Performance experiment, default OFF: the library writes capture files on a worker (LAGFX_CAPTURE_ASYNC=1). Its own queue limits (48 MiB per exec, 64 MiB queued) are below the capture budgets, so they are raised with it. */
+    static volatile boolean captureAsync = false;
     /** "lo-hi" for a valid preset index (closed range, lo >= 1, lo <= hi), else null (= no window). */
     static String capturePassValue(int preset) {
         if (preset <= 0 || preset >= CAPTURE_PASS_RANGES.length) return null;
@@ -275,7 +277,7 @@ public final class G7CloneBoot {
         final boolean exact = statsExact;   // read once for the note, the environment and run-info.txt
         note.append("jit_exact=" + statsExactText(exact) + "; ");
         note.append("build henge=" + G7ExecLauncher.HENGE_SHA + " lagfx=" + G7ExecLauncher.LAGFX_SHA + "; ");   // ties every log to the exact commits (integration-APK traceability)
-        env.remove("LAGFX_RES_HISTORY"); env.remove("LAGFX_RES_HISTORY_WATCH_SIG"); env.remove("LAGFX_ARM64_DUMP_PASS"); env.remove("LAGFX_ARM64_DUMP_DATA_PASSES"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_DRAWS"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_EXEC"); env.remove("LAGFX_ARM64_DUMP_SMALL_RESERVE"); env.remove("LAGFX_ARM64_DUMP_EXEC_KEY_RESERVE"); env.remove("G7_MARGIN_PROBE"); env.remove("G7_MARGIN_RECT"); env.remove("LAGFX_ARM64_EXEC"); env.remove("LAGFX_AIR_CAPTURE_DIR"); env.remove("LAGFX_VK_LEGACY_RENDERPASS_GPU"); env.remove("LAGFX_ARM64_MAPPED_WRITEBACK"); env.remove("HV_PVG_DISPLAY_EVENTS"); env.remove("G7_PVG_DISPLAY_EVENTS"); env.remove("LAGFX_ARM64_DUMP_DATA"); env.remove("LAGFX_ARM64_DUMP_DATA_DRAWS"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_TOTAL"); env.remove("G7_DRAW_DIAG"); env.remove("G7_FB0"); env.remove("LAGFX_VBL_EXP"); env.remove("LAGFX_PIPELINE_MATRIX"); env.remove("LAGFX_WB_VERIFY"); env.remove("LAGFX_GPU_READBACK"); env.remove("G7_STATS_EXACT"); env.remove("G7_STATS_EXACT_PEAK_MIB"); env.remove("HV_STATS_EXACT"); env.remove("HV_STATS_EXACT_PEAK_MIB");   // never inherit these from the parent environment: the start dialog alone decides
+        env.remove("LAGFX_RES_HISTORY"); env.remove("LAGFX_RES_HISTORY_WATCH_SIG"); env.remove("LAGFX_ARM64_DUMP_PASS"); env.remove("LAGFX_ARM64_DUMP_DATA_PASSES"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_DRAWS"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_EXEC"); env.remove("LAGFX_ARM64_DUMP_SMALL_RESERVE"); env.remove("LAGFX_ARM64_DUMP_EXEC_KEY_RESERVE"); env.remove("LAGFX_CAPTURE_ASYNC"); env.remove("LAGFX_CAPTURE_ASYNC_MAX_EXEC_MB"); env.remove("LAGFX_CAPTURE_ASYNC_MAX_MB"); env.remove("G7_MARGIN_PROBE"); env.remove("G7_MARGIN_RECT"); env.remove("LAGFX_ARM64_EXEC"); env.remove("LAGFX_AIR_CAPTURE_DIR"); env.remove("LAGFX_VK_LEGACY_RENDERPASS_GPU"); env.remove("LAGFX_ARM64_MAPPED_WRITEBACK"); env.remove("HV_PVG_DISPLAY_EVENTS"); env.remove("G7_PVG_DISPLAY_EVENTS"); env.remove("LAGFX_ARM64_DUMP_DATA"); env.remove("LAGFX_ARM64_DUMP_DATA_DRAWS"); env.remove("LAGFX_ARM64_DUMP_DATA_MAX_TOTAL"); env.remove("G7_DRAW_DIAG"); env.remove("G7_FB0"); env.remove("LAGFX_VBL_EXP"); env.remove("LAGFX_PIPELINE_MATRIX"); env.remove("LAGFX_WB_VERIFY"); env.remove("LAGFX_GPU_READBACK"); env.remove("G7_STATS_EXACT"); env.remove("G7_STATS_EXACT_PEAK_MIB"); env.remove("HV_STATS_EXACT"); env.remove("HV_STATS_EXACT_PEAK_MIB");   // never inherit these from the parent environment: the start dialog alone decides
         if (exact) {   // the only place it is set; absent (not "0") when OFF
             env.put("G7_STATS_EXACT", STATS_EXACT_VALUE);
             int pk = statsExactPeakMib;   // one validated value; unlimited (0) = the variable stays unset
@@ -358,6 +360,11 @@ public final class G7CloneBoot {
                     // ledger 374 diagnostics, only with this same checkbox (fixed values, no free input): resource history in <dump dir>/res_history.txt with the 800x600 BGRA8/RGBA16F window backings watched, the three passes whose RGBA16F slot 1 was non-finite, and the raw RGhA margin probe (the runner scrubs HV_*, so the G7_* spelling)
                     env.put("LAGFX_RES_HISTORY", "1"); env.put("LAGFX_RES_HISTORY_WATCH_SIG", "97:800x600,44:800x600"); env.put("LAGFX_ARM64_DUMP_PASS", "p36,p48,p53"); env.put("G7_MARGIN_PROBE", "1"); note.append("diag=res_history+named_passes p36,p48,p53+margin_probe (with render_replay); "); note.append("render_replay=ON (LAGFX_ARM64_DUMP_DATA=1, library caps: 256 draws / 128 MiB); ");
                     String capPass = capturePassValue(capturePassPreset);
+                    if (captureAsync) {   // per-exec queue limit must cover the exec budget (256 MiB + 32 MiB key reserve + up to 64 MiB focus = 352 -> 384); without the window preset the library's 64 MiB exec budget (+64 focus) -> 128
+                        final long execMb = capPass != null ? 384 : 128, queueMb = capPass != null ? 768 : 256;
+                        env.put("LAGFX_CAPTURE_ASYNC", "1"); env.put("LAGFX_CAPTURE_ASYNC_MAX_EXEC_MB", Long.toString(execMb)); env.put("LAGFX_CAPTURE_ASYNC_MAX_MB", Long.toString(queueMb));
+                        note.append("capture_async=ON (LAGFX_CAPTURE_ASYNC=1, per-exec queue ").append(execMb).append(" MiB, queue ").append(queueMb).append(" MiB; a full queue drops that exec's capture and the library counts it; performance experiment, not verified on a device); ");
+                    }
                     if (capPass != null) {   // the pass window wins over the draw-start choice (the library ANDs the two, which would hide the window)
                         long totalMib = CAPTURE_PASS_TOTAL_MIB[capturePassPreset];
                         env.put("LAGFX_ARM64_DUMP_DATA_PASSES", capPass); env.put("LAGFX_ARM64_DUMP_DATA_MAX_DRAWS", "2048");

@@ -28,11 +28,16 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <libslirp.h>
+#include <sys/resource.h>
 #include "../core/machine.h"
 #include "../host/net_slirp.h"
 #include "../host/dns_proxy.h"
 
 int hv_knob[HV_K_COUNT];
+/* linker seam: tools/slirp-net-test.sh links with -Wl,--wrap=pthread_create; fails exactly the call made while g_fail_thread is set */
+static volatile int g_fail_thread;
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg) { if (g_fail_thread) return EAGAIN; return __real_pthread_create(t, a, fn, arg); }
 static volatile int g_wakes;
 void hv_machine_wake(HvMachine *m) { (void)m; __atomic_fetch_add(&g_wakes, 1, __ATOMIC_RELAXED); }
 
@@ -242,9 +247,27 @@ int main(void) {
     int shs = socket(AF_UNIX, SOCK_STREAM, 0); struct sockaddr_un su; memset(&su, 0, sizeof su); su.sun_family = AF_UNIX; snprintf(su.sun_path, sizeof su.sun_path, "%s", shp);
     int share_ok = bind(shs, (struct sockaddr *)&su, sizeof su) == 0 && listen(shs, 2) == 0;
     hv_net_set_share_socket(share_ok ? shp : NULL);
+    /* ---- 0. honest status (host/net_status.h): an attach that FAILS must say ATTACH_FAILED(reason), install nothing, and never look like success.
+       Failure is injected for real: RLIMIT_NOFILE 0 makes pipe() fail inside hv_net_attach. ---- */
+    { char sl[900]; HvVirtioNet dummy; memset(&dummy, 0, sizeof dummy);
+      hv_net_status_set(HV_NET_REQUESTED, "");
+      CHECK(hv_net_state() == HV_NET_REQUESTED, "before attach the state is REQUESTED (not OK)");
+      struct rlimit old, zero; getrlimit(RLIMIT_NOFILE, &old); zero = old; zero.rlim_cur = 0; setrlimit(RLIMIT_NOFILE, &zero);   /* soft only: the hard limit would not come back */
+      int frc = hv_net_attach(NULL, &dummy);
+      setrlimit(RLIMIT_NOFILE, &old);
+      hv_net_status_line_get(sl, sizeof sl);
+      CHECK(frc != 0 && hv_net_state() == HV_NET_ATTACH_FAILED, "pipe() failure: attach returns an error and the state is ATTACH_FAILED");
+      CHECK(strstr(sl, "reason=wake_pipe_failed") && strstr(sl, "evidence=none") && !strstr(sl, "state=ATTACH_OK"), "failure line names the reason and carries no evidence: %.110s", sl);
+      CHECK(dummy.transmit == NULL && hv_net_counters_live() == 0, "failed attach installs no transmit hook and the counters stay not-live");
+      { /* pthread_create failure (was ignored: reported as attached with no network thread). Injected through the linker (-Wl,--wrap=pthread_create, see tools/slirp-net-test.sh): the next call fails with EAGAIN. */
+        HvVirtioNet d2; memset(&d2, 0, sizeof d2); g_fail_thread = 1; int prc = hv_net_attach(NULL, &d2); g_fail_thread = 0; hv_net_status_line_get(sl, sizeof sl);
+        CHECK(prc != 0 && hv_net_state() == HV_NET_ATTACH_FAILED && strstr(sl, "reason=net_thread_create_failed") && d2.transmit == NULL && hv_net_counters_live() == 0, "thread creation failure: ATTACH_FAILED(net_thread_create_failed), no transmit hook, counters not live: %.100s", sl); }
+      CHECK(hv_net_attach(NULL, NULL) != 0 && hv_net_state() == HV_NET_ATTACH_FAILED, "attach without a device is refused as ATTACH_FAILED"); }
     int rc = hv_net_attach(NULL, &g_net);
     CHECK(rc == 0, "hv_net_attach returns 0 (real net_slirp.c)");
     CHECK(g_net.transmit != NULL, "attach installs the device's transmit hook");
+    CHECK(hv_net_state() == HV_NET_ATTACH_OK, "after the retry the state is ATTACH_OK (the failure above did not stick)");
+    { char sl[900]; hv_net_status_line_get(sl, sizeof sl); CHECK(strstr(sl, "dhcp=none dns=none tcp=none tls=none evidence=none") != NULL, "ATTACH_OK alone shows no stage and no evidence: %.130s", sl); }
     CHECK(hv_net_counters_live() == 1, "counters live after attach");
     if (rc != 0 || !g_net.transmit) { printf("RESULT pass=%d fail=%d skipped=%d\n", g_pass, g_fail, g_skip); return 1; }
 
@@ -379,6 +402,14 @@ int main(void) {
         }
     } else SKIP("share socket could not be created");
     unlink(shp);
+    /* ---- 6. the stages the host saw during this run, read from the real status line (expectations from what the test itself sent/received above) ---- */
+    { char sl[900]; hv_net_status_line_get(sl, sizeof sl); printf("%s\n", sl);
+      CHECK(strstr(sl, "state=ATTACH_OK") && strstr(sl, "dhcp=ack"), "status: ATTACH_OK, DHCP ack seen");
+      CHECK(strstr(sl, "dns=answered"), "status: DNS answered (RCODE 0 + answer record seen)");
+      if (in_ns) CHECK(strstr(sl, "tcp=established") && strstr(sl, "evidence=tcp_established"), "status: TCP established through the NAT, evidence tcp_established");
+      else SKIP("TCP stage needs the namespace (TCP/443 stand-in)");
+      CHECK(strstr(sl, "tls=none") != NULL, "status: tls=none (the stand-in speaks plain TCP, no TLS bytes were exchanged; the host never claims TLS)");
+      CHECK(strstr(sl, "share_route=") && (share_ok ? strstr(sl, "share_route=ok") != NULL : 1), "status: share route word present%s", share_ok ? " and ok" : ""); }
     printf("RESULT pass=%d fail=%d skipped=%d\n", g_pass, g_fail, g_skip);
     return g_fail ? 1 : 0;
 }

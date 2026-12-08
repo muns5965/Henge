@@ -60,6 +60,8 @@ uint64_t hv_vm_gpu_frames(void);
 /* Diagnostic only: the gfx channels' ring pointers and doorbell counts as one line in out (empty before the display exists). Returns the length. */
 size_t hv_vm_gfx_diag(char *out, size_t cap);
 int hv_vm_ncpus(void);
+/* "g7-net-status: ..." (host/net_status.h): OFF / REQUESTED / ATTACH_OK / ATTACH_FAILED(reason) + the DHCP/DNS/TCP/TLS stages the host saw. For the runner's status and end-of-run lines; no newline. Returns the length. */
+int hv_vm_net_status(char *buf, size_t cap);
 
 /* The boot framebuffer iBoot hands the kernel (XNU's boot_args video info):
    the Apple logo and progress bar while booting or installing, before a GPU

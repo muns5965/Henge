@@ -62,6 +62,11 @@ uint64_t hv_net_tx_bytes, hv_net_rx_bytes;
 /* 1 once hv_net_attach() has succeeded: the counters above are then live (the non-network build links stubs_portable.c, where this is always 0). */
 int hv_net_counters_live(void) { return __atomic_load_n(&net, __ATOMIC_RELAXED) != NULL; }
 
+static HvNetStatus g_status = {.share_route = -1};   /* host/net_status.h */
+void hv_net_status_set(int state, const char *reason) { hv_net_status_store(&g_status, state, reason); }
+int hv_net_state(void) { return __atomic_load_n(&g_status.state, __ATOMIC_ACQUIRE); }
+int hv_net_status_line_get(char *buf, size_t cap) { return hv_net_status_line(&g_status, buf, cap); }
+
 static char share_socket[256];
 
 void hv_net_set_share_socket(const char *path) {
@@ -114,6 +119,7 @@ static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque) {
     (void)opaque;
     if (len > MAX_FRAME) return (slirp_ssize_t)len;
     log_frame("rx", buf, (uint32_t)len);
+    hv_net_status_frame(&g_status, 1, buf, (uint32_t)len);
     if (push(&to_guest, buf, (uint32_t)len)) hv_machine_wake(machine);
     return (slirp_ssize_t)len;
 }
@@ -245,6 +251,7 @@ static void *net_thread(void *unused) {
 static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
     if (guest) {
         log_frame("rx dns", frame, len);
+        hv_net_status_frame(&g_status, 1, frame, len);
         if (push(&to_guest, frame, len)) hv_machine_wake(machine);
     } else if (push(&to_host, frame, len)) {
         char c = 0;
@@ -258,6 +265,7 @@ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
     __atomic_fetch_add(&hv_net_tx_frames, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&hv_net_tx_bytes, len, __ATOMIC_RELAXED);
     log_frame("tx", frame, len);
+    hv_net_status_frame(&g_status, 0, frame, len);
     if (hv_dns_proxy_take(frame, len, dns_send)) return;
     if (push(&to_host, frame, len)) {
         char c = 0;
@@ -283,11 +291,20 @@ void hv_net_poll(void) {
     }
 }
 
+/* A failed attach is recorded with its reason and leaves nothing behind: no half-installed transmit hook, no open pipe, `net` still NULL (hv_net_counters_live() stays 0). */
+static int attach_fail(const char *reason) {
+    fprintf(stderr, "hengevm: net: attach failed: %s\n", reason);
+    hv_net_status_set(HV_NET_ATTACH_FAILED, reason);
+    return -1;
+}
+
 int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
+    if (hv_net_state() == HV_NET_ATTACH_OK) return 0;   /* already attached: one libslirp per process */
+    if (!n) return attach_fail("no_virtio_net_device");
     machine = m;
     pthread_mutex_init(&to_guest.mu, NULL);
     pthread_mutex_init(&to_host.mu, NULL);
-    if (pipe(wake_pipe) != 0) return -1;
+    if (pipe(wake_pipe) != 0) return attach_fail("wake_pipe_failed");
     fcntl(wake_pipe[0], F_SETFL, O_NONBLOCK);
     fcntl(wake_pipe[1], F_SETFL, O_NONBLOCK);
     SlirpConfig cfg;
@@ -303,7 +320,7 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
     cfg.if_mtu = 1500;
     cfg.if_mru = 1500;
     slirp = slirp_new(&cfg, &callbacks, NULL);
-    if (!slirp) return -1;
+    if (!slirp) { close(wake_pipe[0]); close(wake_pipe[1]); return attach_fail("slirp_new_returned_null"); }
 #ifndef HV_NET_NO_FWD   /* the clone runner is built with this: no host port forward and no shared-folder route can exist in it */
     if (getenv("HV_NET_FWD")) { /* debugging: "hostport:guestport", from this Mac's loopback into the guest */
         int hp, gp;
@@ -317,12 +334,20 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
     if (share_socket[0]) { /* 10.0.2.4:80 is the shared folder and clipboard: see share.c */
         struct in_addr addr;
         inet_pton(AF_INET, HV_SHARE_ADDR, &addr);
-        if (slirp_add_unix(slirp, share_socket, &addr, 80) != 0) fprintf(stderr, "hengevm: net: no route to the shared folder\n");
+        if (slirp_add_unix(slirp, share_socket, &addr, 80) != 0) { fprintf(stderr, "hengevm: net: no route to the shared folder\n"); g_status.share_route = 0; }
+        else g_status.share_route = 1;
     }
 #endif
+    pthread_t t;
+    int perr = pthread_create(&t, NULL, net_thread, NULL);
+    if (perr != 0) {   /* was ignored: a machine without its network thread was reported as attached */
+        slirp_cleanup(slirp); slirp = NULL;
+        close(wake_pipe[0]); close(wake_pipe[1]);
+        return attach_fail("net_thread_create_failed");
+    }
+    pthread_detach(t);
     net = n;
     n->transmit = transmit;
-    pthread_t t;
-    pthread_create(&t, NULL, net_thread, NULL);
+    hv_net_status_set(HV_NET_ATTACH_OK, "");
     return 0;
 }

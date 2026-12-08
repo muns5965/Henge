@@ -135,6 +135,19 @@ public class G7RecoveryExpTest {
                 && !G7RecoveryExp.clear(dir.resolve("nonexistent").toFile()).ok);
             File logf = new File(dir.toFile(), "clear.log"); G7RecoveryExp.logClear(logf, "clone-x", "bak.bin", oc);
             check("logClear writes a recovery-clear line", logf.length() > 0 && new String(Files.readAllBytes(logf.toPath())).contains("recovery-clear:"));
+            // Agent G4: a clone that is the BASE of a COW clone must never get its NVRAM edited (Recovery prepare / clear), because the start would be refused afterwards anyway and the base must stay read-only
+            File clones = dir.resolve("clones-g4").toFile(); clones.mkdirs();
+            File baseC = new File(clones, "clone-004"), cowC = new File(clones, "clone-005"), plainC = new File(clones, "clone-006"); baseC.mkdirs(); cowC.mkdirs(); plainC.mkdirs();
+            Files.write(new File(baseC, "macos_aux.img").toPath(), aux); Files.write(new File(cowC, "macos_aux.img").toPath(), aux); Files.write(new File(plainC, "macos_aux.img").toPath(), aux);
+            Files.write(new File(cowC, "cow_state.txt").toPath(), "base=clone-004\n".getBytes());
+            G7RecoveryExp.Outcome ob = G7RecoveryExp.applyToClone(baseC, 3), obc = G7RecoveryExp.clear(baseC);
+            check("G4: applyToClone on a base clone with a COW dependent is refused, reason names the dependent and says nothing was written", !ob.ok && ob.message.contains("clone-005") && ob.message.contains("쓰지 않았습니다"));
+            check("G4: clear on that base is refused too, AUX bytes unchanged", !obc.ok && G7BootEnvCompareTest.sha(Files.readAllBytes(new File(baseC, "macos_aux.img").toPath())).equals(sha0));
+            check("G4: the COW clone itself and an unrelated clone are still allowed", G7RecoveryExp.applyToClone(cowC, 3).ok && G7RecoveryExp.applyToClone(plainC, 3).ok);
+            // boot-mode refusal text: precise, still refuses, still logged by G7CloneBoot.start
+            String rr = G7BootMode.refuse(G7BootMode.RECOVERY, false, plainC, dir.toFile(), dir.toFile());
+            check("G4: runner --boot-mode recovery refusal says it is the runner flag, that the NVRAM route + normal start exists, and keeps the old datum text", rr != null && rr.contains("--boot-mode recovery") && rr.contains("NVRAM") && rr.contains("일반 부팅") && rr.contains("없는 자료: NVRAM variable") && rr.contains("확인된 변수"));
+            check("G4: the refusal no longer claims it switched to a normal boot", rr != null && !rr.contains("일반 부팅으로 바꿔 시작하지 않았습니다"));
         } finally { /* temp only */ }
         System.out.println(failed == 0 ? "ALL PASS" : failed + " FAILED");
         System.exit(failed == 0 ? 0 : 1);

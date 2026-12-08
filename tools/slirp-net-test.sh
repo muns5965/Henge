@@ -24,6 +24,11 @@ for m in mask dns net host; do
 done
 [ $rc = 0 ] && echo "OK  all mutations detected"
 
+# ---- part 1b: the status words and the frame classifier (host/net_status.h), no libslirp needed ----
+$CC -std=gnu11 -Wall -Wextra -Ihost tests/test_net_status.c -o "$OUT/test_net_status" || { echo "FAILED  build of tests/test_net_status.c"; exit 1; }
+echo "== net status classifier"; "$OUT/test_net_status" > "$OUT/net_status.log" 2>&1 || { echo "FAILED  net status test, see $OUT/net_status.log"; tail -5 "$OUT/net_status.log"; exit 1; }
+tail -1 "$OUT/net_status.log"
+
 # ---- part 2: the REAL host/net_slirp.c (hv_net_attach, net thread, DNS hook, share route) driven by tests/test_slirp_attach.c ----
 # Needs an unprivileged user+mount+net namespace (private resolv.conf -> a fake resolver on 127.0.0.1:53, privileged ports, loopback only; nothing leaves the box).
 # With libslirp < 4.9 headers tests/slirp_compat47.h lets net_slirp.c compile unchanged (see that file for what that does and does not prove).
@@ -34,7 +39,7 @@ SHIM=""; echo '#include <libslirp.h>
 if ! unshare -rmn true 2>/dev/null; then echo "SKIPPED  part 2 (real hv_net_attach): unshare -rmn not permitted here; NOT run"; exit $([ $rc = 0 ] && echo 2 || echo $rc); fi
 RES="$OUT/resolv.conf"; echo "nameserver 127.0.0.1" > "$RES"
 build_att() {  # build_att <net_slirp.c> <exe>
-  $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC $SHIM -Icore -Ihost -Idevices tests/test_slirp_attach.c "$1" host/dns_proxy.c -o "$2" $LIBS -lpthread
+  $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC $SHIM -Icore -Ihost -Idevices tests/test_slirp_attach.c "$1" host/dns_proxy.c -Wl,--wrap=pthread_create -o "$2" $LIBS -lpthread
 }
 run_att() { G7ATT_NS=1 timeout 120 unshare -rmn sh -c "mount --bind '$RES' /etc/resolv.conf && exec '$1'"; }
 build_att host/net_slirp.c "$OUT/test_slirp_attach" || { echo "FAILED  build of the attach test"; exit 1; }
@@ -54,6 +59,10 @@ mutate gateway 's/"10.0.2.2", &cfg.vhost/"10.0.2.9", \&cfg.vhost/'
 mutate noproxy 's/if (hv_dns_proxy_take(frame, len, dns_send)) return;//'
 mutate backpressure 's/if (!hv_virtio_net_receive(net, f.data, f.len)) return;/(void)hv_virtio_net_receive(net, f.data, f.len);/'
 mutate shareport 's/slirp_add_unix(slirp, share_socket, &addr, 80)/slirp_add_unix(slirp, share_socket, \&addr, 81)/'
+mutate failstatus 's/hv_net_status_set(HV_NET_ATTACH_FAILED, reason);//'
+mutate okstatus 's/hv_net_status_set(HV_NET_ATTACH_OK, "");//'
+mutate rxclassify 's/hv_net_status_frame(&g_status, 1, buf, (uint32_t)len);//'
+mutate threadcheck 's/if (perr != 0) {/if (0) {/'
 mutate nowake 's/if (push(&to_guest, buf, (uint32_t)len)) hv_machine_wake(machine);/push(\&to_guest, buf, (uint32_t)len);/'
 [ $rc = 0 ] && echo "OK  attach mutations all detected"
 exit $rc

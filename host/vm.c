@@ -831,10 +831,18 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     HV_STAGE("board_created");
     if (hv_vmapple_load_rom(&board, c->rom) != 0) { close_disks(); return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin)."); }
     hv_vmapple_reset_cpu(&board);
-    if (board.net && !c->no_net) {
-        if (hv_net_attach(&m, board.net) != 0) fprintf(stderr, "hengevm: user-mode network unavailable\n");
+    /* Guest network status (host/net_status.h): OFF / REQUESTED / ATTACH_OK / ATTACH_FAILED(reason). A failed attach is never reported as success; the line below goes to the run log either way. */
+    if (c->no_net) hv_net_status_set(HV_NET_OFF, "no_net_in_config");
+    else if (!board.net) hv_net_status_set(HV_NET_ATTACH_FAILED, "board_has_no_virtio_net");
+    else {
+        hv_net_status_set(HV_NET_REQUESTED, "");
+        if (hv_net_attach(&m, board.net) != 0) {
+            fprintf(stderr, "hengevm: user-mode network unavailable\n");
+            if (hv_net_state() != HV_NET_ATTACH_FAILED) hv_net_status_set(HV_NET_ATTACH_FAILED, "attach_returned_error");   /* a backend that failed without saying why */
+        } else if (hv_net_state() != HV_NET_ATTACH_OK) hv_net_status_set(HV_NET_ATTACH_FAILED, "attach_returned_ok_but_state_not_ok");   /* never trust a 0 the status does not back */
         else net_on = 1;
     }
+    { char nl[640]; hv_net_status_line_get(nl, sizeof nl); fprintf(stderr, "%s\n", nl); fflush(stderr); }
     if (board.snd && !c->no_sound) hv_audio_attach(board.snd);
     board.poll = board_poll;
     if (board.vusb && (getenv("HV_VUSB_PROBE") || c->usb_probe_on_normal_boot)) hv_usb_probe_start(board.vusb);
@@ -923,6 +931,8 @@ static void *secondary_thread(void *arg) {
     atomic_store(&secondary_ended[c->index], 1);
     return NULL;
 }
+
+int hv_vm_net_status(char *buf, size_t cap) { return hv_net_status_line_get(buf, cap); }
 
 void hv_vm_flush_disks(void) {
     hv_disk_flush(&disk);

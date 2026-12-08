@@ -164,9 +164,24 @@ public final class G7RecoveryExp {
     }
 
     /** Explicit, repeatable apply: puts the level's NVRAM variables into THIS clone's AUX NVRAM region without requiring its AUX to equal the base's. After a first boot macOS has written the AUX, so apply() refuses (reset first); this lets a clone go normal -> Recovery -> normal -> Recovery any number of times. Only the clone's 1 MiB NVRAM region is written (callers back it up first); the base is never opened. */
+    /**
+     * Protection of a BASE: null = this clone may have its NVRAM edited; otherwise the Korean reason. A clone that other COW clones are built on (or whose dependents cannot be read: "?", fail closed) is read-only by the project rule,
+     * and G7CloneBoot.start refuses to boot it anyway, so an edit would change a protected base and then not even start. A COW clone itself and a plain copy are allowed. Read only.
+     */
+    static String guardBase(File cloneDir) {
+        File parent = cloneDir == null ? null : cloneDir.getAbsoluteFile().getParentFile();
+        if (parent == null) return "복제본 위치를 확인하지 못해 NVRAM을 쓰지 않았습니다.";
+        if (G7Storage.isCowDir(cloneDir)) return null;
+        List<String> deps = G7Storage.cowDependents(parent, cloneDir.getName());
+        if (deps.isEmpty()) return null;
+        if (deps.size() == 1 && "?".equals(deps.get(0))) return "이 복제본에 COW 복제본이 딸려 있는지 확인하지 못해(fail closed) NVRAM을 쓰지 않았습니다.";
+        return cloneDir.getName() + "은(는) " + String.join(", ", deps) + "의 기준(base)이라 읽기 전용입니다. 데이터 보호를 위해 NVRAM을 쓰지 않았습니다. 딸린 COW 복제본에서 Recovery 설정을 하세요.";
+    }
+
     public static Outcome applyToClone(File cloneDir, int level) {
         List<String> out = new ArrayList<>();
         try {
+            String gb = guardBase(cloneDir); if (gb != null) return new Outcome(false, gb, out);
             if (level < 0 || level >= LEVELS.length) return new Outcome(false, "알 수 없는 단계", out);
             File aux = new File(cloneDir, "macos_aux.img");
             if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
@@ -213,6 +228,7 @@ public final class G7RecoveryExp {
     public static Outcome clear(File cloneDir) {
         List<String> out = new ArrayList<>();
         try {
+            String gb = guardBase(cloneDir); if (gb != null) return new Outcome(false, gb, out);
             File aux = new File(cloneDir, "macos_aux.img");
             if (!Files.isRegularFile(aux.toPath(), LinkOption.NOFOLLOW_LINKS)) return new Outcome(false, "AUX 파일이 일반 파일이 아닙니다", out);
             byte[] before = G7BootEnvCompare.readRegion(aux);

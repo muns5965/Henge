@@ -14,9 +14,15 @@ uint64_t hv_net_tx_bytes, hv_net_rx_bytes;   /* stay 0: no network here */
 int hv_net_counters_live(void) { return 0; }   /* no guest network in this build: the perf byte/frame fields are null */
 
 void hv_net_set_share_socket(const char *path) { (void)path; }
+/* Honest status (host/net_status.h) in a build without the network: asking for it is reported as ATTACH_FAILED with the reason, never as success. */
+static HvNetStatus g_status = {.share_route = -1};
+void hv_net_status_set(int state, const char *reason) { hv_net_status_store(&g_status, state, reason); }
+int hv_net_state(void) { return __atomic_load_n(&g_status.state, __ATOMIC_ACQUIRE); }
+int hv_net_status_line_get(char *buf, size_t cap) { return hv_net_status_line(&g_status, buf, cap); }
 int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
     (void)m;
     (void)n;
+    hv_net_status_set(HV_NET_ATTACH_FAILED, "no_user_mode_network_in_this_build");
     return -1; /* no user-mode network here */
 }
 void hv_net_poll(void) {}

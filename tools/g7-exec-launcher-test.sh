@@ -97,6 +97,9 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7NvramWriteTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7RecoveryExpTest || R10=1
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RecoveryStages.java tests/java/G7RecoveryStagesTest.java || { echo "FAILED javac (recovery stages)"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7RecoveryStagesTest || R10=1
+# the guest-network status line reader (host/net_status.h line -> words that never over-claim)
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7NetStatus.java tests/java/G7NetStatusTest.java || { echo "FAILED javac (net status)"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7NetStatusTest || R10=1
 # the VERDICT line parser: old formats and the new optional root/AUX disk counters (also reads the runner's real printf format from host/ui_runner_vm_clone.c)
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RunVerdict.java tests/java/G7RunVerdictTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (runverdict)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7RunVerdictTest || R10=1

@@ -34,7 +34,10 @@ public final class G7BootMode {
     static String refuse(int mode, boolean direct, File cloneDir, File priv, File filesDir, boolean[] confirmed) {
         if (!valid(mode)) return "알 수 없는 부팅 모드라 시작하지 않았습니다.";
         if (mode == NORMAL) return null;
-        if (!confirmed[mode]) return "부팅 모드 '" + LABELS[mode] + "'는 확인된 변수·옵션이 없어 시작하지 않았습니다. 일반 부팅으로 바꿔 시작하지 않았습니다. (없는 자료: " + G7BootModePlan.missingDatum(mode) + ")";
+        if (!confirmed[mode]) return (mode == RECOVERY
+                ? "러너 옵션 --boot-mode recovery는 의도적으로 거부합니다(러너는 NVRAM을 쓰지 않으며, 이 옵션으로 Recovery를 고르는 변수는 확인된 변수가 없음). Recovery는 앱이 COW 복제본의 NVRAM(R3: boot-command, recovery-boot-mode)을 먼저 고친 뒤 '일반 부팅'(--boot-mode normal)으로 시작하는 경로로만 가능합니다. 원본·기준 복제본은 건드리지 않았고 VM도 시작하지 않았습니다. "
+                : "자동 선택(--boot-mode auto)은 규칙이 없어 거부합니다. 일반 부팅으로 대신 시작하지 않았고 VM도 시작하지 않았습니다. ")
+                + "부팅 모드 '" + LABELS[mode] + "'는 확인된 변수·옵션이 없어 시작하지 않았습니다. (없는 자료: " + G7BootModePlan.missingDatum(mode) + ")";
         if (direct || cloneDir == null) return "일반 부팅이 아닌 모드는 원본 직접 부팅에서 허용되지 않습니다. 시작하지 않았습니다.";
         String fresh = freshCloneProblem(priv, filesDir, cloneDir.getName());
         return fresh == null ? null : "부팅 모드를 바꾸려면 새 복제본이어야 합니다: " + fresh + " 시작하지 않았습니다.";

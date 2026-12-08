@@ -352,6 +352,15 @@ int main(int argc, char **argv) {
       hv_disk_write(&d, 2 * HV_COW_BLOCK + 10, c9, sizeof c9); hv_disk_flush(&d); hv_disk_close(&d);
       CHECK(hv_disk_open_cow(&d, base, cr, 0) == 0 && hv_disk_read(&d, 2 * HV_COW_BLOCK + 10, got, 64) == 0 && got[0] == 0x99 && got[63] == 0x99, "the same write, flushed, survives a reopen");
       hv_disk_close(&d); }
+    /* HV_FLUSH=1 ("skip the sync", a debug knob) must never skip the persistence of a COW overlay's bitmap: the bits live only in memory until a flush writes them, so a skipped stop-time flush
+       would make every guest write vanish at the next start (the install would be lost although every write returned success). */
+    { char kn[200]; snprintf(kn, sizeof kn, "%s/knob.cow", dir); uint8_t k7[64]; memset(k7, 0x77, sizeof k7); HvDiskStats ks;
+      CHECK(hv_cow_create(base, kn, 0, 0) == 0 && hv_disk_open_cow(&d, base, kn, 0) == 0 && hv_disk_write(&d, 3 * HV_COW_BLOCK + 5, k7, sizeof k7) == 0, "HV_FLUSH=1 case: a guest write into block 3");
+      hv_knob[HV_K_FLUSH] = 1; int frc = hv_disk_flush(&d); hv_knob[HV_K_FLUSH] = 0; hv_disk_stats(&d, &ks);
+      CHECK(frc == 0 && ks.flush_last == HV_FLUSH_OK, "HV_FLUSH=1 on a COW disk: the flush still ran (state %d, not 'skipped')", ks.flush_last);
+      hv_disk_close(&d);
+      CHECK(hv_disk_open_cow(&d, base, kn, 0) == 0 && hv_disk_read(&d, 3 * HV_COW_BLOCK + 5, got, 64) == 0 && got[0] == 0x77 && got[63] == 0x77, "the write survives a reopen although HV_FLUSH=1 was set at the flush");
+      hv_disk_close(&d); }
 
     /* stale base */
     { FILE *f = fopen(base, "r+b"); fseek(f, 5, SEEK_SET); fputc(0xAB, f); fclose(f); }

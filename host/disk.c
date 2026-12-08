@@ -226,7 +226,7 @@ static int disk_flush_impl(HvDisk *d, int *state) {
     uint64_t wd0;
     *state = HV_FLUSH_OK;
     if (d->readonly) { *state = HV_FLUSH_SKIPPED; return 0; }
-    if (d->cow && hv_knob[HV_K_FLUSH] != 1) { wd0 = hv_wd_begin(HV_WD_DISK_FSYNC); rc = hv_cow_flush(d->cow); hv_wd_end(HV_WD_DISK_FSYNC, wd0); if (rc != 0) *state = HV_FLUSH_FAILED; return rc; }
+    if (d->cow) {   /* HV_FLUSH=1 does NOT apply here: the overlay bitmap is only in memory until this runs, so skipping it loses every guest write at the next start (tests/test_disk_cow.c, "HV_FLUSH=1 case") */ wd0 = hv_wd_begin(HV_WD_DISK_FSYNC); rc = hv_cow_flush(d->cow); hv_wd_end(HV_WD_DISK_FSYNC, wd0); if (rc != 0) *state = HV_FLUSH_FAILED; return rc; }
     switch (hv_knob[HV_K_FLUSH]) {
     case 1: *state = HV_FLUSH_SKIPPED; return 0;
     case 2: wd0 = hv_wd_begin(HV_WD_DISK_FSYNC); rc = HV_FD_BARRIER_FSYNC(d->fd) == -1 ? -1 : 0; hv_wd_end(HV_WD_DISK_FSYNC, wd0); break;

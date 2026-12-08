@@ -115,7 +115,7 @@ static void t_chain_sites(void) {
     HvBlock *XB = get_block(xb + PG + 0x40, NULL);
     chain(M, &M->slots[n2], XB);
     CHECK(M->slots[n2] == (uint64_t)(uintptr_t)XB->code, "cross-page chained");
-    CHECK(M->nxchained == 1 && M->xchained[0] == n2 && M->slot_xpa[n2] == ((xb + PG) | 1), "recorded for unchaining (target physical page | 1)");
+    CHECK(M->nxchained == 1 && XB->ram->xhead[XB->pg] == n2 + 1 && M->slot_xnext[n2] == 0 && M->slot_xpa[n2] == ((xb + PG) | 1), "recorded for unchaining (target physical page | 1)");
     printf("   cross-page chained: slot %u -> %p, slot_xpa %llx, nxchained %u\n", n2, (void *)XB->code, (unsigned long long)M->slot_xpa[n2], M->nxchained);
 
     /* ---- 3. unchain on code invalidation ---- */
@@ -280,9 +280,9 @@ static void t_tlb_path(void) {
     }
 }
 
-/* ---- 7. cost of hv_invalidate_code's walk over the cross-page chains (under the translation lock), by number of chained exits ---- */
+/* ---- 7. cost of hv_invalidate_code's unchaining, by number of cross-page chains elsewhere (was: a scan of all of them under the translation lock) ---- */
 static void t_invalidate_scan(void) {
-    printf("7. hv_invalidate_code (a guest write to a translated page) scans m->xchained under tr_mu: cost by list length\n");
+    printf("7. hv_invalidate_code (a guest write to a translated page) unchains only that page's cross-page chains (per-page list under tr_mu): cost by chains elsewhere\n");
     pthread_mutex_lock(&M->tr_mu);
     hv_flush_blocks(M);
     pthread_mutex_unlock(&M->tr_mu);
@@ -290,28 +290,45 @@ static void t_invalidate_scan(void) {
     vm_word(&vm, base)[0] = A_NOP, vm_word(&vm, base)[1] = A_RET;
     HvBlock *b = get_block(base, NULL);
     CHECK(b != NULL, "block");
+    HvRam *R = &M->ram[0];
     static const uint32_t ns[] = {1000, 10000, 100000, 500000, 1000000};
     for (unsigned i = 0; i < sizeof ns / sizeof ns[0]; i++) {
         uint32_t n = ns[i];
         if (n > M->max_slots) break;
-        for (uint32_t k = 0; k < n; k++) { /* chained exits into other pages (never the one written), the sites unknown so nothing is rewritten */
-            M->xchained[k] = k;
-            M->slot_xpa[k] = (vm.ram_pa + 0x8000000ull + ((uint64_t)(k * 2654435761u % 4096) << 14)) | 1;
+        memset(R->xhead, 0, R->npages * sizeof *R->xhead);
+        for (uint32_t k = 0; k < n; k++) { /* chained exits into 512 other pages (never the one written), the sites unknown so nothing is rewritten */
+            uint64_t pg = 3584 + (uint64_t)(k * 2654435761u % 512);
+            M->slot_xpa[k] = (vm.ram_pa + (pg << HV_TLB_PAGE_BITS)) | 1;
             M->slot_site[k] = NULL;
+            M->slot_xnext[k] = R->xhead[pg];
+            R->xhead[pg] = k + 1;
         }
         M->nxchained = n;
         uint64_t best = ~0ull;
         for (int r = 0; r < 7; r++) {
-            if (!M->ram[0].code_pages[b->pg]) M->ram[0].code_pages[b->pg] = 1;
+            if (!R->code_pages[b->pg]) R->code_pages[b->pg] = 1;
             uint64_t t = now_ns();
             hv_invalidate_code(M, base);
             t = now_ns() - t;
             if (t < best) best = t;
         }
         CHECK(M->nxchained == n, "nothing matched, nothing removed");
-        printf("   %8u chained cross-page exits: %8.1f us per invalidation (best of 7)\n", n, (double)best / 1e3);
+        printf("   %8u chained cross-page exits elsewhere: %8.1f us per invalidation (best of 7)\n", n, (double)best / 1e3);
     }
+    /* a page that does have chains: exactly those are undone, the others stay */
+    uint32_t hits = 0, unrelated = M->nxchained;
+    uint64_t pgt = 3584;
+    for (uint32_t k = R->xhead[pgt]; k; k = M->slot_xnext[k - 1]) hits++;
+    CHECK(hits > 0, "page %llu has chains (%u)", (unsigned long long)pgt, hits);
+    R->code_pages[pgt] = 1;
+    for (uint32_t k = R->xhead[pgt]; k; k = M->slot_xnext[k - 1]) M->slots[k - 1] = 1;
+    hv_invalidate_code(M, vm.ram_pa + (pgt << HV_TLB_PAGE_BITS));
+    CHECK(R->xhead[pgt] == 0 && M->nxchained == unrelated - hits, "invalidating a page with %u chains removes exactly those (left %u of %u)", hits, M->nxchained, unrelated);
+    uint32_t other = R->xhead[pgt + 1], seen = 0;
+    for (uint32_t k = other; k; k = M->slot_xnext[k - 1]) seen += M->slot_xpa[k - 1] != 0;
+    CHECK(other != 0 && seen > 0, "another page's chains are intact");
     M->nxchained = 0;
+    memset(R->xhead, 0, R->npages * sizeof *R->xhead);
 }
 
 int main(void) {

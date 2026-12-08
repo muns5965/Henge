@@ -54,6 +54,7 @@ void hv_flush_blocks(HvMachine *m) {
     m->nblocks = 0;
     m->nslots = 0;
     m->nxchained = 0;
+    for (int i = 0; i < m->nram; i++) memset(m->ram[i].xhead, 0, m->ram[i].npages * sizeof *m->ram[i].xhead); /* the slots they name are about to be reused */
     /* D65: HV_JIT_RELEASE=1 (default OFF). Every other CPU is parked and every translation, branch cache and return table was just dropped, so the whole old region is dead (HV_JIT_POISON below
        zeroes it for the same reason). Give its pages back instead of keeping 256 MB of dead code resident (or swapped out by a phone that is short of memory); new blocks fault fresh pages in as they are placed.
        Linux / Android memfd region only (hv_jit_release is a no-op elsewhere); a refusal changes nothing. */
@@ -166,6 +167,24 @@ static struct {
 
 /* g7-jit4 (--stats only): how a dispatcher lookup was answered. One record per CPU on its own cache lines, written only by that CPU's thread. */
 static struct { uint64_t jc_hit, hash_hit; char pad[112]; } __attribute__((aligned(128))) lk_ct[HV_MAX_CPUS];
+
+/* Per-CPU dispatcher bookkeeping, each record on its own cache lines and written only by that CPU's thread (read by others only through
+   hv_diag_blocks, relaxed). Before, every dispatch of every CPU wrote the shared m->stats.blocks and m->stats.recent[]/nrecent (one line
+   all CPUs bounced) and the 8-byte g_pcdiag_count slots of all CPUs sat in one line. m->stats.blocks is still kept (the iOS UI and
+   tests/test_bench.c read it) but is now fed in batches of HV_BLOCKS_BATCH by an atomic add (and when a run ends), so it lags by at most
+   that much per CPU while a CPU runs and, unlike the old plain ++, loses no increments. */
+#define HV_BLOCKS_BATCH 256
+static void print_stats(HvCpu *cpu, int force);
+static struct { uint64_t pcdiag, nrecent, unflushed; uint64_t recent[16]; } __attribute__((aligned(128))) g_cpudiag[HV_MAX_CPUS];
+static void blocks_flush(HvCpu *cpu) {
+    if (cpu->index >= HV_MAX_CPUS) return;
+    uint64_t *u = &g_cpudiag[cpu->index].unflushed;
+    if (!*u) return;
+    uint64_t add = *u;
+    *u = 0;
+    uint64_t now = __atomic_add_fetch(&cpu->m->stats.blocks, add, __ATOMIC_RELAXED);
+    if (cpu->m->stats_interval && cpu->index == 0 && (now >> 16) != ((now - add) >> 16)) print_stats(cpu, 0); /* about every 64Ki blocks, as before */
+}
 
 /* Exact "translated before" set (HV_STATS_EXACT=<thousands of entries>), and the hashed bitmaps; both under tr_mu. */
 static HvJstatExact jstat_exact;
@@ -354,6 +373,10 @@ static HvBlock *lookup(HvCpu *cpu, uint64_t va, uint64_t pa, uint32_t flags, con
     b->next = m->hash[h];
     __atomic_store_n(&m->hash[h], b, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&m->tr_mu);
+    /* Fill the front cache with the block just made, as both other ways out of here do (hash hit, duplicate): the first revisit then hits
+       jc instead of paying hv_ram_lookup + a hash walk. Safe for the same reason: a jc entry is only used after it is re-checked (va, pa,
+       flags, page generation) and this CPU is not parked, so no flush (which clears every jc) can run between the publish and this store. */
+    jc[j].va = va, jc[j].b = b;
     return b;
 flush_unlocked:
     pthread_mutex_lock(&m->tr_mu);
@@ -570,7 +593,7 @@ void hv_debug_el0_in_kernel(HvCpu *cpu, const char *what) {
                             "miss site %llx\n  recent:", b ? (unsigned long long)b->va : 0ull, b ? b->flags : 0, lo, m->nblocks,
                     (unsigned long long)m->stats.block_flushes, (unsigned long long)cpu->last_stub,
                     (unsigned long long)cpu->miss_site);
-            for (int k = 15; k >= 0; k--) fprintf(stderr, " %llx", (unsigned long long)m->stats.recent[(m->stats.nrecent - 1 - k) & 15]);
+            for (int k = 15; k >= 0; k--) fprintf(stderr, " %llx", (unsigned long long)g_cpudiag[cpu->index % HV_MAX_CPUS].recent[(g_cpudiag[cpu->index % HV_MAX_CPUS].nrecent - 1 - k) & 15]);
             fprintf(stderr, "\n  (%s) el changes, oldest first:\n", what);
             for (int k = 15; k >= 0; k--) {
                 uint32_t i = (m->stats.nelchg - 1 - k) & 15;
@@ -977,7 +1000,9 @@ static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
             return;
         }
         m->slot_xpa[idx] = page_pa | 1;
-        m->xchained[m->nxchained++] = idx;
+        m->slot_xnext[idx] = b->ram->xhead[b->pg]; /* the target page's list of cross-page chains (hv_invalidate_code) */
+        b->ram->xhead[b->pg] = idx + 1;
+        m->nxchained++;
         __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
         uint32_t *site = m->slot_site[idx];
         int64_t off = site ? b->code - site : 0;
@@ -1039,6 +1064,7 @@ static int run_loop(HvCpu *cpu, int one);
 
 static int run(HvCpu *cpu, int one) {
     int r = run_loop(cpu, one);
+    blocks_flush(cpu); /* m->stats.blocks is exact once a run has ended */
     park(cpu);
     hv_self = NULL;
     return r;
@@ -1108,8 +1134,7 @@ static void stop_the_world(HvCpu *cpu) {
 }
 
 /* Blocks dispatched so far by one CPU (0 for an unknown index). Read-only diagnostics for the G7 runner's watchdog (host/g7_watch.h): it says whether the guest is executing at all. */
-static uint64_t g_pcdiag_count[HV_MAX_CPUS];
-uint64_t hv_diag_blocks(unsigned cpu) { return cpu < HV_MAX_CPUS ? __atomic_load_n(&g_pcdiag_count[cpu], __ATOMIC_RELAXED) : 0; }
+uint64_t hv_diag_blocks(unsigned cpu) { return cpu < HV_MAX_CPUS ? __atomic_load_n(&g_cpudiag[cpu].pcdiag, __ATOMIC_RELAXED) : 0; }
 
 int hv_run(HvCpu *cpu) {
     hv_big_lock(cpu->m);
@@ -1223,8 +1248,8 @@ static int run_loop(HvCpu *cpu, int one) {
            real-boot-only diagnostic aid, not something every synthetic test is expected to exercise. */
         if (cpu->index < HV_MAX_CPUS) {
             /* only this CPU's thread writes its slot; hv_diag_blocks() reads it from another thread, hence the relaxed atomics (same count, same printing as before) */
-            uint64_t n = __atomic_load_n(&g_pcdiag_count[cpu->index], __ATOMIC_RELAXED);
-            __atomic_store_n(&g_pcdiag_count[cpu->index], n + 1, __ATOMIC_RELAXED);
+            uint64_t n = __atomic_load_n(&g_cpudiag[cpu->index].pcdiag, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_cpudiag[cpu->index].pcdiag, n + 1, __ATOMIC_RELAXED);
             if ((n % 200000) == 0)
                 fprintf(stderr, "hengevm: cpu %u pc sample #%llu pc=%#llx el=%u x30=%#llx\n", cpu->index,
                         (unsigned long long)(n + 1), (unsigned long long)cpu->pc, (unsigned)cpu->el, (unsigned long long)cpu->x[30]); /* x30 is the raw link register, not necessarily the caller */
@@ -1239,7 +1264,7 @@ static int run_loop(HvCpu *cpu, int one) {
                         last_reason, why, (unsigned long long)cpu->miss_site, (unsigned long long)cpu->elr_el1,
                         (unsigned long long)cpu->spsr_el1, (unsigned long long)cpu->x[30], (unsigned long long)m->stats.fast_resumes);
                 for (int k = 0; k < 16; k++)
-                    fprintf(stderr, " %llx", (unsigned long long)m->stats.recent[(m->stats.nrecent + k) & 15]);
+                    fprintf(stderr, " %llx", (unsigned long long)g_cpudiag[cpu->index % HV_MAX_CPUS].recent[(g_cpudiag[cpu->index % HV_MAX_CPUS].nrecent + k) & 15]);
                 fprintf(stderr, "\n");
             }
         }
@@ -1344,7 +1369,10 @@ static int run_loop(HvCpu *cpu, int one) {
         prev_pc = cpu->pc;
         prev_b = b;
         if (m->stats_interval) m->stats.why[why]++;
-        m->stats.recent[m->stats.nrecent++ & 15] = cpu->pc | cpu->el;
+        {
+            __typeof__(g_cpudiag[0]) *dg = &g_cpudiag[cpu->index % HV_MAX_CPUS];
+            dg->recent[dg->nrecent++ & 15] = cpu->pc | cpu->el;
+        }
         if (why == 5 && m->stats_interval) {
             int kind = 6;
             /* A plain walk: fetching could raise an abort in the guest. */
@@ -1366,8 +1394,7 @@ static int run_loop(HvCpu *cpu, int one) {
         cpu->exit_reason = HV_EXIT_BRANCH;
         cpu->last_stub = 0;
         cpu->icount++;
-        m->stats.blocks++;
-        if (m->stats_interval && cpu->index == 0 && (m->stats.blocks & 0xffff) == 0) print_stats(cpu, 0);
+        if (++g_cpudiag[cpu->index % HV_MAX_CPUS].unflushed >= HV_BLOCKS_BATCH) blocks_flush(cpu);
         if (m->gen_checks && ((uint64_t)(b->code - m->jit.base) >= m->jit.used || b->jit_gen != __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST)))
             fprintf(stderr, "hengevm: cpu %u entering %p (rx+%llx, used %llx) for va %llx: block gen %u, now %u, maker %u\n", cpu->index, (void *)b->code, (unsigned long long)(b->code - m->jit.base) * 4, (unsigned long long)m->jit.used * 4, (unsigned long long)b->va, b->jit_gen, m->jit_gen, b->maker);
         hv_enter(cpu, b->code);

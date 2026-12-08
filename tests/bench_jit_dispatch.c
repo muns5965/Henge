@@ -3,11 +3,12 @@
    cannot run here): it only picks the next guest PC from a fixed ring, so what is timed is exactly the dispatcher's C code and its
    shared-memory traffic between CPUs, NOT translated-code speed. Numbers are for THIS host (see the caveat printed) and say nothing
    about the phone: use them only to compare two builds of the same file on the same machine.
-   usage: tests/test_jit_host.sh bench_jit_dispatch [ncpu=1] [nblocks=1024] [laps_millions=20] [reps=5] */
+   usage: [BENCH_PIN=1] tests/test_jit_host.sh bench_jit_dispatch [ncpu=1] [nblocks=1024] [laps_millions=20] [reps=5] */
 #include "../core/dispatch.c"
 #include "test_jit_host.h"
 
 #include <pthread.h>
+#include <sched.h>
 
 static TestVm vm;
 #define M (vm.m)
@@ -38,6 +39,12 @@ typedef struct { HvCpu *cpu; uint64_t blocks; double ns; } Job;
 static void *run_thread(void *arg) {
     Job *j = (Job *)arg;
     Ring *r = &ring[j->cpu->index];
+    if (getenv("BENCH_PIN")) { /* one host cpu per vCPU thread (cpu index modulo the host's cpus): contention is then real traffic between cores, not time slicing */
+        cpu_set_t cs;
+        CPU_ZERO(&cs);
+        CPU_SET((int)j->cpu->index % (int)sysconf(_SC_NPROCESSORS_ONLN), &cs);
+        sched_setaffinity(0, sizeof cs, &cs);
+    }
     r->left = j->blocks;
     j->cpu->pc = r->ring[r->i];
     /* thread CPU time, not wall time: other processes on a shared host preempt these threads (a descheduled thread is not slower code) */
@@ -84,6 +91,12 @@ int main(int argc, char **argv) {
     /* warm-up on CPU 0: translate every block once (this is translation, not what is measured) */
     Job w = {&vm.cpu[0], n, 0};
     run_thread(&w);
+    if (getenv("BENCH_REVISIT")) { /* the first lap after translation: one timed pass over blocks the warm-up pass just made (what a revisit of fresh code costs: jc filled by the translation or not) */
+        Job r1 = {&vm.cpu[0], n, 0};
+        run_thread(&r1);
+        printf("first revisit lap: %u blocks, %.1f ns/block (thread CPU time)\n", n, r1.ns / n);
+        return 0;
+    }
     uint64_t per = (uint64_t)(laps * 1e6);
     double best = 1e30, sum = 0;
     for (int rep = 0; rep < reps; rep++) {

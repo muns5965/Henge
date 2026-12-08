@@ -25,6 +25,9 @@ typedef struct HvRam {
     /* Per page: the VA page (| 2) its blocks have been cached as branch targets under since its code last changed;
        0 none, ~0 more than one. So a code change drops just those cached targets (hv_invalidate_code). */
     uint64_t *ijc_va;
+    /* Per page: the cross-page chains INTO its blocks, as a list through HvMachine::slot_xnext (head = slot index + 1, 0 none), under tr_mu.
+       hv_invalidate_code unchains exactly this page's, instead of scanning every cross-page chain there is. Emptied by hv_flush_blocks. */
+    uint32_t *xhead;
     size_t npages;
 } HvRam;
 
@@ -58,7 +61,8 @@ typedef struct HvBlock {
 
 #define HV_MAX_RAM 8
 #define HV_MAX_MMIO 48
-#define HV_BLOCK_HASH (1 << 21) /* one bucket per block: chains are walked on every front-cache miss */
+#define HV_BLOCK_HASH_BITS 21
+#define HV_BLOCK_HASH (1 << HV_BLOCK_HASH_BITS) /* one bucket per block: chains are walked on every front-cache miss */
 #define HV_JC_BITS 16
 #define HV_MAX_BLOCKS (3 << 20) /* a macOS boot runs well over a million distinct blocks; a full flush retranslates them all */
 #define HV_PROF_RING (1 << 16)
@@ -285,9 +289,9 @@ typedef struct HvMachine {
     /* Exits to another page (see put_branch_exit): the host addend the target
        page's TLB entry must hold for the exit to go straight to the chained
        block (0: a same-page exit), and once chained, the target's physical page
-       (| 1) so that invalidating its code can unchain it. xchained lists them. */
+       (| 1) so that invalidating its code can unchain it. HvRam::xhead / slot_xnext list them per target page; nxchained counts them. */
     uint64_t *slot_xa, *slot_xpa;
-    uint32_t *xchained, nxchained;
+    uint32_t *slot_xnext, nxchained;
     uint32_t nslots;
     HvCpu *cpu;              /* CPU 0: the one that polls devices */
     HvCpu *cpus[HV_MAX_CPUS]; /* every CPU, so device and invalidation code can ask them to leave */
@@ -381,9 +385,14 @@ typedef struct HvMachine {
     HvPanicHit panic_first, panic_last;
 } HvMachine;
 
+/* Bucket of a block. Every call site (dispatch.c lookup(), translate.c's chain-target find, mmu.c's fetch lookup) goes through this one
+   function, so find and insert always agree. Each of VA, PA and flags is multiplied by its own odd 64-bit constant (a Fibonacci-style
+   multiplicative hash) and the top HV_BLOCK_HASH_BITS bits of the XOR are used, so every VA bit (2..63) reaches the index. The old
+   mix, (va >> 2) ^ (pa >> 2) * K ^ flags, folded with h >> 29 and masked to 21 bits, dropped VA bits 23..30: one physical page
+   mapped at several VAs 8 MiB..1 GiB apart landed in the same buckets (tests/bench_jit_hash.c: mean chain walk 64 for 64 VAs 16 MiB apart). */
 static inline uint32_t hv_block_hash(uint64_t va, uint64_t pa, uint32_t flags) {
-    uint64_t h = (va >> 2) ^ (pa >> 2) * 0x9e3779b97f4a7c15ull ^ flags;
-    return (uint32_t)(h ^ (h >> 29)) & (HV_BLOCK_HASH - 1);
+    uint64_t h = (va >> 2) * 0x9e3779b97f4a7c15ull ^ (pa >> 2) * 0xc2b2ae3d27d4eb4full ^ (uint64_t)flags * 0x165667b19e3779f9ull;
+    return (uint32_t)(h >> (64 - HV_BLOCK_HASH_BITS));
 }
 
 /* Lock-free: blocks are only added (release store) until a flush, which stops every CPU. */

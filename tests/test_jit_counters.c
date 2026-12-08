@@ -102,22 +102,46 @@ static void t_dispatcher(void) {
     hv_invalidate_code(M, base);
     for (int i = 0; i < N; i++) get_block(base + (uint64_t)i * 0x40);
     CHECK(M->stats.exact_again_new_gen == N, "page changed: %d again with a new generation (%llu)", N, (unsigned long long)M->stats.exact_again_new_gen);
-    /* lookup kinds: a block just translated is not in the front cache yet (the translating path does not fill it): the repeat is a
-       block-hash hit that fills it, the next repeat a front-cache hit; with the front cache emptied it is a hash hit again */
+    /* lookup kinds: the translating path fills the front cache (like the hash-hit and duplicate paths), so the first revisit of a block
+       just made is a front-cache hit, not a block-hash hit (it was a hash hit before the fill was added); with the front cache emptied
+       it is a hash hit that fills it again */
+    vm_word(&vm, base + 0x10000)[0] = A_NOP, vm_word(&vm, base + 0x10000)[1] = A_RET;
+    get_block(base + 0x10000); /* made now */
     uint64_t j0 = lk_ct[0].jc_hit, h0 = lk_ct[0].hash_hit;
+    get_block(base + 0x10000);
+    CHECK(lk_ct[0].jc_hit == j0 + 1 && lk_ct[0].hash_hit == h0, "first revisit of a block just translated: front-cache hit (jc %llu->%llu, hash %llu->%llu)", (unsigned long long)j0, (unsigned long long)lk_ct[0].jc_hit, (unsigned long long)h0, (unsigned long long)lk_ct[0].hash_hit);
     get_block(base);
-    CHECK(lk_ct[0].hash_hit == h0 + 1 && lk_ct[0].jc_hit == j0, "first repeat: block-hash hit (hash %llu->%llu)", (unsigned long long)h0, (unsigned long long)lk_ct[0].hash_hit);
-    get_block(base);
-    CHECK(lk_ct[0].jc_hit == j0 + 1 && lk_ct[0].hash_hit == h0 + 1, "second repeat: front-cache hit");
+    CHECK(lk_ct[0].jc_hit == j0 + 2 && lk_ct[0].hash_hit == h0, "a block re-translated after the invalidation: front-cache hit too");
     memset(CPU->pc_state->jc, 0, sizeof CPU->pc_state->jc);
     get_block(base);
-    CHECK(lk_ct[0].hash_hit == h0 + 2, "front cache emptied: block-hash hit");
+    CHECK(lk_ct[0].hash_hit == h0 + 1, "front cache emptied: block-hash hit");
+    get_block(base);
+    CHECK(lk_ct[0].jc_hit == j0 + 3 && lk_ct[0].hash_hit == h0 + 1, "and the hit refilled it");
     printf("dispatcher counters: new %llu, again %llu, flags-only %llu, other-PA %llu; exact: new %llu, again same-gen %llu new-gen %llu\n",
            (unsigned long long)jstat_class[0], (unsigned long long)jstat_class[1], (unsigned long long)jstat_class[2], (unsigned long long)jstat_class[3],
            (unsigned long long)M->stats.exact_new, (unsigned long long)M->stats.exact_again_same_gen, (unsigned long long)M->stats.exact_again_new_gen);
 }
 
+/* hv_block_hash: every VA bit counts (the old mix dropped bits 23..30, so one PA mapped at several VAs collided) */
+static void t_hash(void) {
+    static unsigned char seen[HV_BLOCK_HASH / 8];
+    for (int bit = 2; bit < 56; bit++) {
+        uint64_t va = 0x100000000ull + 0x1234 * 4;
+        CHECK(hv_block_hash(va, 0x80001230, 1) != hv_block_hash(va ^ (1ull << bit), 0x80001230, 1) || bit == 63, "VA bit %d changes the bucket", bit);
+    }
+    int distinct = 0;
+    for (int k = 0; k < 64; k++) {
+        uint32_t h = hv_block_hash(0x100000000ull + (uint64_t)k * 0x1000000ull, 0x80001230, 0);
+        CHECK(h < HV_BLOCK_HASH, "bucket in range");
+        if (!(seen[h >> 3] >> (h & 7) & 1)) distinct++;
+        seen[h >> 3] |= 1 << (h & 7);
+    }
+    CHECK(distinct >= 62, "one PA at 64 VAs 16 MiB apart: %d distinct buckets (old hash: 1)", distinct);
+    CHECK(hv_block_hash(0x100000000ull, 0x80001230, 0) != hv_block_hash(0x100000000ull, 0x80001230, 1), "flags change the bucket");
+}
+
 int main(void) {
+    t_hash();
     t_classify();
     if (test_vm_init(&vm, 0x80000000ull, 64ull << 20, 64, 1) != 0) { printf("init failed\n"); return 1; }
     hv_self = CPU;

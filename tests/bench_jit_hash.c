@@ -29,6 +29,16 @@ static void fill(uint32_t n, int shape, uint64_t *seed) {
             pa = pa0 + (uint64_t)((pg * 7) % 4096) * 0x4000 + (va & 0x3fff);
             flags = 0;
             user_blocks++;
+        } else if (shape == 3) { /* the same physical code mapped at 64 VAs 16 MiB apart (shared library / kernel alias / many processes): VA bits 24..29 differ, PA and offset equal */
+            uint32_t per = n / 64 ? n / 64 : 1, k = i % per, alias = (i / per) % 64;
+            va = 0x100000000ull + (uint64_t)alias * 0x1000000ull + (uint64_t)k * 8;
+            pa = pa0 + (uint64_t)k * 8;
+            flags = 0;
+        } else if (shape == 4) { /* 4 VAs 2 GiB apart (VA bits 31..32), and kernel/user halves of the same PA: high VA bits only */
+            uint32_t per = n / 8 ? n / 8 : 1, k = i % per, alias = (i / per) % 8;
+            va = (alias & 1 ? 0xfffffe0000000000ull : 0x100000000ull) + (uint64_t)(alias >> 1) * 0x80000000ull + (uint64_t)k * 8;
+            pa = pa0 + (uint64_t)k * 8;
+            flags = alias & 1 ? 1 : 0;
         } else { /* random */
             *seed ^= *seed << 13, *seed ^= *seed >> 7, *seed ^= *seed << 17;
             va = (*seed & 0xfffffffffffcull);
@@ -63,8 +73,8 @@ int main(int argc, char **argv) {
     pool = (HvBlock *)calloc(n, sizeof *pool);
     uint64_t seed = 88172645463325252ull;
     printf("block hash: %d buckets (%zu MiB of pointers)\n", HV_BLOCK_HASH, sizeof m->hash >> 20);
-    static const char *names[] = {"kernel text in order, 1-16 insns", "user pages, same offsets, many spaces", "random VA/PA/flags"};
-    for (int shape = 0; shape < 3; shape++) {
+    static const char *names[] = {"kernel text in order, 1-16 insns", "user pages, same offsets, many spaces", "random VA/PA/flags", "PA aliased at 64 VAs, 16 MiB apart", "PA aliased: VA bits 31-32, halves"};
+    for (int shape = 0; shape < 5; shape++) {
         fill(n, shape, &seed);
         stats(n, names[shape]);
         /* hit cost: look every block up through hv_block_find in an order unrelated to insertion (miss of the front cache) */

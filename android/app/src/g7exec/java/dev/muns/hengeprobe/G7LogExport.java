@@ -54,7 +54,7 @@ final class G7LogExport {
         return l;
     }
 
-    static final int PIC_MAX_FILES = 40; static final long PIC_MAX_BYTES = 48L << 20, INDEX_MAX_BYTES = 64L << 20;
+    static final int PIC_MAX_FILES = 40; static final long PIC_MAX_BYTES = 96L << 20, INDEX_MAX_BYTES = 64L << 20;
 
     /** The same run's SCREEN PICTURES and index.txt (coordinate / dependency / composite records) out of its GPU-dump folder, for the light combined ZIP: g7_frame_*.png (at most PIC_MAX_FILES, PIC_MAX_BYTES together,
      *  oldest names first) and index.txt (at most INDEX_MAX_BYTES; a larger one is left out and said so in picture-export-note.txt, never cut). The run is the one G7ExecDumpExport.belongsTo() ties to this VM log - never

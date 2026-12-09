@@ -226,9 +226,9 @@ static void display_diag(const uint8_t *px, uint32_t w, uint32_t h) {
    THREADS: the caller (the runner's frame pump, never a vCPU or the GPU thread) only copies the pixels (a memcpy, a few ms, a handful of times per run); the PNG encoding and the file write run on a
    short-lived worker thread. Stored deflate blocks, so no compression library is needed; written as .part and renamed, so a killed process never leaves a half file under the final name. */
 /* FRAME-FILES-BEGIN (tools/g7-frames-test.sh compiles exactly this region on its own) */
-#define FRAME_MAX_FILES 11   /* 6 before the boot-fb probe added two (first change, ~10 s), 8 before the g7-fb0 early observation added up to three */
+#define FRAME_MAX_FILES 16   /* 6 before the boot-fb probe added two (first change, ~10 s), 8 before the g7-fb0 early observation added up to three */
 #define FRAME_MAX_PX (4u << 20)
-#define FRAME_MAX_BYTES (80u << 20)
+#define FRAME_MAX_BYTES (128u << 20)
 #define FRAME_MAX_INFLIGHT 2
 static uint32_t png_crc_table[256];
 static void png_crc_init(void) {
@@ -295,6 +295,17 @@ static void *frame_worker(void *arg) {
     atomic_fetch_sub(&frame_inflight, 1);
     return NULL;
 }
+/* EARLY SERIES (diagnostic, only with the dump folder): the first seconds after the first PVG frame, where a window that moves is on screen only briefly. A frame is due at +0.5, +1, +2, +3 and +5 s after the first one;
+   one that is pixel-identical to the last SAVED early frame is skipped (its slot is spent, the log says so). Pure helpers here so tools/g7-frames-test.sh can test them. */
+#define EARLY_N 5
+static const double early_at[EARLY_N] = { 0.5, 1.0, 2.0, 3.0, 5.0 };
+static int early_due(double since, unsigned next) { return next < EARLY_N && since >= early_at[next]; }
+/* FNV-1a 64 over the visible pixels only (w*4 bytes of every row; padding after a row is not part of the picture). */
+static uint64_t frame_hash64(const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride) {
+    uint64_t v = 1469598103934665603ull;
+    for (uint32_t y = 0; y < h; y++) { const uint8_t *r = px + (size_t)y * stride; for (uint32_t i = 0; i < w * 4u; i++) { v ^= r[i]; v *= 1099511628211ull; } }
+    return v;
+}
 /* Starts one save. Returns 1 started, 0 not now (the writers are busy: the caller may try again), -1 never (no folder, or a bound reached: counted as spent by the caller). stride in bytes. */
 static int frame_save_async(const char *tag, const char *label, const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride) {
     const char *dir = getenv("LAGFX_ARM64_DUMP_DIR");
@@ -343,6 +354,17 @@ static void frame_pvg_series(const char *kind, const uint8_t *px, uint32_t w, ui
     snprintf(label, sizeof label, "%s(%u, +%.1fs)", kind, n, t - pvg_t0);
     int r = frame_save_async(tag, label, px, w, h, w * 4u);
     if (r != 0) pvg_next++;
+}
+/* Early frames: the file name carries the milliseconds since the first frame, the log line the CLOCK_MONOTONIC time and the swap count at the moment of the copy (the same clock as mono_ms in the capture index), so a picture can be tied to the draws around it. */
+static unsigned early_next; static uint64_t early_last; static int early_have;
+static void frame_early_series(const uint8_t *px, uint32_t w, uint32_t h, unsigned long long swaps) {
+    if (!pvg_t0 || !early_due(frame_mono() - pvg_t0, early_next)) return;
+    double t = frame_mono(); uint64_t hv = frame_hash64(px, w, h, w * 4u);
+    if (early_have && hv == early_last) { fprintf(stderr, "hengevm: display: early frame %u (+%.2fs mono=%.3f swap=%llu) identical to the last saved one: not saved\n", early_next, t - pvg_t0, t, swaps); early_next++; return; }
+    char tag[96], label[128]; snprintf(tag, sizeof tag, "pvg_surface_early_%u_t%04ums", early_next, (unsigned)((t - pvg_t0) * 1000.0));
+    snprintf(label, sizeof label, "pvg_surface(early %u, +%.2fs mono=%.3f swap=%llu)", early_next, t - pvg_t0, t, swaps);
+    int r = frame_save_async(tag, label, px, w, h, w * 4u);
+    if (r != 0) { early_next++; if (r == 1) { early_last = hv; early_have = 1; } }
 }
 static HvFbpState fbp;
 static int fbp_png_first_pending, fbp_png_10s_pending, fbp_caps_said, fbp_final_done;
@@ -561,6 +583,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
             display_diag(pvg_live_buf, sw, sh);
             pvg_last_w = sw; pvg_last_h = sh;
             frame_pvg_series("pvg_surface", pvg_live_buf, sw, sh);
+            frame_early_series(pvg_live_buf, sw, sh, surf_gen);
             surf_ok = 1, surf_w = sw, surf_h = sh;
         }
     }

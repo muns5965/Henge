@@ -34,9 +34,19 @@ int main(int argc, char **argv) {
     char path[700]; struct { const char *tag; } k[] = { {"small_37x23"}, {"big_1920x1080"} };
     for (int i = 0; i < 2; i++) { snprintf(path, sizeof path, "%s/g7_frame_%s.png", dir, k[i].tag); FILE *f = fopen(path, "rb"); check(k[i].tag, f != NULL); if (f) fclose(f); snprintf(path, sizeof path, "%s/g7_frame_%s.png.part", dir, k[i].tag); check("no .part file is left", access(path, F_OK) != 0); }
     int n = 2, last = 0;
-    for (int i = 0; i < 10; i++) { char t[32]; snprintf(t, sizeof t, "f%d", i); int q = frame_save_async(t, t, px, 8, 4, 32); if (q == 0) { hv_vm_frames_flush(); q = frame_save_async(t, t, px, 8, 4, 32); } if (q == 1) n++; if (q == -1) last = 1; hv_vm_frames_flush(); }
+    for (int i = 0; i < (int)FRAME_MAX_FILES + 4; i++) { char t[32]; snprintf(t, sizeof t, "f%d", i); int q = frame_save_async(t, t, px, 8, 4, 32); if (q == 0) { hv_vm_frames_flush(); q = frame_save_async(t, t, px, 8, 4, 32); } if (q == 1) n++; if (q == -1) last = 1; hv_vm_frames_flush(); }
     check("the file count is bounded (FRAME_MAX_FILES) and the next one is refused for good", n == FRAME_MAX_FILES && last == 1 && atomic_load(&frame_files) == FRAME_MAX_FILES);
     check("the byte budget is not over its bound", atomic_load(&frame_bytes) <= FRAME_MAX_BYTES);
+    /* early series: due times and the picture hash that suppresses a repeat */
+    check("early: nothing is due before +0.5 s", !early_due(0.0, 0) && !early_due(0.49, 0));
+    check("early: slots are due at +0.5, +1, +2, +3, +5 s and not before their own time", early_due(0.5, 0) && !early_due(0.9, 1) && early_due(1.0, 1) && early_due(2.0, 2) && !early_due(2.9, 3) && early_due(3.0, 3) && !early_due(4.9, 4) && early_due(5.0, 4));
+    check("early: after the last slot nothing is due, however late", !early_due(99.0, EARLY_N));
+    { uint8_t a1[8 * 4 * 4], a2[8 * 4 * 4]; memset(a1, 7, sizeof a1); memcpy(a2, a1, sizeof a1);
+      check("hash: identical pictures give the same hash", frame_hash64(a1, 8, 4, 32) == frame_hash64(a2, 8, 4, 32));
+      a2[5 * 4 + 2 * 32 + 1] ^= 1;
+      check("hash: one changed channel in one pixel changes it", frame_hash64(a1, 8, 4, 32) != frame_hash64(a2, 8, 4, 32));
+      uint8_t p1[(8 * 4 + 8) * 4], p2[(8 * 4 + 8) * 4]; memset(p1, 7, sizeof p1); memset(p2, 7, sizeof p2); memset(p2 + 8 * 4, 0x55, 8); for (int r = 1; r < 4; r++) memset(p2 + r * 40 + 32, 0x55, 8);
+      check("hash: bytes after the visible width of a row (stride padding) are not part of the picture", frame_hash64(p1, 8, 4, 40) == frame_hash64(p2, 8, 4, 40)); }
     printf(fails ? "G7FRAMES FAILED\n" : "G7FRAMES OK\n");
     return fails != 0;
 }

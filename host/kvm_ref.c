@@ -13,7 +13,7 @@
        and timer models are NOT used. Consequence: interrupts raised by HengeVM's devices (UART, virtio, PCIe MSI) are NOT delivered yet (needs KVM_IRQ_LINE / an irqfd
        from the device model's irq_line callback); the first boot stage (firmware to the point where it needs an interrupt) is what this can show today.
      - PSCI: in-kernel (KVM_ARM_VCPU_PSCI_0_2); a guest power-off arrives as KVM_EXIT_SYSTEM_EVENT.
-     - Vendor HVCs: forwarded to the device model's HVC hook through KVM_ARM_VM_SMCCC_FILTER when the kernel has it (placeholder id range, see forward_vendor_hvc).
+     - Vendor HVCs: forwarded to the device model's HVC hook through KVM_ARM_VM_SMCCC_FILTER when the kernel has it (default range = the vmapple PAC ids core/exception.c answers; --hvc-count 0 = off).
      - Breakpoints: not implemented (KVM_SET_GUEST_DEBUG is the equivalent; left out of the minimal path).
 
    hengevm-kvm --rom FILE --disk FILE --aux FILE --ecid N [--seed N] [--ram MB] [--log N] */
@@ -146,7 +146,7 @@ static void check_caps(void) {
 /* Apple vendor hypercalls: the guest's HVC with a vendor function id would be answered in kernel (SMCCC "not supported") unless forwarded. KVM_ARM_VM_SMCCC_FILTER
    (Linux 6.3+) forwards a range of function ids to user space as KVM_EXIT_HYPERCALL. The constants are the uapi values, defined here only when the build headers predate
    them. UNVERIFIED on a real kernel: the range below (SMCCC vendor-specific hypervisor service, 0xC6000000 base) is a placeholder for the ids the VMApple guest uses,
-   which are not known here; a kernel without the filter makes this a logged no-op. */
+   the default range is NOT assumed: it is exactly the vendor ids Henge's own HVC handler (core/exception.c, psci()) answers, 0xc1000000..0xc10000f0 (vmapple paravirtualized PAC). PSCI ids (0x84../0xc4..) are outside it and stay in the kernel. A kernel without the filter makes this a logged no-op. */
 #ifndef KVM_ARM_VM_SMCCC_CTRL
 #define KVM_ARM_VM_SMCCC_CTRL 0
 #define KVM_ARM_VM_SMCCC_FILTER 0
@@ -181,13 +181,14 @@ static void hypercall(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: hengevm-kvm --rom FILE --disk FILE --aux FILE --ecid N [--seed N] [--ram MB] [--log N]\n");
+    fprintf(stderr, "usage: hengevm-kvm --rom FILE --disk FILE --aux FILE --ecid N [--seed N] [--ram MB] [--hvc-base ID --hvc-count N] [--log N]\n");
     exit(2);
 }
 
 int main(int argc, char **argv) {
     const char *rom = NULL, *disk_path = NULL, *aux_path = NULL;
     uint64_t seed = 0, ecid = 0, ram_mb = 2048;
+    uint32_t hvc_base = 0xC1000000u, hvc_count = 0xF1u; /* VMAPPLE_PAC_* ids 0xc1000000..0xc10000f0, the ones core/exception.c psci() answers; --hvc-count 0 turns forwarding off */
     int log = 1;
     for (int i = 1; i < argc; i++) {
         if (i + 1 >= argc) usage();
@@ -197,6 +198,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ecid")) ecid = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--ram")) ram_mb = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--seed")) seed = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--hvc-base")) hvc_base = (uint32_t)strtoul(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--hvc-count")) hvc_count = (uint32_t)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--log")) log = atoi(argv[++i]);
         else usage();
     }
@@ -224,7 +227,7 @@ int main(int argc, char **argv) {
 
     check_caps();
     CHECK(vm_fd = ioctl(kvm_fd, KVM_CREATE_VM, 0));
-    forward_vendor_hvc(0xC6000000u, 0x1000u);
+    if (hvc_count) forward_vendor_hvc(hvc_base, hvc_count);
     map_ram();
     create_gic();
     CHECK(vcpu_fd = ioctl(vm_fd, KVM_CREATE_VCPU, 0));

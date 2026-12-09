@@ -2078,6 +2078,10 @@ static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_
         if (want > m->jit.capacity) want = m->jit.capacity;
         if (want < (size_t)hot + cold) want = (size_t)hot + cold;
         uint32_t *p = hv_jit_reserve(&m->jit, want);
+        if (!p && want > (size_t)hot + cold) { /* less than a whole chunk is left: take just this block's need rather than flush with the tail unused */
+            want = (size_t)hot + cold;
+            p = hv_jit_reserve(&m->jit, want);
+        }
         if (!p) {
             chunk.hot = NULL;
             return -1;

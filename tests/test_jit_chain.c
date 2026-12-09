@@ -233,7 +233,7 @@ static void t_region_full(void) {
     printf("   %d blocks (%.1f words each incl. 1 MB per-CPU chunk granularity), emit+place+publish %.2f us/block on this host; region used %.1f%%\n", made,
            (double)M->jit.used / made, (double)dt / 1e3 / made, 100.0 * (double)M->jit.used / (double)M->jit.limit);
     uint64_t flushes = M->stats.block_flushes, words0 = M->stats.flushed_words, used_raw = M->jit.used, lim = M->jit.limit;
-    CHECK(used_raw > lim, "hv_jit_reserve counts refused reservations in used (%zu > limit %llu words): the overshoot the flush accounting must clip", (size_t)used_raw, (unsigned long long)lim);
+    CHECK(used_raw <= lim, "hv_jit_reserve: a refused reservation leaves used inside the limit (%zu <= %llu words)", (size_t)used_raw, (unsigned long long)lim);
     __atomic_store_n(&M->flush_pending, 0, __ATOMIC_SEQ_CST);
     pthread_mutex_lock(&M->tr_mu);
     hv_flush_blocks(M);

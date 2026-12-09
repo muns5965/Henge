@@ -212,6 +212,11 @@ test-input-inject: tests/test_input_inject.c host/input_inject.c host/input_inje
 	$(B)/test_input_inject
 .PHONY: test-input-inject
 
+test-jit-reserve: tests/test_jit_reserve.c host/jit_region.c host/jit_region.h | $(B)
+	$(CC) $(CFLAGS) -Ihost tests/test_jit_reserve.c host/jit_region.c -o $(B)/test_jit_reserve -lpthread
+	$(B)/test_jit_reserve
+.PHONY: test-jit-reserve
+
 test-pointer-overlay: tests/test_pointer_overlay.c host/pointer_overlay.h | $(B)
 	$(CC) $(CFLAGS) tests/test_pointer_overlay.c -o $(B)/test_pointer_overlay
 	$(B)/test_pointer_overlay

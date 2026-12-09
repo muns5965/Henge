@@ -3094,3 +3094,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: tools/g7-frames-test.sh에 6건 추가(시각별 due 판정, 마지막 슬롯 이후, 해시 동일/한 채널 변경/stride 패딩 제외) + 기존 상한 시험을 상한값 연동으로 수정. 변이 2종(due 시각 0.4초 앞당김, 해시가 패딩 포함) 모두 의도한 단언에서 실패. host/vm.c 전체 구문 확인.
 - 미검증: 실제 Y700에서의 저장(실행 중 pump 주기·writer 점유로 슬롯이 밀리는지), 이른 프레임이 이동 순간을 잡는지.
 - 미구현: 모든 draw의 좌표만 담는 가벼운 기록(예산 무관), Surface 생성/재생성 로그, 게스트 논리 해상도 관측, 의존성 기반 승격.
+
+## 405. 모든 Draw의 좌표 기록(cap_coord_lite), 고정 SHA e10e5c4
+- 목적: 좌표 이동이 일어난 초기 Draw를 데이터 캡처의 바이트·exec·Draw 예산과 무관하게 남긴다. 이전 전체 실행 자료에서 이동 의심 구간의 scissor (348,201)이 좌표 전용 기록에 없었던 문제(그 기록은 이름 붙은 pass와 포커스 pass만 대상)에 대한 대응이다. 원인 확정이 아니라 자료 확보 수단이다.
+- 구현(lagfx 제품 코드, e10e5c4): 데이터 캡처에서 선택되지 않은 Draw도 한 줄짜리 좌표 기록을 남긴다(blob 없음). 내용: 게스트 viewport/scissor, Vulkan에 실제 전달된 viewport/scissor와 상태, 렌더 타깃 크기, Swap 수, CLOCK_MONOTONIC ms(cap_draw_coord의 mono_ms와 같은 시계), exec 번호. 직전 Draw와 좌표가 같고 같은 Swap이면 합치고(repeat=N), 처음 LAGFX_ARM64_DUMP_COORD_MAX(기본 8000)개를 보존하며 넘친 개수는 summary에 센다. 끄기: LAGFX_ARM64_DUMP_COORD=0. index.txt에 `cap_coord_lite`와 `cap_coord_lite_summary`로 기록되고 런 종료 시 마지막 기록까지 쓴다.
+- 시험: 제품 경로(arm64-capture-unit) test_coord_lite — 데이터 상한 1로 선택되지 않은 Draw 4개에서 좌표 3종의 기록 3건과 합쳐진 repeat=2, 상한 2에서 처음 2건 보존과 dropped_after_max=1. 변이 3종(선택 안 된 Draw 기록 제거, 병합 제거, 처음 대신 나중 보존) 모두 의도한 단언에서 실패. 전체 meson 시험 성공 331 / 예상 실패 22 / 건너뜀 6 / 실패 0(이전과 같은 수). 기존 동기·비동기 index 비교는 시간 의존 cap_coord_lite 줄을 제외하도록 정규화.
+- 미검증: 실제 기기에서 기록 수(8000 안에 이동 시점이 들어가는지), 성능 영향(Draw마다 viewport 변환 1회 + 잠금 1회; 측정 안 함), 1.4 MB 안팎의 index.txt 증가.
+- Henge: LAGFX_SHA를 e10e5c45c54dd795987f6fad2fe3d2e4162bccc5로 갱신(이른 프레임 구간과 함께 한 APK에 들어간다).

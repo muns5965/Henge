@@ -210,14 +210,16 @@ static void run_slot_test(const lit_t *l, double secs) {
    Without it the probe falls back to a RE-IMPLEMENTATION of the same two stores and says so. */
 #ifdef LITMUS_REAL_GLUE
 #include <stdbool.h>
+#include <stdatomic.h>
 #include "hv_wbguard.h"
+#include "hv_lockstat.h"   /* the real hv_lk_env_flag() the extracted pvg_wb_diff() reads (G7_LAGFX_WB_DIFF, default OFF: the probe measures the plain store path) */
 typedef struct HvMachine { uint8_t *ram; uint64_t size; } HvMachine;
-typedef struct HvPvgLagfx { HvMachine *m; HvWbGuard *wbg; } HvPvgLagfx;
+typedef struct HvPvgLagfx { HvMachine *m; HvWbGuard *wbg; atomic_ullong st_wbd_calls, st_wbd_bytes, st_wbd_skipped; } HvPvgLagfx;
 static uint64_t g_dma_calls;
 void *hv_phys_ptr(HvMachine *m, uint64_t pa, uint64_t len) { return (m->ram && pa + len <= m->size) ? m->ram + pa : NULL; }
 __attribute__((noinline)) void hv_dma_written(HvMachine *m, uint64_t pa, uint64_t len) { (void)m; (void)pa; (void)len; __atomic_fetch_add(&g_dma_calls, 1, __ATOMIC_RELAXED); }
 #include "glue_extract.inc"
-static HvMachine g_mach; static HvPvgLagfx g_glue = { &g_mach, NULL };
+static HvMachine g_mach; static HvPvgLagfx g_glue = { &g_mach, NULL, 0, 0, 0 };
 #define GLUE_MODE "REAL (cb_write_memory text extracted from devices/pvg_lagfx.c)"
 #else
 #define GLUE_MODE "REIMPLEMENTED (same stores, not the real file)"

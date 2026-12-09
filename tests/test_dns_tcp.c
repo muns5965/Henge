@@ -162,6 +162,26 @@ int main(int argc, char **argv) {
         n = framed(m, 0x9000 + k, "localhost", 1, 1); tx(port, cs, sn, F_ACK | F_PSH, m, n); msgn = 0; got = collect(&ml, &msg, 4000); if (got == 1 && r16(msg) == 0x9000 + k) served++; drain(); }
       CHECK(served == 20, "20 sequential connections through 16 slots: all served (%d)", served); }
 
+    /* 10b. hardening: a repeated SYN gets the same SYN-ACK; a repeated query segment (our answer was lost) gets the answer again; a bad length frame is reset */
+    { drain(); uint32_t isn = 20000; tx(42001, isn, 0, F_SYN, NULL, 0); const Cap *a = next(1000); Seg sa = a ? parse(a) : (Seg){0};
+      tx(42001, isn, 0, F_SYN, NULL, 0); const Cap *b = next(1000); Seg sb = b ? parse(b) : (Seg){0};
+      CHECK(a && b && sa.ok && sb.ok && sa.seq == sb.seq && sb.flags == (F_SYN | F_ACK) && sb.ack == isn + 1, "a repeated SYN is answered with the same SYN-ACK (same ISN)");
+      uint32_t cs = isn + 1, sn = sa.seq + 1; tx(42001, cs, sn, F_ACK, NULL, 0);
+      n = framed(m, 0xb001, "localhost", 1, 1); tx(42001, cs, sn, F_ACK | F_PSH, m, n); msgn = 0; exp_seq = sn; got = collect(&ml, &msg, 4000);
+      CHECK(got == 1 && r16(msg) == 0xb001, "query answered"); unsigned first_id = got == 1 ? r16(msg) : 0; (void)first_id; drain();
+      /* the guest never acknowledged the answer and repeats its query segment: the same answer bytes again, from the same sequence number, and the query is not run twice */
+      msgn = 0; exp_seq = 0; tx(42001, cs, sn, F_ACK | F_PSH, m, n); got = collect(&ml, &msg, 3000);
+      CHECK(got == 1 && r16(msg) == 0xb001 && last_seq_end == sn + 2 + ml, "a repeated query segment: the unacknowledged answer is sent again from the same sequence number"); drain(); msgn = 0;
+      CHECK(next(300) == NULL, "...and nothing further (the query was not answered twice)");
+      /* bad length frame: shorter than a DNS header, then longer than a query may be */
+      uint8_t bad[4] = { 0, 3, 1, 2 }; tx(42001, cs + n, sn + 2 + ml, F_ACK | F_PSH, bad, 4); c = next(500); if (c && !(parse(c).flags & F_RST)) c = next(500); s = c ? parse(c) : (Seg){0};
+      CHECK(c && s.ok && (s.flags & F_RST), "a length prefix below a DNS header: RST");
+      cseq = handshake(42002, 30000, &snext); uint8_t big[2] = { 0x10, 0 }; tx(42002, cseq, snext, F_ACK | F_PSH, big, 2); c = next(500); if (c && !(parse(c).flags & F_RST)) c = next(500); s = c ? parse(c) : (Seg){0};
+      CHECK(c && s.ok && (s.flags & F_RST), "a length prefix beyond a query's size: RST"); }
+    /* 10c. the guest resets while its query is in the resolver: nothing is sent afterwards, nothing breaks */
+    { cseq = handshake(42003, 40000, &snext); n = framed(m, 0xc001, "localhost", 1, 1); tx(42003, cseq, snext, F_ACK | F_PSH, m, n); tx(42003, cseq + n, snext, F_RST, NULL, 0); drain();
+      c = next(600); int late = 0; while (c) { Seg z = parse(c); if (z.pn) late = 1; c = next(100); } CHECK(!late, "RST while the lookup runs: the answer is dropped, not sent to a dead connection"); }
+
     /* 11. UDP is unchanged */
     { uint8_t f[14 + 20 + 8 + 64]; memset(f, 0, sizeof f); memcpy(f, OMAC, 6); memcpy(f + 6, GMAC, 6); f[12] = 8; uint8_t *ip = f + 14; unsigned q = build_q(ip + 28, 0xa1a1, "localhost", 1, 1);
       ip[0] = 0x45; w16(ip + 2, 28 + q); ip[8] = 64; ip[9] = 17; ip[12] = 10; ip[14] = 2; ip[15] = 15; ip[16] = 10; ip[18] = 2; ip[19] = 3; w16(ip + 20, 50000); w16(ip + 22, 53); w16(ip + 24, 8 + q);

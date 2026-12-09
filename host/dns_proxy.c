@@ -367,18 +367,23 @@ static int take_udp(const uint8_t *p, uint32_t len, HvDnsSend send, int tcp_slot
 
 /* ---- DNS over TCP/53 ----
    libslirp reads /etc/resolv.conf to answer TCP queries for 10.0.2.3, and Android has none; guestfwd on 10.0.2.3:53 is refused (libslirp 4.7.0: slirp_add_unix returns -1, and newer libslirp
-   keeps refusing it while its DNS is on). So the TCP side of 10.0.2.3:53 is ended here, in front of libslirp: a minimal server TCP (handshake, in-order data, FIN, RST) with the 2-byte length
-   framing, each message through the same lookup as a UDP query. Not a general TCP: no retransmission (the link is a virtual wire), no window handling (answers are a few KB), at most
-   TCP_MAX_CONN connections, idle ones dropped after TCP_IDLE_MS. HV_DNS_TCP=0 hands TCP/53 back to libslirp as before. */
+   keeps refusing it while its DNS is on). So the TCP side of 10.0.2.3:53 is ended here, in front of libslirp: a small server TCP with the 2-byte length framing, each message through the same
+   lookup as a UDP query. On by default; HV_DNS_TCP=0 hands TCP/53 back to libslirp as before.
+   What it is: handshake (a repeated SYN is answered with the same SYN-ACK), in-order data with ACKs, the guest's window honoured, sequence arithmetic modulo 2^32, FIN/RST, answers kept until
+   acknowledged and sent again when the guest shows it missed them (a repeated segment of ours it already has, or a duplicate ACK), at most TCP_MAX_CONN connections (the least recently used
+   goes), idle ones dropped after TCP_IDLE_MS. What it is not: there is no timer thread, so a lost answer is resent only when the guest speaks again (a TCP client does: it retransmits its query);
+   no congestion control, no SACK, no window scaling (none is offered), no urgent data. */
 #define TCP_MAX_CONN 16
 #define TCP_IDLE_MS 30000
 #define TCP_MSS 1400
+#define TCP_OUT_MAX 8192
 typedef struct {
-    int used, gen, pending, fin_rcvd;
+    int used, gen, pending, fin_rcvd, est;
     uint8_t gmac[6], omac[6], gip[4];
     uint16_t gport;
-    uint32_t snd_nxt, rcv_nxt, nbuf;
+    uint32_t isn, snd_una, rcv_nxt, nbuf, out_len, sent, wnd;   /* out[0..out_len) starts at snd_una; out[0..sent) has been sent, the rest waits for window */
     uint8_t buf[2 + MAX_QUERY];
+    uint8_t out[TCP_OUT_MAX];
     int64_t last;
     HvDnsSend send;
 } TcpConn;
@@ -389,6 +394,7 @@ static int tcp_gen_ctr;
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v; }
+static int32_t seqdiff(uint32_t a, uint32_t b) { return (int32_t)(a - b); }   /* a - b modulo 2^32, signed: the order of two sequence numbers */
 
 static uint16_t tcp_checksum(const uint8_t *ip, const uint8_t *seg, uint32_t n) {
     uint32_t s = 0;
@@ -429,46 +435,60 @@ static void tcp_emit(TcpConn *c, uint8_t flags, uint32_t seq, uint32_t ack, cons
 #define F_PSH 0x08
 #define F_ACK 0x10
 
-static void tcp_close(TcpConn *c) { c->used = 0; c->pending = 0; }
+static void tcp_close(TcpConn *c) { c->used = 0; c->pending = 0; c->out_len = c->sent = 0; }
 
-/* The answer to one query on its connection, length-prefixed, in segments. */
+/* What is waiting in out[], as far as the guest's window and the MSS allow. */
+static void tcp_pump(TcpConn *c) {
+    while (c->sent < c->out_len) {
+        int32_t room = (int32_t)c->wnd - (int32_t)c->sent;
+        if (room <= 0) return;   /* zero window: wait for the guest to open it */
+        uint32_t k = c->out_len - c->sent;
+        if (k > TCP_MSS) k = TCP_MSS;
+        if (k > (uint32_t)room) k = (uint32_t)room;
+        tcp_emit(c, F_ACK | F_PSH, c->snd_una + c->sent, c->rcv_nxt, c->out + c->sent, k, 0);
+        c->sent += k;
+    }
+}
+
+/* All our data acknowledged and the guest has said goodbye (and no lookup is still running): say ours and let the connection go. */
+static void tcp_maybe_fin(TcpConn *c) {
+    if (c->used && c->fin_rcvd && c->pending == 0 && c->out_len == 0) { tcp_emit(c, F_FIN | F_ACK, c->snd_una, c->rcv_nxt, NULL, 0, 0); tcp_close(c); }
+}
+
+/* The answer to one query on its connection, length-prefixed, queued and sent. */
 static void tcp_deliver(const Query *q, const uint8_t *dns, uint32_t n) {
     pthread_mutex_lock(&tcp_mu);
     TcpConn *c = &tcp_conns[q->tcp - 1];
     if (c->used && c->gen == q->tcp_gen) {
-        uint8_t *m = malloc(2 + (size_t)n);
-        if (m) {
-            wr16(m, n), memcpy(m + 2, dns, n);
-            for (uint32_t off = 0; off < 2 + n;) {
-                uint32_t k = 2 + n - off; if (k > TCP_MSS) k = TCP_MSS;
-                tcp_emit(c, F_ACK | F_PSH, c->snd_nxt, c->rcv_nxt, m + off, k, 0);
-                c->snd_nxt += k, off += k;
-            }
-            free(m);
-        }
         if (c->pending > 0) c->pending--;
-        if (c->fin_rcvd && c->pending == 0) { tcp_emit(c, F_FIN | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); }
+        if (c->out_len + 2 + n > TCP_OUT_MAX) { tcp_emit(c, F_RST | F_ACK, c->snd_una + c->sent, c->rcv_nxt, NULL, 0, 0); tcp_close(c); }   /* a guest that never takes its answers */
+        else {
+            wr16(c->out + c->out_len, n), memcpy(c->out + c->out_len + 2, dns, n);
+            c->out_len += 2 + n;
+            tcp_pump(c);
+            tcp_maybe_fin(c);
+        }
     }
     pthread_mutex_unlock(&tcp_mu);
 }
 
-/* A query this cannot answer (a type or class not taken): SERVFAIL on the connection, never a hand-back to libslirp. */
+/* A query this cannot answer (a type or class not taken): SERVFAIL on the connection, never a hand-back to libslirp. Under tcp_mu. */
 static void tcp_servfail(TcpConn *c, const uint8_t *msg, uint32_t mlen) {
     uint8_t r[2 + 12];
-    if (mlen < 12) return;
+    if (mlen < 12 || c->out_len + 14 > TCP_OUT_MAX) return;
     wr16(r, 12);
     memcpy(r + 2, msg, 12);
     r[4] = (uint8_t)(0x80 | (msg[2] & 0x79)), r[5] = (uint8_t)(0x80 | 2);
     memset(r + 6, 0, 8);   /* no question or answers echoed: counts zero */
-    tcp_emit(c, F_ACK | F_PSH, c->snd_nxt, c->rcv_nxt, r, 14, 0);
-    c->snd_nxt += 14;
+    memcpy(c->out + c->out_len, r, 14), c->out_len += 14;
+    tcp_pump(c);
 }
 
 /* Under tcp_mu: the complete messages in the connection's buffer become queries. */
 static void tcp_messages(TcpConn *c, int slot) {
     while (c->used && c->nbuf >= 2) {
         uint32_t mlen = rd16(c->buf);
-        if (mlen < 12 || mlen > MAX_QUERY) { tcp_emit(c, F_RST | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); return; }
+        if (mlen < 12 || mlen > MAX_QUERY) { tcp_emit(c, F_RST | F_ACK, c->snd_una + c->sent, c->rcv_nxt, NULL, 0, 0); tcp_close(c); return; }
         if (c->nbuf < 2 + mlen) return;
         uint8_t fr[14 + 20 + 8 + MAX_QUERY];
         memset(fr, 0, 14 + 28);
@@ -499,32 +519,37 @@ static int tcp_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
     uint32_t thl = (uint32_t)(t[12] >> 4) * 4;
     if (thl < 20 || ihl + thl > iplen || rd16(t + 2) != 53) return 0;
     uint8_t fl = t[13];
-    uint32_t seq = rd32(t + 4), ack = rd32(t + 8), pn = iplen - ihl - thl;
+    uint32_t seq = rd32(t + 4), ack = rd32(t + 8), pn = iplen - ihl - thl, wnd = rd16(t + 14);
     const uint8_t *pl = t + thl;
     uint16_t gport = rd16(t);
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     pthread_mutex_lock(&tcp_mu);
-    int slot = -1, freeslot = -1, oldest = 0;
+    int slot = -1, freeslot = -1, oldest = -1;
     for (int i = 0; i < TCP_MAX_CONN; i++) {
         TcpConn *c = &tcp_conns[i];
         if (c->used && now - c->last > TCP_IDLE_MS) tcp_close(c);
         if (c->used && c->gport == gport && !memcmp(c->gip, ip + 12, 4)) slot = i;
         if (!c->used && freeslot < 0) freeslot = i;
-        if (c->used && c->last < tcp_conns[oldest].last) oldest = i;
+        if (c->used && (oldest < 0 || c->last < tcp_conns[oldest].last)) oldest = i;
     }
     if (fl & F_RST) { if (slot >= 0) tcp_close(&tcp_conns[slot]); goto done; }
     if ((fl & F_SYN) && !(fl & F_ACK)) {
-        if (slot < 0) slot = freeslot >= 0 ? freeslot : oldest;
+        if (slot >= 0 && seq + 1 == tcp_conns[slot].rcv_nxt - (tcp_conns[slot].est ? 0 : 0) && !tcp_conns[slot].est) {
+            /* the same SYN again (our SYN-ACK did not arrive): the same SYN-ACK */
+            TcpConn *c = &tcp_conns[slot]; c->last = now;
+            tcp_emit(c, F_SYN | F_ACK, c->isn, c->rcv_nxt, NULL, 0, TCP_MSS);
+            goto done;
+        }
+        if (slot < 0) slot = freeslot >= 0 ? freeslot : oldest;   /* oldest is valid when there is no free slot */
         TcpConn *c = &tcp_conns[slot];
         memset(c, 0, sizeof *c);
-        c->used = 1, c->gen = ++tcp_gen_ctr, c->gport = gport, c->send = send, c->last = now;
+        c->used = 1, c->gen = ++tcp_gen_ctr, c->gport = gport, c->send = send, c->last = now, c->wnd = wnd;
         memcpy(c->gip, ip + 12, 4), memcpy(c->gmac, p + 6, 6), memcpy(c->omac, p, 6);
         c->rcv_nxt = seq + 1;
         tcp_isn += 64007u;
-        c->snd_nxt = tcp_isn;
-        tcp_emit(c, F_SYN | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, TCP_MSS);
-        c->snd_nxt++;
+        c->isn = tcp_isn, c->snd_una = tcp_isn + 1;
+        tcp_emit(c, F_SYN | F_ACK, c->isn, c->rcv_nxt, NULL, 0, TCP_MSS);
         goto done;
     }
     if (slot < 0) {   /* no such connection: data gets a reset, a bare ACK / FIN is let go */
@@ -538,16 +563,28 @@ static int tcp_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
     {
         TcpConn *c = &tcp_conns[slot];
         c->last = now;
-        int ackit = 0;
+        int ackit = 0, resend = 0;
+        if (fl & F_ACK) {
+            int32_t d = seqdiff(ack, c->snd_una);
+            if (!c->est && ack == c->isn + 1) c->est = 1;
+            if (d > 0 && (uint32_t)d <= c->sent) {   /* new data acknowledged: forget it */
+                memmove(c->out, c->out + d, c->out_len - (uint32_t)d);
+                c->out_len -= (uint32_t)d, c->sent -= (uint32_t)d, c->snd_una += (uint32_t)d;
+            } else if (d == 0 && !pn && !(fl & (F_FIN | F_SYN)) && c->sent > 0 && wnd == c->wnd) resend = 1;   /* a duplicate ACK: the guest is missing something */
+            c->wnd = wnd;
+        }
         if (pn) {
-            if (seq == c->rcv_nxt && c->nbuf + pn <= sizeof c->buf) { memcpy(c->buf + c->nbuf, pl, pn); c->nbuf += pn; c->rcv_nxt += pn; ackit = 1; }
-            else if (seq == c->rcv_nxt) { tcp_emit(c, F_RST | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); goto done; }   /* more than a query can be */
-            else ackit = 1;   /* out of order or a repeat: say what is expected */
+            int32_t gap = seqdiff(seq, c->rcv_nxt);
+            if (gap == 0 && c->nbuf + pn <= sizeof c->buf) { memcpy(c->buf + c->nbuf, pl, pn); c->nbuf += pn; c->rcv_nxt += pn; ackit = 1; }
+            else if (gap == 0) { tcp_emit(c, F_RST | F_ACK, c->snd_una + c->sent, c->rcv_nxt, NULL, 0, 0); tcp_close(c); goto done; }   /* more than a query can be */
+            else { ackit = 1; if (gap < 0) resend = 1; }   /* a repeat of what we have (so it has not seen our answer), or a gap: say what is expected */
         }
         if ((fl & F_FIN) && seq + pn == c->rcv_nxt && !c->fin_rcvd) { c->rcv_nxt++, c->fin_rcvd = 1, ackit = 1; }
-        if (ackit) tcp_emit(c, F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0);
+        if (resend && c->sent > 0) c->sent = 0;   /* send from the first unacknowledged byte again */
+        if (ackit) tcp_emit(c, F_ACK, c->snd_una + c->sent, c->rcv_nxt, NULL, 0, 0);
         if (pn) tcp_messages(c, slot);
-        if (c->used && c->fin_rcvd && c->pending == 0) { tcp_emit(c, F_FIN | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); }
+        if (c->used) tcp_pump(c);
+        tcp_maybe_fin(c);
     }
 done:
     pthread_mutex_unlock(&tcp_mu);

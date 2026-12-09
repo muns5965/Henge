@@ -84,6 +84,16 @@ final class G7LogExport {
         return l;
     }
 
+    /** The note that names every picture/index.txt left out (or why there are none), as a small file in `dir` (the app cache) so it travels in the ZIP as picture-export-note.txt; null when there is nothing to say or it cannot be written. */
+    static Item noteItem(File dir, List<String> notes) {
+        if (notes == null || notes.isEmpty() || dir == null) return null;
+        try {
+            File nf = new File(dir, "picture-export-note.txt");
+            Files.write(nf.toPath(), String.join("\n", notes).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return new Item("picture-export-note.txt", nf, nf.length());
+        } catch (IOException e) { return null; }
+    }
+
     /** Raw copy of one file (first `limit` bytes). Returns the bytes written. */
     static long writeTxt(Item it, OutputStream out, Progress p) throws IOException {
         long[] done = { 0 };

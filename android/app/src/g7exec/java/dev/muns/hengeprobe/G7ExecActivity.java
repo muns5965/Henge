@@ -210,7 +210,7 @@ public class G7ExecActivity extends Activity {
             if (cb == null || nm == null) { status.setText("한 ZIP으로 내보낼 복제본 부팅 로그(g7_cboot_<번호>.txt)가 없습니다."); return; }
             List<G7LogExport.Item> items = G7LogExport.combinedItems(cb, lg, new File(getFilesDir(), "g7_perf_" + nm.substring("g7_run_".length(), nm.length() - 4)));
             { java.util.ArrayList<String> pn = new java.util.ArrayList<>(); items.addAll(G7LogExport.runPictureItems(dumpRoot(), cb, pn));   // the same run's screen pictures + index.txt (no resource blobs)
-              if (!pn.isEmpty()) { try { File nf = new File(getCacheDir(), "picture-export-note.txt"); java.nio.file.Files.write(nf.toPath(), String.join("\n", pn).getBytes(java.nio.charset.StandardCharsets.UTF_8)); items.add(G7LogExport.snapshot(nf)); } catch (java.io.IOException ignored) { } } }
+              G7LogExport.Item noteIt = G7LogExport.noteItem(getCacheDir(), pn); if (noteIt != null) items.add(noteIt); }
             chooseLogExport(items, "부팅+GPU 로그(" + items.size() + "개 파일" + (lg == null ? ", GPU 로그 없음" : "") + ")", true);
         });
         cbDump = new Button(this); cbDump.setText("실행 자료 내보내기(VM·GPU 로그 + GPU 덤프 + 분석 번들, 최신 실행 기본)"); root.addView(cbDump);

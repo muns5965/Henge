@@ -3085,3 +3085,4 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 구현: G7LogExport.runPictureItems — 가벼운 ZIP에 같은 실행(G7ExecDumpExport.belongsTo)의 g7_frame_*.png(최대 40개·48 MiB)와 index.txt(최대 64 MiB, 초과 시 자르지 않고 제외하며 picture-export-note.txt에 기록)를 추가. 리소스 Blob은 계속 제외. 다른 실행의 그림은 쓰지 않는다. 버튼 문구 갱신.
 - 시험: tests/java/G7LogExportTest 3건 추가(같은 실행의 PNG 2개+index.txt만 포함·blob·다른 실행 제외, 덤프 폴더 없는 VM 로그는 빈 목록과 사유, 개수 상한과 제외 기록). 변이(실행 매칭 제거) -> "다른 실행 것을 쓰지 않는다" 시험이 실패. 앱 화면과 실제 ZIP 저장은 기기 시험 전.
 - 미구현: Surface 생성/재생성 로그, 게스트 display 정보, g7-gpu-hold/g7-clock이 TXT에 없는 이유 확인, 비동기 큐 통계(prio_admitted 등)의 로그 내보내기 포함, 1600x900 시험 결과 반영.
+- CI 결과(run 48428782347, ecc70fc6): "소스 규칙" 단계가 실패 — 활동(Activity)은 파일을 쓰면 안 된다는 규칙(check-g7exec-launcher-source.sh)에 내가 활동에 넣은 안내 파일 쓰기가 걸림. 쓰기를 G7LogExport.noteItem으로 옮기고 시험 1건 추가. 이번에는 CI의 같은 단계 스크립트(launcher-source, runner-stdout, launcher-test, log-export, diag, mem, tssdiag, watch, clone-dir)를 push 전에 로컬에서 모두 돌려 통과를 확인했다(전에는 생략한 내 누락).

@@ -84,6 +84,8 @@ public class G7LogExportTest {
         for (int i = 0; i < G7LogExport.PIC_MAX_FILES + 3; i++) write(new File(picMine, String.format("g7_frame_x%03d.png", i)), pattern(10, i));
         java.util.ArrayList<String> picNote3 = new java.util.ArrayList<>(); int picCnt = 0; for (G7LogExport.Item it : G7LogExport.runPictureItems(picRoot, cb, picNote3)) if (it.entry.endsWith(".png")) picCnt++;
         check("pictures: the file-count limit holds and every picture left out is named in the note", picCnt == G7LogExport.PIC_MAX_FILES && picNote3.size() == (2 + G7LogExport.PIC_MAX_FILES + 3) - G7LogExport.PIC_MAX_FILES);
+        G7LogExport.Item noteIt = G7LogExport.noteItem(d, Arrays.asList("a", "b"));
+        check("note item: named picture-export-note.txt, holds every line; nothing to say gives no item", noteIt != null && noteIt.entry.equals("picture-export-note.txt") && new String(Files.readAllBytes(noteIt.file.toPath()), "UTF-8").equals("a\nb") && G7LogExport.noteItem(d, new java.util.ArrayList<String>()) == null);
         // 9) streaming: a 300 MB file is exported with a small heap (the JVM runs with -Xmx64m)
         if (Runtime.getRuntime().maxMemory() <= 80L << 20) {
             File huge = new File(d, "g7_lagfx_1796817826841.txt");

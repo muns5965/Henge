@@ -13,6 +13,7 @@
        and timer models are NOT used. Consequence: interrupts raised by HengeVM's devices (UART, virtio, PCIe MSI) are NOT delivered yet (needs KVM_IRQ_LINE / an irqfd
        from the device model's irq_line callback); the first boot stage (firmware to the point where it needs an interrupt) is what this can show today.
      - PSCI: in-kernel (KVM_ARM_VCPU_PSCI_0_2); a guest power-off arrives as KVM_EXIT_SYSTEM_EVENT.
+     - Vendor HVCs: forwarded to the device model's HVC hook through KVM_ARM_VM_SMCCC_FILTER when the kernel has it (placeholder id range, see forward_vendor_hvc).
      - Breakpoints: not implemented (KVM_SET_GUEST_DEBUG is the equivalent; left out of the minimal path).
 
    hengevm-kvm --rom FILE --disk FILE --aux FILE --ecid N [--seed N] [--ram MB] [--log N] */
@@ -34,6 +35,7 @@ int main(void) {
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "exception.h"
 #include "machine.h"
 #include "vmapple.h"
 
@@ -123,6 +125,61 @@ static void mmio(void) {
     }
 }
 
+
+/* Capabilities this executor relies on; printed (and fatal when a hard requirement is missing) so a failed run on a new kernel says why. */
+static void check_caps(void) {
+    struct { int cap; const char *name; int need; } c[] = {
+        {KVM_CAP_USER_MEMORY, "KVM_CAP_USER_MEMORY", 1},       {KVM_CAP_ARM_PSCI_0_2, "KVM_CAP_ARM_PSCI_0_2", 1},
+        {KVM_CAP_ONE_REG, "KVM_CAP_ONE_REG", 1},               {KVM_CAP_ARM_VM_IPA_SIZE, "KVM_CAP_ARM_VM_IPA_SIZE", 0},
+        {KVM_CAP_MAX_VCPUS, "KVM_CAP_MAX_VCPUS", 0},           {KVM_CAP_IRQFD, "KVM_CAP_IRQFD", 0},
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+        int v = ioctl(kvm_fd, KVM_CHECK_EXTENSION, c[i].cap);
+        if (m.log) fprintf(stderr, "hengevm-kvm: %s = %d\n", c[i].name, v);
+        if (c[i].need && v <= 0) {
+            fprintf(stderr, "hengevm-kvm: required capability %s missing\n", c[i].name);
+            exit(1);
+        }
+    }
+}
+
+/* Apple vendor hypercalls: the guest's HVC with a vendor function id would be answered in kernel (SMCCC "not supported") unless forwarded. KVM_ARM_VM_SMCCC_FILTER
+   (Linux 6.3+) forwards a range of function ids to user space as KVM_EXIT_HYPERCALL. The constants are the uapi values, defined here only when the build headers predate
+   them. UNVERIFIED on a real kernel: the range below (SMCCC vendor-specific hypervisor service, 0xC6000000 base) is a placeholder for the ids the VMApple guest uses,
+   which are not known here; a kernel without the filter makes this a logged no-op. */
+#ifndef KVM_ARM_VM_SMCCC_CTRL
+#define KVM_ARM_VM_SMCCC_CTRL 0
+#define KVM_ARM_VM_SMCCC_FILTER 0
+struct kvm_smccc_filter {
+    uint32_t base;
+    uint32_t nr_functions;
+    uint8_t action;
+    uint8_t pad[15];
+};
+#define KVM_SMCCC_FILTER_FWD_TO_USER 2
+#endif
+static int g_fwd_hvc;
+static void forward_vendor_hvc(uint32_t base, uint32_t count) {
+    struct kvm_smccc_filter f;
+    memset(&f, 0, sizeof f);
+    f.base = base;
+    f.nr_functions = count;
+    f.action = KVM_SMCCC_FILTER_FWD_TO_USER;
+    struct kvm_device_attr a = {.group = KVM_ARM_VM_SMCCC_CTRL, .attr = KVM_ARM_VM_SMCCC_FILTER, .addr = (uint64_t)(uintptr_t)&f};
+    if (ioctl(vm_fd, KVM_SET_DEVICE_ATTR, &a) < 0) {
+        fprintf(stderr, "hengevm-kvm: SMCCC filter not available (%s): vendor HVCs will be answered by the kernel\n", strerror(errno));
+        return;
+    }
+    g_fwd_hvc = 1;
+}
+
+/* A forwarded HVC: function id and arguments are x0..x6 (SMCCC); answer through the same device-model hook hvf_ref.c uses, results go back in x0..x3. */
+static void hypercall(void) {
+    for (int i = 0; i < 7; i++) cpu.x[i] = get_reg(CORE_REG(regs.regs[i]));
+    hv_exception_insn(&cpu, 0xd4000002, 0); /* HVC #0 */
+    for (int i = 0; i < 4; i++) set_reg(CORE_REG(regs.regs[i]), cpu.x[i]);
+}
+
 static void usage(void) {
     fprintf(stderr, "usage: hengevm-kvm --rom FILE --disk FILE --aux FILE --ecid N [--seed N] [--ram MB] [--log N]\n");
     exit(2);
@@ -165,7 +222,9 @@ int main(int argc, char **argv) {
     if (hv_vmapple_create(&board, &m, &cpu, ram_mb << 20, &disk, &aux, &cfg, mac) != 0 || hv_vmapple_load_rom(&board, rom) != 0) return 1;
     hv_vmapple_reset_cpu(&board);
 
+    check_caps();
     CHECK(vm_fd = ioctl(kvm_fd, KVM_CREATE_VM, 0));
+    forward_vendor_hvc(0xC6000000u, 0x1000u);
     map_ram();
     create_gic();
     CHECK(vcpu_fd = ioctl(vm_fd, KVM_CREATE_VCPU, 0));
@@ -199,6 +258,9 @@ int main(int argc, char **argv) {
         case KVM_EXIT_SYSTEM_EVENT:
             dump(run->system_event.type == KVM_SYSTEM_EVENT_SHUTDOWN ? "guest powered off (PSCI)" : "guest system event");
             return 0;
+        case KVM_EXIT_HYPERCALL:
+            hypercall();
+            break;
         case KVM_EXIT_INTR:
             break;
         default: {

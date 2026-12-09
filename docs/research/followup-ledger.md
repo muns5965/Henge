@@ -3043,3 +3043,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: 대상 밖으로 나가는 scissor(3,4,20,5) → guest_sc=3,4,20,5 / vk_sc=3,4,13,5 / vk_vp=0,16,16,-16 (기대값을 먼저 정하고 확인). 변이 3종(scissor 폭 clamp 제거, 오프셋 x/y 교환, viewport y 고정) 모두 해당 단언에서 실패. 전체 331/22/0/6.
 - 코드 읽기 결과(제품 시험 아님): 합성 패스는 named 예산 경로라 일반 draw 상한·STOP_DRAW_CAP 판정(cap_pass_wanted)을 거치지 않음. blob 예산도 named 전용(LAGFX_ARM64_DUMP_PASS_BYTES 64 MiB) — named 예산 자체가 소진되면 합성도 멈춤. exec_cap 이후 합성 blob이 계속 기록되는지는 합성 경로로는 아직 시험하지 않음(named 경로는 test_named_pass 로 1 KiB total cap에서 확인).
 - 미구현: 행렬 선택 슬롯/근거, 원본 guest 명령 바이트 그대로의 기록, 의존성 기반 승격(선택은 여전히 크기+선행 타깃 추정), Surface 생성/재생성 로그, --mode 연동.
+
+## 400. 합성 예산 제품 경로 시험 + 비동기 캡처·Generation 코드 조사 (호스트만)
+- 제품 경로 시험 test_composite_budgets: 일반 total 바이트 상한 1 KiB가 첫 패스에서 소진된 뒤에도 합성 패스의 vertex blob(16 KiB)이 기록됨(일반 패스 blob=0 대비), 합성 패스 상한 1에서 다음 합성 후보는 거부되고 dropped_budget 으로 집계. 변이 2종(패스 상한 무시, 합성을 named 예산에서 제외) 의도한 단언에서 실패. 전체 331/22/0/6.
+- 미시험: exec_cap(per-exec 상한) 도달 후 합성, named 64 MiB 소진 시 합성 blob 누락 표시, 같은 Ref 내용 변경, 필수 Texture/Shader blob 누락 기록. named blob 예산은 LAGFX_ARM64_DUMP_PASS 와 공유됨(합성 전용 예약 아님).
+- 비동기 캡처 코드 조사(arm64_capture.c async_finish, arm64_capq.inc): 큐 예약(lagfx_cq_reserve)은 freeze 복사보다 먼저이며 "Never blocks" — 포화 시 대기하지 않고 동기 경로로 되돌아가지도 않고 그 exec 캡처를 버리며 DROP_* 로 집계. 락 스레드 작업=copy+queue(기존 test_async_equivalence 가 구조로 확인: hash/blob IO/png/index 는 worker). 16x16 시나리오라 시간 수치는 주장하지 않음. 제품 경로 대형(1920x1080) 계측은 이 시험 하네스(RT 16x16, 게스트 페이지 배치 고정)로는 불가 → 별도 하네스 필요(미구현).
+- Generation/Dirty 조사: arm64_resources.c 주석(1207~1212)에 따르면 게스트 메모리 쓰기 알림·dirty log·page generation 이 없고, gen/wgen/epoch 는 호스트 자신의 복사 번호일 뿐 게스트 쓰기를 알려주지 않음 → 게스트가 쓸 수 있는 리소스의 복사 생략은 현재 불가(불변 가정 금지). 안전 후보는 GPU 에서만 쓰이는 호스트 소유 대상(wgen/gpu_dirty 로 추적)에 한정. 시제품은 미구현.
+- VkResult 재시도 조사: 파이프라인 빌드 실패 중 device_lost 만 캐시하지 않음(exec_run.c ~970, 1045). 그 외 실패(OOM 포함)는 builder 가 VkResult 를 돌려주지 않아 영구 실패 캐시(1082)로 기록됨 → VkResult별 정책에는 builder 반환값 확장이 선행.

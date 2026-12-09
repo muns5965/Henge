@@ -3067,3 +3067,5 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: tests/test_display_mode.c(허용 3종 + 거부 15종 + NULL, ASan/UBSan 통과), tests/java/G7CloneBootTest.java 4건 추가(기본은 override 없음, 1280x720은 합성 크기 연동 + 상속값 교체, 목록 밖 1024x768은 환경 미설정·상속값 제거, 인덱스 범위). 변이: 접두 일치로 약화 -> 거부 시험 4건 실패, 합성 크기를 1920x1080 고정으로 -> 해당 단언에서만 실패. launcher 시험 전체 통과, check-g7exec-java 통과(stub 모드).
 - 미검증: 러너 `--mode` 인자 파싱의 실제 실행(러너는 NDK 빌드 필요, 구문 검사만 함), 게스트가 광고된 크기를 어떻게 받는지, (480,270) 이동량이 화면 크기에 비례하는지(기기 실행 필요), 앱 Spinner 화면 동작(기기 필요). 광고 크기는 호스트가 말한 값일 뿐 게스트의 논리 해상도 선택이 아니다.
 - 미구현: Surface 생성/재생성 로그, 게스트 display 정보 수집, 의존성 기반 승격.
+- CI 첫 결과(run 48354284896, 07d31054): 빌드와 링크는 통과했으나 "러너 허용 옵션 고정 목록" 점검(tools/check-runner-vm-clone-lagfx-safe.sh, tools/check-runner-vm-clone-safe.sh)이 `--mode` 때문에 실패. 두 목록에 `--mode`를 추가(소스에서 뽑은 옵션 목록과 일치 확인). 점검의 다른 항목(환경변수 미설정, 경로 인자 없음)은 건드리지 않았고 `--mode`는 고정 문자열 3종만 받는다. 수정 후 결과는 다음 run에서 확인 예정.
+- 참고: fa567991 push 때는 run이 시작되지 않았고 07d31054 push 때는 시작됨(원인 미확인, Actions 설정은 사용자 확인으로 정상). 같은 커밋을 다시 push한 적은 없다.

@@ -2989,3 +2989,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - New tests: spec-fs-coverage-unit (57 distinct logged configs: 51 match, 6 rejected stay unmatched; 2,040 single-byte flips of matching configs never match the same entry), spec-fs-caps-unit (no module needs Int64; now 33 entries). Full suite 331 ok / 22 expected fail / 0 fail / 6 skip.
 - OPEN, important: 19 of the 33 modules need the Int16 capability (caps 0x200a/0x200e/0x209e; bit 1) and the Y700 log does not state shaderInt16, so those modules may still be refused at the capability gate on that device (d5 included). Whether the original 286 KB module needs Int16 too is not known. A device log line "g7-spec-fs: ... needs a device capability" decides it; if Int16 is missing, the 16-bit integers need the same kind of narrowing.
 - OPEN: the pipeline limit A64_FS_VARIANTS (15 variant slots per pipeline, shared with the unnormalized-sampler variants) bounds how many distinct specialized modules one pipeline can try; overflow is counted (spec_build_failed). Per-config draw counts are still not recorded (needs a counter in the product; not added).
+
+392. (2026-12-09) spec_fs 변형 슬롯 15개 제한 감사 — lagfx 6f268a9
+   - Int16: instance.c:678 `probe2.features.shaderInt16` → LAGFX_VK_CAP_INT16, instance.c:815 로 장치 생성 시 shaderInt16 활성. Y700 로그 enabled=[int16,...] 와 일치. Int16 축소 불필요(19개 모듈은 capability 게이트 통과 가능).
+   - 구성 기록 59 vs 57: 59 = 고유 (pso,cfg) 쌍(PSO 38: 51, PSO 40: 14 중복 제거 후 59), 57 = 고유 cfg 16진 문자열(2개가 두 PSO에 모두 등장). 일치 51/57 은 cfg 기준.
+   - 실제 로그 기준 PSO 38 은 고유 특수화 모듈 22개 필요(미일치 6 구성 별도), PSO 40 은 13개 → 15 슬롯 한도는 PSO 38 에서 이미 부족(도달 가능, 가정 아님).
+   - 구조 결함 2건 확정·수정: (1) 변형 인덱스가 uint8_t 키 4비트 → 15개. (2) A64_PIPE_CACHE=8 FIFO 가 원본 빌드 실패 캐시 항목을 밀어내 실패하는 대형 셰이더를 재빌드. 수정: 슬롯 48(6비트, uint16 topo), 캐시 64, 빌드된 항목만 우선 축출, A64_QV 64.
+   - 카운터 분리: spec_variant_full / spec_cap_rejected / spec_module_failed / spec_build_failed(=파이프라인 생성 실패) / spec_variant_hit. 시험: 16·33(재사용)·49번째(슬롯 가득) + 상한 15 복원 Mutation 이 시험을 중단시킴. 시험 offset 배열 8개로 16 draw 읽던 범위 초과도 수정.
+   - 미착수: 공통 바인딩 제품 경로 시험(C), Generation/Dirty(E), Android 실행기, B 잠금 시간 비교.

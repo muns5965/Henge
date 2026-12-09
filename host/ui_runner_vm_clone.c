@@ -32,6 +32,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "display_mode.h"
 #ifdef HV_WITH_TURNIP
 #include "vk_turnip.h"
 #endif
@@ -87,6 +88,7 @@ static void on_signal(int s) { atomic_store(&g_sig, s); }
    the fault address and, on AArch64, pc / lr / sp / fp of the faulting thread, the address of main (one anchor), and the executable mappings of /proc/self/maps, so that pc can be turned into
    "library + offset" and resolved against the unstripped library offline. It then restores the default action and re-raises, so the exit status and Android's own tombstone are unchanged. */
 #include <ucontext.h>
+static uint32_t g_mode_w, g_mode_h;   /* --mode, 0 = not given */
 int main(int argc, char **argv);
 static void crash_put(const char *s) { size_t n = 0; while (s[n]) n++; while (n) { ssize_t w = write(1, s, n); if (w <= 0) break; s += w; n -= (size_t)w; } }
 static void crash_hex(const char *label, unsigned long v) {
@@ -568,6 +570,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--pointer-overlay")) g_overlay = 1;   /* default OFF: paint the host's tracked pointer into the published frame file (labelled HOST; not evidence about the guest) */
         else if (!strcmp(argv[i], "--usb-mode") && more) { usb_mode = atol(argv[++i]); if (usb_mode < 0 || usb_mode > 4) { fprintf(stderr, "ui_runner_vm_clone: --usb-mode must be 0, 1, 2, 3 or 4\n"); return 2; } }
         else if (!strcmp(argv[i], "--boot-mode") && more) boot_mode = argv[++i];
+        else if (!strcmp(argv[i], "--mode") && more) { if (!hv_display_mode_parse(argv[++i], &g_mode_w, &g_mode_h)) { fprintf(stderr, "ui_runner_vm_clone: --mode must be 1920x1080, 1600x900 or 1280x720 (experimental; default is 1920x1080)\n"); return 2; } }   /* default OFF: the size the display offers the guest (host/display_mode.h) */
         else if (!strcmp(argv[i], "--xhci-intr-zero")) g_xhci_intr0 = 1;
         else if (!strcmp(argv[i], "--boot-env-export")) g_boot_env_export = 1;   /* default OFF: print GPT/APFS/NVRAM/LocalPolicy facts of the clone as g7-bootenv lines and exit; changes nothing */
         else if (!strcmp(argv[i], "--boot-env-auto")) g_boot_env_auto = 1;   /* default OFF: read-only boot-environment record before the machine is created and after it stopped (verified non-COW clone only) */
@@ -584,7 +587,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--seconds") && more) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--stop-wait-ms") && more) stop_wait_ms = atol(argv[++i]);
         else {
-            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --disk-vectored --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir --perf-dir)\n", argv[i]);
+            fprintf(stderr, "ui_runner_vm_clone: unknown or incomplete argument '%s' (accepted: --mode --disk-vectored --shm --rom --clone-dir --direct --hold-last-surface --frame-file-auto-ms --ecid-dir --ram-mb --cpus --jit-mb --seconds --stop-wait-ms --usb-mode --boot-mode --nvram-capture --boot-env-export --xhci-intr-zero --usb-tablet --shm-frame-ms --screen-history-dir --screen-history-ms --screen-history-max --frame-capture-dir --perf-dir)\n", argv[i]);
             return 2;
         }
     }
@@ -720,6 +723,7 @@ int main(int argc, char **argv) {
     }
     /* D9: this (Android) runner keeps the stricter ring-command length check (a length that is not a multiple of 4 is dropped); the device default for macOS/iOS/Linux is the origin/main behaviour. */
     hv_pvg_lite_set_strict_len4(1);
+    if (g_mode_w && g_mode_h) { hv_pvg_lite_set_mode(g_mode_w, g_mode_h); printf("ui_runner_vm_clone display mode: %ux%u (experimental --mode; announced to the guest before it starts, the guest's own choice is not visible here)\n", g_mode_w, g_mode_h); }
     /* Display-events experiment (default OFF). The scrub above removes every HV_* variable, including HV_PVG_DISPLAY_EVENTS, so that name can never reach the device from here
        (the 2026-11-26 21:36 run showed "1 HV_* variable(s) removed: HV_PVG_DISPLAY_EVENTS" and the device stayed off). The app passes a name outside HV_*; it is read AFTER the scrub
        and handed to the device directly. The scrub itself is unchanged. */

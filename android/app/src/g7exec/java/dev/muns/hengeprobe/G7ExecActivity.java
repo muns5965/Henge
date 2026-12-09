@@ -35,7 +35,8 @@ public class G7ExecActivity extends Activity {
     private android.widget.ProgressBar cloneBar;
     private Button start, cancel, refresh, share, copy, isolate, netStart, netStop, netShare, delSel, delAll, delCur, delClone, cloneBtn, cloneFromBtn, cbtn, directBtn, cbStop, cbShare, cbLagfx, cbFrame, cbCapture, auxBtn, cbCopy, cbDump;
     private File pendingExport;   // the ZIP the user is about to save with the system file picker
-    private static final int REQ_SAVE_ZIP = 77, REQ_EXT_DRIVER = 78;
+    private List<G7LogExport.Item> pendingLogItems; private boolean pendingLogZip; private String pendingLogName;   // a log export waiting for the save window (G7LogExport)
+    private static final int REQ_SAVE_ZIP = 77, REQ_EXT_DRIVER = 78, REQ_SAVE_LOG = 79;
     private TextView cbMon; private ScrollView cbScroll;
     // UI-stability state (research/g7-ui-fix). uiPaused: the person froze the live monitor/picture/log; the VM and the run-state polls keep going. The fixed dock holds the input controls outside the scrolling page.
     private volatile boolean uiPaused; private CheckBox cbPause; private LinearLayout inputPanel; private ScrollView inputScroll; private Button inputToggle, cbBig; private TextView injMsg;
@@ -191,14 +192,24 @@ public class G7ExecActivity extends Activity {
         cbtn = new Button(this); cbtn.setText("복제본 실행"); root.addView(cbtn);
         directBtn = new Button(this); directBtn.setText("원본 macOS 실행 (복제 없음 · 원본에 기록)"); root.addView(directBtn);
         cbStop = new Button(this); cbStop.setText("복제본 실행 중지"); cbStop.setEnabled(false); root.addView(cbStop);
-        cbShare = new Button(this); cbShare.setText("복제본 부팅 로그 공유(전체 파일)"); root.addView(cbShare);
-        cbLagfx = new Button(this); cbLagfx.setText("lagfx(GPU) 로그 공유(전체 파일)"); root.addView(cbLagfx);
+        cbShare = new Button(this); cbShare.setText("복제본 부팅 로그 내보내기(전체 파일, ZIP/TXT)"); root.addView(cbShare);
+        cbLagfx = new Button(this); cbLagfx.setText("lagfx(GPU) 로그 내보내기(전체 파일, ZIP/TXT)"); root.addView(cbLagfx);
         cbLagfx.setOnClickListener(v -> {   // the lagfx log NAMED by the newest run log (g7-lagfx-log:), never the newest lagfx file; no file for that run = an error text, not another run's log
             Object[] res = G7CloneBoot.lagfxLogOfNewestRun(getFilesDir());
             File f = (File) res[0];
-            if (f == null) { status.setText("공유할 GPU 로그가 없습니다.\n" + res[1]); return; }
-            status.setText("공유하는 GPU 로그(이 실행 로그가 가리키는 파일), 기기 " + android.os.Build.MODEL + ":\n" + res[1]);
-            try { shareFile(f, "lagfx 로그 공유"); } catch (RuntimeException e) { status.setText("lagfx 로그 공유 실패: " + e.getClass().getSimpleName() + " " + e.getMessage()); }
+            if (f == null) { status.setText("내보낼 GPU 로그가 없습니다.\n" + res[1]); return; }
+            status.setText("내보내는 GPU 로그(이 실행 로그가 가리키는 파일), 기기 " + android.os.Build.MODEL + ":\n" + res[1]);
+            chooseLogExport(java.util.Collections.singletonList(G7LogExport.snapshot(f)), "lagfx(GPU) 로그", false);
+        });
+        Button cbBoth = new Button(this); cbBoth.setText("부팅+GPU 로그 한 ZIP 내보내기(같은 실행 ID, 성능 CSV 포함, GPU 캡처·이미지 제외)"); root.addView(cbBoth);
+        cbBoth.setOnClickListener(v -> {
+            File cb = G7CloneBoot.newestCloneLog(getFilesDir());
+            Object[] res = G7CloneBoot.lagfxLogOfNewestRun(getFilesDir());
+            File lg = (File) res[0];
+            String nm = G7LogExport.combinedName(cb);
+            if (cb == null || nm == null) { status.setText("한 ZIP으로 내보낼 복제본 부팅 로그(g7_cboot_<번호>.txt)가 없습니다."); return; }
+            List<G7LogExport.Item> items = G7LogExport.combinedItems(cb, lg, new File(getFilesDir(), "g7_perf_" + nm.substring("g7_run_".length(), nm.length() - 4)));
+            chooseLogExport(items, "부팅+GPU 로그(" + items.size() + "개 파일" + (lg == null ? ", GPU 로그 없음" : "") + ")", true);
         });
         cbDump = new Button(this); cbDump.setText("실행 자료 내보내기(VM·GPU 로그 + GPU 덤프 + 분석 번들, 최신 실행 기본)"); root.addView(cbDump);
         cbDump.setOnClickListener(v -> chooseDumpExport());
@@ -278,8 +289,8 @@ public class G7ExecActivity extends Activity {
             G7CloneBoot.Run r = G7CloneBoot.current();
             File f = r != null ? G7ExecLauncher.logFile(getFilesDir(), r.logName()) : null;
             if (f == null) f = logToShow();   // the LATEST start attempt (by the time in the file name), not the newest-modified boot log
-            if (f == null) { status.setText("공유할 복제본 부팅 로그 파일이 없습니다(g7_cboot_*.txt, g7_start_refused_*.txt 없음)."); return; }
-            try { shareFile(f, "복제본 부팅 로그 공유"); status.setText("공유: " + logLabel(f)); } catch (RuntimeException e) { status.setText("복제본 로그 공유 실패: " + e.getClass().getSimpleName() + " " + e.getMessage()); }
+            if (f == null) { status.setText("내보낼 복제본 부팅 로그 파일이 없습니다(g7_cboot_*.txt, g7_start_refused_*.txt 없음)."); return; }
+            chooseLogExport(java.util.Collections.singletonList(G7LogExport.snapshot(f)), "복제본 부팅 로그", false);
         });
         cbCopy.setOnClickListener(v -> {
             File lf = logToShow();
@@ -2325,6 +2336,48 @@ public class G7ExecActivity extends Activity {
         }, "g7-dump-export").start();
     }
 
+    /** Log export: ZIP (default) or the raw TXT, then the system save window; the work runs on a thread (startLogWrite). Nothing in the app's files is changed. */
+    private void chooseLogExport(final List<G7LogExport.Item> items, final String label, final boolean zipOnly) {
+        if (items == null || items.isEmpty()) { status.setText("내보낼 로그 파일이 없습니다."); return; }
+        long total = 0; for (G7LogExport.Item it : items) total += it.limit;
+        final String head = label + " " + (total / 1024) + " KiB" + (G7CloneBoot.hasLive() ? " (실행 중: 지금까지 기록된 부분)" : "");
+        if (zipOnly || items.size() != 1) { openLogSave(items, true, G7LogExport.combinedName(G7CloneBoot.newestCloneLog(getFilesDir())) != null && items.size() != 1 ? G7LogExport.combinedName(G7CloneBoot.newestCloneLog(getFilesDir())) : G7LogExport.outName(items.get(0).file, true), head); return; }
+        final File f = items.get(0).file;
+        new AlertDialog.Builder(this).setTitle(head)
+                .setItems(new CharSequence[] { "ZIP 압축(기본)", "TXT 원본" }, (d, which) -> openLogSave(items, which == 0, G7LogExport.outName(f, which == 0), head))
+                .setNegativeButton("취소", null).show();
+    }
+
+    private void openLogSave(List<G7LogExport.Item> items, boolean zip, String name, String head) {
+        pendingLogItems = items; pendingLogZip = zip; pendingLogName = name;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE); i.setType(zip ? "application/zip" : "text/plain"); i.putExtra(Intent.EXTRA_TITLE, name);
+        status.setText(head + " → 저장 위치를 고르세요.");
+        try { startActivityForResult(i, REQ_SAVE_LOG); } catch (RuntimeException e) { pendingLogItems = null; status.setText("저장 창을 열 수 없습니다: " + e.getClass().getSimpleName()); }
+    }
+
+    private void startLogWrite(final Uri dest, final List<G7LogExport.Item> items, final boolean zip, final String name) {
+        status.setText(name + " 저장 중…");
+        new Thread(() -> {
+            String msg; boolean ok = false; long outBytes = -1;
+            try {
+                final java.io.OutputStream os = getContentResolver().openOutputStream(dest);
+                if (os == null) throw new IOException("the save window gave no stream");
+                G7LogExport.Progress pr = (done, tot) -> runOnUiThread(() -> status.setText(name + " 저장 중… " + (done >> 20) + " / " + (tot >> 20) + " MiB"));
+                if (zip) G7LogExport.writeZip(items, os, pr); else G7LogExport.writeTxt(items.get(0), os, pr);
+                try (android.database.Cursor c = getContentResolver().query(dest, new String[] { android.provider.OpenableColumns.SIZE }, null, null, null)) { if (c != null && c.moveToFirst() && !c.isNull(0)) outBytes = c.getLong(0); }
+                ok = true;
+                String where = Uri.decode(String.valueOf(dest.getLastPathSegment()));
+                msg = "저장 완료: " + name + (outBytes >= 0 ? " (" + (outBytes >= 1 << 20 ? (outBytes >> 20) + " MiB" : (outBytes >> 10) + " KiB") + ")" : "") + "\n위치: " + where + "\n원본 로그는 앱 안에 그대로 있습니다.";
+            } catch (IOException | RuntimeException e) {
+                msg = "저장 실패: " + e.getClass().getSimpleName() + " " + e.getMessage() + "\n원본 로그는 앱 안에 그대로 있습니다.";
+                try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), dest); } catch (Exception ignore) { /* the half-written copy may stay; the source is intact */ }
+            }
+            final String m = msg; final boolean fok = ok;
+            runOnUiThread(() -> { status.setText(m); if (fok) Toast.makeText(this, "로그를 저장했습니다", Toast.LENGTH_SHORT).show(); });
+        }, "g7-log-export").start();
+    }
+
     private void shareZip(File z) {
         Uri u = Uri.parse("content://" + G7LogProvider.AUTHORITY + "/" + z.getName());
         Intent i = new Intent(Intent.ACTION_SEND);
@@ -2348,6 +2401,12 @@ public class G7ExecActivity extends Activity {
                 } catch (IOException | RuntimeException e) { msg = "외부 드라이버를 읽지 못했습니다: " + e.getClass().getSimpleName(); }
                 final String m = msg; runOnUiThread(() -> status.setText(m));
             }, "g7-ext-driver").start();
+            return;
+        }
+        if (req == REQ_SAVE_LOG) {
+            final List<G7LogExport.Item> items = pendingLogItems; final boolean zip = pendingLogZip; final String name = pendingLogName; pendingLogItems = null;
+            if (res != RESULT_OK || data == null || data.getData() == null || items == null) { status.setText("저장을 취소했습니다(원본 로그는 앱 안에 그대로 있습니다)."); return; }
+            startLogWrite(data.getData(), items, zip, name);
             return;
         }
         if (req != REQ_SAVE_ZIP) return;

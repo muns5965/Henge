@@ -102,6 +102,7 @@ jobs:
           tools/net-probe-test.sh build-netprobe-host
           tools/clone-dir-test.sh
           tools/g7-exec-launcher-test.sh build-g7exec-java
+          tools/g7-log-export-test.sh
       - name: Build the engine objects, the restore stack WITHOUT stop switches, and the G7 execution runner (link; NOT run)
         run: |
           command -v cmake > /dev/null || sudo apt-get install -y -qq cmake > /dev/null

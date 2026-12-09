@@ -298,10 +298,15 @@ void hv_pvg_lite_mode(uint32_t *width, uint32_t *height) {
     if (height) *height = display_h;
 }
 
+/* Diagnostic only (display-mode timeline for the (480,270) layout question, ledger 394): when the host told the guest its mode and when the guest acked it, relative to the swaps
+ * already presented. Two lines per announce/ack; no value of the announced mode is changed by this. */
+static uint64_t disp_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); static uint64_t t0; uint64_t n = (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; if (!t0) t0 = n; return n - t0; }
+static uint64_t disp_abs_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 static void display_set_page(HvPvgLite *p, uint64_t pa) {
     uint8_t *d = hv_phys_ptr(p->m, pa, 0x4000);
     if (!d) return;
     p->display_announces++;
+    fprintf(stderr, "g7-display-mode: event=announce t_ms=%llu abs_ms=%llu announce_n=%llu display_page_pa=%#llx new_page=%d advertised=%ux%u physical_mm=%ux%u mode_count=1 mode_index=0 hz=%u swap_id=%llu (host-observed: the values the host wrote into the page; the guest's own choice is NOT visible here)\n", (unsigned long long)disp_ms(), (unsigned long long)disp_abs_ms(), (unsigned long long)p->display_announces, (unsigned long long)pa, p->display_pa != pa, display_w, display_h, display_mm_w && display_mm_h ? display_mm_w : 400u, display_mm_w && display_mm_h ? display_mm_h : 400u * display_h / display_w, getenv("HV_HZ") && atoi(getenv("HV_HZ")) > 0 ? (unsigned)atoi(getenv("HV_HZ")) : 60u, (unsigned long long)p->swaps);
     if (p->display_pa != pa || !p->display_epoch) p->display_epoch++;   /* host/display_policy.h: a new display page; the same page announced again does not drop what was valid */
     p->display_pa = pa;
 #define PUT32(off, v) (*(uint32_t *)(d + (off)) = (uint32_t)(v))
@@ -338,6 +343,7 @@ static void display_set_page(HvPvgLite *p, uint64_t pa) {
 static void display_ack(HvPvgLite *p, uint32_t seq) {
     uint8_t *d = p->display_pa ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
     if (!d) return;
+    fprintf(stderr, "g7-display-mode: event=guest_ack t_ms=%llu abs_ms=%llu guest_ack=%u announce_n=%llu advertised=%ux%u swap_id=%llu (host-observed: the guest acknowledged the mode list sequence; which mode / scale it then used is NOT in this command)\n", (unsigned long long)disp_ms(), (unsigned long long)disp_abs_ms(), seq, (unsigned long long)p->display_announces, display_w, display_h, (unsigned long long)p->swaps);
     *(uint32_t *)(d + 0xfbc) = seq;
     d[0xfa9] = 0;
     *(uint32_t *)(d + 0xfc0) = 2;
@@ -902,6 +908,9 @@ static void test_pattern_write(HvPvgLite *p, uint64_t mapping) {
 static void display_swap(HvPvgLite *p, uint64_t mapping, const uint32_t *args) {
     uint8_t *d = p->display_pa ? hv_phys_ptr(p->m, p->display_pa, 0x4000) : NULL;
     if (!d) return;
+    { static uint64_t last_map = ~0ull; static unsigned n_changes;
+      if (mapping != last_map && n_changes < 64u) { n_changes++; last_map = mapping;
+        fprintf(stderr, "g7-display-mode: event=swap_mapping_change t_ms=%llu abs_ms=%llu mapping=%llu swap_id=%llu advertised=%ux%u port=%u (host-observed; at most 64 lines)\n", (unsigned long long)disp_ms(), (unsigned long long)disp_abs_ms(), (unsigned long long)mapping, (unsigned long long)p->swaps, display_w, display_h, args[0]); } }
     memcpy(d + 0xf80, args + 4, 16); /* gamma table offset, length */
     memcpy(d + 0xf90, args + 8, 8);  /* gamma entries, sum */
     {   /* m4 fork: say what the gamma table is whenever it changes (colour is washed out without it) */

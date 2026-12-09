@@ -3009,3 +3009,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
    - B(호스트 x86, 기기 아님): 이미 있던 arm64-capture-unit 의 test_async_equivalence 가 동기/비동기 결과 동일성(index·blob 이름·카운터·최종 픽셀)과 capsub 역할별 계측(잠금 스레드는 COPY+QUEUE만, 해시·파일·PNG·INDEX는 워커)을 검증함을 재확인(16x16 소형). 신규 벤치 tests/capture-lock-cost-bench.c(등록 안 함, 수동 실행): 블롭 1/8/32 MiB 에서 동기 새 블롭(해시+쓰기) 0.56/6.31/31.2 ms, 동기 반복 블롭(해시+파일 바이트 비교 읽기) 0.38/3.33/19.0 ms, 해시만 0.19/1.72/10.0 ms(3.2~5.2 GiB/s), 비동기 잠금 스레드(memcpy) 0.08/1.17/7.0 ms. 해석: 비동기는 잠금 스레드 비용을 새 블롭 약 4.5배, 반복 블롭 약 2.7배 줄이나 반복 블롭에도 복사 비용은 남음. 바이트 검증 도입으로 동기 모드 반복 블롭 비용은 해시만(10 ms) 대비 약 1.9배(19 ms). Y700 값 아님(ARM64 CPU·플래시 I/O 별도 측정 필요).
    - C: 새 가설(MVP 슬롯 오바인딩)에 불리한 기존 증거 — ledger 378: 같은 대화상자 목록의 scissor 값 자체가 (348,201,264,278) 대 (828,471) 로 정확히 (480,270) 이동. scissor/viewport 는 게스트가 보낸 값을 그대로 쓰므로 MVP·Buffer 바인딩으로는 설명되지 않음. 즉 게스트가 960x540 영역 기준으로 먼저 배치한 흔적. 호스트가 알려주는 모드는 pvg_lite.c display_set_page: 모드 1개(1920x1080), 물리 크기 400mm 폭 → 약 122 ppi 로 macOS 가 2x(960x540 포인트)를 먼저 선택할 수 있는 조건. 이 크기 값 임의 변경은 금지 대상이라 건드리지 않음. 다음: 게스트의 display ack/모드 선택(scale) 시점 진단 로그와 첫 레이아웃 시점의 대조.
    - 금지 유지: 480,270 상수 보정, 임의 센터링, HiDPI 강제 해제, 임의 mm 변경.
+
+395. (2026-12-10) 디스플레이 모드 시간축 진단 — pvg_lite.c(진단 로그만, 광고 모드·mm·레지스터 값 변경 없음)
+   - 추가: `g7-display-mode: event=announce|guest_ack|swap_mapping_change` (t_ms=첫 이벤트 기준, abs_ms=CLOCK_MONOTONIC, announce_n, display_page_pa, new_page, advertised WxH, physical_mm, mode_count/mode_index(=1/0), hz, guest_ack seq, mapping, swap_id). 모두 호스트가 직접 관측한 값. 게스트가 고른 모드·배율은 이 명령에 없으므로 기록하지 않음(로그 문구에 명시).
+   - 시험: tools/pvg-test.sh 전부 통과(plain/asan), 로그 줄 출력 확인. swap_mapping_change 는 최대 64줄.
+   - 비교 실험: 러너 `--mode WxH`(host/main.c:961)가 이미 있어 1920x1080/1600x900/1280x720 비교 가능(기본값 불변). 이동량이 화면 크기의 1/4에 비례하는지는 기기 실행이 필요.
+   - 판단: 960x540 중심(480,270) → 1920x1080 중심(960,540) 차 = (480,270), 가설일 뿐 실제 모드 전환은 미관측. MVP/MTXSCAN 은 별도 과제로 유지.

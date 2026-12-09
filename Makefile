@@ -217,6 +217,12 @@ test-jit-reserve: tests/test_jit_reserve.c host/jit_region.c host/jit_region.h |
 	$(B)/test_jit_reserve
 .PHONY: test-jit-reserve
 
+test-dns-tcp: tests/test_dns_tcp.c host/dns_proxy.c host/dns_proxy.h | $(B)
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -DHV_DNS_GAI -Wno-unused-parameter tests/test_dns_tcp.c host/dns_proxy.c -o $(B)/test_dns_tcp -lpthread
+	$(B)/test_dns_tcp
+	$(B)/test_dns_tcp off
+.PHONY: test-dns-tcp
+
 test-pointer-overlay: tests/test_pointer_overlay.c host/pointer_overlay.h | $(B)
 	$(CC) $(CFLAGS) tests/test_pointer_overlay.c -o $(B)/test_pointer_overlay
 	$(B)/test_pointer_overlay

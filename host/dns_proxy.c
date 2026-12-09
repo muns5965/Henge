@@ -57,6 +57,7 @@ typedef struct {
     char name[1025];
     Answer ans[MAX_ANSWERS];
     int nans, nodata, failed, done;
+    int tcp, tcp_gen;   /* nonzero: the query came over TCP/53 (slot+1 of the connection table, and its generation); the answer goes back on that connection */
 } Query;
 
 static atomic_int inflight;
@@ -144,6 +145,7 @@ static uint16_t ip_checksum(const uint8_t *p, uint32_t n) {
     return (uint16_t)~s;
 }
 
+static void tcp_deliver(const Query *q, const uint8_t *dns, uint32_t n);
 /* The reply frame, from 10.0.2.3:53 to the guest's port, with rcode and the answers that fit. */
 static void reply(Query *q, int rcode) {
     static const size_t cap = 14 + 20 + 8 + 4096;
@@ -161,7 +163,7 @@ static void reply(Query *q, int rcode) {
     dns[3] = (uint8_t)(0x80 | (rcode & 15));   /* RA */
     wr16(dns + 4, 1);
     wr16(dns + 8, 0);
-    uint32_t limit = q->udp_max, n = qlen, nans = 0;
+    uint32_t limit = q->tcp ? 4000u : q->udp_max, n = qlen, nans = 0;
     int truncated = 0;
     for (int i = 0; i < q->nans; i++) {
         const Answer *a = &q->ans[i];
@@ -193,6 +195,7 @@ static void reply(Query *q, int rcode) {
     } else {
         wr16(dns + 10, 0);
     }
+    if (q->tcp) { tcp_deliver(q, dns, n); free(f); return; }   /* TCP/53: the same DNS message, length-prefixed, on the connection */
     uint32_t udplen = 8 + n, iplen = 20 + udplen;
     const uint8_t *qip = in + q->ip_off, *qudp = in + q->udp_off;
     ip[0] = 0x45;
@@ -253,7 +256,9 @@ static void *lookup(void *arg) {
     DNSServiceRef ref = NULL;
     DNSServiceErrorType err = DNSServiceQueryRecord(&ref, kDNSServiceFlagsReturnIntermediates, 0, q->name, q->qtype,
                                                     q->qclass, on_record, q);
-    if (err != kDNSServiceErr_NoError) {
+    if (err != kDNSServiceErr_NoError && q->tcp) {
+        reply(q, 2); /* a TCP query cannot go back to libslirp as a UDP frame: SERVFAIL */
+    } else if (err != kDNSServiceErr_NoError) {
         q->send(q->frame, q->len, 0); /* libslirp, as before */
         atomic_fetch_add(&handed_back, 1);
     } else {
@@ -293,7 +298,7 @@ int hv_dns_proxy_on(void) {
     return hv_knob[HV_K_DNSPROXY] != 0; /* HV_DNS_PROXY, on unless 0 (machine.c) */
 }
 
-int hv_dns_proxy_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
+static int take_udp(const uint8_t *p, uint32_t len, HvDnsSend send, int tcp_slot, int tcp_gen) {
     if (!hv_dns_proxy_on() || len < 14 + 20 + 8 + 12 || p[12] != 0x08 || p[13] != 0x00) return 0;
     const uint8_t *ip = p + 14;
     uint32_t ihl = (uint32_t)(ip[0] & 15) * 4;
@@ -343,6 +348,7 @@ int hv_dns_proxy_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
     q->len = 14 + iplen;
     q->ip_off = 14, q->udp_off = 14 + ihl, q->dns_off = 14 + ihl + 8, q->qend = q->dns_off + qend;
     q->send = send;
+    q->tcp = tcp_slot, q->tcp_gen = tcp_gen;
     pthread_t t;
     pthread_attr_t at;
     pthread_attr_init(&at);
@@ -358,6 +364,202 @@ int hv_dns_proxy_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
     return 1;
 }
 
+
+/* ---- DNS over TCP/53 ----
+   libslirp reads /etc/resolv.conf to answer TCP queries for 10.0.2.3, and Android has none; guestfwd on 10.0.2.3:53 is refused (libslirp 4.7.0: slirp_add_unix returns -1, and newer libslirp
+   keeps refusing it while its DNS is on). So the TCP side of 10.0.2.3:53 is ended here, in front of libslirp: a minimal server TCP (handshake, in-order data, FIN, RST) with the 2-byte length
+   framing, each message through the same lookup as a UDP query. Not a general TCP: no retransmission (the link is a virtual wire), no window handling (answers are a few KB), at most
+   TCP_MAX_CONN connections, idle ones dropped after TCP_IDLE_MS. HV_DNS_TCP=0 hands TCP/53 back to libslirp as before. */
+#define TCP_MAX_CONN 16
+#define TCP_IDLE_MS 30000
+#define TCP_MSS 1400
+typedef struct {
+    int used, gen, pending, fin_rcvd;
+    uint8_t gmac[6], omac[6], gip[4];
+    uint16_t gport;
+    uint32_t snd_nxt, rcv_nxt, nbuf;
+    uint8_t buf[2 + MAX_QUERY];
+    int64_t last;
+    HvDnsSend send;
+} TcpConn;
+static TcpConn tcp_conns[TCP_MAX_CONN];
+static pthread_mutex_t tcp_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t tcp_isn = 0x48564e53u;
+static int tcp_gen_ctr;
+
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v; }
+
+static uint16_t tcp_checksum(const uint8_t *ip, const uint8_t *seg, uint32_t n) {
+    uint32_t s = 0;
+    for (int i = 12; i < 20; i += 2) s += (uint32_t)(ip[i] << 8 | ip[i + 1]);
+    s += 6 + n;
+    for (uint32_t i = 0; i + 1 < n; i += 2) s += (uint32_t)(seg[i] << 8 | seg[i + 1]);
+    if (n & 1) s += (uint32_t)seg[n - 1] << 8;
+    while (s >> 16) s = (s & 0xffff) + (s >> 16);
+    return (uint16_t)~s;
+}
+
+/* One segment from 10.0.2.3:53 to the connection's guest end. Under tcp_mu. */
+static void tcp_emit(TcpConn *c, uint8_t flags, uint32_t seq, uint32_t ack, const uint8_t *pl, uint32_t pn, int mss) {
+    uint8_t f[14 + 20 + 24 + TCP_MSS];
+    uint32_t thl = mss ? 24 : 20;
+    if (pn > TCP_MSS) pn = TCP_MSS;
+    memset(f, 0, 14 + 20 + thl);
+    memcpy(f, c->gmac, 6), memcpy(f + 6, c->omac, 6);
+    f[12] = 0x08, f[13] = 0x00;
+    uint8_t *ip = f + 14, *tcp = ip + 20;
+    ip[0] = 0x45, ip[8] = 64, ip[9] = 6;
+    wr16(ip + 2, 20 + thl + pn);
+    ip[12] = 10, ip[13] = 0, ip[14] = 2, ip[15] = 3;
+    memcpy(ip + 16, c->gip, 4);
+    wr16(ip + 10, ip_checksum(ip, 20));
+    wr16(tcp, 53), wr16(tcp + 2, c->gport);
+    wr32(tcp + 4, seq), wr32(tcp + 8, ack);
+    tcp[12] = (uint8_t)(thl / 4 << 4), tcp[13] = flags;
+    wr16(tcp + 14, 0xffff);
+    if (mss) tcp[20] = 2, tcp[21] = 4, wr16(tcp + 22, (uint32_t)mss);
+    if (pn) memcpy(tcp + thl, pl, pn);
+    wr16(tcp + 16, tcp_checksum(ip, tcp, thl + pn));
+    c->send(f, 14 + 20 + thl + pn, 1);
+}
+#define F_FIN 0x01
+#define F_SYN 0x02
+#define F_RST 0x04
+#define F_PSH 0x08
+#define F_ACK 0x10
+
+static void tcp_close(TcpConn *c) { c->used = 0; c->pending = 0; }
+
+/* The answer to one query on its connection, length-prefixed, in segments. */
+static void tcp_deliver(const Query *q, const uint8_t *dns, uint32_t n) {
+    pthread_mutex_lock(&tcp_mu);
+    TcpConn *c = &tcp_conns[q->tcp - 1];
+    if (c->used && c->gen == q->tcp_gen) {
+        uint8_t *m = malloc(2 + (size_t)n);
+        if (m) {
+            wr16(m, n), memcpy(m + 2, dns, n);
+            for (uint32_t off = 0; off < 2 + n;) {
+                uint32_t k = 2 + n - off; if (k > TCP_MSS) k = TCP_MSS;
+                tcp_emit(c, F_ACK | F_PSH, c->snd_nxt, c->rcv_nxt, m + off, k, 0);
+                c->snd_nxt += k, off += k;
+            }
+            free(m);
+        }
+        if (c->pending > 0) c->pending--;
+        if (c->fin_rcvd && c->pending == 0) { tcp_emit(c, F_FIN | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); }
+    }
+    pthread_mutex_unlock(&tcp_mu);
+}
+
+/* A query this cannot answer (a type or class not taken): SERVFAIL on the connection, never a hand-back to libslirp. */
+static void tcp_servfail(TcpConn *c, const uint8_t *msg, uint32_t mlen) {
+    uint8_t r[2 + 12];
+    if (mlen < 12) return;
+    wr16(r, 12);
+    memcpy(r + 2, msg, 12);
+    r[4] = (uint8_t)(0x80 | (msg[2] & 0x79)), r[5] = (uint8_t)(0x80 | 2);
+    memset(r + 6, 0, 8);   /* no question or answers echoed: counts zero */
+    tcp_emit(c, F_ACK | F_PSH, c->snd_nxt, c->rcv_nxt, r, 14, 0);
+    c->snd_nxt += 14;
+}
+
+/* Under tcp_mu: the complete messages in the connection's buffer become queries. */
+static void tcp_messages(TcpConn *c, int slot) {
+    while (c->used && c->nbuf >= 2) {
+        uint32_t mlen = rd16(c->buf);
+        if (mlen < 12 || mlen > MAX_QUERY) { tcp_emit(c, F_RST | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); return; }
+        if (c->nbuf < 2 + mlen) return;
+        uint8_t fr[14 + 20 + 8 + MAX_QUERY];
+        memset(fr, 0, 14 + 28);
+        memcpy(fr, c->omac, 6), memcpy(fr + 6, c->gmac, 6);
+        fr[12] = 0x08, fr[13] = 0x00;
+        uint8_t *ip = fr + 14;
+        ip[0] = 0x45, ip[8] = 64, ip[9] = 17;
+        wr16(ip + 2, 28 + mlen);
+        memcpy(ip + 12, c->gip, 4);
+        ip[16] = 10, ip[17] = 0, ip[18] = 2, ip[19] = 3;
+        wr16(ip + 20, c->gport), wr16(ip + 22, 53), wr16(ip + 24, 8 + mlen);
+        memcpy(ip + 28, c->buf + 2, mlen);
+        uint8_t msg[MAX_QUERY]; memcpy(msg, c->buf + 2, mlen);
+        c->nbuf -= 2 + mlen; memmove(c->buf, c->buf + 2 + mlen, c->nbuf);
+        c->pending++;
+        if (!take_udp(fr, 14 + 28 + mlen, c->send, slot + 1, c->gen)) { c->pending--; tcp_servfail(c, msg, mlen); }
+    }
+}
+
+static int tcp_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("HV_DNS_TCP"); on = !(e && e[0] == '0'); }
+    if (!on) return 0;
+    const uint8_t *ip = p + 14;
+    uint32_t ihl = (uint32_t)(ip[0] & 15) * 4, iplen = rd16(ip + 2);
+    if (iplen > len - 14 || iplen < ihl + 20 || (rd16(ip + 6) & 0x3fff) != 0) return 0;
+    const uint8_t *t = ip + ihl;
+    uint32_t thl = (uint32_t)(t[12] >> 4) * 4;
+    if (thl < 20 || ihl + thl > iplen || rd16(t + 2) != 53) return 0;
+    uint8_t fl = t[13];
+    uint32_t seq = rd32(t + 4), ack = rd32(t + 8), pn = iplen - ihl - thl;
+    const uint8_t *pl = t + thl;
+    uint16_t gport = rd16(t);
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    int64_t now = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    pthread_mutex_lock(&tcp_mu);
+    int slot = -1, freeslot = -1, oldest = 0;
+    for (int i = 0; i < TCP_MAX_CONN; i++) {
+        TcpConn *c = &tcp_conns[i];
+        if (c->used && now - c->last > TCP_IDLE_MS) tcp_close(c);
+        if (c->used && c->gport == gport && !memcmp(c->gip, ip + 12, 4)) slot = i;
+        if (!c->used && freeslot < 0) freeslot = i;
+        if (c->used && c->last < tcp_conns[oldest].last) oldest = i;
+    }
+    if (fl & F_RST) { if (slot >= 0) tcp_close(&tcp_conns[slot]); goto done; }
+    if ((fl & F_SYN) && !(fl & F_ACK)) {
+        if (slot < 0) slot = freeslot >= 0 ? freeslot : oldest;
+        TcpConn *c = &tcp_conns[slot];
+        memset(c, 0, sizeof *c);
+        c->used = 1, c->gen = ++tcp_gen_ctr, c->gport = gport, c->send = send, c->last = now;
+        memcpy(c->gip, ip + 12, 4), memcpy(c->gmac, p + 6, 6), memcpy(c->omac, p, 6);
+        c->rcv_nxt = seq + 1;
+        tcp_isn += 64007u;
+        c->snd_nxt = tcp_isn;
+        tcp_emit(c, F_SYN | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, TCP_MSS);
+        c->snd_nxt++;
+        goto done;
+    }
+    if (slot < 0) {   /* no such connection: data gets a reset, a bare ACK / FIN is let go */
+        if (pn) {
+            TcpConn tmp; memset(&tmp, 0, sizeof tmp);
+            memcpy(tmp.gip, ip + 12, 4), memcpy(tmp.gmac, p + 6, 6), memcpy(tmp.omac, p, 6), tmp.gport = gport, tmp.send = send;
+            tcp_emit(&tmp, (fl & F_ACK) ? F_RST : (F_RST | F_ACK), (fl & F_ACK) ? ack : 0, seq + pn, NULL, 0, 0);
+        }
+        goto done;
+    }
+    {
+        TcpConn *c = &tcp_conns[slot];
+        c->last = now;
+        int ackit = 0;
+        if (pn) {
+            if (seq == c->rcv_nxt && c->nbuf + pn <= sizeof c->buf) { memcpy(c->buf + c->nbuf, pl, pn); c->nbuf += pn; c->rcv_nxt += pn; ackit = 1; }
+            else if (seq == c->rcv_nxt) { tcp_emit(c, F_RST | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); goto done; }   /* more than a query can be */
+            else ackit = 1;   /* out of order or a repeat: say what is expected */
+        }
+        if ((fl & F_FIN) && seq + pn == c->rcv_nxt && !c->fin_rcvd) { c->rcv_nxt++, c->fin_rcvd = 1, ackit = 1; }
+        if (ackit) tcp_emit(c, F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0);
+        if (pn) tcp_messages(c, slot);
+        if (c->used && c->fin_rcvd && c->pending == 0) { tcp_emit(c, F_FIN | F_ACK, c->snd_nxt, c->rcv_nxt, NULL, 0, 0); tcp_close(c); }
+    }
+done:
+    pthread_mutex_unlock(&tcp_mu);
+    return 1;
+}
+
+int hv_dns_proxy_take(const uint8_t *p, uint32_t len, HvDnsSend send) {
+    if (!hv_dns_proxy_on() || len < 14 + 20 + 8 + 12 || p[12] != 0x08 || p[13] != 0x00) return 0;
+    const uint8_t *ip = p + 14;
+    if ((ip[0] >> 4) == 4 && ip[9] == 6 && ip[16] == 10 && ip[17] == 0 && ip[18] == 2 && ip[19] == 3 && (ip[0] & 15) >= 5) return tcp_take(p, len, send);
+    return take_udp(p, len, send, 0, 0);
+}
 void hv_dns_proxy_stats(uint64_t *n_answered, uint64_t *n_handed_back, uint64_t *n_timed_out) {
     *n_answered = atomic_load(&answered);
     *n_handed_back = atomic_load(&handed_back);

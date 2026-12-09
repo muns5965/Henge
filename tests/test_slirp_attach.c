@@ -307,6 +307,23 @@ int main(void) {
         CHECK(has_answer_ip(i, lo), "proxy answer carries 127.0.0.1");
     }
 
+    /* ---- 2a'. DNS over TCP/53 through the real transmit path: terminated by dns_proxy.c in front of libslirp (which would read /etc/resolv.conf, absent on Android) ---- */
+    {
+        Conn dc; int si = -1;
+        int ok = conn_open(&dc, ip4(EXP_DNS), 53, 40101, 7000, &si, 4000);
+        CHECK(ok == 0, "TCP/53 to %s: SYN-ACK from the DNS address (handshake through hv_net_attach)", EXP_DNS);
+        if (ok == 0) {
+            uint8_t q[2 + 40]; unsigned n = 12;
+            memset(q + 2, 0, 12); q[2] = 0xca, q[3] = 0xfe, q[4] = 1, q[6] = 0, q[7] = 1;
+            const char *nm = "localhost"; q[2 + n++] = 9; memcpy(q + 2 + n, nm, 9); n += 9; q[2 + n++] = 0; q[2 + n++] = 0; q[2 + n++] = 1; q[2 + n++] = 0; q[2 + n++] = 1;
+            q[0] = (uint8_t)(n >> 8), q[1] = (uint8_t)n;
+            mark = g_nrx; conn_send(&dc, q, 2 + n);
+            int got = 0; const uint8_t lo[4] = { 127, 0, 0, 1 };
+            for (int t = 0; t < 6000 && !got; t += 20) { pump(20); for (int k = mark; k < g_nrx; k++) { const uint8_t *f = g_rx[k].d; if (g_rx[k].n > 54 + 12 && f[23] == 6 && r16(f + 34) == 53 && r16(f + 36) == 40101 && g_rx[k].n - 54 > 14) { const uint8_t *d = f + 54 + 2; got = r16(d) == 0xcafe && (d[2] & 0x80) && (d[3] & 15) == 0 && memmem(d, g_rx[k].n - 56, lo, 4) != NULL; } } }
+            CHECK(got, "TCP DNS answer (id 0xcafe, RCODE 0, 127.0.0.1) delivered to the guest on the connection");
+        }
+    }
+
     /* ---- 2b. DNS via libslirp's forwarder to the local fake resolver ---- */
     if (!in_ns) SKIP("fake-resolver DNS forwarder: needs the namespace with resolv.conf -> 127.0.0.1 (run through tools/slirp-net-test.sh)");
     else if (start_fake_resolver() != 0) SKIP("fake resolver could not bind 127.0.0.1:53");

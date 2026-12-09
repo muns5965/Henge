@@ -74,6 +74,7 @@ HB="$OUT/hb"; mkdir -p "$HB"
 cd "$H" || { echo "no $H (run: $0 export)"; exit 2; }
 runstep make-xhci-keys   $N make B="$HB" test-xhci-keys
 runstep make-input-inject $N make B="$HB" test-input-inject
+runstep make-dns-tcp     $N make B="$HB" test-dns-tcp
 for t in test_jit_chain test_jit_counters; do runstep "jit-host-${t#test_jit_}" env B="$OUT/jit-host" CC=${JITCC:-clang} $N sh tests/test_jit_host.sh "$t"; done
 runstep jitstats-emitfail $N tools/jitstats-test.sh "$OUT/jitstats"
 runstep android-compile "$TOOLS/h-regress/android-compile.sh" "$H" "$OUT/android"   # javac vs android.jar API34 (2 variants), JNI C stub check, arm64-glibc engine+clone runner link; NOT an APK build

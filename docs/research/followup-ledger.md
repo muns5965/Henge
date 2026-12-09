@@ -2997,3 +2997,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
    - 구조 결함 2건 확정·수정: (1) 변형 인덱스가 uint8_t 키 4비트 → 15개. (2) A64_PIPE_CACHE=8 FIFO 가 원본 빌드 실패 캐시 항목을 밀어내 실패하는 대형 셰이더를 재빌드. 수정: 슬롯 48(6비트, uint16 topo), 캐시 64, 빌드된 항목만 우선 축출, A64_QV 64.
    - 카운터 분리: spec_variant_full / spec_cap_rejected / spec_module_failed / spec_build_failed(=파이프라인 생성 실패) / spec_variant_hit. 시험: 16·33(재사용)·49번째(슬롯 가득) + 상한 15 복원 Mutation 이 시험을 중단시킴. 시험 offset 배열 8개로 16 draw 읽던 범위 초과도 수정.
    - 미착수: 공통 바인딩 제품 경로 시험(C), Generation/Dirty(E), Android 실행기, B 잠금 시간 비교.
+
+393. (2026-12-09) 캐시 축출·공통 바인딩 시험 — lagfx 최신(캐시 시험 커밋 + tag 125 시험 커밋)
+   - 캐시: 테스트 훅 lagfx_a64_test_pipe_cache_cap 으로 2칸 캐시에서 성공 전용(8 draw 전부 성공·재빌드)·실패 전용(8 draw 8회 빌드 실패, 축출 후 재시도) 검증. ASan+UBSan 빌드의 arm64-exec-run-unit 통과(rc 0).
+   - 한계(미검증): 성공·실패 혼재 시 '실패 우선 유지' 정책은 직접 시험하지 못함 — 하네스가 pipeline 객체 단위로 실패를 정해(topology별 불가) 혼합을 만들 수 없음. 코드 검토만.
+   - Mutation 재확인: 슬롯 상한 15 → 의도한 assertion(draws==16 && spec_built==16…) 실패(중단이 아님).
+   - 공통 바인딩(tag 125, setVertexBuffers): 최종 픽셀로 Ref 교체(REF_VB 대 REF_CFG)·Offset(0 대 32)·한 exec 안 재바인딩·다음 exec 잔류 없음 시험. Mutation: offset 무시(nb*2<na 실패), 첫 Ref 유지(D 합집합 실패) 모두 의도한 assertion에서 검출.
+   - 아직 아님: tag 0x6e/0xa5(fragment/통합 바인딩), Staging Buffer 재사용, Deferred Draw, Generation 변경.

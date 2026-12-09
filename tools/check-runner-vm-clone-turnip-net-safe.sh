@@ -126,7 +126,7 @@ if grep -nE '\b(listen|accept|bind)[[:space:]]*\(' $N $D | grep -v ':[0-9]*:[[:s
 if grep -nE '\b(system|popen|fork|exec[a-z]*|dlopen)[[:space:]]*\(' $N $D | grep -v ':[0-9]*:[[:space:]]*/[*]' | grep -q .; then bad "$N / $D call a process-start function"; fi
 # 7
 opts=$(grep -o '"--[a-z-]*"' $R | sort -u | tr -d '"' | tr '\n' ' ')
-[ "$opts" = "--boot-env-auto --boot-env-export --boot-mode --clone-dir --cow-clone-dir --cpus --direct --disk-vectored --ecid-dir --frame-capture-dir --frame-file-auto-ms --hold-last-surface --jit-mb --nvram-capture --perf-dir --pointer-overlay --ram-mb --rom --screen-history-dir --screen-history-max --screen-history-ms --seconds --shm --shm-frame-ms --stop-wait-ms --usb-mode --usb-tablet --xhci-intr-zero " ] || bad "$R: the accepted options are '$opts'"
+[ "$opts" = "--boot-env-auto --boot-env-export --boot-mode --clone-dir --cow-clone-dir --cpus --direct --disk-vectored --ecid-dir --frame-capture-dir --frame-file-auto-ms --hold-last-surface --jit-mb --mode --nvram-capture --perf-dir --pointer-overlay --ram-mb --rom --screen-history-dir --screen-history-max --screen-history-ms --seconds --shm --shm-frame-ms --stop-wait-ms --usb-mode --usb-tablet --xhci-intr-zero " ] || bad "$R: the accepted options are '$opts'"
 if grep -nE '(^|[^a-z_])(setenv|putenv)[[:space:]]*\(' $R $C | grep -v '^[^:]*:[0-9]*:[[:space:]]*/[*]' > /dev/null; then bad "$R / $C set an environment variable"; fi
 if grep -nE '\b(system|popen|fork|exec[a-z]*|socket|connect|dlopen)[[:space:]]*\(' $R $C | grep -v '^[^:]*:[0-9]*:[[:space:]]*/[*]' | grep -v '^[^:]*:[0-9]*:.*\*/' > /dev/null; then bad "$R / $C call a process-start or network function"; fi
 

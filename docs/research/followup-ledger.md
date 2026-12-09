@@ -3069,3 +3069,4 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 미구현: Surface 생성/재생성 로그, 게스트 display 정보 수집, 의존성 기반 승격.
 - CI 첫 결과(run 48354284896, 07d31054): 빌드와 링크는 통과했으나 "러너 허용 옵션 고정 목록" 점검(tools/check-runner-vm-clone-lagfx-safe.sh, tools/check-runner-vm-clone-safe.sh)이 `--mode` 때문에 실패. 두 목록에 `--mode`를 추가(소스에서 뽑은 옵션 목록과 일치 확인). 점검의 다른 항목(환경변수 미설정, 경로 인자 없음)은 건드리지 않았고 `--mode`는 고정 문자열 3종만 받는다. 수정 후 결과는 다음 run에서 확인 예정.
 - 참고: fa567991 push 때는 run이 시작되지 않았고 07d31054 push 때는 시작됨(원인 미확인, Actions 설정은 사용자 확인으로 정상). 같은 커밋을 다시 push한 적은 없다.
+- CI 두 번째 결과(run 48355946132, b01ab682): 같은 고정 목록이 3개 더 있었음(check-runner-vm-clone-turnip-safe.sh, -turnip-net-safe.sh, -lagfx-net-safe.sh) — 게스트 네트워크 러너 빌드 단계에서 실패. 처음에 `grep`으로 모든 사본을 찾지 않은 내 누락이다. 5개 스크립트 모두 목록에 `--mode` 추가, 소스에서 뽑은 목록과 5개 일치를 로컬에서 확인.

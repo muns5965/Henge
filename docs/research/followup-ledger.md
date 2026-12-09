@@ -2992,7 +2992,7 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 
 392. (2026-12-09) spec_fs 변형 슬롯 15개 제한 감사 — lagfx 6f268a9
    - Int16: instance.c:678 `probe2.features.shaderInt16` → LAGFX_VK_CAP_INT16, instance.c:815 로 장치 생성 시 shaderInt16 활성. Y700 로그 enabled=[int16,...] 와 일치. Int16 축소 불필요(19개 모듈은 capability 게이트 통과 가능).
-   - 구성 기록 59 vs 57: 59 = 고유 (pso,cfg) 쌍(PSO 38: 51, PSO 40: 14 중복 제거 후 59), 57 = 고유 cfg 16진 문자열(2개가 두 PSO에 모두 등장). 일치 51/57 은 cfg 기준.
+   - 구성 기록 59 vs 57: 59 = 고유 (pso,cfg) 쌍(PSO 38: 45, PSO 40: 14), 57 = 고유 cfg 16진 문자열(2개가 두 PSO에 모두 등장). 일치 51/57 은 cfg 기준.
    - 실제 로그 기준 PSO 38 은 고유 특수화 모듈 22개 필요(미일치 6 구성 별도), PSO 40 은 13개 → 15 슬롯 한도는 PSO 38 에서 이미 부족(도달 가능, 가정 아님).
    - 구조 결함 2건 확정·수정: (1) 변형 인덱스가 uint8_t 키 4비트 → 15개. (2) A64_PIPE_CACHE=8 FIFO 가 원본 빌드 실패 캐시 항목을 밀어내 실패하는 대형 셰이더를 재빌드. 수정: 슬롯 48(6비트, uint16 topo), 캐시 64, 빌드된 항목만 우선 축출, A64_QV 64.
    - 카운터 분리: spec_variant_full / spec_cap_rejected / spec_module_failed / spec_build_failed(=파이프라인 생성 실패) / spec_variant_hit. 시험: 16·33(재사용)·49번째(슬롯 가득) + 상한 15 복원 Mutation 이 시험을 중단시킴. 시험 offset 배열 8개로 16 draw 읽던 범위 초과도 수정.

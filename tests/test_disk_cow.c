@@ -352,6 +352,19 @@ int main(int argc, char **argv) {
       hv_disk_write(&d, 2 * HV_COW_BLOCK + 10, c9, sizeof c9); hv_disk_flush(&d); hv_disk_close(&d);
       CHECK(hv_disk_open_cow(&d, base, cr, 0) == 0 && hv_disk_read(&d, 2 * HV_COW_BLOCK + 10, got, 64) == 0 && got[0] == 0x99 && got[63] == 0x99, "the same write, flushed, survives a reopen");
       hv_disk_close(&d); }
+    /* flush, then the process is killed (SIGKILL, no close, no destructor): a write that was flushed must be there for the next process; one written after the flush must read as the base. */
+    { char kl[200]; snprintf(kl, sizeof kl, "%s/kill.cow", dir); uint8_t a5[64], b6[64]; memset(a5, 0x55, sizeof a5); memset(b6, 0x66, sizeof b6);
+      CHECK(hv_cow_create(base, kl, 0, 0) == 0, "kill case: overlay created");
+      pid_t kp = fork();
+      if (kp == 0) { HvDisk kd; if (hv_disk_open_cow(&kd, base, kl, 0) != 0) _exit(2);
+          if (hv_disk_write(&kd, 1 * HV_COW_BLOCK + 7, a5, sizeof a5) != 0 || hv_disk_flush(&kd) != 0) _exit(3);   /* durable */
+          if (hv_disk_write(&kd, 2 * HV_COW_BLOCK + 7, b6, sizeof b6) != 0) _exit(4);                                 /* after the flush: not durable */
+          raise(SIGKILL); _exit(5); }
+      int kst = 0; waitpid(kp, &kst, 0);
+      CHECK(WIFSIGNALED(kst) && WTERMSIG(kst) == SIGKILL, "kill case: the writer died by SIGKILL (status %d)", kst);
+      CHECK(hv_disk_open_cow(&d, base, kl, 0) == 0 && hv_disk_read(&d, 1 * HV_COW_BLOCK + 7, got, 64) == 0 && got[0] == 0x55 && got[63] == 0x55, "kill case: the flushed write survives the kill");
+      CHECK(hv_disk_read(&d, 2 * HV_COW_BLOCK + 7, got, 64) == 0 && got[0] == base_byte(2 * HV_COW_BLOCK + 7), "kill case: the unflushed write reads as the base, never a block without its data");
+      hv_disk_close(&d); }
     /* HV_FLUSH=1 ("skip the sync", a debug knob) must never skip the persistence of a COW overlay's bitmap: the bits live only in memory until a flush writes them, so a skipped stop-time flush
        would make every guest write vanish at the next start (the install would be lost although every write returned success). */
     { char kn[200]; snprintf(kn, sizeof kn, "%s/knob.cow", dir); uint8_t k7[64]; memset(k7, 0x77, sizeof k7); HvDiskStats ks;

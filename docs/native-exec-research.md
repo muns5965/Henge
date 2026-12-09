@@ -7,10 +7,10 @@ Status: research notes plus a first user-space half (`host/kvm_ref.c`). Nothing 
 | Backend | What an app needs | Source |
 |---|---|---|
 | KVM (`/dev/kvm`) | Linux/arm64 kernel with KVM and a process that may open `/dev/kvm`. A stock Android app cannot; a rooted device, a custom kernel or adb-shell tooling might. Not checked on any target device. | Linux KVM API (`Documentation/virt/kvm/api.rst`) |
-| AVF (Android Virtualization Framework) | `VirtualMachineManager` is a `@SystemApi` behind `MANAGE_VIRTUAL_MACHINE`: Android 14 privileged apps, Android 15 preinstalled apps, otherwise `pm grant` for development. Custom (non-Microdroid) kernels need `USE_CUSTOM_VIRTUAL_MACHINE` (`signature\|development`). So a normally installed APK cannot start a custom VM. | android.googlesource.com platform/packages/modules/Virtualization (README, AndroidManifest) |
+| AVF (Android Virtualization Framework) | `VirtualMachineManager` is a `@SystemApi` behind `MANAGE_VIRTUAL_MACHINE` (signature, privileged/preinstalled, development). Custom (non-Microdroid) kernels need `USE_CUSTOM_VIRTUAL_MACHINE` (signature, development). A normally installed APK is not granted either automatically; for development both can be granted to another app with `adb shell pm grant` (AVF README, Android 14 and 15). Whether the device offers non-protected VMs (`CAPABILITY_NON_PROTECTED_VM`) and whether AVF can express Henge's board (arbitrary MMIO, VMApple devices, the vGIC layout) are separate, unanswered questions. | android.googlesource.com platform/packages/modules/Virtualization (README, AndroidManifest) |
 | Gunyah | Qualcomm's type-1 hypervisor; the Linux driver exposes `/dev/gunyah` (Android common kernel); upstream work to run Gunyah guests through KVM is at RFC stage. Whether a given Snapdragon phone boots Gunyah and lets user space use it is a device/firmware question not answered here. | Qualcomm developer blog, LPC 2023 slides, LKML RFC (Apr 2025) |
 
-Consequence for the product: native execution is not available to a plain APK on a locked device. It is a path for devices where the user can open `/dev/kvm` (or ship as a privileged/preinstalled component). The JIT path stays the default.
+Consequence for the product: neither KVM nor AVF is available to a plain APK by default. KVM needs `/dev/kvm` access; AVF needs the permissions above (a development `pm grant` path exists) plus device support. AVF is NOT ruled out; it stays a research target next to KVM. The JIT path stays the default.
 
 ## What `host/kvm_ref.c` is
 

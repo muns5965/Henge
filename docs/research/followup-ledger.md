@@ -3031,3 +3031,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: test_composite_pass(선택·의존성 이전 거부·크기 불일치). 변이 2종(의존성 검사 제거, 크기 비교 무력화)이 의도한 단언에서 실패. 전체 331/22/0/6.
 - 미검증: Y700·S26 실기기 동작, 합성 패스가 실제로 캡처되는지(새 APK 필요).
 - 미구현: Pass/Draw/Swap별 CLOCK_MONOTONIC 스탬프, Surface 생성/재생성 로그, draw별 입력 텍스처·RT Generation 기록, 앱 `--mode` 실험 옵션, 게스트 display 정보 수집.
+
+## 398. 합성 draw 의존성 기록 + 기존 누락 원인 증거 (호스트만)
+- 구현: 합성 패스의 각 draw가 실제 샘플링하는 텍스처 중 기록된 의존 타깃(task+ref)을 찾아 binding·ref·generation·producer 패스·generation 일치 여부를 `cap_draw_dep` / `cap_draw_dep_hit`(+ record 시각 mono_ms = CLOCK_MONOTONIC, Unix 시각 아님)로 index.txt에 기록. `cap_composite`에 draws_sampling_dependency / draws_not_sampling_dependency 추가. 패스 선택 자체는 여전히 "의존 크기 타깃이 먼저 렌더됨" 추정(승격 방식은 미구현).
+- 시험: 제품 함수 comp_match 직접 시험(같은 크기 다른 타깃, 샘플링 없는 draw, Ref 재사용+Generation 변경, 다른 task, 샘플러/버퍼 바인딩, 2바인딩 중 1개). 변이 4종(ref 비교, generation 비교, 종류 검사, task 비교 제거) 모두 의도한 단언에서 실패. 전체 331/22/0/6.
+- 미검증: 간접 의존(Blit/Copy/Resolve), 다른 View/Subresource, 패스 시작 후 승격, 실기기 동작.
+- 기존 Y700 export(/tmp/s26b) 누락 증거: cap_window = capture_stop_reason=exec_cap, scope=per_blob_skip, capture_end_exec=902(전체 exec 8621 중), capture_end_pass=73, draws_recorded=636, dropped_blobs=262(total 243 + exec 19), capture_bytes=287 MB(max_total 128 MiB, max_exec 64 MiB; 포커스 예외 포함). 즉 exec 903 이후 패스는 기록 창 밖이고 blob 상한에도 걸렸다는 사실까지는 확인. 최종 합성 패스가 그 창 안에서 어떤 상한에 걸렸는지는 이 export만으로 확정 불가(합성 패스 자체가 창 밖일 가능성 포함).

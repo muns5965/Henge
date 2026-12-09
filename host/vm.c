@@ -832,7 +832,13 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
     if (hv_vmapple_load_rom(&board, c->rom) != 0) { close_disks(); return fail(err, errlen, "Cannot read the ROM (AVPBooter.vmapple2.bin)."); }
     hv_vmapple_reset_cpu(&board);
     /* Guest network status (host/net_status.h): OFF / REQUESTED / ATTACH_OK / ATTACH_FAILED(reason). A failed attach is never reported as success; the line below goes to the run log either way. */
-    if (c->no_net) hv_net_status_set(HV_NET_OFF, "no_net_in_config");
+    if (c->no_net) {
+        hv_net_status_set(HV_NET_OFF, "no_net_in_config");
+        /* Opt-in (HV_NET_LINK_DOWN_IF_OFF=1): with the guest network off the virtio-net device otherwise still reports LINK_UP and its TX is discarded, so macOS sees a connected network that goes nowhere.
+           Link down tells it there is no network. Off by default: no guest-visible change for existing runs. */
+        const char *ld = getenv("HV_NET_LINK_DOWN_IF_OFF");
+        if (ld && *ld && *ld != '0' && board.net) hv_virtio_net_set_link(board.net, 0);
+    }
     else if (!board.net) hv_net_status_set(HV_NET_ATTACH_FAILED, "board_has_no_virtio_net");
     else {
         hv_net_status_set(HV_NET_REQUESTED, "");

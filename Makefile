@@ -236,3 +236,7 @@ test-aux-persist: tests/test_aux_persist.c host/disk.c | $(B)
 test-jit-advice: $(B)/test_jit_advice
 	$(B)/test_jit_advice
 .PHONY: test-jit-advice
+
+# Linux/arm64 only: compile check of the KVM reference executor (never linked or run by CI; needs aarch64-linux-gnu-gcc, or run natively on an arm64 Linux host)
+kvm-ref-check:
+	aarch64-linux-gnu-gcc -std=gnu11 -Wall -Wextra -O2 $(filter -I%,$(CFLAGS)) -c host/kvm_ref.c -o $(B)/kvm_ref.o

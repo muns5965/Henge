@@ -3023,3 +3023,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
    - 한계: 창이 화면에 합성되는 1920x1080 패스의 정점 위치는 이 export 의 캡처 창(cap 상한)에 없음. 원본 게스트 명령 값 대비 lagfx 디코딩 값은 viewport-scissor-pixels-lavapipe(23 케이스, 변이 4종 검출, 원장 378)로 보증, Vulkan 전달값은 같은 시험 범위.
    - 시간축: 라이브러리 로그에는 줄별 시각이 없어(g7_lagfx_*.txt) 호스트 로그의 g7-display-mode abs_ms(CLOCK_MONOTONIC ms)와 직접 대조 불가였음 → hold 요약 줄 앞에 "g7-clock: mono_ms=" 줄 추가(같은 시계, ≤10 s 간격). swap_id/exec id 로도 연결 가능.
    - 게스트 내부 정보(system_profiler SPDisplaysDataType, ioreg, CoreGraphics 모드)는 아직 수집 수단 없음. Recovery 터미널에서 가능한지는 미확인(단정하지 않음).
+
+## 397. 합성 패스 우선 캡처 (lagfx, 호스트 시험만)
+- 구현: 대상이 LAGFX_ARM64_DUMP_COMPOSITE(기본 1920x1080, 0=끔)이고 그 전에 의존 크기(LAGFX_ARM64_DUMP_COMPOSITE_DEPS, 기본 800x600,1600x1200)의 렌더 타깃이 이 실행에서 렌더된 패스는 일반/포커스 한도와 별개의 named 예산(draw 2048, 64 MiB)으로 캡처. 패스 상한 LAGFX_ARM64_DUMP_COMPOSITE_PASSES(기본 16).
+- 한계(단정 금지): 패스 시작 시점에는 샘플링 텍스처를 알 수 없어, 의존성은 "의존 크기 타깃이 이미 렌더됨"으로만 판정함(입력 텍스처 직접 연결은 미확인). draw 단위 입력 링크는 아직 기록하지 않음.
+- 누락 사유 기록: index.txt `cap_composite passes_selected / dropped_no_dependency / dropped_budget / dependency_targets_seen`, 로그 `g7-capture-composite`.
+- 시험: test_composite_pass(선택·의존성 이전 거부·크기 불일치). 변이 2종(의존성 검사 제거, 크기 비교 무력화)이 의도한 단언에서 실패. 전체 331/22/0/6.
+- 미검증: Y700·S26 실기기 동작, 합성 패스가 실제로 캡처되는지(새 APK 필요).
+- 미구현: Pass/Draw/Swap별 CLOCK_MONOTONIC 스탬프, Surface 생성/재생성 로그, draw별 입력 텍스처·RT Generation 기록, 앱 `--mode` 실험 옵션, 게스트 display 정보 수집.

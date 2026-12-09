@@ -3037,3 +3037,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: 제품 함수 comp_match 직접 시험(같은 크기 다른 타깃, 샘플링 없는 draw, Ref 재사용+Generation 변경, 다른 task, 샘플러/버퍼 바인딩, 2바인딩 중 1개). 변이 4종(ref 비교, generation 비교, 종류 검사, task 비교 제거) 모두 의도한 단언에서 실패. 전체 331/22/0/6.
 - 미검증: 간접 의존(Blit/Copy/Resolve), 다른 View/Subresource, 패스 시작 후 승격, 실기기 동작.
 - 기존 Y700 export(/tmp/s26b) 누락 증거: cap_window = capture_stop_reason=exec_cap, scope=per_blob_skip, capture_end_exec=902(전체 exec 8621 중), capture_end_pass=73, draws_recorded=636, dropped_blobs=262(total 243 + exec 19), capture_bytes=287 MB(max_total 128 MiB, max_exec 64 MiB; 포커스 예외 포함). 즉 exec 903 이후 패스는 기록 창 밖이고 blob 상한에도 걸렸다는 사실까지는 확인. 최종 합성 패스가 그 창 안에서 어떤 상한에 걸렸는지는 이 export만으로 확정 불가(합성 패스 자체가 창 밖일 가능성 포함).
+
+## 399. 좌표 전용 draw 기록 (호스트만)
+- 구현: 포커스·named·합성 패스의 모든 기록 draw에 `cap_draw_coord` 줄 추가 — 대상 크기(rt), guest(Metal) viewport/scissor 값과 설정 여부, Vulkan에 전달한 viewport(x,y,w,h,min,max)·scissor(clamp·y-flip 후)·변환 상태(vk_status), 완료된 swap 수(swap_events), 기록 시각 mono_ms(CLOCK_MONOTONIC, Unix 시각 아님), exec/pass id. 합성 draw는 기존 cap_draw_dep(입력 텍스처 ref·gen·producer)와 draw 번호로 연결.
+- 시험: 대상 밖으로 나가는 scissor(3,4,20,5) → guest_sc=3,4,20,5 / vk_sc=3,4,13,5 / vk_vp=0,16,16,-16 (기대값을 먼저 정하고 확인). 변이 3종(scissor 폭 clamp 제거, 오프셋 x/y 교환, viewport y 고정) 모두 해당 단언에서 실패. 전체 331/22/0/6.
+- 코드 읽기 결과(제품 시험 아님): 합성 패스는 named 예산 경로라 일반 draw 상한·STOP_DRAW_CAP 판정(cap_pass_wanted)을 거치지 않음. blob 예산도 named 전용(LAGFX_ARM64_DUMP_PASS_BYTES 64 MiB) — named 예산 자체가 소진되면 합성도 멈춤. exec_cap 이후 합성 blob이 계속 기록되는지는 합성 경로로는 아직 시험하지 않음(named 경로는 test_named_pass 로 1 KiB total cap에서 확인).
+- 미구현: 행렬 선택 슬롯/근거, 원본 guest 명령 바이트 그대로의 기록, 의존성 기반 승격(선택은 여전히 크기+선행 타깃 추정), Surface 생성/재생성 로그, --mode 연동.

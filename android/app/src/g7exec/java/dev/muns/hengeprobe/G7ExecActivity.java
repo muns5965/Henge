@@ -201,7 +201,7 @@ public class G7ExecActivity extends Activity {
             status.setText("내보내는 GPU 로그(이 실행 로그가 가리키는 파일), 기기 " + android.os.Build.MODEL + ":\n" + res[1]);
             chooseLogExport(java.util.Collections.singletonList(G7LogExport.snapshot(f)), "lagfx(GPU) 로그", false);
         });
-        Button cbBoth = new Button(this); cbBoth.setText("부팅+GPU 로그 한 ZIP 내보내기(같은 실행 ID, 성능 CSV 포함, GPU 캡처·이미지 제외)"); root.addView(cbBoth);
+        Button cbBoth = new Button(this); cbBoth.setText("부팅+GPU 로그 한 ZIP 내보내기(같은 실행 ID, 성능 CSV + 화면 PNG·index.txt 포함, 리소스 Blob 제외)"); root.addView(cbBoth);
         cbBoth.setOnClickListener(v -> {
             File cb = G7CloneBoot.newestCloneLog(getFilesDir());
             Object[] res = G7CloneBoot.lagfxLogOfNewestRun(getFilesDir());
@@ -209,6 +209,8 @@ public class G7ExecActivity extends Activity {
             String nm = G7LogExport.combinedName(cb);
             if (cb == null || nm == null) { status.setText("한 ZIP으로 내보낼 복제본 부팅 로그(g7_cboot_<번호>.txt)가 없습니다."); return; }
             List<G7LogExport.Item> items = G7LogExport.combinedItems(cb, lg, new File(getFilesDir(), "g7_perf_" + nm.substring("g7_run_".length(), nm.length() - 4)));
+            { java.util.ArrayList<String> pn = new java.util.ArrayList<>(); items.addAll(G7LogExport.runPictureItems(dumpRoot(), cb, pn));   // the same run's screen pictures + index.txt (no resource blobs)
+              if (!pn.isEmpty()) { try { File nf = new File(getCacheDir(), "picture-export-note.txt"); java.nio.file.Files.write(nf.toPath(), String.join("\n", pn).getBytes(java.nio.charset.StandardCharsets.UTF_8)); items.add(G7LogExport.snapshot(nf)); } catch (java.io.IOException ignored) { } } }
             chooseLogExport(items, "부팅+GPU 로그(" + items.size() + "개 파일" + (lg == null ? ", GPU 로그 없음" : "") + ")", true);
         });
         cbDump = new Button(this); cbDump.setText("실행 자료 내보내기(VM·GPU 로그 + GPU 덤프 + 분석 번들, 최신 실행 기본)"); root.addView(cbDump);

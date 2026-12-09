@@ -54,6 +54,36 @@ final class G7LogExport {
         return l;
     }
 
+    static final int PIC_MAX_FILES = 40; static final long PIC_MAX_BYTES = 48L << 20, INDEX_MAX_BYTES = 64L << 20;
+
+    /** The same run's SCREEN PICTURES and index.txt (coordinate / dependency / composite records) out of its GPU-dump folder, for the light combined ZIP: g7_frame_*.png (at most PIC_MAX_FILES, PIC_MAX_BYTES together,
+     *  oldest names first) and index.txt (at most INDEX_MAX_BYTES; a larger one is left out and said so in picture-export-note.txt, never cut). The run is the one G7ExecDumpExport.belongsTo() ties to this VM log - never
+     *  another run's folder. Resource blobs are NOT included (the full dump export has them). Read only. Entry names: run-<id>/<file>. */
+    static List<Item> runPictureItems(File dumpRoot, File cboot, List<String> notes) {
+        List<Item> l = new ArrayList<>();
+        if (dumpRoot == null || cboot == null) return l;
+        G7ExecDumpExport.DumpRun mine = null;
+        for (G7ExecDumpExport.DumpRun r : G7ExecDumpExport.listRuns(dumpRoot)) if (G7ExecDumpExport.belongsTo(r, cboot)) { mine = r; break; }
+        if (mine == null || mine.dir == null) { if (notes != null) notes.add("no GPU-dump folder belongs to " + cboot.getName() + " (GPU data dump was OFF, or the folder is gone): no pictures, no index.txt"); return l; }
+        File[] all = mine.dir.listFiles();
+        if (all == null) return l;
+        java.util.Arrays.sort(all, (x, y) -> x.getName().compareTo(y.getName()));
+        long bytes = 0; int n = 0;
+        for (File f : all) {
+            String nm = f.getName();
+            if (!f.isFile()) continue;
+            if (nm.startsWith("g7_frame_") && nm.endsWith(".png")) {
+                if (n >= PIC_MAX_FILES || bytes + f.length() > PIC_MAX_BYTES) { if (notes != null) notes.add("picture left out (limit): " + nm + " " + f.length() + " B"); continue; }
+                l.add(new Item(mine.dir.getName() + "/" + nm, f, f.length())); n++; bytes += f.length();
+            } else if (nm.equals("index.txt")) {
+                if (f.length() > INDEX_MAX_BYTES) { if (notes != null) notes.add("index.txt left out (" + f.length() + " B is over " + INDEX_MAX_BYTES + "): use the full GPU-dump export"); continue; }
+                l.add(new Item(mine.dir.getName() + "/" + nm, f, f.length()));
+            }
+        }
+        if (n == 0 && notes != null) notes.add("the run folder " + mine.dir.getName() + " has no g7_frame_*.png");
+        return l;
+    }
+
     /** Raw copy of one file (first `limit` bytes). Returns the bytes written. */
     static long writeTxt(Item it, OutputStream out, Progress p) throws IOException {
         long[] done = { 0 };

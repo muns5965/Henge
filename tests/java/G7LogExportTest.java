@@ -70,6 +70,20 @@ public class G7LogExportTest {
         try (ZipInputStream zi = new ZipInputStream(new java.io.ByteArrayInputStream(o8.toByteArray()))) { for (ZipEntry e; (e = zi.getNextEntry()) != null;) names.add(e.getName()); }
         check("combined zip: boot log, gpu log, perf csv; no capture, no missing perf summary", names.equals(new java.util.TreeSet<>(Arrays.asList("g7_cboot_1796817826840.txt", "g7_lagfx_1796817826840.txt", "g7_perf_1796817826840/g7_perf.csv"))));
         check("combined with nothing present: empty list", G7LogExport.combinedItems(null, null, null).isEmpty());
+        // 8b) the light ZIP also carries THIS run's screen pictures and index.txt (never another run's, never resource blobs, nothing cut)
+        File picRoot = new File(d, "g7_gpudump"); File picMine = new File(picRoot, "run-20261210-075325-806"), picOther = new File(picRoot, "run-20261209-010101-001");
+        picMine.mkdirs(); picOther.mkdirs();
+        write(new File(picMine, "run-info.txt"), "vm_log=g7_cboot_1796817826840.txt\n".getBytes("UTF-8")); write(new File(picOther, "run-info.txt"), "vm_log=g7_cboot_1700000000000.txt\n".getBytes("UTF-8"));
+        write(new File(picMine, "g7_frame_pvg_surface_0_t0s_1920x1080.png"), pattern(300, 1)); write(new File(picMine, "g7_frame_pvg_surface_last_t48s_1920x1080.png"), pattern(400, 2));
+        write(new File(picMine, "index.txt"), "cap_draw_coord draw=1\n".getBytes("UTF-8")); write(new File(picMine, "blob_000001.bin"), pattern(5000, 3)); write(new File(picOther, "g7_frame_old.png"), pattern(100, 4)); write(new File(picOther, "index.txt"), pattern(10, 5));
+        java.util.ArrayList<String> picNotes = new java.util.ArrayList<>();
+        java.util.Set<String> picNames = new java.util.TreeSet<>(); for (G7LogExport.Item it : G7LogExport.runPictureItems(picRoot, cb, picNotes)) picNames.add(it.entry);
+        check("pictures: this run's two PNGs and index.txt, no blob, nothing of the picOther run, no note", picNames.equals(new java.util.TreeSet<>(Arrays.asList("run-20261210-075325-806/g7_frame_pvg_surface_0_t0s_1920x1080.png", "run-20261210-075325-806/g7_frame_pvg_surface_last_t48s_1920x1080.png", "run-20261210-075325-806/index.txt"))) && picNotes.isEmpty());
+        java.util.ArrayList<String> picNote2 = new java.util.ArrayList<>(); File picCb2 = new File(d, "g7_cboot_1799999999999.txt");
+        check("pictures: a VM log with no dump folder gives nothing and says why (another run's pictures are never substituted)", G7LogExport.runPictureItems(picRoot, picCb2, picNote2).isEmpty() && picNote2.size() == 1 && picNote2.get(0).contains("no GPU-dump folder belongs to"));
+        for (int i = 0; i < G7LogExport.PIC_MAX_FILES + 3; i++) write(new File(picMine, String.format("g7_frame_x%03d.png", i)), pattern(10, i));
+        java.util.ArrayList<String> picNote3 = new java.util.ArrayList<>(); int picCnt = 0; for (G7LogExport.Item it : G7LogExport.runPictureItems(picRoot, cb, picNote3)) if (it.entry.endsWith(".png")) picCnt++;
+        check("pictures: the file-count limit holds and every picture left out is named in the note", picCnt == G7LogExport.PIC_MAX_FILES && picNote3.size() == (2 + G7LogExport.PIC_MAX_FILES + 3) - G7LogExport.PIC_MAX_FILES);
         // 9) streaming: a 300 MB file is exported with a small heap (the JVM runs with -Xmx64m)
         if (Runtime.getRuntime().maxMemory() <= 80L << 20) {
             File huge = new File(d, "g7_lagfx_1796817826841.txt");

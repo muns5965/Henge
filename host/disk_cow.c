@@ -15,6 +15,9 @@
 #include <sys/uio.h>
 #include "disk.h"
 #include "disk_cow.h"
+#ifndef IOV_MAX   /* strict -std=c11 builds (the c1vm host test) do not expose it; Linux/Android limit is 1024, SYS_IOV_CHUNK caps it anyway */
+#define IOV_MAX 1024
+#endif
 
 /* Compiled as part of host/disk.c (it #includes this file), so every existing build list that names host/disk.c keeps working unchanged. */
 #ifdef __APPLE__

@@ -1,86 +1,85 @@
 # Henge — Android / ARM64
 
-[English](README.md) · [한국어](README.ko.md) · [원본 README](docs/upstream/README.md) · [원본 저장소](https://github.com/Leviidev/Henge) · [이전 문서](docs/archive/README-before-2026-12-04.ko.md)
+[English](README.md) · [한국어](README.ko.md) · [원본 Henge](https://github.com/Leviidev/Henge) · [기존 iOS README](https://github.com/muns5965/Henge/blob/17e9ed9de5dd2aead31468c55ad4af0cd8df7a9b/README.md)
 
-**현황 기준: 2026-12-04 (실험적 개발 브랜치).**
+**개발 현황: 2026년 12월 10일 — 실험적 Android 포팅이며, 완성된 macOS 에뮬레이터가 아닙니다.**
 
-Leviidev/Henge의 ARM64 에뮬레이션 엔진을 사용하는 독립 Android 포팅입니다. QEMU 기반 재작성이나 완전한 macOS 호환성을 주장하지 않습니다.
+Henge는 원본 Henge의 ARM64 CPU/JIT/MMU 및 가상 장치를 Android용으로 확장하여 macOS 게스트를 실행하는 프로젝트입니다. QEMU 기반 재작성이 아닙니다. Android 그래픽 백엔드는 [libapplegfx-vulkan](https://github.com/muns5965/libapplegfx-vulkan)을 통해 게스트 PVG 명령을 Vulkan으로 변환·실행합니다.
 
-## 목차
+## 다운로드 및 소스
 
-- [현재 개발 현황](#현재-개발-현황)
-- [구조 및 소스 활용](#구조-및-소스-활용)
-- [GPU 현황과 잔여 과제](#gpu-현황과-잔여-과제)
-- [시험 및 다운로드](#시험-및-다운로드)
-- [상세 문서 및 라이선스](#상세-문서-및-라이선스)
+- [Android 시험용 APK (ZIP 아티팩트)](https://github.com/muns5965/Henge/actions/runs/48446796739/artifacts/16354383749) — Henge `edf37283`, lagfx `1fff7e3`.
+- [Android CI 성공 기록](https://github.com/muns5965/Henge/actions/runs/48446796739) — 확인 당시 아티팩트 유효, 2027년 1월 9일 만료 예정. GitHub 로그인이 필요할 수 있으며 ZIP에서 APK를 추출하여 설치합니다.
+- [Android 개발 브랜치](https://github.com/muns5965/Henge/tree/research/g7-unified) · [capture-window 브랜치](https://github.com/muns5965/Henge/tree/research/capture-window) · [Android 빌드 워크플로](https://github.com/muns5965/Henge/tree/research/g7-unified/.github/workflows).
+- 기본 main 브랜치는 원본 엔진 기준 소스를 유지하며 Android 소스는 research 브랜치에 있습니다. 빌드 성공은 실기기 동작 성공과 다릅니다.
 
-## 현재 개발 현황
+## 현재 구현 현황
 
-| 영역 | 상태 | 근거 및 한계 |
+| 영역 | 상태 및 근거 |
+| --- | --- |
+| ARM64 에뮬레이션 | JIT/MMU, VMAPPLE 장치, Android 실행기 구현 |
+| IPSW 복원 | S26 Ultra에서 복원 완료 보고(clone-004/005) |
+| Recovery | 복구 화면 및 Vulkan 실제 렌더링 확인; S23 Ultra 설치 화면 진입 보고, 인터넷 연결 요구 미해결 |
+| 일반 macOS 데스크톱 | 안정적인 일반 부팅 및 전체 대화형 설치 완료는 현재 근거로 확정되지 않음 |
+| 그래픽 | PVG 재생, AIR→SPIR-V, Vulkan 렌더링, 특수화 셰이더 구현; 화면 정확성 미완 |
+| 드라이버 | 시스템 Vulkan 및 선택형 Mesa Turnip/libadrenotools; 기기별 동작 차이 있음 |
+| 저장소 | COW 복제본 동작 확인; 별도 AUX/overlay 및 원본 보존 |
+| 입력 | 상대 마우스, USB 태블릿, 키보드, 실시간 화면 조작 구현; 포인터 정확도와 최신 경로 실기기 검증 필요 |
+| 네트워크 | libslirp/DNS 경로 개발 중; Recovery/BaseSystem 연결 미해결 |
+| 오디오 | Android 동작 성공 미확인 |
+| KVM/AVF | 연구 대상이며 Android 가속 백엔드 구현 완료 아님 |
+
+## 기기별 확인 현황
+
+| 기기 | 관측·보고된 결과 | 남은 문제 |
 | --- | --- | --- |
-| IPSW 복원·iBoot·커널 | 기기 성공 보고 | S26 Ultra 복원 완료 clone-004 및 clone-005 실행 |
-| Recovery 메인 화면 | 기기 확인 | 12월 4일 19:41 실행 및 화면 |
-| 일반 macOS 데스크톱 | 미확인 | 005의 R3 NVRAM 변경 이후 일반 선택에도 BaseSystem 진입; 복제본에서 직접 해제하는 기능이 생겼으나 기기 시험 대기, 004 기반 새 COW가 더 깨끗한 확인 |
-| ARM64 PVG / Vulkan | 실제 게스트 동작 확인 | 1920×1080 복구 화면; 전체 픽셀 정확도나 Metal API 호환성은 미검증 |
-| COW 복제본 | 기기 확인 | 004 읽기 전용 기준, 005 별도 AUX/overlay |
-| 상대 마우스 | 동작하나 정확도 문제 | 커서 피드백 0,0 고정, 추정 도착 |
-| USB 절대좌표 태블릿 | 구현·호스트 시험 보고 | 최신 경로 고정·준비 조건 수정은 기기 미검증 |
-| 실시간 화면 조작 | 코드 구현 | 전체 화면, 확대·초기화, 소프트 키보드, 소형 측면 키보드가 앱에 있음; 기능별 기기 검증은 이 README가 주장하지 않음 |
-| 같은 복제본의 Recovery ↔ 일반 부팅 | 구현·호스트 시험·APK CI | NVRAM에 Recovery 값이 남은 복제본을 부팅하면 boot-command / recovery-boot-mode / iboot-failure-reason만 지우는 선택이 나옴(먼저 백업, 디스크 불변); 기기 미검증 |
-| 오디오·네트워크 | 미검증 | 해당 시험에서 비활성화 |
+| Galaxy S26 Ultra | IPSW 복원, Recovery, 게스트 렌더링 | 일반 데스크톱, 픽셀 정확도, 최신 APK 미검증 |
+| Galaxy S23 Ultra | Recovery/설치 화면 진입 보고 | 설치 네트워크 요구, 렌더링 오류 |
+| Lenovo Legion Y700 (TB320FC / Adreno 730) | 실제 렌더링 및 1920×1080 / 1280×720 진단 실행 | 1920×1080 창 위치 이동, Write-back 비용 |
+| Galaxy Tab S8 | 이전 성공 사례 보고 | 현재 빌드의 동일 조건 검증 필요 |
 
-코드 존재, 호스트 시험, CI 성공, 실제 기기 동작 및 시각적 정확도는 서로 다른 검증 단계입니다. 미검증은 실패 또는 미구현과 동일하지 않습니다.
+서로 다른 빌드와 설정에서 얻은 결과이며, 호환성 인증이나 최소 하드웨어 사양을 의미하지 않습니다.
 
-## 구조 및 소스 활용
+## 설치 및 시험
+
+1. ARM64 Android 기기에 시험용 APK를 설치합니다. IPSW, VM 디스크, overlay용 충분한 저장공간을 확보하고 기존 VM 데이터는 보존합니다.
+2. Henge JIT Probe에서 지원 IPSW를 준비합니다(문서상 복원 대상은 macOS Sequoia 15.6.1).
+3. ROM/DFU 준비 기능을 실행하고 필요한 경우 Apple ROM 다운로드를 허용합니다. 복원 전 ROM 및 VM ECID 준비 여부를 확인합니다.
+4. 별도 런처 Henge G7 실행에서 신규 복원용 G7-EXEC를 선택합니다. 준비 상태와 복원 동의 내용을 확인한 뒤 시작합니다. G7-PRE는 읽기 전용이며 ROM/ECID를 생성하지 않습니다.
+5. 복원 완료 후 지원되는 Clone Boot/Direct Boot를 사용합니다. 기존 기준 디스크를 보존하고 실험은 새 COW 복제본에서 수행합니다. 오류 진단만을 위해 기존 VM을 삭제하거나 재생성하지 않습니다.
+6. 오류 보고에는 기기, Android 버전, APK 커밋, Vulkan 드라이버, 해상도, 옵션 및 동일 실행의 ZIP을 포함합니다. 성능 측정 시 감사·Replay·GPU Dump를 끄고 동일 조건으로 비교합니다.
+
+[상세 한글 복원 안내](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/android-g7-restore-guide-ko.md) · [Android 포팅 문서](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/android-port-notes.md)
+
+## GPU 및 성능 현황
+
+- 12월 4일 S26 실행: Draw 16,354건 중 16,226건 처리(99.22%), GPU 제출 실패 0건. 단일 실행의 명령 처리율이며 Metal 호환성이나 픽셀 정확도가 아닙니다.
+- 12월 10일 Y700 보고: 1920×1080에서 창 위치 이동 재현, 1280×720에서는 중앙 유지. 원인은 미확정이며 해상도 하향은 우회책이지 근본 해결이 아닙니다.
+- 특수화 셰이더 변형 슬롯 및 캐시 처리 개선. Qualcomm Vulkan UNKNOWN(-13), PSO 불일치, Pipeline 수명 및 오류 소비 경로는 조사 중입니다.
+- 선택형 비동기 캡처, 초기 프레임 저장, coordinate-lite 기록, 동일 실행 PNG/index ZIP 내보내기 구현. 최신 실기기 동작과 비용은 미검증입니다.
+- Write-back Dirty 모드 1은 무작위 호스트 시험에서 기존 복사량의 73%를 기록했습니다(27% 절감). 기본 모드는 0이며 실기기 효과와 안전성은 미확인입니다.
+- 최신 READBENCH는 staging/RAM 복사 및 해시 속도를 측정합니다(감사 ON 실행에서 조건을 충족하는 처음 6회). 진단 기능이며 성능 개선 자체는 아닙니다. staging 병목은 가설이며 Generation/Dirty 개선은 미구현입니다.
+- 최신 보고 호스트 시험: 331건 통과, 예상 실패 22건, 건너뜀 6건, 예상 외 실패 0건. Java 검사 통과. 최신 APK의 실기기 검증은 미실시입니다.
+
+## 개발 계획
+
+| 우선 과제 | 개발 내용 |
+| --- | --- |
+| 정확성 | 1920×1080 좌표, 셰이더/Pipeline 실패, 리소스 수명, device 재생성 및 비동기 오류 전달 |
+| 설치 | Recovery 네트워크, 안정적 일반 부팅 및 실제 macOS 설치 완료 |
+| 성능 | Write-back/readback 대역폭, 안전한 generation 기반 복사 생략, 장치 잠금, 캡처·JIT 비용 |
+| 검증 | 병합 키 독립 Mutation, 동일 조건 기기 비교, 예상 실패 분류 및 sanitizer 시험 |
+
+## 아키텍처 및 소스 출처
 
 `macOS guest → Henge ARM64/JIT/MMU + VMAPPLE → PVG bridge → libapplegfx-vulkan → Vulkan driver → Android display`
 
-| 구성 | 출처 / 활용 관계 | 관련 경로 |
-| --- | --- | --- |
-| ARM64 CPU/JIT/MMU, VMAPPLE | Henge 원본 기반, 공통 수정·확장 | Henge `host/vm.c`, `devices/vmapple.c` |
-| Apple Metal 경로 | Henge 원본 플랫폼 경로 | Henge `devices/pvg_metal.m` |
-| Android 실행·UI | Android 전용 포팅 및 확장 | Henge `android/`, `host/ui_runner_vm_clone.c` |
-| 입력·USB | 공통 장치 코드 확장, Android UI 연결 | Henge `devices/xhci.c`, `host/input_inject.c`, `host/touch_input.c` |
-| PVG 연결 | Henge와 외부 GPU 라이브러리 통합 | Henge `devices/pvg_lagfx.c` |
-| AIR→SPIR-V, Vulkan 렌더링 | MattJackson/libapplegfx-vulkan 원본 기술 활용·확장 | lagfx `src/` |
-| ARM64 PVG 실행·Info·PFN | lagfx 포크 확장 | lagfx `src/protocol/`, `src/handlers/compute/` |
-| Qualcomm Vulkan | 기기 시스템 드라이버 | 외부 런타임 |
-| Mesa Turnip / libadrenotools | 선택형 드라이버 및 로더 통합 | Henge `host/vk_turnip.c`, `tools/lagfx-clone-build.sh` |
+원본 Henge 엔진과 Apple Metal 백엔드의 출처는 Leviidev 및 기여자입니다. Android 실행기/UI, 입력, PVG 통합은 해당 엔진의 확장이며 Vulkan 백엔드는 MattJackson/libapplegfx-vulkan을 확장합니다. Qualcomm Vulkan은 외부 런타임이며 Mesa Turnip과 libadrenotools는 선택형 구성입니다. SnapMetal, SnapAdreno, air2ir3, HyperWin은 연구 참고 자료이며 확인된 코드 의존성이 아닙니다. 파일·함수 단위 출처 전수 검증은 미완료입니다.
 
-[Henge](https://github.com/muns5965/Henge/tree/1d2262d) · [GPU 라이브러리](https://github.com/muns5965/libapplegfx-vulkan/tree/b081343)
+[개발 원장(409까지)](https://github.com/muns5965/Henge/blob/edf3728316517d801747889e95e68b6173362235/docs/research/followup-ledger.md) · [아키텍처](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/architecture.md) · [기존 GPU 처리 현황 자료](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/g7-gpu-coverage-census.md)
 
-SnapMetal, SnapAdreno, air2ir3, HyperWin은 기술 조사·참고 대상으로 구분합니다. 코드 도입 근거가 확인되기 전에는 실제 의존성 또는 구현 출처로 분류하지 않습니다. 위 표는 구성 요소 수준의 초기 출처표이며, 원본 대비 파일·함수 단위 전수 비교는 미완료입니다.
+## 라이선스
 
-## GPU 현황과 잔여 과제
+[GPL-2.0-or-later](LICENSE) — 원본 Henge 및 기여자. 외부 구성 요소는 각 라이선스를 따릅니다. [라이선스 안내](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/licensing.md)를 참조하십시오. macOS와 부팅 ROM은 Apple의 권리 대상이며 Henge에 포함하여 배포하지 않습니다. Apple에서 취득해야 합니다.
 
-12월 4일 19:41 S26 Ultra 실행( Henge `7ec11ff`, lagfx `b081343`, Qualcomm, `no_tile_imageblock`)의 기존 로그 분석 기준: Draw 16,354건 중 16,226건 처리, 128건 생략(99.22% 처리율). GPU 제출 실패 0건. 이 수치는 해당 실행의 명령 처리율이지 전체 기능 구현율이나 픽셀 정확도가 아닙니다. 기본 프로필과 동일 조건 비교는 미완료입니다.
-
-| 분류 | 대상 | 판단 |
-| --- | --- | --- |
-| P0 필수 수정 | Uber shader b3ff20df/a08c83bf, Vulkan -13 | BGRA8/RGBA16Float 파이프라인 실패 및 Draw 누락; 재현·수정 필요 |
-| P1 정확도 | Blend, framebuffer fetch, gamma, 422f 등 | 실제 출력 영향 검증 후 수정 범위 결정 |
-| P2 대체 처리 검증 | Tile/Imageblock, blit 314–317 | 대체 경로 및 동기화 동등성 검증 필요 |
-| P3 성능 | JIT flush, swap, pipeline cache/async, readback | 정확도 유지 전제 최적화 |
-| P4 의도적 No-op | blit 308–311, 322–323 | 최적화 힌트 또는 현재 미러링 구조상 불필요; 조건 변경 시 재검토 |
-| PX 의미 미확인 | 부분 처리 Tag 및 기타 미확인 명령 | 원인과 실제 영향 확인 후 재분류 |
-
-P0–PX는 초기 분류입니다. Tag 3/7, Draw 생략, 파이프라인 실패 등은 원인별 중복을 제거해야 합니다. 전체 고유 잔여 기능 수는 전수 조사 전까지 미확정입니다. 단순 stamp 완료나 오류 회피는 구현 성공으로 보지 않습니다.
-
-## 시험 및 다운로드
-
-- 최신 확인 APK: Henge [1d2262d](https://github.com/muns5965/Henge/commit/1d2262d), lagfx [b081343](https://github.com/muns5965/libapplegfx-vulkan/commit/b081343).
-- [CI 실행](https://github.com/muns5965/Henge/actions/runs/47328799215) · [APK 아티팩트](https://github.com/muns5965/Henge/actions/runs/47328799215/artifacts/15838347318). APK 및 Turnip 작업 성공 확인; 최신 수정의 기기 시험은 미완료. 아티팩트는 만료될 수 있습니다.
-- S26 Ultra (Android 17 / Adreno 840): 복구 화면 및 실제 GPU 렌더링 확인. Tab S8, Y700의 동일 빌드·동일 기능 검증은 미완료.
-- 입력 시험: clone-005, USB 모드 A, USB 태블릿 ON; 실제 커서 위치와 클릭 확인.
-- 일반 부팅 시험: 004 기준 새 COW 사용; 기존 004/005 보존. GPU 프로필 비교는 동일 초기 상태 및 설정 사용.
-
-## 상세 문서 및 라이선스
-
-- [GPU coverage census](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/g7-gpu-coverage-census.md)
-- [Blit 처리 및 동기화](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/blit-coverage.md)
-- [Henge 개발 기록](https://github.com/muns5965/Henge/blob/1d2262d/docs/research/followup-ledger.md)
-- [기존 GPU 대응표](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/metal-vulkan-compatibility.md) — 역사적 자료 포함, 최신 전수 검증표 아님.
-- [원본 README](docs/upstream/README.md) · [직전 README 보존본](docs/archive/README-before-2026-12-04.ko.md)
-- [LICENSE](LICENSE). 원본 Leviidev 및 기여자: GPL-2.0-or-later. [라이선스 안내](docs/licensing.md). 외부 구성 요소는 각 라이선스 적용. Apple macOS 및 ROM은 Apple의 별도 권리 대상입니다.
-
-개발 상태가 변경되면 영문·한국어 문서와 검증 근거를 함께 갱신합니다. 과거 문서는 삭제하지 않습니다.
+코드 구현, 호스트 시험, CI, 실기기 실행 및 화면 정확도는 별개의 검증 단계입니다. 영문과 한글 문서를 함께 갱신합니다.

@@ -5,7 +5,7 @@
 ## 1. 기대실패 22개 — 전부 "변이(mutation) 민감도" 시험
 
 제품 기능 실패가 아니다. 시험이 고의로 망가뜨린 구현을 잡아내는지 확인하는 `should_fail` 행이다.
-(주의: `meson introspect --tests`는 should_fail을 0으로 보고했으나, 테스트 로그는 22개를 EXPECTEDFAIL로 기록했다. meson.build의 `should_fail : true` 줄(2229, 2247, 3897, 3901, 3917, 3932, 3945 부근)은 변수/루프로 생성되어 introspect 단순 집계와 맞지 않을 수 있다. 원인 확인은 미완.)
+(집계 불일치 해소: meson 1.12.1의 `introspect --tests` 항목에는 `should_fail` 키 자체가 없다(키 목록: cmd, depends, env, extra_paths, is_parallel, name, priority, protocol, suite, timeout, workdir). 앞서 0이라고 읽은 것은 존재하지 않는 키를 읽은 결과였다. 이름에 MUTATION / "must fail"이 들어간 시험은 introspect에서도 정확히 22개이고 EXPECTEDFAIL 22개와 일치한다. 이름 대응은 확인했지만, 22개가 **의도한 assertion에서** 실패하는지는 확인하지 않았다 — 이번 세션에서 직접 확인한 것은 wb-dirty-unit 303 변이 1건뿐이다.)
 
 | 제품 기능 | 변이 시험 수 | 이름(요약) |
 |---|---|---|
@@ -25,9 +25,9 @@
 | air2spv DCE module builds a pipeline | `LAGFX_DCE_SAMPLE` 미설정 | 같음 |
 | pipefail bundles replay | `LAGFX_PIPEFAIL_CHECK_DIR` 미설정 | PSO 33 불일치 재현 경로 |
 
-공통 의미: 건너뜀 5개는 **실제 캡처된 AIR/SPV 입력이 있어야** 도는 시험이라, 실기 셰이더에 대한 호스트 보증이 비어 있다. 입력 샘플 확보가 후속 과제.
+공통 의미: 건너뜀 6개 중 5개는 **실제 캡처된 AIR/SPV 입력이 있어야** 도는 시험이라, 실기 셰이더에 대한 호스트 보증이 비어 있다. 입력 샘플 확보가 후속 과제.
 
-## 3. 통과 331개의 기능별 분포 (이름 키워드 기반 — 정밀 분류 아님)
+## 3. 전체 359개 시험의 기능별 분포 (이름 키워드 기반 — 임시 분류, 정밀 분류 아님)
 
 키워드 일치 순으로 먼저 걸린 분류에 넣은 거친 집계. 손으로 검토한 분류가 아니다.
 

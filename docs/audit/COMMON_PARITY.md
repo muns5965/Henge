@@ -1,30 +1,64 @@
-# COMMON_PARITY — A. 원본(Leviidev/Henge) 공통 기능 보존 여부
+# COMMON_PARITY — A. 원본(Leviidev/Henge) 공통 기능 비교
 
-기준: 업스트림 main 7b557301 대비 이 fork의 트리 `git diff`. **중요: `git merge-base`가 비어 있어 두 이력은 공통 조상이 없고, 업스트림에는 fork에 없는 커밋이 446개 있다.** 따라서 diff의 'D(삭제)'는 '업스트림이 더 가진 것'일 수 있고, 'M'은 fork 수정과 업스트림 신규 변경이 섞여 있다. 수정(M)된 파일은 "원본 동작이 바뀌었을 수 있음"일 뿐, 회귀라는 뜻이 아니다.
-판정은 **파일 수준 사실만** 기록한다. 기능 수준 판정(보존/변경/회귀)은 해당 함수를 읽은 뒤에만 적는다.
+조사 기준: fork `cw` 087a229c, 업스트림 `Leviidev/Henge` main 7b557301 (2026-11-15).
 
-## 1. 측정된 변화
+## 0. 이전 보고 정정 (중요)
 
-| 영역 | 업스트림 대비 | 비고 |
+이전 판은 "공통 조상 없음, 업스트림 전용 커밋 446개"라고 적었다. **원인은 얕은 복제(shallow clone)였다.**
+`git rev-parse --is-shallow-repository`가 true였고 로컬에는 80커밋만 있었다. `git fetch --unshallow` 후:
+
+| 항목 | 값 (git으로 측정) |
+|---|---|
+| 저장소 | shallow=false, 로컬 이력 1,669커밋 |
+| 공통 조상 | **17e9ed9d (2026-11-09)** "DNS proxy steps aside after 8 unanswered lookups…" |
+| 공통 조상 이후 fork 쪽 | 1,388커밋 |
+| 공통 조상 이후 업스트림 전용 | **165커밋** (병합 15 포함, 2026-11-09 ~ 11-15) |
+| `git cherry`: fork에 patch-id 동일하게 있는 업스트림 커밋 | 2 / 150 (병합 제외), 나머지 148은 동일 patch로는 없음 |
+| 업스트림 전용 변경 파일(공통 조상 대비) | 153 파일, +28,944 / −868 |
+
+따라서 `tl/` 48개 "삭제"는 fork가 지운 것이 아니라 공통 조상 이후 업스트림이 추가한 신기능이다(fork 이력에 tl/을 건드린 커밋 없음).
+patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "같은 diff가 아니다"라는 뜻이다. 같은 의도가 다른 형태로 이미 들어가 있을 수 있어 기능 단위 확인이 필요하다.
+
+비교 기준은 둘로 나눈다: (1) 포팅 시작 당시 = 공통 조상 17e9ed9d, (2) 현재 최신 = 업스트림 7b557301.
+이번에 확인된 것은 (2)의 **업스트림 전용 165커밋의 범주와 병합 충돌 범위**뿐이고, (1) 대비 fork의 회귀 판정은 아직 0건이다.
+
+## 1. 업스트림 전용 165커밋의 범주 (변경 경로 기준, 이번에 측정)
+
+| 범주 | 커밋 수(대략) | 비고 |
 |---|---|---|
-| core | 수정 다수(cpu.h, dispatch.c, exception.c, machine.c, memop.c, mmu.c, sysreg.c, translate.c 등) | 에뮬레이터 핵심. 어떤 수정인지 **미조사** |
-| devices | 수정(aes, bdif, gicv3, metallib, pcie, pvg_lite, virtio*, vmapple, xhci 등) | 장치 모델. **미조사** |
-| host | 수정(disk, dns_proxy, install, jit_region, main, net_slirp, usb_host, vm 등) + 추가 | **미조사** |
-| ios/Henge | 수정 22 / 삭제 11 | iOS 앱. 삭제 11개의 의미 **미조사** |
-| tl/ | 트리 diff상 48개 "삭제"(shim 19, tests 10, dmg 7, loader 5, tools 4 …) | **fork가 지운 것이 아님**: fork 이력에 tl/을 건드린 커밋이 없고, 업스트림에만 있는 커밋(80f897c7 dmg/APFS 읽기, 26dec033 Mach-O 로더)이 추가한 것. 즉 fork에 **아직 없는 업스트림 신기능** |
-| third_party | idevicerestore 9, libimobiledevice 8, usbmuxd 4 수정 | 복구/USB 경로. 복구 화면 네트워크와 관련 가능, **미조사** |
+| ios/Henge 단독 | 32 (+ios와 다른 경로 동시 변경 다수) | iOS UI. Android 적용 불필요 가능 |
+| tl/ 단독 | 31 (+ios,tl 11, ios,tests,tl 6) | "Mac apps without macOS": Mach-O 로더, dmg/APFS 읽기, Henge AppKit. 신기능 — 도입 타당성은 별도 |
+| devices/ 단독 | 17 (+host/ios 혼합) | xhci(Magic Trackpad 2), pvg_metal/pvg_lite(macOS 13/14 GPU 드라이버 명령 0x37, x420 영상), virtio |
+| host/ 단독 | 10 (+혼합) | Instant resume(RAM 압축 저장), restore ramdisk 스트리밍, 재시작/종료 |
+| core/ 단독 | 5 (+혼합) | JIT: TCR_EL1/PAR_EL1/PAN 인라인 읽기, SCTLR_EL1 ITD/SED/CP15BEN(Monterey 부팅), CNTVOFF, chain/icache |
+| 공통 영향 가능(core·devices·host·third_party 중 하나라도 건드림) | 51 | 아래 3절의 우선 조사 대상 |
 
-## 2. 즉시 확인해야 할 위험 (읽지 않았으므로 판정 보류)
+## 2. 병합 충돌 범위 (`git merge-tree --write-tree HEAD upstream/main`)
 
-1. `tl/`(Translation layer, Mach-O 로더·dmg 읽기): fork에 없음. 업스트림 신기능을 가져오지 못한 상태. 가져올지는 별도 결정(Android host와의 충돌 범위 미조사).
-2. `core/` 수정이 Android(리눅스 host) 지원 때문인지, 동작 변경인지 구분 필요. 분기가 `#ifdef __ANDROID__`/host 계층에 한정되면 공통 기능 보존으로 판정 가능.
-3. iOS 앱 수정 22개: 원본 iOS 빌드(IPA)를 깨지 않는지. CI의 "Build Henge IPA" 워크플로 결과만 보았고 이 fork의 capture-window 브랜치에서 실행 여부는 **미확인**.
+텍스트 충돌 22개 파일: Makefile, README.md, core/{cpu.h, dispatch.c, exception.c, machine.c, machine.h}, devices/{metallib.c, pvg_lite.c, pvg_lite.h, virtio_blk.c, virtio_blk.h, vmapple.c, xhci.c, xhci.h}, host/{disk.c, dns_proxy.c, jit_region.c, net_slirp.c, vm.c, vm.h}, third_party/idevicerestore/src/recovery.c.
+충돌 없이 합쳐지는 파일은 **텍스트상** 그렇다는 뜻이며 동작 호환을 보증하지 않는다.
+이 22개는 fork의 Android 수정과 업스트림 수정이 겹치는 곳이라 공통 엔진 회귀 조사의 1순위다.
 
-## 3. 판정 규칙 (이후 채울 때)
+## 3. 우선 조사 대상 (소스 미조사 — 후보 목록일 뿐 판정 아님)
+
+| 후보 | 이유 | 관련 영역 |
+|---|---|---|
+| f512e8d9 SCTLR_EL1 ITD/SED/CP15BEN | Monterey 부팅 정확성 | CPU 정확성 |
+| 8bde8134, cf0b231c CNTVOFF | 가상 카운터가 0에서 시작 | 타이머/부팅 |
+| c7f42798 TCR_EL1/PAR_EL1/PAN 인라인 | MRS 헬퍼 종료율 42–79K/s → 8K/s | JIT 성능 |
+| a47f5e11, 71310221 chain/unchain | 체이닝 시 다른 CPU 대기 제거 | JIT 성능/정확성 |
+| 6a73e934, 6aefa035 종료/재시작 | 게스트 종료 후 재시작 | 설치/실행 |
+| c20420ac restore ramdisk 스트리밍 | IPSW 복원 | 복구/설치 |
+| fc586676 xHCI 슬롯 ID 검사 | 범위 밖 인덱싱 수정 | 장치 안전성 |
+| 623d9f11, 1f0c0c60, 73a9315a, ce2b938a | macOS 13/14 GPU 드라이버 명령/IOSurface | GPU 지원(C)과 직결 |
+| 89aec21b 외 Instant resume | RAM 압축 저장/복원 | Android 적용 여부 별도 판단 |
+| 4b1d59c0 iOS 17 bitcode 트리플 | metallib 경로 | GPU 변환 |
+
+## 4. 판정 규칙과 현황
 
 - 보존: 원본 함수와 동작이 같음을 소스+시험으로 확인.
-- 변경(의도): 변경 사유 커밋과 시험이 있음.
+- 변경(의도): 사유 커밋과 시험이 있음.
 - 회귀 의심: 시험이 없거나 원본 시험이 깨짐.
 - 미조사: 위 어느 것도 아님.
 
-현재 모든 항목은 **미조사**이며 이 문서에 보존 판정은 0건이다.
+현재 보존/회귀 판정 **0건**. 이번 라운드에서 늘어난 것은 비교 기준의 정정, 165커밋의 범주 분류, 충돌 22개 파일 목록이다.

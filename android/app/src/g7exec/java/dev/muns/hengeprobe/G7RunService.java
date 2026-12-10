@@ -33,7 +33,7 @@ import java.nio.file.Paths;
 public final class G7RunService extends Service {
     private static final String CHANNEL = "g7run";
     private static final int NOTE_ID = 7001;
-    static final long POLL_MS = 15_000, IDLE_STOP_MS = 10 * 60_000L, LOCK_MAX_MS = 8 * 3600_000L;
+    static final long POLL_MS = 15_000, IDLE_STOP_MS = G7RunServicePolicy.IDLE_STOP_MS, LOCK_MAX_MS = 8 * 3600_000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock lock;
@@ -96,16 +96,36 @@ public final class G7RunService extends Service {
 
     @Override public void onTaskRemoved(Intent rootIntent) {
         G7CrashLog.step("SVC-onTaskRemoved", "the app was removed from the recent list");
+        // Nothing is stopped here: the run belongs to this process, and the foreground service keeps the process. The line says what was live, so the device log shows whether the run outlived the swipe.
+        note("task removed from the recent list; live run=" + (G7ExecLauncher.hasLiveRun() ? 1 : 0) + " (the run is kept while this process lives; a killed app process closes the runner's input and stops it)");
         super.onTaskRemoved(rootIntent);
     }
 
+    /** Asks every live run to stop by its own graceful path (clone boot: "quit" on its input, then SIGTERM after STOP_WAIT_MS; restore: its own cancel). True when there was one. */
+    private static boolean stopLiveRuns(boolean includeRestore) {
+        boolean any = false;
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (r != null && !r.finished()) { r.cancel(); any = true; }
+        if (includeRestore) { G7ExecLauncher.Run x = G7ExecLauncher.current(); if (x != null && !x.finished()) { x.cancel(); any = true; } }
+        return any;
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && G7RunServicePolicy.isStopAction(intent.getAction())) {   // the Stop button of the notification: the same path as the screen's stop button
+            boolean any = stopLiveRuns(true);
+            note("notification Stop pressed, live run " + (any ? "asked to stop" : "none"));
+            if (!any || !foreground) stopSelf(startId);   // with a run the service stays until it ended (the poll stops it after IDLE_STOP_MS)
+            return START_NOT_STICKY;
+        }
         G7CrashLog.step("SVC-onStartCommand", "enter startId=" + startId + " sdk " + Build.VERSION.SDK_INT);
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Henge 실행", NotificationManager.IMPORTANCE_LOW));
         Intent open = new Intent(this, G7ExecActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Intent stopIntent = new Intent(this, G7RunService.class).setAction(G7RunServicePolicy.ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        nb.addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_pause), "정지", stopPi).build());
         Notification n = nb.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Henge 실행 중")
                 .setContentText("앱이 백그라운드로 가도 실행이 느려지지 않게 유지합니다.").setContentIntent(pi).setOngoing(true).build();
         G7CrashLog.step("SVC-startForeground", "about to be called (notification channel created)");
@@ -118,12 +138,9 @@ public final class G7RunService extends Service {
         } catch (RuntimeException e) { G7CrashLog.record(Thread.currentThread().getName(), e); G7CrashLog.step("SVC-startForeground-FAILED", e.getClass().getSimpleName() + " " + e.getMessage()); note("foreground service FAILED: " + e.getClass().getSimpleName() + " " + e.getMessage()); stopSelf(); return START_NOT_STICKY; }
         if (lock == null) {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "henge:g7run");
-                lock.setReferenceCounted(false);
-                lock.acquire(LOCK_MAX_MS);
-            }
+            if (pm != null) { lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "henge:g7run"); lock.setReferenceCounted(false); }
         }
+        if (lock != null && !lock.isHeld()) lock.acquire(LOCK_MAX_MS);   // also after the idle release below: a restart's new start takes the lock again
         LOCK_HELD = lock != null && lock.isHeld();
         G7CrashLog.step("SVC-ready", "wakelock_held=" + (LOCK_HELD ? 1 : 0));
         note("wakelock " + (lock != null && lock.isHeld() ? "held (max " + LOCK_MAX_MS / 3600_000L + " h, renewed while a run is live)" : "NOT held"));
@@ -140,8 +157,11 @@ public final class G7RunService extends Service {
                 if (lock != null) lock.acquire(LOCK_MAX_MS);   // renewed: a run without a time limit is not cut off by the lock's own timeout
                 sinceNoteMs += POLL_MS;
                 if (sinceNoteMs >= 60_000) { sinceNoteMs = 0; note(statusLine()); }
-            } else idleMs += POLL_MS;
-            if (idleMs >= IDLE_STOP_MS) { stopSelf(); return; }
+            } else {
+                idleMs += POLL_MS;
+                if (lock != null && lock.isHeld() && !G7RunServicePolicy.holdLock(false, idleMs)) { lock.release(); note("no live run for " + idleMs / 1000 + " s: wakelock released (the service stays for the restart wait)"); }
+            }
+            if (G7RunServicePolicy.stopSelf(G7ExecLauncher.hasLiveRun(), idleMs)) { stopSelf(); return; }
             handler.postDelayed(this, POLL_MS);
         }
     };
@@ -151,9 +171,12 @@ public final class G7RunService extends Service {
         handler.removeCallbacks(poll);
         ACTIVE = false; LOCK_HELD = false;
         boolean was = lock != null && lock.isHeld();
-        if (was) lock.release();
+        // A service ended while a clone boot still lives (nothing in the app does this; a system stop would): the runner is asked to stop on its own path (no SIGKILL), and the lock is kept for STOP_LOCK_MS so the CPU stays awake for the flush, then it times out by itself
+        boolean live = stopLiveRuns(false);
+        if (live && lock != null) { lock.acquire(G7RunServicePolicy.STOP_LOCK_MS); note("service stopped with a live run: it was asked to stop; wakelock kept for " + G7RunServicePolicy.STOP_LOCK_MS / 1000 + " s, then it times out"); }
+        else if (was) lock.release();
         lock = null;
-        note("service stopped, wakelock " + (was ? "released" : "was not held"));
+        note("service stopped, wakelock " + (live ? "kept for the stop" : was ? "released" : "was not held"));
         super.onDestroy();
     }
 

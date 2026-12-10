@@ -3167,3 +3167,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - CI: Henge e21d27a8 + lagfx 96131cf. 엔진 run 48509689385, APK run 48509693246 모두 성공. APK app-g7start.apk SHA-256 b252d02eb2d1cfdbb4d409c904b2dbca149324faf9645aa23b19c8bed58d1c9a, versionCode 29667475, 서명 eb9cad5e…(프로젝트 키스토어, 이전 APK와 동일). 이전 라운드 엔진 CI run 48501610981의 실제 커밋은 292d3116(보고서의 d7ab8a0은 오기).
 - A: 충돌 22개 중 3개(dispatch.c, machine.c, vm.c) 3자 비교 → `docs/audit/THREE_WAY_CONFLICTS.md`. dispatch/machine은 fork에 동등 구현. vm.c는 링크 플랩·hv_vm_destroy·pause/continue가 fork에 없음(선택 이식 후보). 나머지 19개 미착수.
 - 아직: 정보 태그 451/469/466~468, 컴퓨트 216, 충돌 19개, libslirp 호스트 시험, Android 함수 감사, 기기 검증.
+
+## 415. libslirp 호스트 시험 실행, Android 오디오 현황 (GPT 원장 414 검토 반영)
+- 실행 방식: 에이전트 병렬 실행은 이 환경에서 불가능하다(작업은 순차). 역할 구분은 독립 작업 단위의 순환으로 수행하고, 이 항목은 Agent 3(네트워크)·Agent 2(Android) 몫.
+- B: libslirp 4.7.0이 이 환경에 있어 `tools/slirp-net-test.sh`를 실제로 실행(이전 라운드의 "환경 미확보"는 시험이 있는데 돌리지 않은 것이었음). 결과: 기본 29/0/3, 실제 `hv_net_attach` 54/0/0(DHCP 임대, localhost DNS, 가짜 UDP 리졸버 DNS, 게이트웨이 10.0.2.2:443 TCP 중계, 공유 10.0.2.4:80, 링크 끊김·재연결·갱신), NO_FWD 빌드 43/0/2, 변이 12종 전부 검출. 범위: 호스트(Linux), 로컬 가짜 서버만 사용, 실제 TLS·인터넷·기기 아님.
+- 해석: 호스트에서는 DHCP/DNS/TCP 경로가 정상이다. Recovery 인터넷 실패 원인은 libslirp 계층이 아니라 기기 쪽(Android 네트워크 권한·DNS 프록시의 기기 동작·게스트의 설치 서버 접속·TLS)에 있을 가능성이 크다. 기기 로그의 net status 줄로 단계 구분이 필요.
+- B-012 확인: Android 러너의 `hv_audio_attach`는 빈 스텁(host/stubs_portable.c:30). 오디오 백엔드(AAudio) 코드는 저장소에 없고 CoreAudio 구현(host/audio_mac.c)만 있다. virtio-snd 장치와 pull 인터페이스(hv_virtio_snd_pull)는 이미 있어 백엔드만 새로 쓰면 된다. 백엔드가 없을 때 장치는 벽시계로 링을 비워 게스트 속도를 유지한다(pacing 영향 없음).
+- 아직: 충돌 19개, 정보 태그 451/469/466~468, 컴퓨트 216, AAudio 구현 방향 승인, 기기 검증.

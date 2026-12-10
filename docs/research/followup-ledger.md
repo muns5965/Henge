@@ -3101,3 +3101,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: 제품 경로(arm64-capture-unit) test_coord_lite — 데이터 상한 1로 선택되지 않은 Draw 4개에서 좌표 3종의 기록 3건과 합쳐진 repeat=2, 상한 2에서 처음 2건 보존과 dropped_after_max=1. 변이 3종(선택 안 된 Draw 기록 제거, 병합 제거, 처음 대신 나중 보존) 모두 의도한 단언에서 실패. 전체 meson 시험 성공 331 / 예상 실패 22 / 건너뜀 6 / 실패 0(이전과 같은 수). 기존 동기·비동기 index 비교는 시간 의존 cap_coord_lite 줄을 제외하도록 정규화.
 - 미검증: 실제 기기에서 기록 수(8000 안에 이동 시점이 들어가는지), 성능 영향(Draw마다 viewport 변환 1회 + 잠금 1회; 측정 안 함), 1.4 MB 안팎의 index.txt 증가.
 - Henge: LAGFX_SHA를 e10e5c45c54dd795987f6fad2fe3d2e4162bccc5로 갱신(이른 프레임 구간과 함께 한 APK에 들어간다).
+
+## 406. coordinate-lite 병합 기준 보강 (GPT 검토 반영)
+- 지적: 병합 기준이 좌표+Swap뿐이라 Pass·렌더 타깃·Pipeline이 다른 Draw가 합쳐질 수 있었다. 맞는 지적이라 수정.
+- 구현(lagfx 9caa9e4): 병합 기준에 pass 번호, 렌더 타깃 0 ref, 요청 PSO ref를 추가(cap_coord_lite 줄에 pass= rt_ref= pipe= 출력). 8000건 한도 도달 시 첫 누락의 mono_ms·seq를 summary에 first_dropped_mono_ms / first_dropped_seq로 기록.
+- 시험: arm64-capture-unit test_coord_lite — 같은 좌표라도 다른 Pass·타깃이면 2건으로 분리. 호스트 전체 331 OK / 22 예상 실패 / 6 건너뜀 / 0 실패. 변이(키를 0으로 고정)는 새 검사 줄(953)에서 실패 확인.
+- 미검증: 기기 실행, Draw당 추가 잠금·viewport 변환 비용 측정(미착수), 이른 프레임 구간이 첫 PVG 프레임이 검을 때 언어 화면 전에 끝나는지.
+- Henge: LAGFX_SHA를 9caa9e43ebf2c0821c5f6014bbe973a041db86bd로 갱신.

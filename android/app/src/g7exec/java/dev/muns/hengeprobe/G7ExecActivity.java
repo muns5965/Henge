@@ -549,7 +549,7 @@ public class G7ExecActivity extends Activity {
         final android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
             @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
                 if (e.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) { if (e.getAction() == android.view.KeyEvent.ACTION_UP) closeLiveScreen(); return true; }
-                if (G7InputMap.keyChord(e.getKeyCode(), e.getMetaState()) != null) return G7ExecActivity.this.dispatchKeyEvent(e);   // hardware keyboard: the page's key path
+                if (G7InputMap.holdNameForAndroid(e.getKeyCode()) != null) return G7ExecActivity.this.dispatchKeyEvent(e);   // hardware keyboard: the page's key path
                 return super.dispatchKeyEvent(e);
             }
         };
@@ -2532,12 +2532,16 @@ public class G7ExecActivity extends Activity {
 
     /** Keyboard path: a hardware keyboard / D-pad / remote key that has a guest key name goes to the runner as "inject key NAME" (down+up pair made by the runner); everything else stays with Android. */
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
-        String name = G7InputMap.keyChord(e.getKeyCode(), e.getMetaState());
+        String name = G7InputMap.holdNameForAndroid(e.getKeyCode());
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (name == null || injKeys == null || !injKeys.isChecked() || r == null || r.finished()) return super.dispatchKeyEvent(e);
-        if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {   // one press = one runner key job (down, 40 ms, up); Android's repeats are not forwarded
-            String why = r.sendInject(G7InputMap.key(name));
-            injNote(why == null ? "키 " + name + " 를 러너 입력에 썼습니다(전달 확인 아님)" : "키 보내기 실패: " + why);
+        // real down / up: the key stays down in the guest while it is held (the guest repeats it itself); Android's own repeats are not forwarded; modifiers are keys too
+        if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            String why = r.sendInject(G7InputMap.keyDown(name));
+            injNote(why == null ? "키 " + name + " 누름을 러너 입력에 썼습니다(전달 확인 아님)" : "키 보내기 실패: " + why);
+        } else if (e.getAction() == android.view.KeyEvent.ACTION_UP) {
+            String why = r.sendInject(G7InputMap.keyUp(name));
+            if (why != null) injNote("키 떼기 실패: " + why);
         }
         return true;   // DOWN and UP both swallowed so the page does not also scroll / change focus
     }

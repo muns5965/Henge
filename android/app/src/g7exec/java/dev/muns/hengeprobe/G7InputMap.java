@@ -64,7 +64,10 @@ public final class G7InputMap {
             case 20: return "down";        // KEYCODE_DPAD_DOWN
             case 21: return "left";        // KEYCODE_DPAD_LEFT
             case 22: return "right";       // KEYCODE_DPAD_RIGHT
-            case 23: case 66: case 160: return "enter";   // DPAD_CENTER, ENTER, NUMPAD_ENTER
+            case 23: case 66: return "enter";   // DPAD_CENTER, ENTER
+            case 160: return "kpenter";    // NUMPAD_ENTER
+            case 124: return "insert";     // INSERT
+            case 154: return "kpslash"; case 155: return "kpstar"; case 156: return "kpminus"; case 157: return "kpplus"; case 158: return "kpdot"; case 161: return "kpequal";   // NUMPAD_DIVIDE..EQUALS
             case 61: return "tab";         // TAB
             case 62: return "space";       // SPACE
             case 111: return "esc";        // ESCAPE
@@ -88,10 +91,25 @@ public final class G7InputMap {
             default:
                 if (keyCode >= 7 && keyCode <= 16) return String.valueOf((char) ('0' + (keyCode - 7)));        // KEYCODE_0..9
                 if (keyCode >= 29 && keyCode <= 54) return String.valueOf((char) ('a' + (keyCode - 29)));      // KEYCODE_A..Z
+                if (keyCode >= 144 && keyCode <= 153) return "kp" + (keyCode - 144);                           // KEYCODE_NUMPAD_0..9
                 if (keyCode >= 131 && keyCode <= 142) return "f" + (keyCode - 130);                            // KEYCODE_F1..F12
                 return null;
         }
     }
+
+    /** The key NAME for a key that is HELD down (hardware keyboard: one "keydown" on ACTION_DOWN, one "keyup" on ACTION_UP). Like keyNameForAndroid plus the modifier-only keys and Caps Lock. */
+    public static String holdNameForAndroid(int keyCode) {
+        switch (keyCode) {
+            case 59: case 60: return "shift";    // SHIFT_LEFT / RIGHT
+            case 113: case 114: return "ctrl";   // CTRL_LEFT / RIGHT
+            case 57: case 58: return "alt";      // ALT_LEFT / RIGHT
+            case 117: case 118: return "cmd";    // META_LEFT / RIGHT
+            case 115: return "capslock";         // CAPS_LOCK
+            default: return keyNameForAndroid(keyCode);
+        }
+    }
+    public static String keyDown(String name) { return "inject keydown " + name; }
+    public static String keyUp(String name) { return "inject keyup " + name; }
 
     /** The guest key chord that types one character of the soft-keyboard popup ("shift+a" for 'A'), or null for a character the runner has no key for (the popup says so instead of sending something else). US layout. */
     public static String charToChord(char c) {
@@ -126,6 +144,6 @@ public final class G7InputMap {
 
     /** The only lines the runner is sent: anything else is refused here, before it reaches the process. */
     private static final java.util.regex.Pattern OK = java.util.regex.Pattern.compile(
-        "^inject (key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,4}|move [0-9]{1,5} [0-9]{1,5}|down [0-9]{1,5} [0-9]{1,5}|up|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
+        "^inject (keydown [a-z0-9]{1,9}|keyup ([a-z0-9]{1,9}|all)|key [a-z0-9]{1,9}(\\+[a-z0-9]{1,9}){0,4}|move [0-9]{1,5} [0-9]{1,5}|down [0-9]{1,5} [0-9]{1,5}|up|click( [0-9]{1,5} [0-9]{1,5})?|dclick( [0-9]{1,5} [0-9]{1,5})?|display [0-9]{2,5} [0-9]{2,5}|strict (on|off)|abort)$");
     public static boolean allowed(String line) { return line != null && OK.matcher(line).matches(); }
 }

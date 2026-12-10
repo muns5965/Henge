@@ -22,6 +22,12 @@ static const struct { const char *name; uint16_t code; } KEYS[] = {
     {"minus", 12}, {"equal", 13}, {"lbracket", 26}, {"rbracket", 27}, {"semicolon", 39}, {"quote", 40}, {"grave", 41}, {"backslash", 43},
     {"comma", 51}, {"dot", 52}, {"slash", 53},
     {"f1", 59}, {"f2", 60}, {"f3", 61}, {"f4", 62}, {"f5", 63}, {"f6", 64}, {"f7", 65}, {"f8", 66}, {"f9", 67}, {"f10", 68}, {"f11", 87}, {"f12", 88},
+    /* caps lock, insert, numpad, F13..F24, volume keys (every code is mapped by devices/xhci.c linux_to_hid; 163..166 media transport are not, so they are absent) */
+    {"capslock", 58}, {"insert", 110},
+    {"kp0", 82}, {"kp1", 79}, {"kp2", 80}, {"kp3", 81}, {"kp4", 75}, {"kp5", 76}, {"kp6", 77}, {"kp7", 71}, {"kp8", 72}, {"kp9", 73},
+    {"kpslash", 98}, {"kpstar", 55}, {"kpminus", 74}, {"kpplus", 78}, {"kpenter", 96}, {"kpdot", 83}, {"kpequal", 117},
+    {"f13", 183}, {"f14", 184}, {"f15", 185}, {"f16", 186}, {"f17", 187}, {"f18", 188}, {"f19", 189}, {"f20", 190}, {"f21", 191}, {"f22", 192}, {"f23", 193}, {"f24", 194},
+    {"mute", 113}, {"volumedown", 114}, {"volumeup", 115},
 };
 
 uint16_t hv_inject_key_code(const char *name) {
@@ -235,7 +241,6 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         if (!job.ncodes) REFUSE("key needs a name");
         job.kind = J_KEY; snprintf(job.text, sizeof job.text, "key %.34s", a);
     } else if (!strcmp(w, "keydown") || !strcmp(w, "keyup")) {   /* EXPERIMENT: explicit hold */
-        if (!j->tap) REFUSE("%s needs the experiment tap mode (G7_INJECT_TAP=1)", w);
         if (n < 2) REFUSE("%s needs a key name%s", w, w[3] == 'u' ? " or all" : "");
         int up = w[3] == 'u';
         if (up && !strcasecmp(a, "all")) job.count = 1;   /* count 1 = all */

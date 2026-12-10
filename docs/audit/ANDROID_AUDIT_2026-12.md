@@ -20,3 +20,9 @@
 - `stubs_portable.c`는 모든 러너 빌드(g7-runner, ui-runner-vm-clone/installed, vmrun-install-g2/g4, devices-build)가 같은 파일로 컴파일하고, NDK clang은 `__ANDROID__`를 자동 정의하므로 AAudio 분기는 컴파일된다. 단 클론 러너의 게스트 네트워크 빌드는 `-DHV_STUBS_REAL_NET`으로 같은 파일을 `net_stubs_portable.o`로 컴파일한다(오디오 부분은 동일하게 포함됨).
 - 막고 있던 것은 위 1번의 `no_sound`와, 환경 변수를 넣을 UI 경로가 없던 것이다(수정함).
 - 아직 확인 못한 것: NDK 컴파일(헤더 없음, CI의 android-ndk가 처음 확인), 실제 소리, 이어폰 연결/해제.
+
+## 키보드 입력 개선 (Agent 2b)
+- 물리 키보드: ACTION_DOWN은 `inject keydown <이름>`, ACTION_UP은 `inject keyup <이름>`으로 보낸다. 누르고 있는 동안 게스트에 키가 눌린 상태로 남고 반복은 게스트가 한다(Android 반복은 전달하지 않음). 수정자 키(Shift/Ctrl/Alt/Cmd)와 CapsLock도 단독 키로 전달된다. keydown/keyup은 더 이상 실험 tap 모드가 필요 없다.
+- 키 이름 추가: capslock, insert, kp0–kp9, kpslash/kpstar/kpminus/kpplus/kpenter/kpdot/kpequal, f13–f24, mute/volumedown/volumeup. 모두 devices/xhci.c의 Linux→HID 표에 있는 코드만 썼다(미디어 전송 키 163–166은 표에 없어 제외). Android에는 F13 이상 키 코드가 없어 Java 쪽 매핑은 numpad/insert/capslock까지다.
+- 한계: 20초 동안 명령이 없으면 눌린 키를 놓는 보호 장치가 있어 한 키를 20초 이상 홀드하면 풀린다. 포커스를 잃어 UP을 못 받은 경우도 이 장치가 푼다. 게스트 쪽 실제 키 반복/수정자 동작은 기기에서 확인하지 못했다.
+- 게임패드: 원본 Henge/virtio-input에도 게임패드 경로는 없다. 구현 없음(이 문서 1절과 동일).

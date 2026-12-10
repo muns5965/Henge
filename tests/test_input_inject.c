@@ -419,7 +419,20 @@ int main(void) {
     /* ======== EXPERIMENT tap / hold (default OFF) ======== */
     { unsetenv("HV_INJECT_TAP"); unsetenv("G7_INJECT_TAP"); fresh(&j);
       EXPECT(j.tap == 0 && j.tap_hold_ms == HV_INJECT_TAP_MIN_HOLD_MS && j.tap_detect_ms == HV_INJECT_TAP_DETECT_MS, "tap: default OFF, constants %d / %d ms (test values, not tuned)", HV_INJECT_TAP_MIN_HOLD_MS, HV_INJECT_TAP_DETECT_MS);
-      EXPECT(hv_inject_command(&j, "keydown a", T, m, sizeof m) == -1 && hv_inject_command(&j, "keyup a", T, m, sizeof m) == -1, "tap off: keydown / keyup are refused (%s)", m);
+      /* keydown / keyup no longer need tap mode: the hardware keyboard sends real down / up */
+      EXPECT(hv_inject_command(&j, "keydown a", T, m, sizeof m) == 0, "tap off: keydown is accepted (%s)", m);
+      run(&j, 1, 100); EXPECT(evt("K30v") > 0 && evt("K30^") < 0 && j.hold_key[0] == 30, "tap off: the key stays DOWN after keydown (no automatic up)");
+      hv_inject_command(&j, "keydown shift", T, m, sizeof m); run(&j, 1, 100); EXPECT(j.hold_key[1] == 42, "tap off: a modifier alone can be held");
+      hv_inject_command(&j, "keyup a", T, m, sizeof m); run(&j, 1, 100); EXPECT(evt("K30^") > 0 && j.hold_key[0] == 0 && j.hold_key[1] == 42, "tap off: keyup releases only that key");
+      hv_inject_command(&j, "keyup all", T, m, sizeof m); run(&j, 1, 100); EXPECT(evt("K42^") > 0 && j.hold_key[1] == 0, "tap off: keyup all releases the rest");
+      fresh(&j);
+      { static const struct { const char *n; int c; } want[] = { {"capslock",58},{"insert",110},{"kp0",82},{"kp1",79},{"kp2",80},{"kp3",81},{"kp4",75},{"kp5",76},{"kp6",77},{"kp7",71},{"kp8",72},{"kp9",73},
+          {"kpslash",98},{"kpstar",55},{"kpminus",74},{"kpplus",78},{"kpenter",96},{"kpdot",83},{"kpequal",117},{"f13",183},{"f18",188},{"f24",194},{"mute",113},{"volumedown",114},{"volumeup",115} };
+        int ok = 1; for (size_t k = 0; k < sizeof want / sizeof *want; k++) if (hv_inject_key_code(want[k].n) != want[k].c) { ok = 0; printf("  key %s\n", want[k].n); }
+        EXPECT(ok, "key names: caps lock, insert, numpad, F13-F24, volume keys carry their Linux codes");
+        int codes[512] = {0}, dup = 0; static const char *all[] = {"capslock","insert","kp0","kp1","kp2","kp3","kp4","kp5","kp6","kp7","kp8","kp9","kpslash","kpstar","kpminus","kpplus","kpenter","kpdot","kpequal","f13","f14","f15","f16","f17","f18","f19","f20","f21","f22","f23","f24","mute","volumedown","volumeup"};
+        for (size_t k = 0; k < sizeof all / sizeof *all; k++) { int c = hv_inject_key_code(all[k]); if (c <= 0 || c >= 512 || codes[c]++) dup = 1; }
+        EXPECT(!dup, "key names: every new name exists and no two share a code"); }
       hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 200);
       { long long d = evt("K28v"), u = evt("K28^"); EXPECT(d > 0 && u - d >= HV_INJECT_KEY_MS && u - d < HV_INJECT_KEY_MS + 20, "tap off: key keeps its fixed %d ms down time (%lld ms)", HV_INJECT_KEY_MS, u - d); }
       setenv("G7_INJECT_TAP", "1", 1); fresh(&j); EXPECT(j.tap == 1, "G7_INJECT_TAP=1 turns tap mode on (the clone runner scrubs HV_*)");

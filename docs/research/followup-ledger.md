@@ -3236,3 +3236,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 네트워크: 프레임은 오갔으나(tx 5245, rx 5617) g7-net-status가 attach 시점 한 번뿐이라 DHCP/DNS/TCP/TLS 단계 불명. henge 2f886083에서 매 상태·종료 줄에 net: 단계 출력 추가. 다음 실행에서 확인.
 - 로고 → 검은 화면 → 로고(PVG +1.0~2.0초)는 키 입력(로그 1242행)보다 앞서 발생. swap 버퍼 일치 여부는 이 로그로 판단 불가.
 - CI: APK run 48580114708은 Maven Central HTTP 429(외부 요인)로 실패, run 48583564053으로 재실행. lagfx 3b20eaa 고정 후 새로 실행. 호스트 시험 337/22/0/6(-O0).
+
+## 426 — 2026-12-11: 엔진·APK CI 확인, Write-back 행 비교의 앱 선택지
+- CI 확인(이전 통합분): 엔진 run 48584925459 전부 성공(linux-arm64, android-ndk, lagfx-host-tests). APK run 48584867331 성공: Henge 2956d450, lagfx 3b20eaa, versionCode 29692154, SHA-256 fe73b4595abb7b1b623f2b13c7eb23537476302b19763b71769a194008656a12, 서명 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec, 아티팩트 16426230695. 이전 run 48583564053은 libslirp 의존성 단계에서 실패했고 원인 미확인(일시적 다운로드 문제로 확정하지 않음).
+- WB_DIRTY_DIFF는 환경변수로만 켤 수 있었음(앱 경로 없음). 앱의 "GPU 되쓰기 범위"에 선택지 3(변경 행만 + 행 비교 = LAGFX_WB_DIRTY=1과 LAGFX_WB_DIRTY_DIFF=1) 추가. 기본값 0 그대로, 저장하지 않음. 자바 시험 통과.
+- 분류: WB_DIRTY_DIFF는 성능 개선이 입증되지 않은 실험 옵션(기본 OFF). A2Xghfc 변형 5는 해결 후보 구현 완료이며 Adreno 성공 전까지 해결로 분류하지 않음.

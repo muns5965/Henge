@@ -65,8 +65,8 @@ public final class G7CloneBoot {
     public static final String[] LOG_LEVEL_CHOICES = {"info", "trace", "warn"};
     static volatile String logLevel = "info";
     static boolean validLogLevel(String v) { for (String c : LOG_LEVEL_CHOICES) if (c.equals(v)) return true; return false; }
-    /** LAGFX_WB_DIRTY: 0 = whole-surface write-back (every earlier build), 1 = dirty-row bands (experiment), 2 = verify only (full copies, counts what mode 1 would save and any violation). */
-    public static final String[] WB_DIRTY_CHOICES = {"0", "1", "2"};
+    /** LAGFX_WB_DIRTY: 0 = whole-surface write-back (every earlier build), 1 = dirty-row bands (experiment), 2 = verify only (full copies, counts what mode 1 would save and any violation), 3 = mode 1 plus LAGFX_WB_DIRTY_DIFF=1 (row compare of full write-backs; experiment, off by default). */
+    public static final String[] WB_DIRTY_CHOICES = {"0", "1", "2", "3"};
     static volatile String wbDirty = "0";
     /** LAGFX_WB_AUDIT: "0" = off (DEFAULT, variable not set), "1" = per-resource write-back audit with content hashing (a DIAGNOSIS run: about 3x the copy cost on the host; never use its FPS or install time as a performance number). Writes g7_wb_audit.json next to g7_perf.csv. */
     public static final String[] WB_AUDIT_CHOICES = {"0", "1"};
@@ -282,7 +282,7 @@ public final class G7CloneBoot {
         File dir = new File(cmd.get(i + 1)).getParentFile();
         if (dir == null) return;
         env.put("LAGFX_LOG_LEVEL", validLogLevel(logLevel) ? logLevel : "info");
-        if (validWbDirty(wbDirty) && !"0".equals(wbDirty)) env.put("LAGFX_WB_DIRTY", wbDirty);
+        if (validWbDirty(wbDirty) && !"0".equals(wbDirty)) { env.put("LAGFX_WB_DIRTY", "3".equals(wbDirty) ? "1" : wbDirty); if ("3".equals(wbDirty)) env.put("LAGFX_WB_DIRTY_DIFF", "1"); }
         env.remove("LAGFX_WB_AUDIT"); env.remove("LAGFX_WB_READBENCH"); if (validWbAudit(wbAudit) && "1".equals(wbAudit)) { env.put("LAGFX_WB_AUDIT", "1"); env.put("LAGFX_WB_READBENCH", "1"); }   /* the audit run is a diagnosis run: also log (6 lines at most) how fast the CPU reads the staging buffer vs plain RAM */
         final G7RunId rid = spawningRun;
         final File lagfxLog = new File(dir, rid != null ? rid.lagfxName() : LAGFX_LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");

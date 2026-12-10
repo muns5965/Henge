@@ -20,6 +20,7 @@ extern const char exc_programs_begin[], exc_programs_finish[];
 static HvMachine m;
 static uint8_t *stack;
 static int failures, checks;
+static uint64_t init_tcr_el1, init_par_el1;   /* seeded into the CPU by run() so a translated EL1 read has something to return */
 
 static void ack_write(void *opaque, uint64_t off, uint64_t val, unsigned size) {
     (void)off, (void)val, (void)size;
@@ -40,6 +41,8 @@ static int run(const TestProgram *p, HvCpu *cpu, uint64_t x9) {
     seed_cpu(&init, 5, (uint64_t)(uintptr_t)stack + 32768);
     init.x[9] = x9;
     init.x[19] = ACK_PA;
+    init.tcr_el1 = init_tcr_el1;
+    init.par_el1 = init_par_el1;
     int before = failures;
     if (run_jit(&m, p, &init, cpu, NULL)) failures++;
     return failures != before;
@@ -104,7 +107,11 @@ int main(void) {
     static const TestProgram sr = TEST_PROGRAM(p_sysregs);
     static HvCpu seeded;
     seed_cpu(&seeded, 5, 0);
-    if (!run(&sr, &c, 0)) {
+    init_tcr_el1 = 0x00000010b5593510ull;   /* any value: the read must return exactly what the CPU holds */
+    init_par_el1 = 0x0000000812345a80ull;
+    int sr_failed = run(&sr, &c, 0);
+    init_tcr_el1 = init_par_el1 = 0;
+    if (!sr_failed) {
         check("sysregs", "TPIDR_EL1", c.x[2], seeded.x[1]);
         check("sysregs", "CurrentEL", c.x[3], 4);
         check("sysregs", "DAIF after set", c.x[4], 0x3c0);
@@ -120,6 +127,9 @@ int main(void) {
         check("sysregs", "VBAR", c.x[18], c.vbar_el1);
         check("sysregs", "CNTV_CVAL", c.x[21], 0x123);
         check("sysregs", "CNTV_CTL ISTATUS", c.x[23], 5);
+        check("sysregs", "TCR_EL1 read at EL1", c.x[25], 0x00000010b5593510ull);
+        check("sysregs", "PAR_EL1 read at EL1", c.x[27], 0x0000000812345a80ull);
+        check("sysregs", "PAN read at EL1 (PSTATE.PAN clear)", c.x[28], 0);
     }
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);

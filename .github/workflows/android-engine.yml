@@ -29,6 +29,9 @@ on:
       - tools/android-stubs/**
       - android/app/src/main/cpp/**
       - tools/poll-limit-test.sh
+      - tools/audio-android-test.sh
+      - host/audio_android.c
+      - tests/test_audio_android.c
       - tools/g7exec-apk-check-test.sh
       - tools/screen-history-test.sh
       - host/screen_history.h
@@ -257,6 +260,11 @@ jobs:
           # TSAN needs a lower ASLR entropy on some runner kernels
           sudo sysctl -w vm.mmap_rnd_bits=28 > /dev/null 2>&1 || true
           tools/poll-limit-test.sh build-poll-limit
+
+      - name: Test the Android AAudio backend (host/audio_android.c against a fake AAudio; plain and ASan/UBSan)
+        run: |
+          bash -n tools/audio-android-test.sh
+          tools/audio-android-test.sh build-audio-android
 
       - name: Test the per-VM ECID store (plain java, no framework)
         run: |

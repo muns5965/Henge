@@ -167,6 +167,8 @@ PROGRAM p_sysregs
     mrs x25, tcr_el1           // EL1 reads of TCR_EL1, PAR_EL1 and PAN are translated inline
     mrs x27, par_el1
     mrs x28, s3_0_c4_c2_3      // PAN (S3_0_C4_C2_3)
+    msr pan, #1                // PAN on: the block ends here, the next one is translated for PAN set
+    mrs x26, s3_0_c4_c2_3      // PAN read again, now set
 END p_sysregs
 
 // The test raises the IRQ line before running; it is masked until DAIFClr.

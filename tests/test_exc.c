@@ -130,6 +130,7 @@ int main(void) {
         check("sysregs", "TCR_EL1 read at EL1", c.x[25], 0x00000010b5593510ull);
         check("sysregs", "PAR_EL1 read at EL1", c.x[27], 0x0000000812345a80ull);
         check("sysregs", "PAN read at EL1 (PSTATE.PAN clear)", c.x[28], 0);
+        check("sysregs", "PAN read at EL1 after MSR PAN,#1 (PSTATE.PAN set)", c.x[26], 1ull << 22);
     }
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);

@@ -108,6 +108,8 @@ elif [ "$(uname -m)" != "aarch64" ] && [ "$(uname -m)" != "arm64" ]; then echo "
 else
   E=$(cd "$ENGINE_DIR" && pwd)
   if ! tools/ui-runner-vm-build.sh "$E" "$OUT"; then echo "FAILED build / static check of the runner against the engine"; rc=1
+  elif [ ! -x "$OUT/c1vm_proc_plain" ]; then
+    echo "FAILED: the process test binary c1vm_proc_plain was not built in Part A (its build log is in $OUT; see the FAILED build lines above); the real-engine process test and the traced scenario are not run"; rc=1
   else
     echo "=== process test against the real engine (stand-in ROM, blank disks; plain build, no sanitizer)"
     if ! timeout 900 "$OUT/c1vm_proc_plain" "$OUT/ui_runner_vm" > "$OUT/c1vm_proc_real.out" 2> "$OUT/c1vm_proc_real.err"; then

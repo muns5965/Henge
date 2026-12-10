@@ -3131,3 +3131,13 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 정직한 한계: 이것은 측정 기능이다. 복사량도 복사 비용도 줄이지 않았다. 기기 수치는 없다.
 - 관찰(분석): Y700 Write-back 5.857초/78회(약 75 ms, 약 220 MB/s)와 Audit 해시(약 190 MB/s)가 같은 속도대다. 둘 다 stage_map을 CPU로 읽으므로 staging 읽기가 공통 병목일 가능성이 있다. 이 측정이 그것을 가른다.
 - 관찰(코드 시험): 호스트 모드 1은 무작위 시나리오에서 복사량 73%. 전체 복사 사유는 load_not_load/blit/tex_written/stale_no_tracked_write가 대부분. 상위 4개 전체 화면 이미지는 매 프레임 전체를 다시 쓰는 합성 대상일 가능성이 있어 밴드가 작아지지 않을 수 있음(미확인).
+
+## 410. Write-back: blit 목적지 행 기반 dirty 추적 (제품 코드), CI 확인, 병합 키 독립 변이
+- CI 확인: Henge edf37283 Actions run 48446796739 성공(Android G7 lagfx APK), Artifact 16354383749 henge-g7-lagfx-test-apk 27,189,419 B 미만료. 워크플로가 lagfx를 LAGFX_SHA(1fff7e3)로 checkout 후 HEAD 일치를 검사하므로 APK에 1fff7e3이 들어 있음(APK 안의 바이너리를 직접 열어 확인하지는 않음).
+- 제품 코드(lagfx 20877bee1ad93902c7c1d48884a9355642f366a9): LAGFX_WB_DIRTY=1에서 buffer->texture 복사(buf_tex_copy)와 image->image 복사(blit_303)의 목적지가 level 0 / slice 0 / 깊이 1이면 표면 전체가 아니라 목적지 행 [y, y+h)만 변경으로 표시(ms_mark_blit_dst). 그 외는 기존대로 전체 표시. 기본값(WB_DIRTY=0)의 복사 경로는 바뀌지 않음.
+- 효과(호스트, 무작위 72열×36단계): 모드 1 image->staging 복사량 73.3% -> 61.6%, staging->guest 73.2% -> 61.5%. 전체 복사 사유에서 blit이 사라짐(stale 154, load_not_load 268, tex_written 242, clean_sync 37). 실제 워크로드가 아니라 무작위 혼합이며 기기 효과는 미측정.
+- 결과 동일성: 모드 0/1/2 게스트 바이트 동일(72 시퀀스, wb-audit-unit 9개 쓰기 종류 포함). 변이(밴드 한 행 짧게): wb-dirty-unit이 검출(shorter-band 변이 29/36, 30/36 시퀀스 차이).
+- 계측: 전체 복사의 사유별 바이트(full_copy_bytes_by_reason)를 같은 진단 줄에 추가(모드 1·2에서만 값이 쌓임).
+- 시험 기대값 수정: wb-dirty-unit(blit 사유 0), wb-audit-unit(blit 케이스는 밴드, 예측 표시도 밴드).
+- 병합 키 독립 변이(arm64-capture-unit): Pass만 제거 -> 954줄 검출, Pipeline만 제거 -> 965줄(같은 Pass에서 PSO 3/7) 검출, RT Ref만 제거 -> 검출 안 됨. RT 0번은 Pass가 시작될 때만 바뀌므로 Pass 키와 중복(동치 변이)이라 시험으로 구분할 수 없다. rt_ref는 기록 정보로 유지.
+- 아직: Task/RT Generation/실제 특수화 Pipeline 구분 확인, Generation 결합(G1), tex_written·load_not_load·stale 경로, Y700 상위 4개 이미지 분석, 기기 검증.

@@ -34,7 +34,7 @@ public final class G7Storage {
     /** The pair's own files, in the order they are deleted (the state file is the last). */
     static final String[] DELETE_ORDER = {"macos_disk.img", "macos_aux.img", "macos_aux.initial", "ISOLATION_DONE.txt", "ISOLATION_RECOVERED.txt", "ROLLED_BACK.txt", "g7_state.txt"};
     /** An estimate, not a measured need: the least free space the person must have before a new restore is started (the sparse disk grows while it installs; a failed run was seen at ~12 GB). */
-    public static final long MIN_FREE_BYTES = 30L << 30;
+    public static final long MIN_FREE_BYTES = 32L << 30;   // the same floor as the runner's own start check (a lower number here lets a start through that the runner then refuses); the storage test compares the two
     private static final java.util.regex.Pattern ARCHIVE_NAME = java.util.regex.Pattern.compile("g7-archive-[0-9]{3,}");
 
     /** The space a file really occupies on the storage (allocated blocks), not its logical size: the 128 GiB disk is sparse. The app gives android.system.Os.stat(..).st_blocks * 512. */

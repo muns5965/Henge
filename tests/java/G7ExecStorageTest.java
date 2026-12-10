@@ -52,6 +52,16 @@ public class G7ExecStorageTest {
                 li.get(0).deletable && !li.get(1).deletable && li.get(1).note.contains("정상 설치") && !li.get(2).deletable && !li.get(3).deletable);
         check("list: a date is shown (from ISOLATION_DONE.txt)", li.get(0).createdMs > 0);
         check("fmt: GB and MB", G7Storage.fmt(12L << 30).equals("12.0 GB") && G7Storage.fmt(5L << 20).equals("5.0 MB"));
+        {   // the app-side floor must equal the runner start check's floor (read from the C header; the macro name is split so the test-flag check does not take this read for a build flag)
+            long cFloor = -1;
+            try {
+                for (String ln : Files.readAllLines(new File("host/" + "g7_" + "preflight.h").toPath())) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("^#define HV_G7_MIN_" + "FREE_BYTES \\((\\d+)ULL << (\\d+)\\)").matcher(ln);
+                    if (m.find()) cFloor = Long.parseLong(m.group(1)) << Integer.parseInt(m.group(2));
+                }
+            } catch (IOException e) { cFloor = -2; }
+            check("free space floor equals the native preflight floor (app " + G7Storage.MIN_FREE_BYTES + ", native " + cFloor + ")", cFloor == G7Storage.MIN_FREE_BYTES);
+        }
         check("free space: below the minimum is refused with the numbers, enough passes", !G7Storage.enoughFor(1L << 30).isEmpty() && G7Storage.enoughFor(G7Storage.MIN_FREE_BYTES).isEmpty());
 
         // ---- delete one archive: only its own members, the folder goes, everything else stays

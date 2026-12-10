@@ -3197,3 +3197,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Agent 4e(lagfx 594d093): 216은 `{u32 w,u32 h}`(각 1~256)를 디코드·저장만 함(부분 구현: 번역기에 컴퓨트 imageblock 메모리가 없어 macOS 27 glass/blur 증상은 미해결). 205/209/210/217/218은 taint 유지(무시해도 결과가 같다는 근거 없음, 실제 게스트 사용 이력 없음). 시험이 결정을 고정.
 - Agent 6(lagfx 8b09269 문서): G1 = ROADMAP C-002 "G1 세대 중복 복사 제거(clean_sync / stale_no_tracked_write)". 중복 복사 위치는 arm64_resources.c ms_record_down(약 1126~1142). 기본값 변경 없음: clean_sync 전체 복사는 arm64-mapped-unit이 요구하는 계약이고 stale_no_tracked_write 생략은 추적 완전성에 달려 호스트 합성 시험으로 증명 불가. 필요한 기기 측정: LAGFX_WB_DIRTY=2와 =1+LAGFX_WB_READBENCH=1 실행의 g7-gpu-sync wbd_* 필드, g7-wb-readbench 줄, 모드 0/1 화면·해시 동일 여부. 기본값 변경 전 안전 시험 목록은 docs/g1-writeback-findings.md.
 - 통합: lagfx $NEW 푸시, Henge LAGFX_SHA 재고정.
+
+## 419 — 2026-12-10: APK/엔진 CI 확인, 네트워크 detach, G1 옵트인
+- CI 확인(이전 통합분): 엔진 run 48546622057 전부 성공(android-ndk, linux-arm64, lagfx-host-tests). APK run 48546628545 성공: Henge 393795b1, lagfx f72ac0e, versionCode 29680311, SHA-256 b79238b16952af946c691880770b85c00a5828a4793888f4c61218d48ab7369a, 서명 eb9cad5e…1fec(기존 키와 동일). Artifact 16407531377. 기기 미검증.
+- 제품(henge): hv_net_detach(net_slirp 스레드 join 5초 제한, slirp_cleanup, tx 훅 해제), hv_vm_quiesce에서 호출. 호스트 시험(libslirp 4.7.0: 29/0/3, attach 60/0/0, NO_FWD 49/0/2, ASan/UBSan 보고 없음, 변이 3 검출). 기기 미검증. 분류표: docs/audit/LIFETIME_ANDROID.md (hv_vm_destroy/pause/vmapple_destroy 등은 포크에 없고 프로세스-당-VM 구조라 미이식).
+- 제품(lagfx 8e1f6e2): LAGFX_WB_G1=1 옵트인(기본 OFF) 중복 write-back 제거. 안전 조건 위반 시 전체 복사로 복귀. 호스트 시험 wb-g1-unit(8 시나리오×2 포맷, 무작위 36열, 변이 검출), 전체 스위트 OK 336/예상실패 22/실패 0/건너뜀 6. 성능 미측정, 기기 미검증, 기본값 변경 없음. 미추적 GPU 쓰기는 호스트에서 증명 불가.

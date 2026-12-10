@@ -144,7 +144,9 @@ public final class G7CloneBoot {
                 || t.startsWith("g7-gpu-display:") || t.startsWith("g7-gap-final:") || t.startsWith("g7-gap: ")
                 || t.startsWith("ui_runner_vm_clone VERDICT:") || t.startsWith("ui_runner_vm_clone RESULT:");
     }
-    static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 15_000;
+    static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 25_000;
+    /** How long the runner itself waits for the machine to stop (quiesce + the final disk flush) before it ends the process anyway. Its default (5 s) is shorter than one bounded join of the engine (5 s) plus the flush, so a slow flush could be cut off; the app's own wait (STOP_WAIT_MS, then SIGTERM) must be longer than this. */
+    static final long RUNNER_STOP_WAIT_MS = 20_000;
 
     interface Spawner { Process spawn(List<String> command) throws IOException; }
     private static final Spawner REAL = c -> {
@@ -802,6 +804,7 @@ public final class G7CloneBoot {
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             { final String dm = displayModeArg(displayModeIdx); if (dm != null) { cmd.add("--mode"); cmd.add(dm); } }   // experimental, default OFF: the size the display offers the guest
             cmd.add("--perf-dir"); cmd.add(new File(filesDir, rid.perfDirName()).getPath());   // g7_perf.csv + g7_perf_summary.json of this run (host/g7_perf.h): small, independent of the 2+6 MiB log cap, put into the crash export
+            cmd.add("--stop-wait-ms"); cmd.add(String.valueOf(RUNNER_STOP_WAIT_MS));   // the runner waits for quiesce and the final flush this long (bounded, <= 600000 by the runner)
             if (holdLastSurface) cmd.add("--hold-last-surface");
             if (screenHistory) { cmd.add("--screen-history-dir"); cmd.add(new File(filesDir, "g7_screen_history_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }
             if (frameCapture) { cmd.add("--frame-capture-dir"); cmd.add(new File(filesDir, "g7_frame_capture_" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date())).getPath()); }

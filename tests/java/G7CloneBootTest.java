@@ -292,6 +292,7 @@ public class G7CloneBootTest {
         String cmd = String.join(" ", lastCmd);
         check("command: clone dir, ecid-dir, bounded; no ecid value, no original files", cmd.contains("--clone-dir " + clone.getAbsolutePath()) && cmd.contains("--ecid-dir " + priv.getPath()) && cmd.contains("--seconds " + G7CloneBoot.RUN_SECONDS) && !cmd.contains(hex) && !cmd.contains("--ecid ") && !cmd.contains("macos_disk.img"));
         check("default usb mode is A (0) on the command line", cmd.contains("--usb-mode 0"));
+        check("the runner is told to wait 20 s for quiesce and the final flush (once), and the app waits longer before SIGTERM", cmd.contains("--stop-wait-ms 20000") && cmd.split("--stop-wait-ms", -1).length == 2 && G7CloneBoot.RUNNER_STOP_WAIT_MS == 20_000 && G7CloneBoot.STOP_WAIT_MS > G7CloneBoot.RUNNER_STOP_WAIT_MS);
         check("--pointer-overlay is OFF by default (not on the command line)", !cmd.contains("--pointer-overlay") && !G7CloneBoot.pointerOverlay);
         check("--nvram-capture is OFF by default (not on the command line)", !cmd.contains("--nvram-capture") && !G7CloneBoot.nvramCapture);
         check("D45: the runner is told to publish the picture itself when it changes (--frame-file-auto-ms 1000, exactly once)", cmd.contains("--frame-file-auto-ms 1000") && cmd.split("--frame-file-auto-ms", -1).length == 2 && G7CloneBoot.frameFileAutoMs == 1000);

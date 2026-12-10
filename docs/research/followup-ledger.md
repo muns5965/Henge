@@ -3228,3 +3228,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - CI 확인(이전 통합분): APK run 48575317577 성공: Henge 8d5f558d, lagfx 9ece14a, versionCode 29689371, SHA-256 5a1ac66a0b3036361dafa2ea1540fc108567f444d27f82ffc040ee15f55a85ca, 서명 eb9cad5e…1fec(기존과 동일), Artifact 16421470010. 키보드 후속 변경 포함, Android 컴파일 통과. 엔진 run 48575309069는 기록 시점 진행 중. 기기 미검증.
 - 서비스(henge 7302716d): 알림 Stop 동작(기존 정상 종료 경로), 웨이크 락은 마지막 실행 종료 60초 후 해제, 서비스가 러너 생존 중 종료되면 정상 종료 요청(SIGKILL 없음) + 락 30초. VM 유지는 앱 프로세스가 살아 있는 동안만 성립(프로세스가 죽으면 stdin 닫힘 → 러너 정지, 재접속 불가). 정책 시험·변이 4 검출. G7RunService 컴파일은 새 CI 빌드가 첫 확인. 기기 미검증.
 - 셰이더/인자 버퍼(lagfx 72834bc, 주석만): air2spv에 인자 버퍼 번역이 없고(연구용 probe와 host-flatten 헬퍼만 있음) 파이프라인 ID 소비 구성(ICB 파이프라인 설정, 함수 테이블, 함수 포인터)은 번역되지 않으며 fixtures에 해당 AIR 근거 없음. 구현하지 않음. 필요한 근거: 인자 버퍼/ICB/함수 테이블을 쓰는 AIR(.air.bc/metallib) 캡처. 남은 번역 공백은 활성 레인 SIMD 계열(simd_ballot 등), blocked-needs-capture. 동작 변경 없음.
+
+## 425 — 2026-12-11: Y700 결과 반영, Write-back diff 옵션, A2Xghfc 변형 5, 네트워크 단계 로그
+- Y700 실행(20261211-001843-269, 1280×720): Recovery 메뉴 도달, HV_DISPLAY_MM 없이 중앙 배치 정상, 정상 정지 확인(vm_stop_confirmed=1, disk_flush=ok, quiesced=1, guest_panic=0). hv_net_detach 단독 로그는 보지 못함. GPU 대기 53.02초/163초(finish hook 35.81, write-back 11.42, fence 0.64); 진단 옵션이 켜져 있어 성능 벤치마크는 아님.
+- Write-back: WB_DIRTY=1 절감 0%(복사 336건 전부 전체 복사, 319건이 프레임버퍼 Draw로 dirty hull이 전체 높이). 실제 변경 행 13.4%. 대응으로 lagfx 60ce679 옵트인 LAGFX_WB_DIRTY_DIFF=1(WB_DIRTY=1 필요, 기본 꺼짐, G1과 병용 안 함): 전체 복사 때 마지막으로 쓴 내용과 행 단위 비교. 호스트 시험 통과, 기기 효과는 미측정.
+- A2Xghfc −13(ref 39/43, FS a08c83bf 286 KB): 단일 원인 구문 미발견. lagfx 3b20eaa 파이프라인 폴백 변형 5(앞선 변형이 모두 −13이고 fragment 64 KiB 이상일 때만 Function 변수를 SSA로 승격, 기본 켜짐, LAGFX_PIPE_FALLBACK_SSA=0으로 끔). Adreno 결과 미확인, PSO 33은 미확인 유지.
+- 네트워크: 프레임은 오갔으나(tx 5245, rx 5617) g7-net-status가 attach 시점 한 번뿐이라 DHCP/DNS/TCP/TLS 단계 불명. henge 2f886083에서 매 상태·종료 줄에 net: 단계 출력 추가. 다음 실행에서 확인.
+- 로고 → 검은 화면 → 로고(PVG +1.0~2.0초)는 키 입력(로그 1242행)보다 앞서 발생. swap 버퍼 일치 여부는 이 로그로 판단 불가.
+- CI: APK run 48580114708은 Maven Central HTTP 429(외부 요인)로 실패, run 48583564053으로 재실행. lagfx 3b20eaa 고정 후 새로 실행. 호스트 시험 337/22/0/6(-O0).

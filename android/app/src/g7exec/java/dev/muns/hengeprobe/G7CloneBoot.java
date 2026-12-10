@@ -151,6 +151,7 @@ public final class G7CloneBoot {
         ProcessBuilder pb = new ProcessBuilder(c).redirectErrorStream(true);
         lagfxEnv(pb.environment(), c);
         lockEnv(pb.environment());
+        pb.environment().remove("HV_AAUDIO"); if (G7CloneBoot.aaudio) pb.environment().put("HV_AAUDIO", "1");   // guest sound through AAudio (host/audio_android.c); the runner then leaves no_sound off
         pb.environment().remove("G7_INJECT_FAST"); if (G7CloneBoot.injectFast) pb.environment().put("G7_INJECT_FAST", "1");
         pb.environment().remove("G7_INJECT_TAP"); if (G7CloneBoot.injectTap) pb.environment().put("G7_INJECT_TAP", "1");
         // The Turnip runner needs libadrenotools.so from its own folder; a process started with exec does not search the app's native library directory (device log: CANNOT LINK EXECUTABLE ... libadrenotools.so not found).
@@ -244,6 +245,8 @@ public final class G7CloneBoot {
     static String displayModeArg(int idx) { return idx > 0 && idx < DISPLAY_MODE_VALUES.length ? DISPLAY_MODE_VALUES[idx] : null; }
     /** G7_INJECT_FAST=1 (input experiment, default OFF): the injector ends the absolute-move settle early when nothing is queued for the guest, and starts the next key job in the same tick. */
     static volatile boolean injectFast = false;
+    /** Guest sound out through AAudio (HV_AAUDIO=1 in the runner). Experimental, default off, never persisted. */
+    static volatile boolean aaudio = false;
     /** G7_INJECT_TAP=1 (input experiment, default OFF): a key tap waits until its own DOWN report reached the guest, holds at least 20 ms, then sends UP; 100 ms without delivery triggers recovery, not a normal UP. */
     static volatile boolean injectTap = false;
     /** "lo-hi" for a valid preset index (closed range, lo >= 1, lo <= hi), else null (= no window). */

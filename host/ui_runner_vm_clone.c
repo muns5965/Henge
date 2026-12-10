@@ -693,6 +693,9 @@ int main(int argc, char **argv) {
 #endif
     cfg.ecid = ecid;
     cfg.seed = 0;
+    /* Guest sound: hv_runner_make_config leaves no_sound=1, so hv_audio_attach (vm.c) was never called on any runner and the AAudio backend (host/audio_android.c, used by stubs_portable.c on Android)
+       was unreachable. Only HV_AAUDIO=1 (the launcher's option, default off) clears it; without it nothing changes. */
+    { const char *aa = getenv("HV_AAUDIO"); if (aa && !strcmp(aa, "1")) { cfg.no_sound = 0; printf("ui_runner_vm_clone guest sound: ON (HV_AAUDIO=1; AAudio on Android, the stub elsewhere)\n"); } }
     /* USB test modes (explicitly approved): 0 = none, 1 = the guest-facing virtual USB device port only, 2 = port plus hv_usb_probe_start's non-destructive enumeration -- exactly what host/ui_runner_vm.c
        sets for its normal boot. installer stays 0 in every mode; this is not host USB and not the restore (usbmuxd/idevicerestore) path. */
     if (usb_mode == 4) {

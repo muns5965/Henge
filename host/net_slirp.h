@@ -10,6 +10,8 @@
 void hv_net_set_share_socket(const char *path);
 /* User-mode NAT for the guest's virtio-net (see net_slirp.c). Returns 0 on success. */
 int hv_net_attach(HvMachine *m, HvVirtioNet *n);
+/* VM stop, after the CPU threads are joined: end the network thread and free libslirp. 0 ok / nothing attached, -1 the thread did not end (nothing freed). Safe to call twice. */
+int hv_net_detach(void);
 /* CPU thread, from the board's tick: hand frames for the guest to the device. */
 void hv_net_poll(void);
 

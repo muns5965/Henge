@@ -26,6 +26,7 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
     return -1; /* no user-mode network here */
 }
 void hv_net_poll(void) {}
+int hv_net_detach(void) { return 0; }
 #endif
 /* weak: tools/ui-runner-vm-clone-build.sh links host/audio_android.c, whose strong hv_audio_attach plays the guest's sound through AAudio when HV_AAUDIO=1 */
 __attribute__((weak)) void hv_audio_attach(HvVirtioSnd *d) { (void)d; }

@@ -1036,6 +1036,8 @@ int hv_vm_quiesce(void) {
     /* VM stop: with every CPU thread gone nothing can enter the GPU library any more. Retire the frame pump's narrow path, release its snapshot, stop and free the library device (bounded waits;
        outstanding GPU work is released, no stamps are written). Not run when a thread was not joined: it may still be inside the library, which is then left alone (hv_pvg_lagfx_destroy leaks rather than frees under a thread). */
     if (!bad && board.pvg) hv_pvg_lite_stop(board.pvg);
+    /* The guest network: with the CPUs gone no frame comes or goes; end its thread and release libslirp (a thread that does not end is reported, not freed under). */
+    if (!bad && net_on) (void)hv_net_detach();   /* a thread that does not end is said on stderr; it must not block the disk flush that follows */
     __atomic_store_n(&quiesce_result, bad ? 0 : 1, __ATOMIC_RELEASE);
     return bad ? -1 : 0;
 }

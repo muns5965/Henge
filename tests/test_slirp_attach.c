@@ -236,6 +236,8 @@ static int has_answer_ip(int i, const uint8_t exp[4]) {
     return 0;
 }
 
+#include <dirent.h>
+static int count_threads(void) { int n = 0; DIR *d = opendir("/proc/self/task"); if (!d) return -1; struct dirent *e; while ((e = readdir(d))) if (e->d_name[0] != '.') n++; closedir(d); return n; }
 int main(void) {
     printf("libslirp header %s\n", SLIRP_VERSION_STRING);
     int in_ns = getenv("G7ATT_NS") != NULL;
@@ -454,6 +456,18 @@ int main(void) {
 #else
       CHECK(strstr(sl, "share_route=") && (share_ok ? strstr(sl, "share_route=ok") != NULL : 1), "status: share route word present%s", share_ok ? " and ok" : ""); }
 #endif
+    /* ---- 7. VM stop: hv_net_detach ends the network thread and frees libslirp; nothing is serviced afterwards ---- */
+    { int th0 = count_threads();
+      uint64_t tx0 = hv_net_tx_frames; int wakes0 = g_wakes;
+      void (*saved_tx)(void *, const uint8_t *, uint32_t) = g_net.transmit; void *saved_op = g_net.opaque;
+      CHECK(hv_net_detach() == 0, "hv_net_detach returns 0 (thread joined, libslirp released)");
+      CHECK(count_threads() < th0, "the network thread is gone (threads %d -> %d)", th0, count_threads());
+      uint8_t junk[60]; memset(junk, 0xff, sizeof junk); junk[12] = 0x08; junk[13] = 0x06;
+      CHECK(g_net.transmit == NULL, "the device's transmit hook is removed (virtio_net skips a NULL hook)");
+      saved_tx(saved_op, junk, sizeof junk);   /* a stale caller: the backend still drops it */
+      CHECK(hv_net_tx_frames == tx0, "a frame the guest sends after the stop is dropped (not counted, not queued)");
+      int n0 = g_nrx; hv_net_poll(); CHECK(g_nrx == n0 && g_wakes == wakes0, "hv_net_poll after the stop delivers nothing");
+      CHECK(hv_net_detach() == 0, "a second hv_net_detach is a no-op returning 0"); }
     printf("RESULT pass=%d fail=%d skipped=%d\n", g_pass, g_fail, g_skip);
     return g_fail ? 1 : 0;
 }

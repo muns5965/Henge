@@ -22,6 +22,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdatomic.h>
 
 #define QUEUE 512
 #define MAX_FRAME 65550
@@ -54,6 +55,8 @@ static int wake_pipe[2];
 static Timer timers[MAX_TIMERS];
 static struct pollfd pfds[MAX_POLL];
 static int npfd;
+static pthread_t net_tid;
+static _Atomic int net_stop, net_ended, net_detached, net_thread_live;   /* hv_net_detach: ask the thread to end / it has ended / the backend is retired */
 uint64_t hv_net_tx_frames, hv_net_rx_frames;
 /* g7 perf (host/g7_perf.h): bytes at the same boundary the frame counters are taken at. tx = what the guest's virtio-net handed to the host (Ethernet frame bytes as given to transmit(), without the
    12-byte virtio-net header; frames the DNS proxy answers or that did not fit the queue are counted too: they crossed the boundary), rx = what was actually delivered into the guest's receive buffers
@@ -210,6 +213,7 @@ static const SlirpCb callbacks = {
 static void *net_thread(void *unused) {
     (void)unused;
     for (;;) {
+        if (atomic_load(&net_stop)) break;
         uint32_t timeout = 1000;
         int64_t now = now_ms();
         for (int i = 0; i < MAX_TIMERS; i++)
@@ -222,6 +226,7 @@ static void *net_thread(void *unused) {
         pfds[npfd++] = (struct pollfd){wake_pipe[0], POLLIN, 0};
         slirp_pollfds_fill_socket(slirp, &timeout, add_poll, NULL);
         int r = poll(pfds, (nfds_t)npfd, (int)timeout);
+        if (atomic_load(&net_stop)) break;
         if (pfds[0].revents & POLLIN) {
             char buf[64];
             while (read(wake_pipe[0], buf, sizeof buf) > 0) {}
@@ -244,11 +249,13 @@ static void *net_thread(void *unused) {
             free(f.data);
         }
     }
+    atomic_store(&net_ended, 1);
     return NULL;
 }
 
 /* A DNS lookup's thread (dns_proxy.c): its answer for the guest, or the query back for libslirp. */
 static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
+    if (atomic_load(&net_detached)) return;   /* a lookup that ends after the stop: nothing is queued and the (kept-open) wake pipe is not written */
     if (guest) {
         log_frame("rx dns", frame, len);
         hv_net_status_frame(&g_status, 1, frame, len);
@@ -262,6 +269,7 @@ static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
 /* CPU thread: the guest sent a frame. */
 static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
     (void)opaque;
+    if (atomic_load(&net_detached)) return;
     __atomic_fetch_add(&hv_net_tx_frames, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&hv_net_tx_bytes, len, __ATOMIC_RELAXED);
     log_frame("tx", frame, len);
@@ -274,7 +282,7 @@ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
 }
 
 void hv_net_poll(void) {
-    if (!net) return;
+    if (!net || atomic_load(&net_detached)) return;
     for (;;) {
         pthread_mutex_lock(&to_guest.mu);
         Frame f = {0, NULL};
@@ -343,16 +351,42 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
         else g_status.share_route = 1;
     }
 #endif
-    pthread_t t;
-    int perr = pthread_create(&t, NULL, net_thread, NULL);
+    atomic_store(&net_stop, 0); atomic_store(&net_ended, 0); atomic_store(&net_detached, 0);
+    int perr = pthread_create(&net_tid, NULL, net_thread, NULL);
     if (perr != 0) {   /* was ignored: a machine without its network thread was reported as attached */
         slirp_cleanup(slirp); slirp = NULL;
         close(wake_pipe[0]); close(wake_pipe[1]);
         return attach_fail("net_thread_create_failed");
     }
-    pthread_detach(t);
+    atomic_store(&net_thread_live, 1);
     net = n;
     n->transmit = transmit;
     hv_net_status_set(HV_NET_ATTACH_OK, "");
+    return 0;
+}
+
+/* VM stop (hv_vm_quiesce, after every CPU thread has been joined): end the network thread and release libslirp, so no host socket is serviced and no thread runs into process exit.
+   The thread is joined with a bound (5 s); one that did not end is left alone and libslirp is NOT freed under it (returns -1). The wake pipe stays open on purpose: a DNS lookup thread
+   (detached, bounded by its own timeout) may still call dns_send, which is gated by net_detached and never writes. Frames still queued are dropped. 0 when nothing was attached or all is released. */
+int hv_net_detach(void) {
+    if (!atomic_load(&net_thread_live)) return 0;
+    atomic_store(&net_detached, 1);
+    atomic_store(&net_stop, 1);
+    { char c = 0; (void)!write(wake_pipe[1], &c, 1); }
+    for (int waited = 0; !atomic_load(&net_ended); waited++) {
+        if (waited >= 5000) { fprintf(stderr, "hengevm: net: the network thread did not end within 5000 ms; libslirp left as it is\n"); pthread_detach(net_tid); atomic_store(&net_thread_live, 0); return -1; }
+        usleep(1000);
+    }
+    pthread_join(net_tid, NULL);
+    atomic_store(&net_thread_live, 0);
+    slirp_cleanup(slirp); slirp = NULL;
+    for (int i = 0; i < MAX_TIMERS; i++) timers[i].used = 0;
+    Queue *qs[2] = {&to_guest, &to_host};
+    for (int k = 0; k < 2; k++) {
+        pthread_mutex_lock(&qs[k]->mu);
+        while (qs[k]->head != qs[k]->tail) free(qs[k]->f[qs[k]->head++ % QUEUE].data);
+        pthread_mutex_unlock(&qs[k]->mu);
+    }
+    if (net) net->transmit = NULL;
     return 0;
 }

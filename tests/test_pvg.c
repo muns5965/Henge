@@ -638,6 +638,55 @@ static void s_mapper(void) {
     EXPECT(hv_pvg_lite_surface(dev, 16) == NULL, "mapper: a surface in an absent table entry is NULL");
 }
 
+/* macOS 14's GPU driver (upstream Henge 7b557301 "old_driver"; the offsets there were found by probing, NOT verified against a real guest here): a task with a root
+   (0x38) and no object list command (0x44) has its list at task offset 0x4000, and its surface descriptions are 0x200 bytes, 32 to a page. The macOS 15 layout must be
+   exactly what it was: list from 0x44, 0x400 bytes, 16 to a page. */
+static void s_old_driver(void) {
+    uint32_t troot = 0, tab = 0;
+    /* new driver: a list named by 0x44 */
+    dev_new(0);
+    chan_setup(2, 1);
+    troot = alloc_page(), tab = alloc_page();
+    ((uint32_t *)pgp(troot))[0] = tab; ((uint32_t *)pgp(troot))[1] = 1;
+    uint32_t a38[4] = {10, 0, 0, troot};   /* task 5 */
+    chan_cmd(2, 0x38, 1, a38, 16);
+    uint32_t a44[7] = {5, 0x1234, 0, 0x2222, 0, 0, 0};
+    chan_cmd(2, 0x44, 2, a44, 28);
+    ring_bell(2);
+    EXPECT(hv_pvg_lite_task_objects(dev, 5) == 0x1234 && !hv_pvg_lite_old_driver(dev), "old driver: a list named by 0x44 is returned and the device stays the new driver");
+    EXPECT(hv_pvg_lite_task_objects(dev, 7) == 0 && !hv_pvg_lite_old_driver(dev), "old driver: a task with no root and no list is 0 and does not mark the old driver");
+    uint32_t tabp = alloc_page(), descp = alloc_page();
+    ((uint32_t *)pgp(tabp))[0] = (uint32_t)((((uint64_t)descp << 14) >> 12) | 1);
+    ios_w(ios_o, 0x1010, (uint64_t)tabp << 14, 8);
+    const uint8_t *s = hv_pvg_lite_surface(dev, 3);
+    EXPECT(s == pgp(descp) + 0x400 * 3 && hv_pvg_lite_surface_size(dev) == 0x400, "new driver: descriptor 3 at +0x400*3, 0x400 bytes");
+    EXPECT(hv_pvg_lite_surface(dev, 16) == NULL, "new driver: id 16 is the next table entry (absent): NULL");
+
+    /* old driver: root set, no list command */
+    dev_new(0);
+    chan_setup(2, 1);
+    troot = alloc_page(), tab = alloc_page();
+    ((uint32_t *)pgp(troot))[0] = tab; ((uint32_t *)pgp(troot))[1] = 1;
+    uint32_t b38[4] = {10, 0, 0, troot};
+    chan_cmd(2, 0x38, 1, b38, 16);
+    ring_bell(2);
+    EXPECT(!hv_pvg_lite_old_driver(dev), "old driver: not marked before anyone asks for the list");
+    EXPECT(hv_pvg_lite_task_objects(dev, 5) == 0x4000 && hv_pvg_lite_old_driver(dev), "old driver: no 0x44 for a task with a root: list at 0x4000, device marked old");
+    EXPECT(hv_pvg_lite_task_objects(dev, 7) == 0, "old driver: a task without a root is still 0");
+    uint32_t tabq = alloc_page(), d0 = alloc_page(), d1 = alloc_page();
+    ((uint32_t *)pgp(tabq))[0] = (uint32_t)((((uint64_t)d0 << 14) >> 12) | 1);
+    ((uint32_t *)pgp(tabq))[1] = (uint32_t)((((uint64_t)d1 << 14) >> 12) | 1);
+    ios_w(ios_o, 0x1010, (uint64_t)tabq << 14, 8);
+    for (int i = 0; i < 32; i++) { memset(pgp(d0) + 0x200 * i, 0x10 + i, 0x200); memset(pgp(d1) + 0x200 * i, 0x80 + i, 0x200); }
+    s = hv_pvg_lite_surface(dev, 5);
+    EXPECT(s == pgp(d0) + 0x200 * 5 && s[0] == 0x15 && hv_pvg_lite_surface_size(dev) == 0x200, "old driver: id 5 is the sixth 0x200-byte description (not the first half of slot 2)");
+    s = hv_pvg_lite_surface(dev, 31);
+    EXPECT(s == pgp(d0) + 0x200 * 31 && s[0] == 0x2f, "old driver: id 31 is the last description of the first page");
+    s = hv_pvg_lite_surface(dev, 33);
+    EXPECT(s == pgp(d1) + 0x200 * 1 && s[0] == 0x81, "old driver: id 33 is description 1 of the second table entry");
+    EXPECT(hv_pvg_lite_surface(dev, 64) == NULL, "old driver: id 64 is the third table entry (absent): NULL");
+}
+
 static void s_task(void) {
     dev_new(0);
     chan_setup(2, 1);
@@ -1477,6 +1526,7 @@ int main(int argc, char **argv) {
     if (all || !strcmp(sc, "display")) s_display();
     if (all || !strcmp(sc, "cursor")) s_cursor();
     if (all || !strcmp(sc, "mapper")) s_mapper(), s_task(), s_len_checks();
+    if (all || !strcmp(sc, "olddriver")) s_old_driver();
     if (all || !strcmp(sc, "fuzz")) s_fuzz(argc > 2 ? atoi(argv[2]) : 400);
     if (all || !strcmp(sc, "ring")) s_ring();
     if (all || !strcmp(sc, "swap")) s_swap();

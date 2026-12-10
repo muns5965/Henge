@@ -110,6 +110,7 @@ struct HvPvgLite {
     int layer_set; /* an explicit NULL also overrides the renderer's Mac test layer */
     uint32_t task_root[512]; /* page of each task's root, by the id in commands */
     uint64_t task_objects[512], task_placement[512]; /* task offsets of its object lists */
+    int old_driver; /* macOS 14's GPU driver (no object list command): object lists at a fixed place, compact 0x200-byte surface descriptions (unverified offsets, from upstream's probing) */
     uint8_t obj_seen[512][8192];
     int tally;
     uint64_t counts[6][256];
@@ -1067,9 +1068,23 @@ void *hv_pvg_lite_phys(HvPvgLite *p, uint64_t pa, uint64_t length) {
     return hv_phys_ptr(p->m, pa, length);
 }
 
+/* macOS 15 and later name each task's object list with command 0x44. Older guest drivers (macOS 14 seen) never send it: their list is at task offset 0x4000, the same
+   12-byte entries. Found by probing upstream (Henge 7b557301); NOT verified here against a real macOS 14 guest. A task whose list was never named but whose root was
+   (command 0x38) marks the guest as the old driver, as upstream does. */
+#define OLD_DRIVER_OBJECTS 0x4000
 uint64_t hv_pvg_lite_task_objects(HvPvgLite *p, uint32_t task) {
-    return task < 512 ? p->task_objects[task] : 0;
+    if (task >= 512) return 0;
+    if (!p->task_objects[task] && p->task_root[task]) {
+        if (!p->old_driver) {
+            p->old_driver = 1;
+            fprintf(stderr, "hengevm: pvg-lite: an older guest GPU driver (no object list command): its own layouts\n");
+        }
+        return OLD_DRIVER_OBJECTS;
+    }
+    return p->task_objects[task];
 }
+
+int hv_pvg_lite_old_driver(HvPvgLite *p) { return p->old_driver; }
 
 /* A stamp Metal finished: the guest sees it and the next poll raises the interrupt. */
 /* A completion for a channel the device does not have (channel 0 is the root ring's, and only 1 .. MAX_CHANNELS-1 are channels; 32 and up would shift past the status word)
@@ -1292,11 +1307,15 @@ static void channel_command(HvPvgLite *p, const uint32_t *table, uint32_t size, 
 
 /* The mapper's table: a u32 per 16 KB of descriptors (16 of them), physical
    address >> 12 with bit 0 meaning present. */
+/* macOS 14's driver writes 0x200-byte descriptions, 32 to a 16 KB page; later ones 0x400, 16 to a page (upstream 7b557301, unverified here). The size of what the
+   returned pointer covers is hv_pvg_lite_surface_size(). */
+uint32_t hv_pvg_lite_surface_size(HvPvgLite *p) { return p->old_driver ? 0x200 : 0x400; }
 const uint8_t *hv_pvg_lite_surface(HvPvgLite *p, uint32_t mapping) {
+    uint32_t per = p->old_driver ? 32 : 16, size = 0x4000 / per;
     uint64_t table = p->io_regs[0x10 / 8];
-    uint32_t *e = table ? hv_phys_ptr(p->m, table + (mapping / 16) * 4ull, 4) : NULL;
+    uint32_t *e = table ? hv_phys_ptr(p->m, table + (mapping / per) * 4ull, 4) : NULL;
     if (!e || !(*e & 1)) return NULL;
-    return hv_phys_ptr(p->m, ((uint64_t)(*e & ~1u) << 12) + (mapping % 16) * 0x400ull, 0x400);
+    return hv_phys_ptr(p->m, ((uint64_t)(*e & ~1u) << 12) + (mapping % per) * (uint64_t)size, size);
 }
 
 uint8_t *hv_pvg_lite_display_page(HvPvgLite *p) {
@@ -1775,7 +1794,7 @@ static const uint8_t *lagfx_surface_hook(void *opaque, uint32_t mapping) {
     static __thread uint8_t snap[0x400];
     hv_dev_lock_cls(p->m, HV_LK_GPU);
     const uint8_t *d = hv_pvg_lite_surface(p, mapping);
-    if (d) memcpy(snap, d, sizeof snap);
+    if (d) { uint32_t n = hv_pvg_lite_surface_size(p); memset(snap, 0, sizeof snap); memcpy(snap, d, n < sizeof snap ? n : sizeof snap); }   /* only what the mapper covers (0x200 for the old driver) */
     hv_dev_unlock(p->m);
     return d ? snap : NULL;
 }

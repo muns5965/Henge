@@ -74,3 +74,9 @@ Makefile 상위 추가는 `snapshot.o`, `dt_fixup.o`, `test_shutdown`, `test_dt_
   3. `xhci`: Magic Trackpad 2 멀티터치(제스처). 포트 2 충돌이므로 설계 선택 필요.
   4. `dt_fixup`(디바이스 트리 신원 재작성): 미판정.
 - 다음 단계: (1)을 먼저 구현(lagfx 쪽 macOS 14 경로와 함께), (2)는 VM 재생성 설계와 묶어서 결정.
+
+## 후속: macOS 14 구형 드라이버(old_driver) 프로토콜 계층 이식 (Agent 4b, devices/pvg_lite.c·.h)
+- 이식: 루트(0x38)는 있고 객체 목록 명령(0x44)이 없는 작업은 구형 드라이버로 판정하고 객체 목록을 작업 오프셋 0x4000에서 읽는다(`hv_pvg_lite_task_objects`). 구형이면 표면 설명을 0x200바이트 × 페이지당 32개로 읽는다(`hv_pvg_lite_surface`, 새 `hv_pvg_lite_surface_size`). 새 드라이버(macOS 15)는 0x400 × 16 그대로이고 동작이 바뀌지 않는다. `lagfx_surface_hook`은 매퍼가 보장하는 크기(구형 0x200)만 복사한다.
+- 미검증: 0x4000과 0x200×32는 상위 소스 주석("탐침으로 확인")의 값이며 실제 macOS 14 게스트로 확인하지 않았다.
+- 이식하지 않음: 소비 쪽(상위 pvg_metal.m의 compact 설명 해석: 0x10 할당, 0x14/0x18 폭·높이<<8, 0x1c 행, 0x24 평면 수, 같은 id의 새 표면 교체). Android의 lagfx 표면 훅과 `hv_pvg_lite_live_surface_bgra`가 구형 설명을 해석하려면 별도 작업이 필요하다.
+- 시험: tests/test_pvg.c `olddriver` 시나리오(`all`에 포함). 변이 3종(목록 오프셋, 페이지당 개수, 판정 조건)이 모두 검출됨.

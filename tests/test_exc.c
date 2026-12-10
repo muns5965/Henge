@@ -35,16 +35,16 @@ static void check(const char *prog, const char *what, uint64_t got, uint64_t wan
     }
 }
 
+static void seed_sysregs(HvCpu *cpu) { cpu->tcr_el1 = init_tcr_el1; cpu->par_el1 = init_par_el1; }   /* run_jit() only copies x, v, sp, nzcv, fpcr and fpsr from `init`: the rest goes through its setup hook */
+
 static int run(const TestProgram *p, HvCpu *cpu, uint64_t x9) {
     static HvCpu init;
     memset(&init, 0, sizeof init);
     seed_cpu(&init, 5, (uint64_t)(uintptr_t)stack + 32768);
     init.x[9] = x9;
     init.x[19] = ACK_PA;
-    init.tcr_el1 = init_tcr_el1;
-    init.par_el1 = init_par_el1;
     int before = failures;
-    if (run_jit(&m, p, &init, cpu, NULL)) failures++;
+    if (run_jit(&m, p, &init, cpu, seed_sysregs)) failures++;
     return failures != before;
 }
 

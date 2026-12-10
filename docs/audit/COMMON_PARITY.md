@@ -62,3 +62,16 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 - 미조사: 위 어느 것도 아님.
 
 현재 보존/회귀 판정 **0건**. 이번 라운드에서 늘어난 것은 비교 기준의 정정, 165커밋의 범주 분류, 충돌 22개 파일 목록이다.
+
+## 5. 우선 후보의 분류 결과 (3차 — 실제로 소스를 비교한 항목만)
+
+분류: 이미 반영 / 동등 구현 / 이번에 반영 / 미반영·미조사. (방향 확정: 현재 Android fork를 유지하고 업스트림 개선을 선별 반영. 최신 원본 기반 재포팅 비교는 철회됨.)
+
+| 업스트림 | 분류 | 근거 |
+|---|---|---|
+| fc586676 xHCI 슬롯 ID 범위 검사 | 이미 반영(동등) | fork `devices/xhci.c`에 `CC_SLOT_NOT_ENABLED`와 같은 이름·동작이 존재(532행) |
+| f512e8d9 SCTLR_EL1 ITD/SED/CP15BEN | 이미 반영(동일) | `core/sysreg.c`·`core/machine.c`에 같은 강제 비트와 리셋값 0x30d00980. platform-compat-audit D70이 같은 결론 |
+| 8bde8134 / cf0b231c CNTVOFF | 이미 반영(동일) | `HvCpu.cntvoff` 0x4f8, `m->cntvoff`, translate 인라인 |
+| c7f42798 TCR_EL1/PAR_EL1/PAN 인라인 읽기 | **이번에 반영** (cd7d79b2 + 후속) | `core/cpu.h` 0x4e8/0x4f0, `core/translate.c`. fork는 이 두 슬롯을 `spare_4e8`로 비워 두고 있었음. 시험: test_exc p_sysregs 3건 추가. arm64 CI에서 test_jit/test_mem 등 기존 시험 통과(같은 실행에서), 새 시험은 첫 실행에서 harness 시드 오류로 실패 → 수정 후 재실행 필요 |
+| 623d9f11 macOS 13 0x37 | **이번에 반영(lagfx)** | GPU_FEATURE_MATRIX 3차 |
+| 6a73e934 / 6aefa035 종료·재시작, c20420ac ramdisk 스트리밍, a47f5e11·71310221 chain/unchain, Instant resume, 나머지 | 미조사 | 충돌 파일(core/machine.c, host/vm.c 등)과 겹침 |

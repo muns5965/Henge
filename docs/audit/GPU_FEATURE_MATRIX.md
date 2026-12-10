@@ -59,3 +59,9 @@ lagfx: src 304 파일 / 96,462행. 업스트림(MattJackson) 대비 src/vulkan 8
 | ② 원본 MattJackson lagfx 대비 | 트리 차이 규모만 측정(1,167 파일). 기능 대응 미작성 |
 | ③ 현재 ARM64 lagfx | 바깥 층 위 1·2·3항, 안쪽 미작성 |
 | ④ 실제 Android GPU 실행 | 미조사 |
+
+## 정정 및 갱신 (3차)
+
+- 2차의 "로그만 남기는 후보 20개" 목록은 정규식 오분류를 포함했다(0x30, 0x33, 0x38은 처리됨). 정정본은 FIFO_OPCODE_MATRIX.md.
+- C-013 진행: 업스트림 623d9f11(macOS 13 0x37→0x43)은 Henge의 Metal 백엔드(pvg_metal.m)의 변경이며, lagfx ARM64 경로에는 대응이 없었다(0x37 거부·집계만). **lagfx b54e1d3에서 0x37을 0x43으로 재포장**하도록 구현했다. 호스트 시험: arm64-exec-integ-unit이 같은 render+blit 체인을 0x37로 보내 동일 이미지를 확인(0x37 재포장 비활성 변이는 384행 assertion에서 실패). 한계: 실제 macOS 13 게스트에서의 확인은 없다.
+- C-013 나머지: 1f0c0c60(macOS 14: 오브젝트 리스트 task offset 0x4000, 0x200바이트 surface 설명, surface 재시도/재생성), 73a9315a/ce2b938a(x420/420f 영상 surface, 텍스처 시작 위치)는 pvg_metal.m 변경이며 lagfx 쪽 대응 미조사. 텍스처 type 3을 type 2로 만드는 부분(623d9f11 후반)도 lagfx의 객체 생성에서 확인하지 않았다.

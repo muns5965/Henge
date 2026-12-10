@@ -240,7 +240,7 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         int up = w[3] == 'u';
         if (up && !strcasecmp(a, "all")) job.count = 1;   /* count 1 = all */
         else { uint16_t c = hv_inject_key_code(a); if (!c) REFUSE("unknown key name '%s'", a); job.codes[0] = c; job.ncodes = 1; }
-        job.kind = up ? J_KUP : J_KDOWN; snprintf(job.text, sizeof job.text, "%s %.30s", w, a);
+        job.kind = up ? J_KUP : J_KDOWN; snprintf(job.text, sizeof job.text, "%.7s %.30s", w, a);
         if (up && (j->qtail - j->qhead >= HV_INJECT_QUEUE || (!j->active && j->qhead == j->qtail))) {   /* a release is never refused for a full queue, and an idle injector releases at once */
             int cnt = hold_release(j, job.count ? 0 : job.codes[0]);
             say(j, "%s: %d held key(s) released at once", job.text, cnt); if (msg && cap) snprintf(msg, cap, "%s done", job.text); j->jobs_done++;

@@ -3141,3 +3141,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험 기대값 수정: wb-dirty-unit(blit 사유 0), wb-audit-unit(blit 케이스는 밴드, 예측 표시도 밴드).
 - 병합 키 독립 변이(arm64-capture-unit): Pass만 제거 -> 954줄 검출, Pipeline만 제거 -> 965줄(같은 Pass에서 PSO 3/7) 검출, RT Ref만 제거 -> 검출 안 됨. RT 0번은 Pass가 시작될 때만 바뀌므로 Pass 키와 중복(동치 변이)이라 시험으로 구분할 수 없다. rt_ref는 기록 정보로 유지.
 - 아직: Task/RT Generation/실제 특수화 Pipeline 구분 확인, Generation 결합(G1), tex_written·load_not_load·stale 경로, Y700 상위 4개 이미지 분석, 기기 검증.
+
+## 411. 상위(Leviidev) 선택 이식 2건, macOS 13 0x37, CI 결함 5건 수정 (GPT 감사 2차·재포팅 철회 지시 반영)
+- 제품 코드: (1) core: TCR_EL1·PAR_EL1·PAN 시스템 레지스터 읽기를 JIT 인라인 경로에 이식(cpu.h 슬롯 0x4e8/0x4f0/0x4f8, test_exc 시험 포함). (2) lagfx b54e1d3: ARM64 모드에서 macOS 13의 0x37(24바이트 자원 항목)을 0x43으로 재포장(변이 확인된 시험 포함). (3) lagfx 238716d: 로그 바이트/오류 카운터를 원자 연산으로 변경 — TSan이 찾은 실제 데이터 레이스(e61b466에서 제가 도입), TSan 6개 시나리오 깨끗.
+- CI에서 드러난 기존 결함 수정: input_inject.c format-truncation(-Werror), 입력 시험 -Icore 누락, disk_cow.c IOV_MAX 대체값(CI clang에서 코어 시험 빌드 실패 → 이후 단계가 없는 파일 실행), 감사 문서의 클래스명이 check-no-test-flags 허용 목록 밖, linux-arm64 job 제한 20→45분(뒤 단계까지 도달해 취소됨). 진단 보강: c1vm 시험이 실패 시 실행 출력 끝부분을 표시.
+- 결과: 엔진 CI(ea9dec66) linux-arm64·lagfx-host-tests·android-ndk 모두 성공, lagfx 로컬 331/22/0/6. 기기 검증은 아직 없음.

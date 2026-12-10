@@ -27,4 +27,10 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
 }
 void hv_net_poll(void) {}
 #endif
+#ifdef __ANDROID__
+#include <stdlib.h>
+#include "audio_android.c"   /* AAudio backend, a separate file; used only when HV_AAUDIO=1 */
+void hv_audio_attach(HvVirtioSnd *d) { if (getenv("HV_AAUDIO") && !strcmp(getenv("HV_AAUDIO"), "1")) hv_audio_attach_android(d); }
+#else
 void hv_audio_attach(HvVirtioSnd *d) { (void)d; }
+#endif

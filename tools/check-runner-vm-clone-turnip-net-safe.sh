@@ -53,7 +53,7 @@ if command -v "$READELF" >/dev/null 2>&1; then
   need=$($READELF -d "$B" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
   for l in $need; do
     case $l in
-      libc.so|libc.so.6|libm.so|libm.so.6|libpthread.so.0|libdl.so|libdl.so.2|ld-linux-aarch64.so.1|ld-linux-x86-64.so.2|liblog.so|libadrenotools.so) ;;   # the ONLY difference from check-runner-vm-clone-safe.sh
+      libc.so|libc.so.6|libm.so|libm.so.6|libpthread.so.0|libdl.so|libdl.so.2|ld-linux-aarch64.so.1|ld-linux-x86-64.so.2|liblog.so|libaaudio.so|libadrenotools.so) ;;   # the ONLY difference from check-runner-vm-clone-safe.sh
       *) bad "unexpected shared library: $l";;
     esac
   done

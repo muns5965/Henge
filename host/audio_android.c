@@ -1,10 +1,11 @@
 /* The guest's sound on Android: an AAudio output stream whose data callback pulls PCM from the virtio-snd ring (hv_virtio_snd_pull: lock-free, fills silence on
    underrun, so the callback never blocks the VM). Off unless HV_AAUDIO=1 (see hv_audio_attach in stubs_portable.c, which includes this file on Android only).
-   libaaudio.so is opened with dlopen at run time (API 26+), so no build script needs -laaudio and a device without it simply keeps the old behaviour: the
-   backend start() fails, virtio_snd drops the backend and drains the ring by the wall clock, exactly as with no audio at all.
+   Compiled only by tools/ui-runner-vm-clone-build.sh (-DHV_AAUDIO_LINKED, linked with -laaudio; minSdk is 30). The runner safety checks forbid dlopen, so the library is
+   linked, not opened at run time. If the stream cannot be opened, start() fails, virtio_snd drops the backend and drains the ring by the wall clock, exactly as with no audio.
+   This file defines the strong hv_audio_attach (stubs_portable.c keeps a weak no-op), and attaches only when HV_AAUDIO=1.
    Rules kept: the error callback only marks the stream dead (it never closes or reopens it; the next start() does that from the CPU thread); stop() asks for a
    stop and keeps the stream for the next start (a format change closes it); nothing is allocated or logged in the data callback. */
-#include <dlfcn.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,7 +36,6 @@ typedef struct HvAAudioApi {
 enum { AA_OUTPUT = 0, AA_PERF_LOW_LATENCY = 12, AA_FMT_I16 = 1, AA_FMT_FLOAT = 2, AA_FMT_I32 = 4, AA_CONTINUE = 0 };
 
 static const HvAAudioApi *g_api;
-static HvAAudioApi g_loaded;
 static AAudioStream *g_stream;
 static volatile int g_dead, g_started;
 static unsigned g_ch, g_fmt, g_rate, g_frame_bytes;
@@ -44,19 +44,29 @@ static HvVirtioSnd *g_snd;
 /* tests only: replace the library (a fake that records calls); NULL goes back to dlopen */
 void hv_audio_android_use_api(const HvAAudioApi *api) { g_api = api; }
 
+#ifdef HV_AAUDIO_LINKED
+int32_t AAudio_createStreamBuilder(AAudioStreamBuilder **);
+void AAudioStreamBuilder_setDirection(AAudioStreamBuilder *, int32_t);
+void AAudioStreamBuilder_setPerformanceMode(AAudioStreamBuilder *, int32_t);
+void AAudioStreamBuilder_setSampleRate(AAudioStreamBuilder *, int32_t);
+void AAudioStreamBuilder_setChannelCount(AAudioStreamBuilder *, int32_t);
+void AAudioStreamBuilder_setFormat(AAudioStreamBuilder *, int32_t);
+void AAudioStreamBuilder_setDataCallback(AAudioStreamBuilder *, aa_data_cb, void *);
+void AAudioStreamBuilder_setErrorCallback(AAudioStreamBuilder *, aa_err_cb, void *);
+int32_t AAudioStreamBuilder_openStream(AAudioStreamBuilder *, AAudioStream **);
+int32_t AAudioStreamBuilder_delete(AAudioStreamBuilder *);
+int32_t AAudioStream_requestStart(AAudioStream *);
+int32_t AAudioStream_requestStop(AAudioStream *);
+int32_t AAudioStream_close(AAudioStream *);
+static const HvAAudioApi g_real = {AAudio_createStreamBuilder, AAudioStreamBuilder_setDirection, AAudioStreamBuilder_setPerformanceMode, AAudioStreamBuilder_setSampleRate,
+    AAudioStreamBuilder_setChannelCount, AAudioStreamBuilder_setFormat, AAudioStreamBuilder_setDataCallback, AAudioStreamBuilder_setErrorCallback,
+    AAudioStreamBuilder_openStream, AAudioStreamBuilder_delete, AAudioStream_requestStart, AAudioStream_requestStop, AAudioStream_close};
+#endif
+
 static const HvAAudioApi *api_get(void) {
-    if (g_api) return g_api;
-    void *h = dlopen("libaaudio.so", RTLD_NOW);
-    if (!h) return NULL;
-    HvAAudioApi a;
-#define L(f, n) if (!(a.f = dlsym(h, n))) return NULL
-    L(create_builder, "AAudio_createStreamBuilder"); L(set_direction, "AAudioStreamBuilder_setDirection"); L(set_perf, "AAudioStreamBuilder_setPerformanceMode");
-    L(set_rate, "AAudioStreamBuilder_setSampleRate"); L(set_channels, "AAudioStreamBuilder_setChannelCount"); L(set_format, "AAudioStreamBuilder_setFormat");
-    L(set_data_cb, "AAudioStreamBuilder_setDataCallback"); L(set_err_cb, "AAudioStreamBuilder_setErrorCallback"); L(open, "AAudioStreamBuilder_openStream");
-    L(del_builder, "AAudioStreamBuilder_delete"); L(req_start, "AAudioStream_requestStart"); L(req_stop, "AAudioStream_requestStop"); L(close, "AAudioStream_close");
-#undef L
-    g_loaded = a;
-    g_api = &g_loaded;
+#ifdef HV_AAUDIO_LINKED
+    if (!g_api) g_api = &g_real;
+#endif
     return g_api;
 }
 
@@ -109,3 +119,10 @@ static void stop(void *opaque) {
 }
 
 void hv_audio_attach_android(HvVirtioSnd *d) { d->backend = (HvVirtioSndBackend){start, stop, d}; }
+
+#ifdef HV_AAUDIO_LINKED
+void hv_audio_attach(HvVirtioSnd *d) {
+    const char *e = getenv("HV_AAUDIO");
+    if (e && !strcmp(e, "1")) hv_audio_attach_android(d);
+}
+#endif

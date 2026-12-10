@@ -27,10 +27,5 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
 }
 void hv_net_poll(void) {}
 #endif
-#ifdef __ANDROID__
-#include <stdlib.h>
-#include "audio_android.c"   /* AAudio backend, a separate file; used only when HV_AAUDIO=1 */
-void hv_audio_attach(HvVirtioSnd *d) { if (getenv("HV_AAUDIO") && !strcmp(getenv("HV_AAUDIO"), "1")) hv_audio_attach_android(d); }
-#else
-void hv_audio_attach(HvVirtioSnd *d) { (void)d; }
-#endif
+/* weak: tools/ui-runner-vm-clone-build.sh links host/audio_android.c, whose strong hv_audio_attach plays the guest's sound through AAudio when HV_AAUDIO=1 */
+__attribute__((weak)) void hv_audio_attach(HvVirtioSnd *d) { (void)d; }

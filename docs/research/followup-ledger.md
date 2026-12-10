@@ -3152,4 +3152,4 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - A: 상위 6a73e934/6aefa035 종료·재시작의 코어 부분은 fork에 이미 동등 구현(`hv_machine_halt`, CPU_ON 중단, test_shutdown) — 재이식 없음. PAN 활성 후 읽기 시험 추가(CI 통과).
 - C-010: 0x42는 x86 프로토콜의 루트 채널 명령(dylib 전용)이고 ARM64 참조 루트 디코더는 0x38/0x3a만 처리. ARM64 모드에서도 같은 switch를 타서 "not implemented" 경고만 남김 — 게스트가 보낸다는 증거가 없어 코드 변경 없음.
 - 시험 구조: c1vm이 선행 빌드 실패 시 없는 바이너리를 실행하지 않고 원인을 표시.
-- APK: pin 9909d35, run 48488142024 성공(artifact henge-g7-lagfx-test-apk, ID 16373711841 은 이전 pin 실행의 것이 아님 — 새 실행의 ID는 gh api로 확인). 이 환경은 artifact 다운로드가 차단되어 APK 내부 SHA/서명은 직접 확인하지 못했고, 워크플로 내부 검사(g7start APK 구성 검사)만 확인함.
+- APK: Henge 45a347d2 + lagfx pin 9909d35, run 48488142024 성공. artifact henge-g7-lagfx-test-apk, ID 16373711841, artifact 다운로드 SHA-256 8ed92a272bc7cefb249246a9779e609fab7049be6f5a0526abce4455a1ab8121(zip 기준). 이 환경은 artifact 다운로드가 차단되어 APK 내부 SHA/서명은 직접 확인하지 못했고, 워크플로 내부의 g7start APK 구성 검사 통과만 확인함.

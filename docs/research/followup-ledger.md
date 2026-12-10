@@ -3208,3 +3208,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - G1 보강(lagfx bf23913, 옵트인 기본 OFF): (a) 해시 확인~finish 사이 게스트 쓰기 구간 — 실제로 존재, finish에서 재해시(LAGFX_WB_G1_RECHECK=0으로 끔), 불일치 시 전체 복사 이월; (b) 기준 해시를 staging 바이트에서 계산(게스트 쓰기 경합 제거); (c) WB_DIRTY=2에서는 G1 생략 금지(wbd_verify_mode). g1_skipped(_bytes)는 finish 성공 후에만 집계. 호스트 시험·변이 검출. 성능·기기·실제 동시 vCPU·ASan 미검증.
 - 컴퓨트 216(lagfx 7263276): 실제 imageblock 메모리는 근거 부족(macOS 27 glass/blur AIR 없음)으로 미구현. air.imageblock 인자를 가진 컴퓨트 커널은 정의되지 않은 메모리로 실행하는 대신 명시적으로 거부(pipe_failed=N[imageblock=M], g7-gpu-compute-reject). 동작 변경이므로 기기 로그로 영향 확인 필요. macOS 27 검은 툴바는 미해결.
 - (480,270): 호스트에 오프셋 없음(코드 추적), 코드 변경 없음. 게스트 명령(scissor 원점 −(480,270), 크기 불변)에 이동이 있음. 가설: 게스트가 960×540으로 먼저 배치 > 122ppi/400mm 대체값(Android는 set_size_mm 미호출) > 물리 비율 차이. 판별은 기존 g7-display-mode(announce/guest_ack/swap_mapping_change), pvgpix mapping 줄 비교.
+
+## 421 — 2026-12-10: 설치 경로 점검, 화면 이동 A/B 옵션
+- CI 확인(이전 통합분): APK run 48556690798 성공: Henge 255e6b14, lagfx 7263276, versionCode 29683713, SHA-256 9e8b08258810f01b5825c59c1581e249505c0d0b5c5a334b6152c6621a508b75, 서명 eb9cad5e…1fec(기존과 동일), Artifact 16410473817. 엔진 run 48556685828: lagfx-host-tests·android-ndk 성공, linux-arm64 진행 중(기록 시점). 기기 미검증.
+- 설치 경로(Agent 3): Recovery 인터넷/네트워크/DNS(getaddrinfo)/TLS CA/IPSW/COW 코드를 단계별로 추적, 결함은 앱 여유 공간 기준 하나만 발견(앱 30GiB vs 런너 32GiB → 32GiB로 통일, 시험이 헤더 값과 비교). Recovery 인터넷 실패 원인은 코드에서 설명되지 않음. 기기에서 확인할 기존 로그: hengevm: net:, g7-net-deny:, g7-net-observe:, DNS 카운터. 시작 대화상자의 게스트 인터넷 체크박스가 꺼져 있으면 네트워크가 없음(설계).
+- 화면 이동 (480,270): 호스트 변환에 오프셋 없음. 모드 목록은 원본과 동일(1920×1080 한 개, 960×540 모드 없음). Android만 물리 크기가 다름(400×225 vs 원본 400×300; set_size_mm 미호출). 단일 원인 증명 불가 → 코드 보정 없음. A/B 실험으로 HV_DISPLAY_MM=400x300 옵트인(런처 체크박스, 기본 꺼짐)을 추가. 근거 없이 기본값을 바꾸지 않음. 결과는 기기 비교 필요.

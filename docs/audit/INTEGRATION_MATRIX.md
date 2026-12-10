@@ -16,3 +16,6 @@
 
 1. lagfx 로컬 커밋(e3706eb)이 핀에 없다 → 시험은 있으나 APK는 그 변경을 모른다(시험 전용 커밋이라 제품 영향은 없음).
 2. 13개 `tools/check-*.sh`는 아티팩트가 필요해 이번에 실행하지 못했다.
+
+## 부록. Recovery/게스트 네트워크 소스 추적 (2026-12-10)
+`G7ExecActivity`의 "게스트 인터넷" 체크(`KEY_GUEST_NET`, 기본 꺼짐) → `G7CloneBoot.guestNet` 한 번 읽기 → net 러너(`libg7cloneboot_net[_tu].so`, 없으면 시작 거부) → 런너가 `HV_GUEST_NET` 블록 안에서만 `hv_runner_allow_guest_net`(no_net=0) 호출 → `host/vm.c`: virtio-net은 항상 생성, `no_net=0`일 때만 `hv_net_attach`, 성공/실패와 이유를 `hv_net_status` 줄로 로그에 기록. 호스트 libslirp 통합 시험(DHCP·DNS·TCP NAT)은 통과. 실제 Apple 서버 TCP/443과 게스트 내부 TLS는 기기 시험 대상이며, 로그의 net status 줄과 게스트 도달 여부로 판정한다.

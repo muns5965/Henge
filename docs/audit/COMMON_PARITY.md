@@ -75,3 +75,11 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | c7f42798 TCR_EL1/PAR_EL1/PAN 인라인 읽기 | **이번에 반영** (cd7d79b2 + 후속) | `core/cpu.h` 0x4e8/0x4f0, `core/translate.c`. fork는 이 두 슬롯을 `spare_4e8`로 비워 두고 있었음. 시험: test_exc p_sysregs 3건 추가. arm64 CI에서 test_jit/test_mem 등 기존 시험 통과(같은 실행에서), 새 시험은 첫 실행에서 harness 시드 오류로 실패 → 수정 후 재실행 필요 |
 | 623d9f11 macOS 13 0x37 | **이번에 반영(lagfx)** | GPU_FEATURE_MATRIX 3차 |
 | 6a73e934 / 6aefa035 종료·재시작, c20420ac ramdisk 스트리밍, a47f5e11·71310221 chain/unchain, Instant resume, 나머지 | 미조사 | 충돌 파일(core/machine.c, host/vm.c 등)과 겹침 |
+
+## 6. 상위 후보 기능별 판정 추가 (2026-12-10)
+| 상위 커밋 | 내용 | 판정 | 근거 |
+|---|---|---|---|
+| 6a73e934 / 6aefa035 | 종료·재시작 코어 | fork에 동등 구현 | `hv_machine_halt`(CPU_OFF 대기 CPU 깨움, 종료 이유 보존), CPU_ON 대기 중단, `test_shutdown` CI 통과. 장치 쪽(pvg_lite 작업 비우기, virtio_blk 요청 마무리)은 미대조 |
+| c20420ac | 복원 ramdisk를 IPSW에서 스트리밍 | fork에 이미 이식 | 22d527d6, `irecv_send_recovery_stream`, `img4_build_envelope` 존재 |
+| 71310221 | 코드 변경 시 해당 페이지의 chain만 해제(페이지별 목록) | fork에 동등 구현 | 시험 cherry-pick에서 `xhead`/`slot_xnext` 페이지별 목록이 이미 있어 충돌만 발생, 버림 |
+| a47f5e11 | chain 시 모든 CPU 대기 없이 icache 라인만 무효화 | 이식 보류 | 다른 CPU의 명령 갱신 보장을 줄이는 변경(`ic ivau`+`dsb`, ISB 없음). iOS에서의 이득 측정은 있으나 Android(Linux arm64)에서의 이득·안전성은 미측정 → 측정 가능한 시험(성능 비교 + 다중 CPU 코드 수정 시험)이 생길 때 재평가 |

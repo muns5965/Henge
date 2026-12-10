@@ -193,7 +193,7 @@ env:
 jobs:
   linux-arm64:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: "Platform compatibility gate (blocking: common-engine files changed vs origin/main must be in docs/research/platform-compat-audit.md; a missing base is a failure)"

@@ -3185,3 +3185,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: lagfx 전체 OK 335 / 예상 실패 22 / 실패 0 / 건너뜀 6. 호스트 AAudio 시험(가짜 AAudio, ASan/UBSan)과 pvg 시험은 CI에 연결.
 - 통합: lagfx f115a94 푸시, Henge `LAGFX_SHA` = f115a94041c09db43157cc7b446ac79c9a004f5b. 기기 검증 없음.
 - 아직: macOS 14 실제 화면 출력, 466~468 역참조, 컴퓨트 216, PSO 33 정의, 키보드 반복·수정키, 게임패드, hv_vm_pause/destroy/링크 플랩, 기기 검증.
+
+## 417. 통합 APK (AAudio 링크 방식 수정)
+- 첫 APK 빌드(run 48520693270)는 audio_android.c의 dlopen이 러너 안전 검사(dlopen 금지)에 걸려 실패. 검사는 완화하지 않고 dlopen을 -laaudio 직접 링크로 바꿈. 오디오는 lagfx/turnip clone 빌드(AAUDIO=1)에서만 링크하고, 해당 4개 정적 검사의 NEEDED 허용 목록에 libaaudio.so만 추가. 기본 clone 러너는 변경 없음. stubs_portable.c의 hv_audio_attach는 weak.
+- APK run 48522543266 성공: app-g7start.apk SHA-256 da494f961cdbdf7dcf7b96d616b2db4047b2eb446c77abf32fd72b1ed9aca12f, Henge d79cbf77, lagfx f115a94041c0, versionCode 29671937, 서명 eb9cad5e…(프로젝트 키스토어, 이전 APK와 동일).
+- 엔진 CI run 48525314366: lagfx-host-tests 성공, android-ndk 성공(AAudio 링크 포함 NDK 컴파일·링크·정적 검사 통과), linux-arm64 진행 중(기록 시점). 기기 검증 없음.

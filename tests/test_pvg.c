@@ -687,6 +687,43 @@ static void s_old_driver(void) {
     EXPECT(hv_pvg_lite_surface(dev, 64) == NULL, "old driver: id 64 is the third table entry (absent): NULL");
 }
 
+/* macOS 14's compact surface description -> the macOS 15 layout the library decodes. Field positions are upstream's (7b557301 pvg_metal.m; BGRA 1920x1080 sample words from its
+   comment: 007ec000 00078080 00043880 00001e00 00000004), NOT verified against a real macOS 14 guest here. */
+static void s_compact_desc(void) {
+    uint8_t in[0x200], out[0x400];
+    memset(in, 0, sizeof in);
+    uint32_t w[16] = {0x1235, 0x42475241, 0, 0, 0x007ec000, 0x00078080, 0x00043880, 0x00001e00, 4, 1};
+    memcpy(in, w, sizeof w);   /* +0x00 list|1, +4 fourcc 'BGRA', +0x10 alloc, +0x14 w<<8, +0x18 h<<8, +0x1c row, +0x20 bpp, +0x24 planes */
+    uint32_t pl[8] = {0, 0, 0x007ec000, 0x00078000, 0x00043800, 0x00001e00, 4, 0};   /* from +0x08: base, offset, size, w<<8, h<<8, row, bpe */
+    memcpy(in + 0x48, pl, sizeof pl);
+    EXPECT(hv_pvg_lite_desc_is_compact(in), "compact desc: a description with an allocation and plane count 1 is compact");
+    hv_pvg_lite_desc_from_compact(in, out);
+    uint64_t alloc, sw, sh, row, poff, psize, pw, ph, prow; uint32_t list, fourcc, first; uint16_t bpe;
+    memcpy(&list, out, 4), memcpy(&fourcc, out + 4, 4), memcpy(&alloc, out + 0x18, 8), memcpy(&sw, out + 0x20, 8), memcpy(&sh, out + 0x28, 8), memcpy(&row, out + 0x30, 8), memcpy(&first, out + 0x60, 4);
+    memcpy(&poff, out + 0x88, 8), memcpy(&psize, out + 0x98, 8), memcpy(&pw, out + 0xa0, 8), memcpy(&ph, out + 0xa8, 8), memcpy(&prow, out + 0xb0, 8), memcpy(&bpe, out + 0xb8, 2);
+    EXPECT(list == 0x1235 && fourcc == 0x42475241, "compact desc: page list and fourcc stay where they were");
+    EXPECT(alloc == 0x7ec000 && sw == 1920 && sh == 1080 && row == 0x1e00 && first == 0, "compact desc: alloc, width, height (>> 8), row, first byte 0 at the macOS 15 offsets");
+    EXPECT(out[0x3e] == 1 && poff == 0 && psize == 0x7ec000 && pw == 1920 && ph == 1080 && prow == 0x1e00 && bpe == 4, "compact desc: one plane block at 0x80 with offset, size, width, height, row, bytes per element");
+    EXPECT(!hv_pvg_lite_desc_is_compact(out), "compact desc: the translated description is not compact (translation is idempotent by detection)");
+    /* two planes (x420 3840x2160 per the upstream comment: luma at 0x200 with 8000-byte rows and 2 bytes per element; chroma 1920x1080, 4 bytes), base moves the first pixel */
+    memset(in, 0, sizeof in);
+    uint32_t w2[16] = {0x1235, 0x34323078, 0, 0, 0x2000000, 0x000f0000, 0x00087000, 8000, 2, 2};
+    memcpy(in, w2, sizeof w2);
+    uint32_t p0[8] = {0x300, 0x200, 0x1000000, 0x000f0000, 0x00087000, 8000, 2, 0}, p1[8] = {0, 0x1194400, 0x800000, 0x00078000, 0x00043800, 7680, 4, 0};
+    memcpy(in + 0x48, p0, sizeof p0), memcpy(in + 0x88, p1, sizeof p1);
+    hv_pvg_lite_desc_from_compact(in, out);
+    memcpy(&poff, out + 0x88, 8), memcpy(&psize, out + 0x98, 8);
+    EXPECT(out[0x3e] == 2 && poff == 0x300 && psize == 0x1000000 - 0x100, "compact desc: a plane's first visible byte (+8) moves its offset and shrinks its size");
+    memcpy(&poff, out + 0x108, 8), memcpy(&pw, out + 0x120, 8), memcpy(&prow, out + 0x130, 8), memcpy(&bpe, out + 0x138, 2);
+    EXPECT(poff == 0x1194400 && pw == 1920 && prow == 7680 && bpe == 4, "compact desc: plane 1 lands at 0x100 with its own fields");
+    /* the macOS 15 layout is not compact: +0x24 is the high half of the u64 width */
+    uint8_t nw[0x400]; memset(nw, 0, sizeof nw);
+    uint64_t nsw = 1920, nal = 0x7ec000; memcpy(nw + 0x20, &nsw, 8), memcpy(nw + 0x18, &nal, 8); nw[0x3e] = 1;
+    EXPECT(!hv_pvg_lite_desc_is_compact(nw), "compact desc: a macOS 15 description (width u64, +0x24 = 0) is never translated");
+    uint8_t zero[0x200]; memset(zero, 0, sizeof zero); zero[0x24] = 1;
+    EXPECT(!hv_pvg_lite_desc_is_compact(zero), "compact desc: a plane count with no allocation (a half-written description) is not translated");
+}
+
 static void s_task(void) {
     dev_new(0);
     chan_setup(2, 1);
@@ -1527,6 +1564,7 @@ int main(int argc, char **argv) {
     if (all || !strcmp(sc, "cursor")) s_cursor();
     if (all || !strcmp(sc, "mapper")) s_mapper(), s_task(), s_len_checks();
     if (all || !strcmp(sc, "olddriver")) s_old_driver();
+    if (all || !strcmp(sc, "compactdesc")) s_compact_desc();
     if (all || !strcmp(sc, "fuzz")) s_fuzz(argc > 2 ? atoi(argv[2]) : 400);
     if (all || !strcmp(sc, "ring")) s_ring();
     if (all || !strcmp(sc, "swap")) s_swap();

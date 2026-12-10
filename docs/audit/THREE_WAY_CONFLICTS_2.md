@@ -80,3 +80,26 @@ Makefile 상위 추가는 `snapshot.o`, `dt_fixup.o`, `test_shutdown`, `test_dt_
 - 미검증: 0x4000과 0x200×32는 상위 소스 주석("탐침으로 확인")의 값이며 실제 macOS 14 게스트로 확인하지 않았다.
 - 이식하지 않음: 소비 쪽(상위 pvg_metal.m의 compact 설명 해석: 0x10 할당, 0x14/0x18 폭·높이<<8, 0x1c 행, 0x24 평면 수, 같은 id의 새 표면 교체). Android의 lagfx 표면 훅과 `hv_pvg_lite_live_surface_bgra`가 구형 설명을 해석하려면 별도 작업이 필요하다.
 - 시험: tests/test_pvg.c `olddriver` 시나리오(`all`에 포함). 변이 3종(목록 오프셋, 페이지당 개수, 판정 조건)이 모두 검출됨.
+
+## macOS 14 compact 표면 설명: henge 쪽 변환과 lagfx에 필요한 변경 (Agent 4c)
+출처: 상위 Henge 7b557301 `devices/pvg_metal.m` newSurface(약 925~960행)와 make_iosurface(760~800행). 아래 필드 의미는 상위 주석의 프로빙 값이며 실제 macOS 14 게스트로 검증하지 않았다.
+
+| compact 오프셋 | 의미 | macOS 15 레이아웃에서의 자리 |
+|---|---|---|
+| +0x00 / +0x04 | 페이지 목록 PFN\|1 / fourcc | 같음 |
+| +0x10 | u32 할당 크기 | u64 +0x18 |
+| +0x14 / +0x18 | u32 너비<<8 / 높이<<8 | u64 +0x20 / +0x28 (>>8) |
+| +0x1c | u32 행 바이트 | u64 +0x30 |
+| +0x20 | 픽셀당 바이트 | (사용 안 함) |
+| +0x24 | 평면 수 | u8 +0x3e |
+| (없음) | 첫 바이트 | u32 +0x60 = 0 |
+| 평면 i: +0x40+0x40*i | +0x08 첫 가시 픽셀, +0x0c 오프셋, +0x10 크기, +0x14 너비<<8, +0x18 높이<<8, +0x1c 행, +0x20 원소 바이트 | 평면 블록 +0x80+0x80*i: +8 오프셋, +0x18 크기, +0x20/+0x28 너비/높이, +0x30 행, +0x38 원소 바이트(u16) |
+
+**henge 쪽 구현**(이 커밋): `hv_pvg_lite_desc_from_compact`가 위 표대로 변환하고, `lagfx_surface_hook`이 `hv_pvg_lite_desc_is_compact`(+0x24가 1~4이고 +0x10이 0이 아님; macOS 15 레이아웃에서 +0x24는 u64 너비의 상위 절반이라 항상 0)일 때만 변환한다. macOS 15 경로는 변하지 않는다. 변환된 BGRA 1920x1080 표본(상위 주석의 값)을 lagfx의 실제 `lagfx_guest_surface_decode_any`에 넣어 1920x1080, 행 7680, 할당 8306688로 받아들여지는 것을 확인했다(저장소 밖 일회성 확인).
+
+**lagfx에 필요한 변경(이 커밋에서는 하지 않음, 다른 에이전트가 lagfx를 수정 중):** macOS 14에서는 `0x44`가 오지 않으므로 lagfx의 `lagfx_task_entry_t.lists_set`이 false로 남고, 객체 표를 읽는 모든 곳이 실패한다.
+- `src/protocol/arm64_objects.c:84`, `arm64_resources.c:1649`, `arm64_resources.c:2968`, `arm64_exec_decode.c:205`, `handlers/compute/info_replies.c:445`가 `t->lists_set && t->objects_addr`를 요구한다.
+- 변경: 0x38로 정의됐고 0x44가 없는 작업에서 객체 표가 필요해지는 첫 시점에, `objects_addr = 0x4000`(작업 오프셋), `objects_len = 0`, `lists_set = true`로 두는 함수 하나(예: `lagfx_task_old_driver_lists(p, t)`)를 만들어 위 5곳이 `lists_set` 검사 앞에서 부르게 한다. 상위의 판정과 같은 시점(루트가 있고 목록이 없는 작업에서 목록이 요청될 때)이다.
+- 같은 함수에서 `p->old_driver = true`를 두면 향후 `0x200바이트 × 32` 표면 표 처리나 `currentSurface` 대응(같은 id에 다른 설명이 오면 새 표면)에 쓸 수 있다.
+
+**판정 시점 확인:** 상위와 fork의 `hv_pvg_lite_task_objects`는 같다(루트 있음 + 목록 없음이면 old_driver=1, 되돌리지 않음). 판정은 함수가 불릴 때 한 번 일어난다. 이 함수의 호출자는 `pvg_metal.m`(Apple 호스트)뿐이고 Android lagfx 경로에서는 불리지 않는다. 그래서 Android에서는 `old_driver` 플래그가 켜지지 않으며(0x38/0x44는 lagfx 안에서 처리됨) 위 변환을 플래그가 아닌 설명 내용으로 판정하게 했다. 0x44가 늦게 도착하는 macOS 15 게스트를 오판할 위험은 상위와 동일한 조건(루트 후 목록 요청 사이에 0x44가 없을 때)이고, 이 변환 경로는 그 플래그를 쓰지 않으므로 영향이 없다. lagfx 쪽 `lagfx_task_old_driver_lists`는 같은 오판 위험을 가지므로 목록이 요청되는 시점에만 판정하도록 해야 한다.

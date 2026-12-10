@@ -64,6 +64,9 @@ uint64_t hv_pvg_lite_task_objects(HvPvgLite *p, uint32_t task);
 int hv_pvg_lite_old_driver(HvPvgLite *p);
 /* Bytes of descriptor hv_pvg_lite_surface() returns a pointer to: 0x400, or 0x200 for the old driver. */
 uint32_t hv_pvg_lite_surface_size(HvPvgLite *p);
+/* macOS 14's compact surface description -> the macOS 15 layout the library decodes (0x400 bytes out). is_compact: +0x24 (plane count) != 0 and +0x10 (allocation) != 0. */
+int hv_pvg_lite_desc_is_compact(const uint8_t *d);
+void hv_pvg_lite_desc_from_compact(const uint8_t *in, uint8_t *out);
 /* A surface's descriptor (1 KB), or NULL if the mapper has none for it. */
 const uint8_t *hv_pvg_lite_surface(HvPvgLite *p, uint32_t mapping);
 void hv_pvg_metal_unmap(HvPvgMetal *m, uint32_t mapping);

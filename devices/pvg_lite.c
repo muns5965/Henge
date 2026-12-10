@@ -1309,6 +1309,41 @@ static void channel_command(HvPvgLite *p, const uint32_t *table, uint32_t size, 
    address >> 12 with bit 0 meaning present. */
 /* macOS 14's driver writes 0x200-byte descriptions, 32 to a 16 KB page; later ones 0x400, 16 to a page (upstream 7b557301, unverified here). The size of what the
    returned pointer covers is hv_pvg_lite_surface_size(). */
+/* macOS 14's compact surface description (0x200 bytes, 0x40 header, 0x40 per plane) in the macOS 15 layout the library decodes (surface_writeback.c: u32 page list at 0, fourcc at 4,
+   u64 alloc 0x18, width 0x20, height 0x28, row 0x30, plane count u8 0x3e, first byte u32 0x60, planes from 0x80 each 0x80: offset +8, size +0x18, width +0x20, height +0x28, row +0x30,
+   bytes per element u16 +0x38). Field meanings are upstream's (Henge 7b557301 devices/pvg_metal.m newSurface / make_iosurface), NOT verified against a real macOS 14 guest:
+   compact: alloc u32 +0x10, width << 8 u32 +0x14, height << 8 u32 +0x18, row u32 +0x1c, bytes per pixel u32 +0x20, plane count u32 +0x24 (a '1' for BGRA), no first-byte field (0);
+   plane i at 0x40 + i * 0x40: +0x08 first visible byte, +0x0c offset, +0x10 size, +0x14 width << 8, +0x18 height << 8, +0x1c row, +0x20 bytes per element (a plane's first visible pixel
+   moves its offset and size, as upstream does for video decoder buffers). */
+int hv_pvg_lite_desc_is_compact(const uint8_t *d) {
+    uint32_t planes, a;
+    memcpy(&a, d + 0x10, 4), memcpy(&planes, d + 0x24, 4);
+    /* In the new layout +0x24 is the high half of the u64 width (always 0); in the compact one it is the plane count. */
+    return a != 0 && planes >= 1 && planes <= 4;
+}
+
+void hv_pvg_lite_desc_from_compact(const uint8_t *in, uint8_t *out /* 0x400 */) {
+    memset(out, 0, 0x400);
+    memcpy(out, in, 0x10);   /* page list, fourcc and the two words after it are the same place in both layouts */
+    uint32_t a32, w32, h32, r32, planes;
+    memcpy(&a32, in + 0x10, 4), memcpy(&w32, in + 0x14, 4), memcpy(&h32, in + 0x18, 4), memcpy(&r32, in + 0x1c, 4), memcpy(&planes, in + 0x24, 4);
+    if (planes < 1) planes = 1;
+    if (planes > 4) planes = 4;
+    uint64_t alloc = a32, width = w32 >> 8, height = h32 >> 8, row = r32;
+    memcpy(out + 0x18, &alloc, 8), memcpy(out + 0x20, &width, 8), memcpy(out + 0x28, &height, 8), memcpy(out + 0x30, &row, 8);
+    out[0x3e] = (uint8_t)planes;
+    for (uint32_t i = 0; i < planes; i++) {
+        const uint8_t *cp = in + 0x40 + i * 0x40;
+        uint8_t *pl = out + 0x80 + i * 0x80;
+        uint32_t v[6], base;
+        memcpy(v, cp + 0x0c, sizeof v), memcpy(&base, cp + 0x08, 4);
+        uint64_t off = v[0], size = v[1], w = v[2] >> 8, h = v[3] >> 8, r = v[4];
+        uint16_t bpe = (uint16_t)v[5];
+        if (base > off && base - off < size) size -= base - off, off = base;
+        memcpy(pl + 8, &off, 8), memcpy(pl + 0x18, &size, 8), memcpy(pl + 0x20, &w, 8), memcpy(pl + 0x28, &h, 8), memcpy(pl + 0x30, &r, 8), memcpy(pl + 0x38, &bpe, 2);
+    }
+}
+
 uint32_t hv_pvg_lite_surface_size(HvPvgLite *p) { return p->old_driver ? 0x200 : 0x400; }
 const uint8_t *hv_pvg_lite_surface(HvPvgLite *p, uint32_t mapping) {
     uint32_t per = p->old_driver ? 32 : 16, size = 0x4000 / per;
@@ -1794,7 +1829,14 @@ static const uint8_t *lagfx_surface_hook(void *opaque, uint32_t mapping) {
     static __thread uint8_t snap[0x400];
     hv_dev_lock_cls(p->m, HV_LK_GPU);
     const uint8_t *d = hv_pvg_lite_surface(p, mapping);
-    if (d) { uint32_t n = hv_pvg_lite_surface_size(p); memset(snap, 0, sizeof snap); memcpy(snap, d, n < sizeof snap ? n : sizeof snap); }   /* only what the mapper covers (0x200 for the old driver) */
+    if (d) {
+        uint32_t n = hv_pvg_lite_surface_size(p);
+        memset(snap, 0, sizeof snap);
+        memcpy(snap, d, n < sizeof snap ? n : sizeof snap);
+        /* The library decodes the macOS 15 layout only. A macOS 14 (compact) description is translated here, decided by the description itself (hv_pvg_lite_desc_is_compact:
+           +0x24 is 0 in the macOS 15 layout), because the library never tells this device which driver the guest has (see THREE_WAY_CONFLICTS_2.md). */
+        if (hv_pvg_lite_desc_is_compact(snap)) { static __thread uint8_t conv[0x400]; hv_pvg_lite_desc_from_compact(snap, conv); memcpy(snap, conv, sizeof snap); }
+    }   /* only what the mapper covers (0x200 for the old driver) */
     hv_dev_unlock(p->m);
     return d ? snap : NULL;
 }

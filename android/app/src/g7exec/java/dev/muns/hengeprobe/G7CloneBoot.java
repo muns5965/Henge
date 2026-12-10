@@ -275,7 +275,7 @@ public final class G7CloneBoot {
         if (dir == null) return;
         env.put("LAGFX_LOG_LEVEL", validLogLevel(logLevel) ? logLevel : "info");
         if (validWbDirty(wbDirty) && !"0".equals(wbDirty)) env.put("LAGFX_WB_DIRTY", wbDirty);
-        env.remove("LAGFX_WB_AUDIT"); if (validWbAudit(wbAudit) && "1".equals(wbAudit)) env.put("LAGFX_WB_AUDIT", "1");
+        env.remove("LAGFX_WB_AUDIT"); env.remove("LAGFX_WB_READBENCH"); if (validWbAudit(wbAudit) && "1".equals(wbAudit)) { env.put("LAGFX_WB_AUDIT", "1"); env.put("LAGFX_WB_READBENCH", "1"); }   /* the audit run is a diagnosis run: also log (6 lines at most) how fast the CPU reads the staging buffer vs plain RAM */
         final G7RunId rid = spawningRun;
         final File lagfxLog = new File(dir, rid != null ? rid.lagfxName() : LAGFX_LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + ".txt");
         if (rid != null) env.put("LAGFX_RUN_ID", rid.id);   // the library may print it in its own first line; the file name already carries the stamp

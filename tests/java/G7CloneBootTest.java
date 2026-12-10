@@ -87,10 +87,11 @@ public class G7CloneBootTest {
         { java.util.Map<String, String> env = new java.util.HashMap<>();
           G7CloneBoot.lagfxEnv(env, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
           check("lagfx env: info level (the default) and a log file next to the run logs", "info".equals(env.get("LAGFX_LOG_LEVEL")) && !env.containsKey("LAGFX_WB_DIRTY") && env.get("LAGFX_LOG_FILE") != null && env.get("LAGFX_LOG_FILE").startsWith(files.getPath() + "/g7_lagfx_") && new File(env.get("LAGFX_LOG_FILE")).getName().matches("g7_lagfx_[0-9]{13}\\.txt"));
-          { java.util.Map<String, String> ea0 = new java.util.HashMap<>(); ea0.put("LAGFX_WB_AUDIT", "1"); G7CloneBoot.lagfxEnv(ea0, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
+          { java.util.Map<String, String> ea0 = new java.util.HashMap<>(); ea0.put("LAGFX_WB_AUDIT", "1"); ea0.put("LAGFX_WB_READBENCH", "1"); G7CloneBoot.lagfxEnv(ea0, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
             check("wb audit: default OFF removes an inherited LAGFX_WB_AUDIT", !ea0.containsKey("LAGFX_WB_AUDIT"));
             G7CloneBoot.wbAudit = "1"; java.util.Map<String, String> ea1 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(ea1, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
             check("wb audit: ON sets only LAGFX_WB_AUDIT=1", "1".equals(ea1.get("LAGFX_WB_AUDIT")));
+            check("wb audit: ON also sets LAGFX_WB_READBENCH=1, OFF removes it", "1".equals(ea1.get("LAGFX_WB_READBENCH")) && !ea0.containsKey("LAGFX_WB_READBENCH"));
             G7CloneBoot.wbAudit = "7"; java.util.Map<String, String> ea2 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(ea2, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));
             check("wb audit: an invalid choice sets nothing", !ea2.containsKey("LAGFX_WB_AUDIT")); G7CloneBoot.wbAudit = "0"; }
           { G7CloneBoot.logLevel = "trace"; G7CloneBoot.wbDirty = "2"; java.util.Map<String, String> e3 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(e3, java.util.Arrays.asList("/x/libg7cloneboot.so", "--shm", files.getPath() + "/g7_cloneboot.shm", "--rom", "/r"));

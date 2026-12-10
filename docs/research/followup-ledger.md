@@ -3123,3 +3123,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 따라서 "diff 복사 0바이트 절감"의 가장 유력한 이유는 기능 미활성(기본 0)이다. 이전 기기 실행이 모드 0이었는지는 이 세션에서 ZIP을 보지 못해 확인하지 못함(perf 스냅샷의 wbd_mode 필드로 GPT가 확인 가능).
 - 모드 1·2의 호스트 검증은 기존(원장 r3-wb: 모드 0/1/2 게스트 바이트 동일, 밴드 변이 검출)이 있다. 기기 효과는 미측정.
 - 미검증: 상위 4개 전체 화면 이미지(1920×1080 8Bpp)에서 밴드가 실제로 전체보다 작은지(wbd_full_why 분포), 모드 1의 기기 안정성.
+
+## 409. Write-back 읽기 속도 측정을 제품 경로에 추가 (GPT 407 검토 반영)
+- 제품 코드(lagfx 1fff7e3): LAGFX_WB_READBENCH=1(기본 꺼짐)이면 write-back 전에 처음 6회(1 MiB 이상, LAGFX_WB_READBENCH_MIN으로 조정)만 staging→RAM memcpy, RAM→RAM memcpy, staging 해시, RAM 해시의 시간을 `g7-wb-readbench:` 로그로 남긴다. 복사 결과에는 영향 없음(읽기 전용 측정, 임시 버퍼 2개 할당 후 해제).
+- Henge: 앱의 "GPU 되쓰기 감사"를 켠 실행에서만 이 환경변수도 켜진다(G7CloneBoot, 끄면 상속값 제거). 시험: G7CloneBootTest 1건 추가.
+- 호스트: 전체 331 OK / 22 예상 실패 / 6 건너뜀 / 0 실패, wb-dirty 시험에서 로그 6줄 확인(작은 표면, MIN=1000). Java 시험 통과.
+- 정직한 한계: 이것은 측정 기능이다. 복사량도 복사 비용도 줄이지 않았다. 기기 수치는 없다.
+- 관찰(분석): Y700 Write-back 5.857초/78회(약 75 ms, 약 220 MB/s)와 Audit 해시(약 190 MB/s)가 같은 속도대다. 둘 다 stage_map을 CPU로 읽으므로 staging 읽기가 공통 병목일 가능성이 있다. 이 측정이 그것을 가른다.
+- 관찰(코드 시험): 호스트 모드 1은 무작위 시나리오에서 복사량 73%. 전체 복사 사유는 load_not_load/blit/tex_written/stale_no_tracked_write가 대부분. 상위 4개 전체 화면 이미지는 매 프레임 전체를 다시 쓰는 합성 대상일 가능성이 있어 밴드가 작아지지 않을 수 있음(미확인).

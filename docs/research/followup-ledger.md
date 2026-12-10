@@ -3241,3 +3241,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - CI 확인(이전 통합분): 엔진 run 48584925459 전부 성공(linux-arm64, android-ndk, lagfx-host-tests). APK run 48584867331 성공: Henge 2956d450, lagfx 3b20eaa, versionCode 29692154, SHA-256 fe73b4595abb7b1b623f2b13c7eb23537476302b19763b71769a194008656a12, 서명 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec, 아티팩트 16426230695. 이전 run 48583564053은 libslirp 의존성 단계에서 실패했고 원인 미확인(일시적 다운로드 문제로 확정하지 않음).
 - WB_DIRTY_DIFF는 환경변수로만 켤 수 있었음(앱 경로 없음). 앱의 "GPU 되쓰기 범위"에 선택지 3(변경 행만 + 행 비교 = LAGFX_WB_DIRTY=1과 LAGFX_WB_DIRTY_DIFF=1) 추가. 기본값 0 그대로, 저장하지 않음. 자바 시험 통과.
 - 분류: WB_DIRTY_DIFF는 성능 개선이 입증되지 않은 실험 옵션(기본 OFF). A2Xghfc 변형 5는 해결 후보 구현 완료이며 Adreno 성공 전까지 해결로 분류하지 않음.
+
+## 427 — 2026-12-11: APK 429 재실패, 입력 장치 제거 시 키 해제
+- APK run 48593833807 실패: Gradle이 Maven Central(kotlin-stdlib-jdk8-1.9.20.pom)에서 HTTP 429(요청 과다). 코드 오류 아님, 앞선 run 48580114708과 같은 외부 요인. 재실행함.
+- 정정: 원장 426에서 "저장하지 않음"이라고 적은 것은 틀림. 되쓰기 범위 선택지는 다른 성능 옵션과 함께 SharedPreferences(perf_wbd_v1)에 선택 위치로 저장됨. 선택지 3도 같은 방식으로 다음 실행에 유지됨(기본값은 여전히 0).
+- 입력 장치(블루투스 키보드 등)가 제거될 때 눌려 있던 키를 게스트에서 해제: G7ExecActivity가 onResume에서 InputDeviceListener를 등록, onPause에서 해제, onInputDeviceRemoved에서 기존 releaseHeldKeys("input device removed") 호출(눌린 키가 없으면 아무것도 보내지 않음). Android 컴파일은 CI 확인 대기, 기기 시험 미실시.

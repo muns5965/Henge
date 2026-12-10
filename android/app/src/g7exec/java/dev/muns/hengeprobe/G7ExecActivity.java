@@ -599,7 +599,7 @@ public class G7ExecActivity extends Activity {
         r.requestFrame();
     }
 
-    @Override protected void onPause() { releaseHeldKeys("pause"); if (liveDlg != null) { if (liveView != null) liveView.releaseDrag(); liveSendUp(); } super.onPause(); }
+    @Override protected void onPause() { try { android.hardware.input.InputManager im = (android.hardware.input.InputManager) getSystemService(INPUT_SERVICE); if (im != null) im.unregisterInputDeviceListener(devListener); } catch (RuntimeException ignored) { } releaseHeldKeys("pause"); if (liveDlg != null) { if (liveView != null) liveView.releaseDrag(); liveSendUp(); } super.onPause(); }
     private void closeLiveScreen() { if (liveView != null) liveView.releaseDrag(); liveSendUp(); android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
     private void liveCleanup() {
         stopLiveShm();
@@ -625,6 +625,16 @@ public class G7ExecActivity extends Activity {
         if (r != null && !r.finished()) { String f = r.sendInject(line); r.injectNote("app: held keys released (" + why + ")" + (f == null ? "" : " FAILED: " + f)); }
     }
     @Override public void onWindowFocusChanged(boolean hasFocus) { if (!hasFocus) releaseHeldKeys("focus lost"); super.onWindowFocusChanged(hasFocus); }
+    /** A keyboard that disconnects (Bluetooth off, out of range, unplugged) while a key is held never sends its UP: the held keys are released when any input device is removed. Registered only while the activity is resumed; nothing is sent when no key is held. */
+    private final android.hardware.input.InputManager.InputDeviceListener devListener = new android.hardware.input.InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) { }
+        @Override public void onInputDeviceChanged(int id) { }
+        @Override public void onInputDeviceRemoved(int id) { releaseHeldKeys("input device removed"); }
+    };
+    @Override protected void onResume() {
+        super.onResume();
+        try { android.hardware.input.InputManager im = (android.hardware.input.InputManager) getSystemService(INPUT_SERVICE); if (im != null) im.registerInputDeviceListener(devListener, null); } catch (RuntimeException ignored) { }
+    }
 
     /** Always release a possibly held button (screen closed, app paused): harmless when nothing is held. */
     private void liveSendUp() { G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null && !r.finished()) r.sendInject(G7InputMap.up()); }

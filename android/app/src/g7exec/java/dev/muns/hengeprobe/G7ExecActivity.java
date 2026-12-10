@@ -511,7 +511,8 @@ public class G7ExecActivity extends Activity {
                     long t1 = android.os.SystemClock.uptimeMillis();
                     if (t1 - t0 >= 1000) {
                         long shown = liveShown.get(); long dr = liveView != null ? liveView.draws() : 0; double sec = (t1 - t0) / 1000.0; long pub = f.stats(st) ? st[2] : -1;
-                        final String t = String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 바뀐 그림 %.0f · 화면 갱신 %.0f · 그려짐(onDraw) %.0f · 러너 게시 %s fps · 복사 %d ms · 입력→다음 그림 %s", rx / sec, changed / sec, (shown - shown0) / sec, (dr - draw0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs, liveLatMs >= 0 ? liveLatMs + " ms" : "-");
+                        G7CloneBoot.Run er = G7CloneBoot.current(); long es = er != null ? er.elapsedMs() / 1000 : -1; final String et = es >= 0 ? String.format(java.util.Locale.US, "경과 %02d:%02d:%02d · ", es / 3600, (es / 60) % 60, es % 60) : "";
+                        final String t = et + String.format(java.util.Locale.US, "공유 메모리 · 읽음 %.0f · 바뀐 그림 %.0f · 화면 갱신 %.0f · 그려짐(onDraw) %.0f · 러너 게시 %s fps · 복사 %d ms · 입력→다음 그림 %s", rx / sec, changed / sec, (shown - shown0) / sec, (dr - draw0) / sec, pub >= 0 && pub0 >= 0 ? String.format(java.util.Locale.US, "%.0f", (pub - pub0) / sec) : "?", blitMs, liveLatMs >= 0 ? liveLatMs + " ms" : "-");
                         draw0 = dr;
                         rx = 0; changed = 0; shown0 = shown; pub0 = pub; t0 = t1;
                         runOnUiThread(() -> { if (liveGen.get() == gen && liveFps != null) liveFps.setText(t); });

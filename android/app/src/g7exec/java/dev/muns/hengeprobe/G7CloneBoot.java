@@ -573,6 +573,8 @@ public final class G7CloneBoot {
         volatile G7BootEnvAuto bootEnv;   // non-null only when --boot-env-auto was passed: sorts the runner's before/after export lines into files
         OutputStream log; private int written;   // log: package-visible only so the test can plug in a blocking stream
         Run(Process p, String logName) { this.proc = p; this.logName = logName; }
+        /** Milliseconds since this run was started (the same clock origin for the whole run, so closing and reopening the live screen does not restart it). */
+        public long elapsedMs() { return Math.max(0, System.currentTimeMillis() - t0); }
         public boolean finished() { return finished; }
         public boolean wasCancelled() { return cancelled; }
         /** The parsed VERDICT line, or null (no line, or one that does not parse). */

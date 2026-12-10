@@ -3246,3 +3246,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - APK run 48593833807 실패: Gradle이 Maven Central(kotlin-stdlib-jdk8-1.9.20.pom)에서 HTTP 429(요청 과다). 코드 오류 아님, 앞선 run 48580114708과 같은 외부 요인. 재실행함.
 - 정정: 원장 426에서 "저장하지 않음"이라고 적은 것은 틀림. 되쓰기 범위 선택지는 다른 성능 옵션과 함께 SharedPreferences(perf_wbd_v1)에 선택 위치로 저장됨. 선택지 3도 같은 방식으로 다음 실행에 유지됨(기본값은 여전히 0).
 - 입력 장치(블루투스 키보드 등)가 제거될 때 눌려 있던 키를 게스트에서 해제: G7ExecActivity가 onResume에서 InputDeviceListener를 등록, onPause에서 해제, onInputDeviceRemoved에서 기존 releaseHeldKeys("input device removed") 호출(눌린 키가 없으면 아무것도 보내지 않음). Android 컴파일은 CI 확인 대기, 기기 시험 미실시.
+
+## 428 — 2026-12-11: APK 성공, 상단 상태줄에 경과시간, 로고 재등장 조사 배정
+- CI 확인(이전 통합분): APK run 48668274985 성공: Henge f2981b98, lagfx 3b20eaa, versionCode 29718062, SHA-256 bfb3294483aa6886e9b1e925377fa041d698fde9775e83084c41d11adce909d8, 서명 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec. 입력 장치 제거 시 키 해제 코드의 Android 컴파일 통과(기기 미시험). 되쓰기 범위 선택지 3은 저장되므로 기본 시험 때 0으로 되돌려야 함.
+- 전체화면 상단 상태줄 맨 앞에 "경과 hh:mm:ss"(러너 시작 기준, 화면을 닫았다 열어도 유지) 추가. 기존 1초 갱신 주기만 사용. PVG 출력 시작 기준 시간은 앱이 그 시각을 알지 못해 이번에는 넣지 않음(차이는 로그의 swap_mapping_change 첫 t_ms로 계산 가능: 이 실행은 31.066초).
+- 조사 배정: (A) 로고 → 검은 화면 → 로고 및 언어 선택 → 로고 → 언어 선택. 이 실행의 로그에서 swap mapping이 7/1을 번갈아 PVG 시작 +1.03초(mapping 1, pvg_black)에 검은 화면 한 프레임이 나옴. 호스트가 렌더 완료·되쓰기 전에 표면을 읽는지, 게스트 쪽 재시작인지 코드로 구분(에이전트 진행). (B) 기존 자동 캡처에 화면 변화 기반 저장과 시간·swap·mapping 기록 추가(에이전트 진행).

@@ -81,7 +81,7 @@ traced_input_run() {   # <runner> <label>: the process test's life scenario (13 
   local R=$1 L=$2; local D=$T/driven_$L
   rm -rf "$D"; mkdir -p "$D"
   if ! C1VM_DIR="$D" C1VM_TRACE_OUT="$T/driven_$L.trace" C1VM_TRACE_FILTER="$(strace_class),$FILTER_BASE" "$OUT/c1vm_proc_plain" "$R" > "$T/driven_$L.out" 2>&1; then
-    echo "FAILED the traced scenario with input ($L)"; grep -E "^(FAIL|--)" "$T/driven_$L.out" | head -20; return 1
+    echo "FAILED the traced scenario with input ($L)"; grep -E "^(FAIL|--)" "$T/driven_$L.out" | head -20; echo "   (last lines of the run output)"; tail -n 15 "$T/driven_$L.out"; return 1
   fi
   tail -1 "$T/driven_$L.out"
   analyse "$T/driven_$L.trace" "$D/ui.shm" "$D/blank_disk.img" "$D/blank_aux.img" > "$T/driven_$L.analysis" 2>&1; local ar=$?

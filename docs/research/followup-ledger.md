@@ -3116,3 +3116,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 코드 확인: staging은 HOST_VISIBLE|COHERENT|CACHED를 우선 고르는 코드가 devinfo.c에 있다. 기기에서 CACHED 유형이 실제로 선택됐는지는 로그 "g7-vkdev: staging make_buf memoryTypeIndex=" 줄로 확인해야 한다(미확인).
 - 미검증: 기기 측정 전체. 해시 가속 효과는 없음(호스트). Audit은 진단 전용이라 끄면 제품 비용 없음.
 - 다음: 기기 로그의 staging 메모리 유형 확인 후, 제품 비용인 Write-back 복사 자체(5.857초)로 이동.
+
+## 408. Write-back 0바이트 절감의 원인 코드 확인 (GPT 검토 407 반영)
+- 정정: 407의 "staging 읽기 병목" 가설은 약해졌다. GPT가 기존 ZIP 3개에서 staging이 이미 DEVICE_LOCAL|HOST_VISIBLE|COHERENT|CACHED(index 6)임을 확인. 해시 알고리즘 교체 불가 판단은 유지, 병목 원인은 미확정.
+- 코드: 변경 행만 복사하는 경로(ms_record_down)는 wbd_mode()가 1일 때만 실제 밴드 복사를 한다. 기본값은 LAGFX_WB_DIRTY=0(G7CloneBoot.wbDirty="0", 값 0이면 환경변수를 아예 넣지 않음). 모드 0은 매번 전체 면 복사.
+- 따라서 "diff 복사 0바이트 절감"의 가장 유력한 이유는 기능 미활성(기본 0)이다. 이전 기기 실행이 모드 0이었는지는 이 세션에서 ZIP을 보지 못해 확인하지 못함(perf 스냅샷의 wbd_mode 필드로 GPT가 확인 가능).
+- 모드 1·2의 호스트 검증은 기존(원장 r3-wb: 모드 0/1/2 게스트 바이트 동일, 밴드 변이 검출)이 있다. 기기 효과는 미측정.
+- 미검증: 상위 4개 전체 화면 이미지(1920×1080 8Bpp)에서 밴드가 실제로 전체보다 작은지(wbd_full_why 분포), 모드 1의 기기 안정성.

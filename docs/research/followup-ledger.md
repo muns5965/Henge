@@ -3153,3 +3153,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - C-010: 0x42는 x86 프로토콜의 루트 채널 명령(dylib 전용)이고 ARM64 참조 루트 디코더는 0x38/0x3a만 처리. ARM64 모드에서도 같은 switch를 타서 "not implemented" 경고만 남김 — 게스트가 보낸다는 증거가 없어 코드 변경 없음.
 - 시험 구조: c1vm이 선행 빌드 실패 시 없는 바이너리를 실행하지 않고 원인을 표시.
 - APK: Henge 45a347d2 + lagfx pin 9909d35, run 48488142024 성공. artifact henge-g7-lagfx-test-apk, ID 16373711841, artifact 다운로드 SHA-256 8ed92a272bc7cefb249246a9779e609fab7049be6f5a0526abce4455a1ab8121(zip 기준). 이 환경은 artifact 다운로드가 차단되어 APK 내부 SHA/서명은 직접 확인하지 못했고, 워크플로 내부의 g7start APK 구성 검사 통과만 확인함.
+
+## 413. 상위 후보 판정(ramdisk·chain·종료 장치 쪽), display.c 오류 주입 시험 (GPT 원장 412 검토 반영)
+- A: c20420ac 이미 이식(22d527d6), 71310221 동등 구현 존재(시험 cherry-pick으로 확인), a47f5e11 보류(다른 CPU 갱신 보장 축소, Android 이득 미측정), 6a73e934/6aefa035 장치 쪽도 fork가 동등 이상(virtio_blk 제한 대기 stop, PVG stop/destroy). 새 이식 코드 없음 — 이식 필요한 것이 없다는 판정 자체가 결과.
+- C: lagfx c04c03e `display-cursor-fault-unit`(13개): 실제 display.c clear/overlay 경로에서 제출 실패 시 레이아웃 유지, 평범한 실패는 래치하지 않음, 다음 프레임 복구, DEVICE_LOST 래치와 이후 거부. 이전 동작으로 되돌린 변이에서 2개 실패(감지 확인). 전체 333/22/0/6.
+- B: Recovery 네트워크 소스 사슬(Java→러너→vm.c) 끊김 없음 확인(INTEGRATION_MATRIX 부록).
+- APK: CI가 이미 APK SHA-256·서명·versionCode를 build-info.txt와 대조(run 48488142024: apk de2ac637…, 서명 eb9cad5e…=이전 APK와 동일, versionCode 29658726>29642761).

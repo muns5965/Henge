@@ -3108,3 +3108,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험: arm64-capture-unit test_coord_lite — 같은 좌표라도 다른 Pass·타깃이면 2건으로 분리. 호스트 전체 331 OK / 22 예상 실패 / 6 건너뜀 / 0 실패. 변이(키를 0으로 고정)는 새 검사 줄(953)에서 실패 확인.
 - 미검증: 기기 실행, Draw당 추가 잠금·viewport 변환 비용 측정(미착수), 이른 프레임 구간이 첫 PVG 프레임이 검을 때 언어 화면 전에 끝나는지.
 - Henge: LAGFX_SHA를 9caa9e43ebf2c0821c5f6014bbe973a041db86bd로 갱신.
+
+## 407. WB Audit 해시 비용 조사 (GPT 지시 B/E 1·2번)
+- 호출 경로: lagfx_wba_copy -> 행마다 lagfx_wba_hash. 입력은 ms->stage_map(Vulkan staging)과 o->map. LAGFX_WB_AUDIT=1일 때만 실행(기본 꺼짐).
+- 측정(x86 호스트, 7680바이트 행, 8 MiB, 캐시 안): 현재 해시 약 11 GB/s, 8레인 후보 약 9 GB/s(더 빠르지 않음). 1바이트 변경 검출 누락 0/20000. 도구: tools/wba_hash_bench.c (gcc -O2).
+- 해석: Y700 보고치 887 MiB / 4.87초(약 190 MB/s)는 해시 연산 속도보다 약 50배 느리다. 병목은 해시 알고리즘이 아니라 staging 읽기(메모리 유형·캐시)일 가능성이 크다. 알고리즘 교체는 효과가 없다고 판단하여 하지 않음.
+- 코드 확인: staging은 HOST_VISIBLE|COHERENT|CACHED를 우선 고르는 코드가 devinfo.c에 있다. 기기에서 CACHED 유형이 실제로 선택됐는지는 로그 "g7-vkdev: staging make_buf memoryTypeIndex=" 줄로 확인해야 한다(미확인).
+- 미검증: 기기 측정 전체. 해시 가속 효과는 없음(호스트). Audit은 진단 전용이라 끄면 제품 비용 없음.
+- 다음: 기기 로그의 staging 메모리 유형 확인 후, 제품 비용인 Write-back 복사 자체(5.857초)로 이동.

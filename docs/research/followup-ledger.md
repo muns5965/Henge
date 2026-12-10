@@ -3159,3 +3159,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - C: lagfx c04c03e `display-cursor-fault-unit`(13개): 실제 display.c clear/overlay 경로에서 제출 실패 시 레이아웃 유지, 평범한 실패는 래치하지 않음, 다음 프레임 복구, DEVICE_LOST 래치와 이후 거부. 이전 동작으로 되돌린 변이에서 2개 실패(감지 확인). 전체 333/22/0/6.
 - B: Recovery 네트워크 소스 사슬(Java→러너→vm.c) 끊김 없음 확인(INTEGRATION_MATRIX 부록).
 - APK: CI가 이미 APK SHA-256·서명·versionCode를 build-info.txt와 대조(run 48488142024: apk de2ac637…, 서명 eb9cad5e…=이전 APK와 동일, versionCode 29658726>29642761).
+
+## 414. AGX 태그 대응표(C-014), 제품 코드 4건, 충돌 3개 파일 3자 비교 (GPT 원장 413 검토 반영)
+- C-014: lagfx `docs/agx-tag-correspondence.md`(96131cf). Apple 호스트(devices/pvg_metal.m)·MattJackson main·현재 ARM64를 Render/Compute/Blit/Information 순으로 대조. Render 태그 96개 중 Apple 적용 62개, ARM64 구현 41·no-op 6·미지원 15. 이 비율은 소스 대응 비율이며 기기 검증률이 아님.
+- 제품 코드(lagfx 91aa79c): 드로우 0x0b base vertex 부호 없는 16비트로 수정, 드로우 0x1c/0x1d 구현, 컴퓨트 207 setBufferOffset 구현, 블릿 307 generateMipmaps(lagfx_mipgen_record 연결). lavapipe 시험·변이 검사 포함, 호스트 전체 333/22/0/6.
+- 307 쓰기 추적 확인: 미러(ms_mark_rows)는 level 0만 추적하고 307은 level 0을 바꾸지 않으므로 별도 Dirty 표시가 필요 없음.
+- CI: Henge e21d27a8 + lagfx 96131cf. 엔진 run 48509689385, APK run 48509693246 모두 성공. APK app-g7start.apk SHA-256 b252d02eb2d1cfdbb4d409c904b2dbca149324faf9645aa23b19c8bed58d1c9a, versionCode 29667475, 서명 eb9cad5e…(프로젝트 키스토어, 이전 APK와 동일). 이전 라운드 엔진 CI run 48501610981의 실제 커밋은 292d3116(보고서의 d7ab8a0은 오기).
+- A: 충돌 22개 중 3개(dispatch.c, machine.c, vm.c) 3자 비교 → `docs/audit/THREE_WAY_CONFLICTS.md`. dispatch/machine은 fork에 동등 구현. vm.c는 링크 플랩·hv_vm_destroy·pause/continue가 fork에 없음(선택 이식 후보). 나머지 19개 미착수.
+- 아직: 정보 태그 451/469/466~468, 컴퓨트 216, 충돌 19개, libslirp 호스트 시험, Android 함수 감사, 기기 검증.

@@ -74,7 +74,9 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | 8bde8134 / cf0b231c CNTVOFF | 이미 반영(동일) | `HvCpu.cntvoff` 0x4f8, `m->cntvoff`, translate 인라인 |
 | c7f42798 TCR_EL1/PAR_EL1/PAN 인라인 읽기 | **이번에 반영** (cd7d79b2 + 후속) | `core/cpu.h` 0x4e8/0x4f0, `core/translate.c`. fork는 이 두 슬롯을 `spare_4e8`로 비워 두고 있었음. 시험: test_exc p_sysregs 3건 추가. arm64 CI에서 test_jit/test_mem 등 기존 시험 통과(같은 실행에서), 새 시험은 첫 실행에서 harness 시드 오류로 실패 → 수정 후 재실행 필요 |
 | 623d9f11 macOS 13 0x37 | **이번에 반영(lagfx)** | GPU_FEATURE_MATRIX 3차 |
-| 6a73e934 / 6aefa035 종료·재시작, c20420ac ramdisk 스트리밍, a47f5e11·71310221 chain/unchain, Instant resume, 나머지 | 미조사 | 충돌 파일(core/machine.c, host/vm.c 등)과 겹침 |
+| 6a73e934 / 6aefa035 종료·재시작, c20420ac ramdisk 스트리밍, a47f5e11·71310221 chain/unchain | 413에서 판정 완료 | 위 표와 원장 413 |
+| 충돌 22개 중 core/dispatch.c, core/machine.c, host/vm.c 3자 비교 | 완료(원장 414) | `THREE_WAY_CONFLICTS.md`. vm.c의 링크 플랩·hv_vm_destroy·pause가 fork에 없음 |
+| Instant resume(pause/continue) 및 나머지 충돌 19개 | 미조사 | |
 
 ## 6. 상위 후보 기능별 판정 추가 (2026-12-10)
 | 상위 커밋 | 내용 | 판정 | 근거 |

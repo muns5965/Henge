@@ -3174,3 +3174,14 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 해석: 호스트에서는 DHCP/DNS/TCP 경로가 정상이다. Recovery 인터넷 실패 원인은 libslirp 계층이 아니라 기기 쪽(Android 네트워크 권한·DNS 프록시의 기기 동작·게스트의 설치 서버 접속·TLS)에 있을 가능성이 크다. 기기 로그의 net status 줄로 단계 구분이 필요.
 - B-012 확인: Android 러너의 `hv_audio_attach`는 빈 스텁(host/stubs_portable.c:30). 오디오 백엔드(AAudio) 코드는 저장소에 없고 CoreAudio 구현(host/audio_mac.c)만 있다. virtio-snd 장치와 pull 인터페이스(hv_virtio_snd_pull)는 이미 있어 백엔드만 새로 쓰면 된다. 백엔드가 없을 때 장치는 벽시계로 링을 비워 게스트 속도를 유지한다(pacing 영향 없음).
 - 아직: 충돌 19개, 정보 태그 451/469/466~468, 컴퓨트 216, AAudio 구현 방향 승인, 기기 검증.
+
+## 416. 에이전트 병렬 작업 통합: AAudio, macOS 14 GPU 경로, 정보 태그, 충돌 22/22, Android 감사 (GPT 원장 415 검토 반영)
+- 운영: 앞 라운드의 "병렬 불가"는 오류였다. Agent 도구는 사용 가능하고 코어 2개 제약으로 동시 2개까지 실행했다. 각 에이전트는 별도 worktree(또는 별도 저장소)에서 작업하고 푸시하지 않았으며, 총괄(Agent 0)이 cherry-pick으로 통합했다.
+- Agent 1: 충돌 22개 중 나머지 19개 3-way 비교 완료(`docs/audit/THREE_WAY_CONFLICTS_2.md`). 실제 격차: macOS 14 구형 GPU 드라이버, 장치 수명·저장 함수군, xhci 포트 2 설계 분기.
+- Agent 2: Android 감사(`docs/audit/ANDROID_AUDIT_2026-12.md`). 가장 중요한 발견: 러너 설정이 `no_sound=1`로 고정되어 AAudio 백엔드(59a44f03)가 어떤 Android 실행 경로에서도 호출되지 않았다. 실행 화면에 옵트인 체크박스(기본 꺼짐)를 추가하고 `HV_AAUDIO=1` → clone 러너가 `no_sound` 해제로 연결(96787816). 그 밖: 게임패드 미구현, 물리 키보드는 누름 1번=키 작업 1건(반복·수정키 단독 불가), (480,270)은 Android 뷰·입력 변환·호스트 frame_shm/display_buf에서 오프셋이 보이지 않아 기기 로그(게스트 모드·표면·viewport)가 필요.
+- Agent 4(lagfx a689c7a): 정보 태그 451·469는 임시 VkImage의 요구사항으로 실제 크기·정렬 계산(장치 없으면 공식), 466~468은 응답까지만 구현(역참조 경로 없음, 부분 구현). ArgumentBuffersTier=1 유지, 역참조 없이 기능 광고하지 않음.
+- Agent 4b·4c·4d(macOS 14): 4b의 `old_driver`는 Android 경로에서 호출되지 않는 코드(판정 함수의 호출자가 pvg_metal.m뿐)임을 4c가 확인해 기록. 4c(henge 4a55398d)는 compact 표면 설명을 lagfx 레이아웃으로 변환(설명 내용으로 판정). 4d(lagfx 7800bfb)는 0x38은 있고 0x44가 없는 작업에서 객체표가 처음 필요할 때 0x4000 폴백을 적용하며 늦은 0x44가 폴백을 덮어쓴다. 소스 판독·호스트 시험까지이고 0x4000과 필드 값은 상위 주석의 프로빙 값으로 macOS 14 게스트로 확인하지 않음.
+- Agent 5(lagfx f115a94 문서): 작은 −13은 변형 4가 이미 11건 중 9건 복구, 남은 −13은 A2Xghfc 2건(FS 286 KB). 호스트에서는 −13 번들 8개 모두 빌드·검증 오류 0. PSO 33은 정의를 저장소에서 찾지 못해 재정의 필요. 건너뛴 AIR 시험 6개 중 4개가 실제 입력으로 통과(CI 편입은 AIR가 Apple 유래라 불가), 2개는 입력·도구 부재.
+- 시험: lagfx 전체 OK 335 / 예상 실패 22 / 실패 0 / 건너뜀 6. 호스트 AAudio 시험(가짜 AAudio, ASan/UBSan)과 pvg 시험은 CI에 연결.
+- 통합: lagfx f115a94 푸시, Henge `LAGFX_SHA` = f115a94041c09db43157cc7b446ac79c9a004f5b. 기기 검증 없음.
+- 아직: macOS 14 실제 화면 출력, 466~468 역참조, 컴퓨트 216, PSO 33 정의, 키보드 반복·수정키, 게임패드, hv_vm_pause/destroy/링크 플랩, 기기 검증.

@@ -8,11 +8,11 @@
 
 | ID | 기능 | 주요 파일(행 수) | 존재 | 구현 감사 | 기기 |
 |---|---|---|---|---|---|
-| B-001 | G7 실행 화면(진단·설정·시작) | G7ExecActivity(2880), G7UiPolicy(66), G7BootDialogUi(86) | ○ | 일부(게스트 인터넷 토글 저장/전달만) | 사용 중 |
-| B-002 | 클론 부팅 실행기 시작·명령행 구성 | G7CloneBoot(898), G7ExecLauncher(571), G7StartRefusal(125) | ○ | 일부(~755–810행) | 사용 중 |
+| B-001 | G7 실행 화면(진단·설정·시작) | G7 실행 액티비티(2880), G7UiPolicy(66), G7BootDialogUi(86) | ○ | 일부(게스트 인터넷 토글 저장/전달만) | 사용 중 |
+| B-002 | 클론 부팅 실행기 시작·명령행 구성 | G7CloneBoot(898), G7 실행 런처(571), G7StartRefusal(125) | ○ | 일부(~755–810행) | 사용 중 |
 | B-003 | 부팅 모드(normal/recovery/auto) | G7BootMode(54), G7BootModePlan(77), G7RecoveryExp(332), G7RecoveryStages(83) | ○ | ○ (아래 2절) | 미시험 |
 | B-004 | 게스트 네트워크(slirp NAT) | G7NetStatus(59), G7NetState(105), G7NetProbe(148), host/net_slirp.c | ○ | 일부 | **미시험(CI "NOT run")** |
-| B-005 | COW 복제본·복제본 관리 | G7Clone(390), G7CowClone(169), G7ClonePicker(93), G7CloneHistory(176), G7CloneProgress(73), G7Storage(472), G7Isolation(222) | ○ | 미조사 | 일부 |
+| B-005 | COW 복제본·복제본 관리 | G7Clone(390), G7CowClone(169), G7ClonePicker(93), G7CloneHistory(176), G7CloneProgress(73), G7Storage(472), G7 격리 클래스(222) | ○ | 미조사 | 일부 |
 | B-006 | IPSW 다운로드·교체 | IpswDownload(112), G7IpswReplace(33), host/ipsw_dl.c | ○ | 미조사 | 일부 |
 | B-007 | ROM/ECID 준비·검증 | RomPrep(113), VmRomCheck(57), VmEcid(65) | ○ | 미조사 | 일부 |
 | B-008 | 설치 단계 실행(G0–G6 install 진단) | G0..G6Verdict, VmRunner*Launcher/Activity | ○ | 미조사 | 일부 |
@@ -27,7 +27,7 @@
 | B-017 | NVRAM/부팅환경 분석·기록 | G7NvramWrite(124), G7BootEnvCompare(336), G7BootEnvAuto(194), G7AuxCompare(156), G7NvramNameHints(25), G7DiskLayout(77) | ○ | 미조사 | 일부 |
 | B-018 | ROM 분석 도구(개발용) | AddrRefFinder(348), ConstFinder(301), RomBranchFinder(197), RomSlice(227) | ○ | 미조사 | — |
 | B-019 | 빌드 정보·APK 표식 | G7BuildInfo(20), CI build-info.txt | ○ | ○(CI 쪽) | — |
-| B-020 | 물리 키보드 | G7ExecActivity.dispatchKeyEvent(550–553행) + `G7InputMap.keyChord` | ○ | 일부(경로만) | 미시험 |
+| B-020 | 물리 키보드 | G7 실행 액티비티.dispatchKeyEvent(550–553행) + `G7InputMap.keyChord` | ○ | 일부(경로만) | 미시험 |
 | B-021 | 게임패드 | 소스에서 찾지 못함 | 미확인 | — | — |
 
 존재 "미확인"(B-021)은 해당 이름의 소스를 찾지 못했다는 뜻이며, 다른 이름으로 구현되어 있을 가능성은 배제하지 못했다(소스 전수 검색 전).

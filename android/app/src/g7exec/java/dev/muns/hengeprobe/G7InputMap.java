@@ -100,13 +100,35 @@ public final class G7InputMap {
     /** The key NAME for a key that is HELD down (hardware keyboard: one "keydown" on ACTION_DOWN, one "keyup" on ACTION_UP). Like keyNameForAndroid plus the modifier-only keys and Caps Lock. */
     public static String holdNameForAndroid(int keyCode) {
         switch (keyCode) {
-            case 59: case 60: return "shift";    // SHIFT_LEFT / RIGHT
-            case 113: case 114: return "ctrl";   // CTRL_LEFT / RIGHT
-            case 57: case 58: return "alt";      // ALT_LEFT / RIGHT
-            case 117: case 118: return "cmd";    // META_LEFT / RIGHT
+            case 59: return "lshift";   case 60: return "rshift";   // SHIFT_LEFT / RIGHT: one name per side (the guest keyboard report keeps a bit per side, so one side's release leaves the other held)
+            case 113: return "lctrl";   case 114: return "rctrl";   // CTRL_LEFT / RIGHT
+            case 57: return "lalt";     case 58: return "ralt";     // ALT_LEFT / RIGHT
+            case 117: return "lcmd";    case 118: return "rcmd";    // META_LEFT / RIGHT
             case 115: return "capslock";         // CAPS_LOCK
             default: return keyNameForAndroid(keyCode);
         }
+    }
+    /** The keys the app has sent a keydown for and no keyup yet (hardware keyboard). One "keyup all" releases them when the window loses focus / the activity pauses, so no key stays pressed in the guest. Used on the UI thread only. */
+    public static final class HeldKeys {
+        private final java.util.LinkedHashSet<String> held = new java.util.LinkedHashSet<>();
+        public void down(String name) { if (name != null) held.add(name); }
+        public void up(String name) { if (name != null) held.remove(name); }
+        public int size() { return held.size(); }
+        /** The line that releases everything held, or null when nothing is held; the set is emptied (the line is sent once). */
+        public String releaseAllLine() { if (held.isEmpty()) return null; held.clear(); return keyUp("all"); }
+    }
+
+    /** Remembers the picture size last announced to a runner so "inject display W H" is sent only when it changes (it was sent before every live pointer command). run is the runner it went to (a new run = announce again). */
+    public static final class DisplayMemo {
+        private Object run; private int w, h;
+        /** The display line to send now, or null when this runner already has exactly this size. */
+        public String lineIfChanged(Object forRun, int dw, int dh) {
+            if (forRun != null && forRun == run && dw == w && dh == h) return null;
+            run = forRun; w = dw; h = dh;
+            return display(dw, dh);
+        }
+        /** The send failed or the runner's state is unknown: announce again next time. */
+        public void forget() { run = null; }
     }
     public static String keyDown(String name) { return "inject keydown " + name; }
     public static String keyUp(String name) { return "inject keyup " + name; }

@@ -33,10 +33,22 @@ public class G7InputMapTest {
         // move command, key names from Android key codes
         check(G7InputMap.allowed(G7InputMap.move(960, 397)) && G7InputMap.move(5, 6).equals("inject move 5 6") && !G7InputMap.allowed("inject move 5") && !G7InputMap.allowed("inject move 5 6\nquit"), "move builder makes a line the runner accepts, half / multi-line refused");
         check(G7InputMap.allowed(G7InputMap.keyDown("shift")) && G7InputMap.allowed(G7InputMap.keyUp("shift")) && G7InputMap.allowed(G7InputMap.keyUp("all")) && !G7InputMap.allowed("inject keydown a+b") && !G7InputMap.allowed("inject keyup") && !G7InputMap.allowed("inject keydown a\nquit"), "keydown / keyup builders pass the filter, chords / empty / multi-line do not");
-        check("shift".equals(G7InputMap.holdNameForAndroid(59)) && "shift".equals(G7InputMap.holdNameForAndroid(60)) && "ctrl".equals(G7InputMap.holdNameForAndroid(113)) && "ctrl".equals(G7InputMap.holdNameForAndroid(114)) && "alt".equals(G7InputMap.holdNameForAndroid(57)) && "alt".equals(G7InputMap.holdNameForAndroid(58))
-            && "cmd".equals(G7InputMap.holdNameForAndroid(117)) && "cmd".equals(G7InputMap.holdNameForAndroid(118)) && "capslock".equals(G7InputMap.holdNameForAndroid(115)) && "a".equals(G7InputMap.holdNameForAndroid(29)) && G7InputMap.holdNameForAndroid(24) == null, "held keys: modifier-only keys and Caps Lock have names, volume stays with Android");
+        check("lshift".equals(G7InputMap.holdNameForAndroid(59)) && "rshift".equals(G7InputMap.holdNameForAndroid(60)) && "lctrl".equals(G7InputMap.holdNameForAndroid(113)) && "rctrl".equals(G7InputMap.holdNameForAndroid(114)) && "lalt".equals(G7InputMap.holdNameForAndroid(57)) && "ralt".equals(G7InputMap.holdNameForAndroid(58))
+            && "lcmd".equals(G7InputMap.holdNameForAndroid(117)) && "rcmd".equals(G7InputMap.holdNameForAndroid(118)) && "capslock".equals(G7InputMap.holdNameForAndroid(115)) && "a".equals(G7InputMap.holdNameForAndroid(29)) && G7InputMap.holdNameForAndroid(24) == null, "held keys: modifier-only keys and Caps Lock have names, volume stays with Android");
         { boolean np = true; for (int c = 144; c <= 153; c++) np &= ("kp" + (c - 144)).equals(G7InputMap.keyNameForAndroid(c)) && G7InputMap.allowed(G7InputMap.keyDown(G7InputMap.keyNameForAndroid(c)));
           check(np && "kpenter".equals(G7InputMap.keyNameForAndroid(160)) && "insert".equals(G7InputMap.keyNameForAndroid(124)) && "kpplus".equals(G7InputMap.keyNameForAndroid(157)) && "kpslash".equals(G7InputMap.keyNameForAndroid(154)), "numpad 0-9, numpad enter, insert and numpad operators have names"); }
+        { boolean ok = true; for (int c : new int[] { 59, 60, 113, 114, 57, 58, 117, 118 }) ok &= G7InputMap.allowed(G7InputMap.keyDown(G7InputMap.holdNameForAndroid(c))) && G7InputMap.allowed(G7InputMap.keyUp(G7InputMap.holdNameForAndroid(c)));
+          check(ok && !G7InputMap.holdNameForAndroid(59).equals(G7InputMap.holdNameForAndroid(60)) && !G7InputMap.holdNameForAndroid(117).equals(G7InputMap.holdNameForAndroid(118)), "left and right modifiers have different names the runner filter accepts"); }
+        { G7InputMap.HeldKeys h = new G7InputMap.HeldKeys();
+          check(h.releaseAllLine() == null, "nothing held: no release line");
+          h.down("lshift"); h.down("a"); h.down("a"); h.up("lshift");
+          check(h.size() == 1 && "inject keyup all".equals(h.releaseAllLine()) && h.size() == 0 && h.releaseAllLine() == null, "held set: down / up tracked, one 'keyup all' on focus loss, then empty");
+          h.down("rshift"); h.up("rshift"); check(h.releaseAllLine() == null, "a key released before the focus loss is not held"); }
+        { G7InputMap.DisplayMemo d = new G7InputMap.DisplayMemo(); Object r1 = new Object(), r2 = new Object();
+          check("inject display 1920 1080".equals(d.lineIfChanged(r1, 1920, 1080)) && d.lineIfChanged(r1, 1920, 1080) == null && d.lineIfChanged(r1, 1920, 1080) == null, "display line: sent once, not repeated for the same runner and size");
+          check("inject display 1280 720".equals(d.lineIfChanged(r1, 1280, 720)) && d.lineIfChanged(r1, 1280, 720) == null, "display line: sent again when the size changes");
+          check(d.lineIfChanged(r2, 1280, 720) != null, "display line: a new runner is told again");
+          d.forget(); check(d.lineIfChanged(r2, 1280, 720) != null, "display line: after a failed send it is announced again"); }
         check(G7InputMap.allowed(G7InputMap.key("backspace")) && G7InputMap.allowed(G7InputMap.key("pagedown")) && !G7InputMap.allowed(G7InputMap.key("abcdefghij")), "9-letter key names allowed, 10 not");
         int[] ak = {19, 20, 21, 22, 23, 66, 61, 62, 111, 67, 112, 122, 123, 92, 93};
         String[] an = {"up", "down", "left", "right", "enter", "enter", "tab", "space", "esc", "backspace", "delete", "home", "end", "pageup", "pagedown"};

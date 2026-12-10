@@ -599,7 +599,7 @@ public class G7ExecActivity extends Activity {
         r.requestFrame();
     }
 
-    @Override protected void onPause() { if (liveDlg != null) { if (liveView != null) liveView.releaseDrag(); liveSendUp(); } super.onPause(); }
+    @Override protected void onPause() { releaseHeldKeys("pause"); if (liveDlg != null) { if (liveView != null) liveView.releaseDrag(); liveSendUp(); } super.onPause(); }
     private void closeLiveScreen() { if (liveView != null) liveView.releaseDrag(); liveSendUp(); android.app.Dialog d = liveDlg; if (d != null) d.dismiss(); liveCleanup(); }
     private void liveCleanup() {
         stopLiveShm();
@@ -616,13 +616,24 @@ public class G7ExecActivity extends Activity {
         liveSend("실시간 이동", G7InputMap.move(gx, gy));
     }
 
+    private final G7InputMap.DisplayMemo dispMemo = new G7InputMap.DisplayMemo();
+    private final G7InputMap.HeldKeys heldKeys = new G7InputMap.HeldKeys();
+    /** Keys held down on a hardware keyboard are released in the guest when the window loses focus or the activity pauses (the UP would go to another window): one "keyup all", sent only when something is held. */
+    private void releaseHeldKeys(String why) {
+        String line = heldKeys.releaseAllLine(); if (line == null) return;
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (r != null && !r.finished()) { String f = r.sendInject(line); r.injectNote("app: held keys released (" + why + ")" + (f == null ? "" : " FAILED: " + f)); }
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus) { if (!hasFocus) releaseHeldKeys("focus lost"); super.onWindowFocusChanged(hasFocus); }
+
     /** Always release a possibly held button (screen closed, app paused): harmless when nothing is held. */
     private void liveSendUp() { G7CloneBoot.Run r = G7CloneBoot.current(); if (r != null && !r.finished()) r.sendInject(G7InputMap.up()); }
     private void liveSend(String label, String cmd) {
         G7CloneBoot.Run r = G7CloneBoot.current();
         int gw = liveView != null && liveView.srcW() > 0 ? liveView.srcW() : cbShownW, gh = liveView != null && liveView.srcW() > 0 ? liveView.srcH() : cbShownH;   // the picture the finger sees is the guest pixel space
         if (r == null || r.finished() || gw <= 0) return;
-        String w = r.sendInject(G7InputMap.display(gw, gh)); if (w != null) { injNote("입력 보내기 실패: " + w); return; }
+        String dl = dispMemo.lineIfChanged(r, gw, gh);   // the runner keeps the size: sent again only when it changed
+        if (dl != null) { String w = r.sendInject(dl); if (w != null) { dispMemo.forget(); injNote("입력 보내기 실패: " + w); return; } }
         String why = r.sendInject(cmd);
         if (why != null) injNote(label + " 실패: " + why);
         else if (liveInputAt == 0) liveInputAt = android.os.SystemClock.uptimeMillis();   // the first input nobody has seen an answer to yet
@@ -2539,9 +2550,11 @@ public class G7ExecActivity extends Activity {
         // real down / up: the key stays down in the guest while it is held (the guest repeats it itself); Android's own repeats are not forwarded; modifiers are keys too
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             String why = r.sendInject(G7InputMap.keyDown(name));
+            if (why == null) heldKeys.down(name);
             injNote(why == null ? "키 " + name + " 누름을 러너 입력에 썼습니다(전달 확인 아님)" : "키 보내기 실패: " + why);
         } else if (e.getAction() == android.view.KeyEvent.ACTION_UP) {
             String why = r.sendInject(G7InputMap.keyUp(name));
+            heldKeys.up(name);
             if (why != null) injNote("키 떼기 실패: " + why);
         }
         return true;   // DOWN and UP both swallowed so the page does not also scroll / change focus
@@ -2560,7 +2573,7 @@ public class G7ExecActivity extends Activity {
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (r == null || r.finished()) { injNote("실행 중인 복제본 부팅이 없습니다."); return; }
         r.injectNote("app: button '" + label + "' pressed");
-        if (dw > 0 && dh > 0) { String w = r.sendInject(G7InputMap.display(dw, dh)); if (w != null) { injNote("입력 보내기 실패: " + w); return; } }
+        if (dw > 0 && dh > 0) { String dl = dispMemo.lineIfChanged(r, dw, dh); if (dl != null) { String w = r.sendInject(dl); if (w != null) { dispMemo.forget(); injNote("입력 보내기 실패: " + w); return; } } }
         String why = r.sendInject(cmd);
         injNote(why == null ? "러너 입력에 썼습니다(전달 확인 아님): " + cmd + " (거부되면 REJECTED가 표시됩니다. 아래 입력 로그에서 단계를 확인하세요)" : "입력 보내기 실패: " + why);
     }

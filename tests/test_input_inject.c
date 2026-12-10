@@ -485,6 +485,22 @@ int main(void) {
       hv_inject_command(&j, "display 1920 1080", T, m, sizeof m);   /* any command = the sender is alive */
       trun(&j, HV_INJECT_HELD_MAX_MS - 1000); EXPECT(count("K46^") == 0, "stuck-key guard: a command resets the timer");
       trun(&j, 2500); EXPECT(count("K46^") == 1 && j.hold_guard_released == 1 && strstr(lg, "stuck-key guard"), "stuck-key guard: released after %d ms without any command", HV_INJECT_HELD_MAX_MS);
+      /* left / right modifiers are different keys: releasing one side must not release the other (USB report: a bit per side) */
+      { static const struct { const char *l, *r; int lc, rc; } side[] = { {"lshift","rshift",42,54}, {"lctrl","rctrl",29,97}, {"lalt","ralt",56,100}, {"lcmd","rcmd",125,126} };
+        for (int k = 0; k < 4; k++) {
+          char kd[24], ku[24], tag[24];
+          tapfresh(&j, 0, 1);
+          snprintf(kd, sizeof kd, "keydown %s", side[k].l); hv_inject_command(&j, kd, T, m, sizeof m);
+          snprintf(kd, sizeof kd, "keydown %s", side[k].r); hv_inject_command(&j, kd, T, m, sizeof m); trun(&j, 50);
+          snprintf(ku, sizeof ku, "keyup %s", side[k].l); hv_inject_command(&j, ku, T, m, sizeof m); trun(&j, 50);
+          snprintf(tag, sizeof tag, "K%d^", side[k].lc); int left_up = count(tag);
+          snprintf(tag, sizeof tag, "K%d^", side[k].rc); int right_up = count(tag);
+          EXPECT(left_up == 1 && right_up == 0 && j.hold_key[0] == 0 && j.hold_key[1] == side[k].rc, "side modifiers: keyup %s releases only %s, %s stays held", side[k].l, side[k].l, side[k].r);
+          snprintf(ku, sizeof ku, "keyup %s", side[k].r); hv_inject_command(&j, ku, T, m, sizeof m); trun(&j, 50);
+          EXPECT(count(tag) == 1 && keys_balanced(ev), "side modifiers: keyup %s releases it, both sides balanced", side[k].r);
+        }
+        EXPECT(hv_inject_key_code("shift") == 42 && hv_inject_key_code("ctrl") == 29 && hv_inject_key_code("alt") == 56 && hv_inject_key_code("cmd") == 125, "the generic names are still the left keys");
+      }
       EXPECT(hv_inject_command(&j, "keydown bogus", T, m, sizeof m) == -1 && hv_inject_command(&j, "keydown", T, m, sizeof m) == -1, "keydown with a bad / missing name is refused");
       /* a failing tap while another key is held: only the tap's own key is released (no cancel that would drop the held key) */
       tapfresh(&j, -1, 1); hv_inject_command(&j, "keydown shift", T, m, sizeof m); trun(&j, 20); hv_inject_command(&j, "key a", T, m, sizeof m); trun(&j, 300);

@@ -13,6 +13,9 @@ enum { J_KEY = 1, J_CLICK = 2, J_MOVE = 3, J_DOWN = 4, J_UP = 5, J_KDOWN = 6, J_
 static const struct { const char *name; uint16_t code; } KEYS[] = {
     {"enter", 28}, {"tab", 15}, {"space", 57}, {"esc", 1}, {"up", 103}, {"down", 108}, {"left", 105}, {"right", 106},
     {"shift", 42}, {"ctrl", 29}, {"alt", 56}, {"cmd", 125},
+    /* one name per side: the USB keyboard report keeps a modifier bit per side (devices/xhci.c linux_to_hid: 42 E1, 54 E5, 29 E0, 97 E4, 56 E2, 100 E6, 125 E3, 126 E7), so releasing one side leaves the other held.
+       The generic names above stay the LEFT keys. */
+    {"lshift", 42}, {"rshift", 54}, {"lctrl", 29}, {"rctrl", 97}, {"lalt", 56}, {"ralt", 100}, {"lcmd", 125}, {"rcmd", 126},
     {"backspace", 14}, {"delete", 111}, {"home", 102}, {"end", 107}, {"pageup", 104}, {"pagedown", 109},
     /* letters and digits (Linux input codes, US layout: the guest maps the position, not the character) */
     {"q", 16}, {"w", 17}, {"e", 18}, {"r", 19}, {"t", 20}, {"y", 21}, {"u", 22}, {"i", 23}, {"o", 24}, {"p", 25},

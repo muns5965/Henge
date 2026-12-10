@@ -3190,3 +3190,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 첫 APK 빌드(run 48520693270)는 audio_android.c의 dlopen이 러너 안전 검사(dlopen 금지)에 걸려 실패. 검사는 완화하지 않고 dlopen을 -laaudio 직접 링크로 바꿈. 오디오는 lagfx/turnip clone 빌드(AAUDIO=1)에서만 링크하고, 해당 4개 정적 검사의 NEEDED 허용 목록에 libaaudio.so만 추가. 기본 clone 러너는 변경 없음. stubs_portable.c의 hv_audio_attach는 weak.
 - APK run 48522543266 성공: app-g7start.apk SHA-256 da494f961cdbdf7dcf7b96d616b2db4047b2eb446c77abf32fd72b1ed9aca12f, Henge d79cbf77, lagfx f115a94041c0, versionCode 29671937, 서명 eb9cad5e…(프로젝트 키스토어, 이전 APK와 동일).
 - 엔진 CI run 48525314366: lagfx-host-tests 성공, android-ndk 성공(AAudio 링크 포함 NDK 컴파일·링크·정적 검사 통과), linux-arm64 진행 중(기록 시점). 기기 검증 없음.
+
+## 418. 키보드 down/up, 컴퓨트 216, G1 조사 (GPT 원장 417 검토 반영)
+- 엔진 CI run 48525314366 전체 성공(linux-arm64 포함). 이전 기록의 "진행 중"을 정정.
+- Agent 2b(henge 8363bbf9): Android 키 DOWN/UP이 `inject keydown/keyup`으로 전달(누름 1회=키 작업 1건 구조 제거), 수정키·CapsLock 단독 입력, 숫자패드·Insert·F13~F24·음량 키 이름 추가(xhci HID 표에 있는 것만). 호스트 시험 통과·변이 4종 검출. 미확인: 게스트의 키 반복, 20초 보호 장치(한 키 20초 이상 유지 시 해제). `inject display` 재전송은 미변경. 게임패드는 상위 Henge/virtio-input에도 경로가 없어 미구현.
+- Agent 4e(lagfx 594d093): 216은 `{u32 w,u32 h}`(각 1~256)를 디코드·저장만 함(부분 구현: 번역기에 컴퓨트 imageblock 메모리가 없어 macOS 27 glass/blur 증상은 미해결). 205/209/210/217/218은 taint 유지(무시해도 결과가 같다는 근거 없음, 실제 게스트 사용 이력 없음). 시험이 결정을 고정.
+- Agent 6(lagfx 8b09269 문서): G1 = ROADMAP C-002 "G1 세대 중복 복사 제거(clean_sync / stale_no_tracked_write)". 중복 복사 위치는 arm64_resources.c ms_record_down(약 1126~1142). 기본값 변경 없음: clean_sync 전체 복사는 arm64-mapped-unit이 요구하는 계약이고 stale_no_tracked_write 생략은 추적 완전성에 달려 호스트 합성 시험으로 증명 불가. 필요한 기기 측정: LAGFX_WB_DIRTY=2와 =1+LAGFX_WB_READBENCH=1 실행의 g7-gpu-sync wbd_* 필드, g7-wb-readbench 줄, 모드 0/1 화면·해시 동일 여부. 기본값 변경 전 안전 시험 목록은 docs/g1-writeback-findings.md.
+- 통합: lagfx $NEW 푸시, Henge LAGFX_SHA 재고정.

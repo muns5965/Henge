@@ -1,98 +1,85 @@
-<p align="center">
-  <img src="docs/icon.png" width="120" height="120" alt="Henge">
-</p>
+# Henge — Android / ARM64
 
-<h1 align="center">Henge</h1>
+[English](README.md) · [한국어](README.ko.md) · [Upstream Henge](https://github.com/Leviidev/Henge) · [Original iOS README](https://github.com/muns5965/Henge/blob/17e9ed9de5dd2aead31468c55ad4af0cd8df7a9b/README.md)
 
-<p align="center">macOS on your iPhone and iPad.</p>
+**Development status: 2026-12-10 — experimental Android port, not a production-ready macOS emulator.**
 
-<p align="center">
-  <a href="#install">Install</a>
-  ·
-  <a href="docs/architecture.md">How it works</a>
-  ·
-  <a href="https://itslevii.dev">Website</a>
-  ·
-  <a href="https://github.com/Leviidev/Henge/releases">Releases</a>
-</p>
+Henge runs Apple's ARM64 macOS guest using the upstream Henge CPU/JIT/MMU and virtual devices, extended for Android. It is not a QEMU rewrite. The Android graphics backend translates guest PVG commands through [libapplegfx-vulkan](https://github.com/muns5965/libapplegfx-vulkan) to Vulkan.
 
-<p align="center">
-  <a href="https://github.com/Leviidev/Henge/releases"><img src="https://img.shields.io/github/downloads/Leviidev/Henge/total?style=flat-square&color=2E6BFF&labelColor=111111" alt="Downloads"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Leviidev/Henge?style=flat-square&color=2E6BFF&labelColor=111111" alt="GPL-2.0-or-later"></a>
-</p>
+## Download and source
 
-Download macOS, install it on the device, and use it.
+- [Android test APK (ZIP artifact)](https://github.com/muns5965/Henge/actions/runs/48446796739/artifacts/16354383749) — Henge `edf37283`, lagfx `1fff7e3`.
+- [Successful Android CI run](https://github.com/muns5965/Henge/actions/runs/48446796739) — artifact available at verification; expires January 9, 2027. GitHub sign-in may be required. Extract the APK before installing.
+- [Android development branch](https://github.com/muns5965/Henge/tree/research/g7-unified) · [capture-window branch](https://github.com/muns5965/Henge/tree/research/capture-window) · [Android build workflows](https://github.com/muns5965/Henge/tree/research/g7-unified/.github/workflows).
+- The default main branch retains the upstream engine baseline; Android source is on the research branches. A successful build is not a successful device test.
 
-- **Own emulator** — iOS gives apps no hypervisor, so Henge runs the Mac's arm64 code through its own JIT, with its own MMU and devices. It doesn't use QEMU or Virtualization.framework.
-- **Installs on the device** — Henge downloads Apple's restore image and restores it the way a Mac does. No Mac needed, and nothing is decrypted or patched.
-- **Graphics** — macOS draws through a virtual GPU, and Henge replays its commands with Metal. Safari and Electron apps like Discord draw on it.
-- **Touch** — The screen is a trackpad: hold to drag, two fingers to scroll. Esc, Tab, Control, Option and Command sit above the keyboard.
-- **Keyboard and mouse** — On iPad, a Magic Keyboard or a Bluetooth keyboard and mouse drive the Mac directly.
-- **External display** — During a Mac session, connect a display with a video-capable USB-C cable or a USB-C/HDMI dock. The mode activates automatically: the monitor shows the Mac, while the iPhone or iPad keeps its trackpad and keyboard controls. Disconnect to return the image to the device. The existing guest resolution is preserved. On iOS 17–26 the same happens through an older iOS route, not yet tried on hardware; outside a Mac session the display mirrors the device. USB-C video is user-confirmed on an iPhone 17 Pro running iOS 27 (development build 0.1/2).
-- **Sharing** — Copy and paste between macOS and the device, and a shared folder that shows up in Files and on the Mac.
-- **Fits the screen** — On iPad, a new Mac gets a screen the shape of the iPad's, so there are no black bars.
+## Current capabilities
 
-On an iPhone 17 Pro, macOS reaches the lock screen in about 15 seconds. Discord installs, opens in about 15 seconds, logs in and sends messages.
+| Area | Status / evidence |
+| --- | --- |
+| ARM64 emulation | JIT/MMU, VMAPPLE devices and Android runner implemented |
+| IPSW restore | Restore completion reported on S26 Ultra (clones 004/005) |
+| Recovery | Guest Recovery screen and live Vulkan rendering observed; S23 Ultra installer entry reported, internet requirement unresolved |
+| Normal macOS desktop | Stable normal boot and complete interactive installation not established by the current evidence |
+| Graphics | PVG replay, AIR→SPIR-V, Vulkan rendering and specialized shader paths implemented; visual correctness incomplete |
+| Drivers | System Vulkan and optional Mesa Turnip/libadrenotools; device-specific behavior varies |
+| Storage | COW clone workflow observed; separate AUX/overlay, preserve original base |
+| Input | Relative mouse, USB tablet, keyboard and live-view controls implemented; pointer accuracy and latest routing require device verification |
+| Networking | libslirp/DNS path under development; Recovery/BaseSystem connectivity remains unresolved |
+| Audio | Not established as working on Android |
+| KVM/AVF | Research direction, not an implemented Android acceleration backend |
 
-## Install
+## Device evidence
 
-Sideload `Henge.ipa` from [Releases](https://github.com/Leviidev/Henge/releases) with SideStore or AltStore, or install `Henge.tipa` with TrollStore or TrollStore Lite. iOS or iPadOS 17 or later, on an A14 or M1 chip or newer. So far it's tested only on an iPhone 17 Pro: iPad support is new and hasn't run on a real iPad yet.
+| Device | Observed / reported | Remaining limitations |
+| --- | --- | --- |
+| Galaxy S26 Ultra | IPSW restore, Recovery and guest rendering | Normal desktop, pixel accuracy, latest APK unverified |
+| Galaxy S23 Ultra | Recovery/installer entry reported | Installation network requirement and rendering defects |
+| Lenovo Legion Y700 (TB320FC / Adreno 730) | Live graphics and 1920×1080 / 1280×720 diagnostic runs | 1920×1080 window displacement, write-back cost |
+| Galaxy Tab S8 | Earlier successful runs reported | Current-build, matched-condition verification pending |
 
-- **JIT** is required: StikDebug, TrollStore (which stops at iOS 17.0), TrollStore Lite (which needs a jailbreak), a jailbreak on its own, or the StikJIT helper built into Henge (iOS 26 or later).
-- **Storage:** about 43 GB free for macOS Sequoia. That's 17 GB for the download, which you can delete afterwards, and 26 GB for the Mac.
-- **Memory:** a Mac gets 4, 6 or 8 GB. Sign Henge with the increased memory limit entitlement if your certificate has it.
+These are observations from different builds and settings, not a compatibility certification or a minimum hardware specification.
 
-Then open the Install tab, pick macOS Sequoia 15.6.1, and keep Henge open with the device plugged in. Tahoe 26.6.2 and macOS 27.2 are offered too, but they aren't tested yet.
+## Installation and testing
 
-## Sharing with the Mac
+1. Download and install the Android test APK on an ARM64 Android device. Allow sufficient storage for the IPSW, VM disk and overlays; keep existing VM data.
+2. In Henge JIT Probe, obtain the supported IPSW (the documented restore path uses macOS Sequoia 15.6.1).
+3. Run the ROM/DFU preparation function and approve the Apple ROM download if required. Check ROM and VM ECID readiness before restoring.
+4. Open the separate Henge G7 launcher and select G7-EXEC for a new restore. Review the prerequisites and consent before starting. G7-PRE is read-only and does not generate ROM/ECID.
+5. After restore completion, use the supported clone boot/direct boot path. Preserve the original base and use a fresh COW clone for experiments. Do not delete or recreate existing VM data merely to diagnose an error.
+6. For bug reports, include device, Android version, APK commit, Vulkan driver, resolution, options and the same-run exported ZIP. For performance measurements disable audit, replay and GPU dump; use matched settings.
 
-Do this once for each Mac: open Terminal on the Mac, then in Henge open Details and tap **Type the Set Up Command**. Press Return on the Mac, and choose Allow when macOS asks about `henge-agent` and local networks. It needs the Mac's keyboard layout to be U.S.
+[Detailed Korean restore guide](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/android-g7-restore-guide-ko.md) · [Android port notes](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/android-port-notes.md)
 
-Then a Henge folder in the Mac's home folder is the same folder as Files › Henge › Shared. What you copy on the Mac is copied on the device too, and the paste button pastes from the device into the Mac.
+## GPU and performance status
 
-## Known limits
+- December 4 S26 run: 16,226 of 16,354 draws processed (99.22%); zero GPU submission failures. This is one run's draw-processing rate, not Metal compatibility or pixel correctness.
+- December 10 Y700 reports: 1920×1080 window displacement reproduced; 1280×720 remained centered. Root cause not established; lowering resolution is a workaround, not a fix.
+- Specialized shader variant capacity and cache handling have been extended. Qualcomm Vulkan UNKNOWN (-13), PSO mismatch and pipeline lifetime/error-consumption issues remain under investigation.
+- Optional asynchronous capture, early-frame screenshots, coordinate-lite records and same-run PNG/index ZIP export are implemented; latest device behavior and overhead remain unverified.
+- Write-back dirty mode 1 retained 73% of baseline copy bytes in a randomized host test (27% reduction). Default mode remains 0; device gains and safety are not established.
+- Latest READBENCH measures staging/RAM copy and hash speeds (first six qualifying write-backs, audit-enabled runs only). It is diagnostic, not a performance optimization. Staging memory bottleneck remains a hypothesis; Generation/Dirty improvements are not implemented.
+- Latest reported lagfx host suite: 331 passed, 22 expected failures, 6 skipped, 0 unexpected failures; Java checks passed. Latest APK has not been device-verified.
 
-- Signing in to an Apple Account inside macOS fails with a verification error.
-- Graphics are tested on macOS's own apps, Chrome, Firefox, VS Code and Discord. Other apps may draw wrongly.
-- For the first few minutes after you log in, macOS is busy starting up in the background, so apps open more slowly.
-- Only one Mac can start per launch. Quit Henge and open it again to start another, and to start one again after restarting or shutting down macOS.
-- iPadOS keeps some keyboard shortcuts for itself, such as Command-Tab.
-- It's emulation, so it runs slower than a real Mac.
+## Roadmap
 
-## Screenshots
+| Priority | Work |
+| --- | --- |
+| Correctness | 1920×1080 coordinates, shader/pipeline failures, resource lifetimes, device recreation and async error propagation |
+| Installation | Recovery networking, reliable normal boot and complete macOS installation |
+| Performance | Write-back/readback bandwidth, safe generation-based copy elimination, device lock cost, capture and JIT overhead |
+| Validation | Independent merge-key mutation tests, matched device comparisons, expected-failure classification and sanitizers |
 
-<table>
-  <tr>
-    <td align="center" colspan="3"><img src="Screenshots/ipad.jpg" alt="Discord on an iPad"><br><sub>iPad</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><img src="Screenshots/macs.png" alt="Macs"><br><sub>Macs</sub></td>
-    <td align="center" width="33%"><img src="Screenshots/trackpad.png" alt="Trackpad"><br><sub>Trackpad</sub></td>
-    <td align="center" width="33%"><img src="Screenshots/install.png" alt="Install macOS"><br><sub>Install macOS</sub></td>
-  </tr>
-</table>
+## Architecture and provenance
 
-<sub>Captured on a Mac: the app's own screens with sample data, at iPad and iPhone sizes, showing a frame from Henge's renderer.</sub>
+`macOS guest → Henge ARM64/JIT/MMU + VMAPPLE → PVG bridge → libapplegfx-vulkan → Vulkan driver → Android display`
 
-## Building
+Henge's upstream engine and Apple Metal backend remain credited to Leviidev and contributors. Android runner/UI, input and PVG integration extend that engine; the Vulkan backend extends MattJackson/libapplegfx-vulkan. Qualcomm Vulkan is an external runtime; Mesa Turnip and libadrenotools are optional. SnapMetal, SnapAdreno, air2ir3 and HyperWin are research references, not established code dependencies. A complete file/function-level provenance audit remains outstanding.
 
-To use Henge, install the [latest release](https://github.com/Leviidev/Henge/releases). Every change lands on `main` as it's made, so `main` can be unfinished between releases.
+[Development ledger (through 409)](https://github.com/muns5965/Henge/blob/edf3728316517d801747889e95e68b6173362235/docs/research/followup-ledger.md) · [Architecture](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/architecture.md) · [Historical GPU coverage census](https://github.com/muns5965/libapplegfx-vulkan/blob/b081343/docs/g7-gpu-coverage-census.md)
 
-On a Mac with Xcode 27 or later and `xcodegen`. Henge takes StikJIT, on-device pairing, libslirp and glib from a built [Husk](https://github.com/Leviidev/Husk) checkout at `~/Documents/Coding/Husk` (set `HUSK` to use another path):
+## License
 
-```bash
-ios/scripts/fetch_deps.sh
-tools/build_ios_restore.sh
-make ios-lib
-ios/scripts/package_ipa.sh
-```
+[GPL-2.0-or-later](LICENSE) — upstream Henge and contributors. External components retain their respective licenses. See [licensing notes](https://github.com/muns5965/Henge/blob/research/g7-unified/docs/licensing.md). macOS and boot ROM are Apple property and are not distributed as part of Henge. Obtain them from Apple.
 
-That produces `~/Desktop/Henge.ipa`, and `package_ipa.sh --trollstore` writes `Henge.tipa`.
-
-`make` builds the engine for the Mac, `build/hengevm`, and `make test` runs its tests.
-
-## Licence
-
-GPL-2.0-or-later. Henge compiles in usbmuxd (GPLv2 or GPLv3) and code from Husk (GPL-2.0-or-later), so the shipped binary is a combined GPL work. It cannot go on the App Store. See [docs/licensing.md](docs/licensing.md).
-
-macOS and the Mac's boot ROM are Apple's and aren't part of Henge. Henge downloads both from Apple when you install.
+Code implementation, host tests, CI, device execution and visual correctness are separate evidence levels. Both language versions should be updated together.

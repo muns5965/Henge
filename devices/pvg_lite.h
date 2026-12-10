@@ -171,6 +171,8 @@ int hv_pvg_lite_last_surface_bgra(HvPvgLite *p, uint8_t **out, uint32_t *width, 
 int hv_pvg_lite_live_surface_bgra(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint32_t *width, uint32_t *height, size_t *need_out);
 /* The number of swaps the guest has made so far (read under the device lock; 0 for NULL). Log / counters only. */
 unsigned long long hv_pvg_lite_swaps(HvPvgLite *p);
+/* The mapping id of the most recent display swap (0 before the first one): read under the device lock, for the file names of the diagnostic frame series. */
+unsigned long long hv_pvg_lite_last_mapping(HvPvgLite *p);
 /* How many times the guest's display driver has announced its display page (first start, a driver / guest restart, a new mode). Read under the device lock; 0 for NULL. */
 unsigned long long hv_pvg_lite_display_epoch(HvPvgLite *p);
 unsigned long long hv_pvg_lite_display_announces(HvPvgLite *p);   /* every display page announcement, same page included (log only) */

@@ -601,6 +601,7 @@ static int live_surface_in_lock(HvPvgLite *p, uint8_t *buf, size_t buf_cap, uint
 unsigned long long hv_pvg_lite_display_epoch(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->display_epoch; hv_dev_unlock(p->m); return n; }
 unsigned long long hv_pvg_lite_display_announces(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->display_announces; hv_dev_unlock(p->m); return n; }
 unsigned long long hv_pvg_lite_swaps(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->swaps; hv_dev_unlock(p->m); return n; }
+unsigned long long hv_pvg_lite_last_mapping(HvPvgLite *p) { if (!p) return 0; hv_dev_lock(p->m); unsigned long long n = p->last_mapping; hv_dev_unlock(p->m); return n; }
 
 /* [HV_LOCK_NARROW bit 1, default OFF] The pump's frame copy outside the device lock.
    Under dev_mu (class pump_copy, short): the swap check, decode_surface() (descriptor + bounds checks), the size check, and a SNAPSHOT of the guest page list (npages <= 4096 words,

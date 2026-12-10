@@ -222,6 +222,8 @@ static void display_diag(const uint8_t *px, uint32_t w, uint32_t h) {
      g7_frame_boot_args_first_<W>x<H>.png        the boot_args framebuffer (what XNU's boot_args points at), saved the first time it is found: as early as the engine can see it
      g7_frame_pvg_surface_<n>_t<S>s_<W>x<H>.png  the guest's PVG surface (hv_pvg_lite_live_surface_bgra), n = 0 first frame, 1..3 the first frame seen at or after +10 s, +30 s, +60 s after the first
                                                   one, and ..._last_... = the newest one when the runner stops (hv_vm_save_last_frame). (g7_frame_pvg_* for a real GPU frame, which Android never has.)
+     g7_frame_pvg_surface_chg_<n>_v<runMs>_p<pvgMs>_s<swap>_m<mapping>_<W>x<H>.png  CHANGE SERIES: saved when the picture differs clearly from the last SAVED picture of any series (a 32x18 luma grid,
+                                                  evaluated at most every 500 ms); v = ms since the runner process started, p = ms since the first PVG frame, s = swap count, m = mapping id of the last swap.
    BOUNDS: at most FRAME_MAX_FILES files and FRAME_MAX_BYTES of PNG in a run, no frame over FRAME_MAX_PX pixels, at most FRAME_MAX_INFLIGHT writers at a time.
    THREADS: the caller (the runner's frame pump, never a vCPU or the GPU thread) only copies the pixels (a memcpy, a few ms, a handful of times per run); the PNG encoding and the file write run on a
    short-lived worker thread. Stored deflate blocks, so no compression library is needed; written as .part and renamed, so a killed process never leaves a half file under the final name. */
@@ -278,6 +280,40 @@ static int png_write_stored(FILE *f, const uint8_t *bgra, uint32_t w, uint32_t h
     return ok;
 }
 
+/* CHANGE SERIES helpers (pure; tools/g7-frames-test.sh tests them). A coarse luma grid of the visible pixels (CHG_GW x CHG_GH cell means, at most 8x8 samples per cell) and two measures between two grids: the mean
+   absolute difference (x100) and the number of cells that moved by CHG_CELL_DELTA levels or more. A picture is "significantly changed" at MAD >= 1.00 level or >= CHG_BIG_CELLS big cells. */
+#define CHG_GW 32
+#define CHG_GH 18
+#define CHG_CELLS (CHG_GW * CHG_GH)
+#define CHG_CELL_DELTA 24
+#define CHG_BIG_CELLS 6
+#define CHG_MAD_X100 100
+#define CHG_MAX_FILES 40u
+#define CHG_MAX_BYTES (160u << 20)
+#define CHG_EVAL_MS 500
+static void frame_grid(const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride, uint8_t *g) {
+    for (int cy = 0; cy < CHG_GH; cy++) for (int cx = 0; cx < CHG_GW; cx++) {
+        uint32_t x0 = (uint32_t)((uint64_t)cx * w / CHG_GW), x1 = (uint32_t)((uint64_t)(cx + 1) * w / CHG_GW), y0 = (uint32_t)((uint64_t)cy * h / CHG_GH), y1 = (uint32_t)((uint64_t)(cy + 1) * h / CHG_GH);
+        uint32_t sx = x1 - x0 > 8 ? (x1 - x0) / 8 : 1, sy = y1 - y0 > 8 ? (y1 - y0) / 8 : 1; uint64_t sum = 0, n = 0;
+        for (uint32_t y = y0; y < y1; y += sy) for (uint32_t x = x0; x < x1; x += sx) { const uint8_t *p = px + (size_t)y * stride + (size_t)x * 4; sum += (uint64_t)(p[2] * 54u + p[1] * 183u + p[0] * 19u) >> 8; n++; }
+        g[cy * CHG_GW + cx] = n ? (uint8_t)(sum / n) : 0;
+    }
+}
+static unsigned frame_grid_mad_x100(const uint8_t *a, const uint8_t *b) { unsigned long s = 0; for (int i = 0; i < CHG_CELLS; i++) s += (unsigned long)(a[i] > b[i] ? a[i] - b[i] : b[i] - a[i]); return (unsigned)(s * 100 / CHG_CELLS); }
+static unsigned frame_grid_big_cells(const uint8_t *a, const uint8_t *b) { unsigned c = 0; for (int i = 0; i < CHG_CELLS; i++) if ((a[i] > b[i] ? a[i] - b[i] : b[i] - a[i]) >= CHG_CELL_DELTA) c++; return c; }
+static int frame_change_significant(const uint8_t *a, const uint8_t *b) { return frame_grid_mad_x100(a, b) >= CHG_MAD_X100 || frame_grid_big_cells(a, b) >= CHG_BIG_CELLS; }
+/* Minimum time between two change saves: 0.5 s for the first 10, 3 s up to 25, then 10 s, so an animation cannot use the whole budget early. */
+static unsigned frame_chg_gap_ms(unsigned saved) { return saved < 10 ? 500u : saved < 25 ? 3000u : 10000u; }
+/* Seconds since boot at which a process started, from the text of /proc/<pid>/stat (field 22 in clock ticks, after the last ')' of the command name); -1 when it cannot be read. */
+static double frame_parse_start_s(const char *stat, long hz) {
+    const char *p = stat ? strrchr(stat, ')') : NULL; if (!p || hz <= 0) return -1;
+    p++; for (int f = 3; f < 22; f++) { while (*p == ' ') p++; if (!*p) return -1; while (*p && *p != ' ') p++; }
+    while (*p == ' ') p++;
+    char *e; unsigned long long t = strtoull(p, &e, 10); return e == p ? -1 : (double)t / (double)hz;
+}
+static _Atomic unsigned frame_chg_files;
+static _Atomic uint64_t frame_chg_bytes;
+
 typedef struct { char path[640], label[96]; uint8_t *bgra; uint32_t w, h; size_t est; } FrameJob;
 static _Atomic int frame_inflight;
 static _Atomic unsigned frame_files;
@@ -307,11 +343,12 @@ static uint64_t frame_hash64(const uint8_t *px, uint32_t w, uint32_t h, uint32_t
     return v;
 }
 /* Starts one save. Returns 1 started, 0 not now (the writers are busy: the caller may try again), -1 never (no folder, or a bound reached: counted as spent by the caller). stride in bytes. */
-static int frame_save_async(const char *tag, const char *label, const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride) {
+static int frame_save_ex(const char *tag, const char *label, const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride, int chg) {
     const char *dir = getenv("LAGFX_ARM64_DUMP_DIR");
     if (!dir || !*dir || !px || !w || !h || (uint64_t)w * h > FRAME_MAX_PX || stride < w * 4u) return -1;
     size_t est = (size_t)h * (1 + (size_t)w * 3) + 200;
-    if (atomic_load(&frame_files) >= FRAME_MAX_FILES || atomic_load(&frame_bytes) + est > FRAME_MAX_BYTES) { fprintf(stderr, "hengevm: display: frame file %s src=%ux%u NOT saved (bound: %u files / %u MiB per run)\n", label, w, h, FRAME_MAX_FILES, FRAME_MAX_BYTES >> 20); return -1; }
+    if (chg) { if (atomic_load(&frame_chg_files) >= CHG_MAX_FILES || atomic_load(&frame_chg_bytes) + est > CHG_MAX_BYTES) { fprintf(stderr, "hengevm: display: frame file %s src=%ux%u NOT saved (change-series bound: %u files / %u MiB per run)\n", label, w, h, CHG_MAX_FILES, CHG_MAX_BYTES >> 20); return -1; } }
+    else if (atomic_load(&frame_files) >= FRAME_MAX_FILES || atomic_load(&frame_bytes) + est > FRAME_MAX_BYTES) { fprintf(stderr, "hengevm: display: frame file %s src=%ux%u NOT saved (bound: %u files / %u MiB per run)\n", label, w, h, FRAME_MAX_FILES, FRAME_MAX_BYTES >> 20); return -1; }
     if (atomic_load(&frame_inflight) >= FRAME_MAX_INFLIGHT) return 0;
     FrameJob *j = calloc(1, sizeof *j);
     uint8_t *copy = malloc((size_t)w * h * 4);
@@ -325,9 +362,10 @@ static int frame_save_async(const char *tag, const char *label, const uint8_t *p
     int rc = pthread_create(&th, &at, frame_worker, j);
     pthread_attr_destroy(&at);
     if (rc != 0) { atomic_fetch_sub(&frame_inflight, 1); free(copy); free(j); return 0; }
-    atomic_fetch_add(&frame_files, 1); atomic_fetch_add(&frame_bytes, est);
+    if (chg) { atomic_fetch_add(&frame_chg_files, 1); atomic_fetch_add(&frame_chg_bytes, est); } else { atomic_fetch_add(&frame_files, 1); atomic_fetch_add(&frame_bytes, est); }
     return 1;
 }
+static int frame_save_async(const char *tag, const char *label, const uint8_t *px, uint32_t w, uint32_t h, uint32_t stride) { return frame_save_ex(tag, label, px, w, h, stride, 0); }
 /* Waits (at most about 10 s) until every started save has finished: a process that exits first would lose the file being written. */
 void hv_vm_frames_flush(void) {
     for (int i = 0; i < 1000 && atomic_load(&frame_inflight) > 0; i++) usleep(10000);
@@ -344,6 +382,8 @@ static void frame_boot_args_first(const uint8_t *px, uint32_t w, uint32_t h, uin
 }
 /* The PVG surface time series: first frame, then the first frame at or after +10 s, +30 s, +60 s. */
 static double pvg_t0; static unsigned pvg_next;
+static uint8_t chg_base[CHG_CELLS]; static uint32_t chg_base_w, chg_base_h; static int chg_have, chg_off, chg_checked; static unsigned chg_n; static double chg_last_eval, chg_last_save;
+static void chg_note_saved(const uint8_t *px, uint32_t w, uint32_t h);
 static const double pvg_at[4] = { 0, 10, 30, 60 };
 static void frame_pvg_series(const char *kind, const uint8_t *px, uint32_t w, uint32_t h) {
     double t = frame_mono();
@@ -354,6 +394,7 @@ static void frame_pvg_series(const char *kind, const uint8_t *px, uint32_t w, ui
     snprintf(label, sizeof label, "%s(%u, +%.1fs)", kind, n, t - pvg_t0);
     int r = frame_save_async(tag, label, px, w, h, w * 4u);
     if (r != 0) pvg_next++;
+    if (r == 1) chg_note_saved(px, w, h);
 }
 /* Early frames: the file name carries the milliseconds since the first frame, the log line the CLOCK_MONOTONIC time and the swap count at the moment of the copy (the same clock as mono_ms in the capture index), so a picture can be tied to the draws around it. */
 static unsigned early_next; static uint64_t early_last; static int early_have;
@@ -364,7 +405,48 @@ static void frame_early_series(const uint8_t *px, uint32_t w, uint32_t h, unsign
     char tag[96], label[128]; snprintf(tag, sizeof tag, "pvg_surface_early_%u_t%04ums", early_next, (unsigned)((t - pvg_t0) * 1000.0));
     snprintf(label, sizeof label, "pvg_surface(early %u, +%.2fs mono=%.3f swap=%llu)", early_next, t - pvg_t0, t, swaps);
     int r = frame_save_async(tag, label, px, w, h, w * 4u);
-    if (r != 0) { early_next++; if (r == 1) { early_last = hv; early_have = 1; } }
+    if (r != 0) { early_next++; if (r == 1) { early_last = hv; early_have = 1; chg_note_saved(px, w, h); } }
+}
+/* The run clock of the change series: milliseconds since THIS PROCESS started (from /proc/self/stat and CLOCK_BOOTTIME, so it needs no hook in the start path); the app's "elapsed" display counts from just
+   before it spawned the process, so the two agree to within about a second. Falls back to the first call when /proc cannot be read. */
+static double frame_run_t0_mono(void) {
+    static double t0;
+    if (t0 != 0) return t0;
+    double now = frame_mono(); t0 = now;
+    FILE *f = fopen("/proc/self/stat", "r");
+    if (f) {
+        char buf[1024]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+        double st = frame_parse_start_s(buf, sysconf(_SC_CLK_TCK)); struct timespec bt;
+#ifdef CLOCK_BOOTTIME
+        if (st >= 0 && clock_gettime(CLOCK_BOOTTIME, &bt) == 0) { double age = bt.tv_sec + bt.tv_nsec * 1e-9 - st; if (age >= 0 && age < 86400.0 * 30) t0 = now - age; }
+#else
+        (void)st; (void)bt;
+#endif
+    }
+    return t0;
+}
+/* CHANGE SERIES: a picture that differs clearly from the last SAVED picture (of any series) is saved too, so a screen that appears and goes away between the fixed times (+10/+30/+60 s) is not missed.
+   Cost: at most every CHG_EVAL_MS one 32x18 grid (about 40000 pixel reads), never a full-surface pass; a save needs a clear change (frame_change_significant), the spacing of frame_chg_gap_ms and room in the
+   change-series budget (CHG_MAX_FILES files / CHG_MAX_BYTES, counted apart from the other series). */
+static void chg_note_saved(const uint8_t *px, uint32_t w, uint32_t h) { frame_grid(px, w, h, w * 4u, chg_base); chg_base_w = w; chg_base_h = h; chg_have = 1; }
+static void frame_change_series(const uint8_t *px, uint32_t w, uint32_t h, unsigned long long swaps, unsigned long long mapping) {
+    if (chg_off) return;
+    if (!chg_checked) { chg_checked = 1; const char *d = getenv("LAGFX_ARM64_DUMP_DIR"); if (!d || !*d) chg_off = 1; }   /* capture option off (no dump folder): decided once, then this function is one load and a return */
+    if (chg_off || !pvg_t0) return;
+    double t = frame_mono();
+    if (chg_have && t - chg_last_eval < CHG_EVAL_MS / 1000.0) return;
+    chg_last_eval = t;
+    if (!chg_have) { chg_note_saved(px, w, h); return; }   /* nothing saved yet (a dump folder was set but the first save is still pending): the first picture is the baseline */
+    if (chg_n > 0 && (t - chg_last_save) * 1000.0 < frame_chg_gap_ms(chg_n)) return;
+    uint8_t g[CHG_CELLS]; frame_grid(px, w, h, w * 4u, g);
+    if (w == chg_base_w && h == chg_base_h && !frame_change_significant(g, chg_base)) return;
+    double t0 = frame_run_t0_mono();
+    char tag[160], label[128];
+    snprintf(tag, sizeof tag, "pvg_surface_chg_%02u_v%07llu_p%07llu_s%llu_m%llu", chg_n, (unsigned long long)((t - t0) * 1000.0), (unsigned long long)((t - pvg_t0) * 1000.0), swaps, mapping);
+    snprintf(label, sizeof label, "pvg_surface(change %u, run %.2fs, pvg +%.2fs, swap=%llu mapping=%llu)", chg_n, t - t0, t - pvg_t0, swaps, mapping);
+    int r = frame_save_ex(tag, label, px, w, h, w * 4u, 1);
+    if (r == 1) { chg_n++; chg_last_save = t; memcpy(chg_base, g, sizeof g); chg_base_w = w; chg_base_h = h; }
+    else if (r < 0) chg_off = 1;   /* no folder, or the change-series budget is spent */
 }
 static HvFbpState fbp;
 static int fbp_png_first_pending, fbp_png_10s_pending, fbp_caps_said, fbp_final_done;
@@ -584,6 +666,7 @@ int hv_vm_boot_display(HvBootDisplay *d) {
             pvg_last_w = sw; pvg_last_h = sh;
             frame_pvg_series("pvg_surface", pvg_live_buf, sw, sh);
             frame_early_series(pvg_live_buf, sw, sh, surf_gen);
+            frame_change_series(pvg_live_buf, sw, sh, surf_gen, hv_pvg_lite_last_mapping(pvg));
             surf_ok = 1, surf_w = sw, surf_h = sh;
         }
     }

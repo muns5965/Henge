@@ -47,6 +47,33 @@ int main(int argc, char **argv) {
       check("hash: one changed channel in one pixel changes it", frame_hash64(a1, 8, 4, 32) != frame_hash64(a2, 8, 4, 32));
       uint8_t p1[(8 * 4 + 8) * 4], p2[(8 * 4 + 8) * 4]; memset(p1, 7, sizeof p1); memset(p2, 7, sizeof p2); memset(p2 + 8 * 4, 0x55, 8); for (int r = 1; r < 4; r++) memset(p2 + r * 40 + 32, 0x55, 8);
       check("hash: bytes after the visible width of a row (stride padding) are not part of the picture", frame_hash64(p1, 8, 4, 40) == frame_hash64(p2, 8, 4, 40)); }
+    /* change series: grid, measures, thresholds, spacing, run clock, budget */
+    { enum { W = 640, H = 360 }; uint8_t *black = calloc((size_t)W * H, 4), *logo = calloc((size_t)W * H, 4), *lang = calloc((size_t)W * H, 4), *cur = calloc((size_t)W * H, 4), *prog = calloc((size_t)W * H, 4);
+      for (int i = 0; i < W * H; i++) { black[i * 4 + 3] = logo[i * 4 + 3] = lang[i * 4 + 3] = cur[i * 4 + 3] = prog[i * 4 + 3] = 255; }
+      for (int y = 150; y < 210; y++) for (int x = 300; x < 340; x++) memset(logo + ((size_t)y * W + x) * 4, 0xe0, 3);                    /* a small light logo on black */
+      for (int y = 40; y < 320; y++) for (int x = 150; x < 490; x++) memset(lang + ((size_t)y * W + x) * 4, 0x70, 3);                  /* a big grey window */
+      memcpy(cur, black, (size_t)W * H * 4); for (int y = 100; y < 112; y++) for (int x = 200; x < 208; x++) memset(cur + ((size_t)y * W + x) * 4, 0xff, 3);   /* a small mouse pointer */
+      memcpy(prog, logo, (size_t)W * H * 4); for (int y = 280; y < 284; y++) for (int x = 250; x < 250 + 40; x++) memset(prog + ((size_t)y * W + x) * 4, 0xc0, 3);   /* a thin progress bar growing */
+      uint8_t gb[CHG_CELLS], gl[CHG_CELLS], gw[CHG_CELLS], gc[CHG_CELLS], gp[CHG_CELLS], gb2[CHG_CELLS];
+      frame_grid(black, W, H, W * 4, gb); frame_grid(logo, W, H, W * 4, gl); frame_grid(lang, W, H, W * 4, gw); frame_grid(cur, W, H, W * 4, gc); frame_grid(prog, W, H, W * 4, gp); frame_grid(black, W, H, W * 4, gb2);
+      check("change: the same picture is never a change (MAD 0, no big cells)", frame_grid_mad_x100(gb, gb2) == 0 && frame_grid_big_cells(gb, gb2) == 0 && !frame_change_significant(gb, gb2));
+      check("change: logo -> black (the picture seen as a flash in the Apple logo sequence) is significant", frame_change_significant(gl, gb) && frame_change_significant(gb, gl));
+      check("change: logo -> big window (logo to language chooser) is significant", frame_change_significant(gl, gw) && frame_change_significant(gw, gl));
+      check("change: a small mouse pointer alone is not a change", !frame_change_significant(gb, gc));
+      check("change: a thin progress bar growing under the logo is not a change", !frame_change_significant(gl, gp));
+      { uint8_t pad[(W + 16) * 4 * H]; memset(pad, 0x33, sizeof pad); for (int y = 0; y < H; y++) memcpy(pad + (size_t)y * (W + 16) * 4, lang + (size_t)y * W * 4, W * 4); uint8_t gs[CHG_CELLS]; frame_grid(pad, W, H, (W + 16) * 4, gs);
+        check("change: a row stride with padding gives the same grid as the tight picture", memcmp(gs, gw, CHG_CELLS) == 0); }
+      free(black); free(logo); free(lang); free(cur); free(prog); }
+    check("change: spacing is 0.5 s for the first ten saves, 3 s up to 25, then 10 s", frame_chg_gap_ms(0) == 500 && frame_chg_gap_ms(9) == 500 && frame_chg_gap_ms(10) == 3000 && frame_chg_gap_ms(24) == 3000 && frame_chg_gap_ms(25) == 10000);
+    { const char *st = "1234 (a (b) c) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 5000 23 24";   /* field 22 = 5000; the command name holds spaces and parentheses */
+      check("run clock: /proc stat start time is read after the last parenthesis (5000 ticks at 100 Hz = 50 s)", frame_parse_start_s(st, 100) == 50.0);
+      check("run clock: a short or broken stat line gives -1", frame_parse_start_s("1 (x) S 1 2", 100) == -1 && frame_parse_start_s(NULL, 100) == -1 && frame_parse_start_s(st, 0) == -1); }
+    { uint8_t px2[8 * 4 * 4]; memset(px2, 0x40, sizeof px2); unsigned f0 = atomic_load(&frame_files); int q = -2, got = 0, refused = 0;
+      for (int i = 0; i < (int)CHG_MAX_FILES + 3; i++) { char t[40]; snprintf(t, sizeof t, "chg_%02d", i); q = frame_save_ex(t, t, px2, 8, 4, 32, 1); if (q == 0) { hv_vm_frames_flush(); q = frame_save_ex(t, t, px2, 8, 4, 32, 1); } if (q == 1) got++; else if (q == -1) refused++; }
+      hv_vm_frames_flush();
+      check("change: the change series has its own file budget (CHG_MAX_FILES) and then refuses for good", got == (int)CHG_MAX_FILES && refused == 3 && atomic_load(&frame_chg_files) == CHG_MAX_FILES);
+      check("change: its saves are not counted against the other series' file budget", atomic_load(&frame_files) == f0);
+      check("change: its byte budget is not over the bound", atomic_load(&frame_chg_bytes) <= CHG_MAX_BYTES); }
     printf(fails ? "G7FRAMES FAILED\n" : "G7FRAMES OK\n");
     return fails != 0;
 }

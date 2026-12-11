@@ -32,6 +32,8 @@ typedef struct HvAAudioApi {
     int32_t (*req_start)(AAudioStream *);
     int32_t (*req_stop)(AAudioStream *);
     int32_t (*close)(AAudioStream *);
+    int32_t (*get_channels)(AAudioStream *);
+    int32_t (*get_format)(AAudioStream *);
 } HvAAudioApi;
 
 enum { AA_OUTPUT = 0, AA_PERF_LOW_LATENCY = 12, AA_FMT_I16 = 1, AA_FMT_FLOAT = 2, AA_FMT_I32 = 4, AA_CONTINUE = 0 };
@@ -65,9 +67,12 @@ int32_t AAudioStreamBuilder_delete(AAudioStreamBuilder *);
 int32_t AAudioStream_requestStart(AAudioStream *);
 int32_t AAudioStream_requestStop(AAudioStream *);
 int32_t AAudioStream_close(AAudioStream *);
+int32_t AAudioStream_getChannelCount(AAudioStream *);
+int32_t AAudioStream_getFormat(AAudioStream *);
 static const HvAAudioApi g_real = {AAudio_createStreamBuilder, AAudioStreamBuilder_setDirection, AAudioStreamBuilder_setPerformanceMode, AAudioStreamBuilder_setSampleRate,
     AAudioStreamBuilder_setChannelCount, AAudioStreamBuilder_setFormat, AAudioStreamBuilder_setDataCallback, AAudioStreamBuilder_setErrorCallback,
-    AAudioStreamBuilder_openStream, AAudioStreamBuilder_delete, AAudioStream_requestStart, AAudioStream_requestStop, AAudioStream_close};
+    AAudioStreamBuilder_openStream, AAudioStreamBuilder_delete, AAudioStream_requestStart, AAudioStream_requestStop, AAudioStream_close,
+    AAudioStream_getChannelCount, AAudioStream_getFormat};
 #endif
 
 static const HvAAudioApi *api_get(void) {
@@ -110,6 +115,13 @@ static int start(void *opaque, unsigned channels, unsigned format, unsigned rate
         int32_t r = a->open(b, &g_stream);
         a->del_builder(b);
         if (r != 0 || !g_stream) { g_stream = NULL; fprintf(stderr, "hengevm: sound: AAudio refused %u ch, format %u, %u Hz (%d)\n", channels, format, rate_hz, (int)r); return -1; }
+        /* The data callback fills frames * g_frame_bytes: if the stream was opened with another channel count or sample format than asked for, that would write past
+           the buffer AAudio hands over (a different sample RATE is harmless: the framework converts). Refuse it instead; virtio_snd then drains by the clock. */
+        if (a->get_channels(g_stream) != (int32_t)channels || a->get_format(g_stream) != f) {
+            fprintf(stderr, "hengevm: sound: AAudio opened %d ch, format %d instead of %u ch, format %d; refused\n", (int)a->get_channels(g_stream), (int)a->get_format(g_stream), channels, (int)f);
+            close_stream(a);
+            return -1;
+        }
     }
     if (!g_started) {
         if (a->req_start(g_stream) != 0) { close_stream(a); return -1; }

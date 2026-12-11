@@ -29,7 +29,10 @@ static int32_t f_del(AAudioStreamBuilder *b) { (void)b; return 0; }
 static int32_t f_start(AAudioStream *s) { (void)s; n_start++; return 0; }
 static int32_t f_stop(AAudioStream *s) { (void)s; n_stop++; return 0; }
 static int32_t f_close(AAudioStream *s) { (void)s; n_close++; return 0; }
-static const HvAAudioApi fake = {f_create, f_dir, f_perf, f_rate, f_ch, f_fmt, f_dc, f_ec, f_open, f_del, f_start, f_stop, f_close};
+static int act_ch_delta, act_fmt_delta;
+static int32_t f_gch(AAudioStream *s) { (void)s; return last_ch + act_ch_delta; }
+static int32_t f_gfmt(AAudioStream *s) { (void)s; return last_fmt + act_fmt_delta; }
+static const HvAAudioApi fake = {f_create, f_dir, f_perf, f_rate, f_ch, f_fmt, f_dc, f_ec, f_open, f_del, f_start, f_stop, f_close, f_gch, f_gfmt};
 
 int main(void) {
     HvVirtioSnd d; memset(&d, 0, sizeof d);
@@ -79,6 +82,15 @@ int main(void) {
     d.backend.stop(&d);
     ecb(S, dud, -899);
     CHECK(d.backend.poll(&d) == 0 && n_open == o0 + 2, "poll: a stopped stream is never reopened");
+
+    /* the stream opened with another channel count or format than asked for: refused and closed (the callback would write past AAudio's buffer) */
+    d.backend.stop(&d);
+    int c0 = n_close; act_ch_delta = -1;
+    CHECK(d.backend.start(&d, 2, HV_VSND_FMT_S16, 44100) == -1 && n_close == c0 + 2, "stream opened with fewer channels: refused and closed (old one closed for the rate change, new one closed on refusal)");
+    act_ch_delta = 0; act_fmt_delta = 1;
+    CHECK(d.backend.start(&d, 2, HV_VSND_FMT_S16, 44100) == -1, "stream opened with another format: refused");
+    act_fmt_delta = 0;
+    CHECK(d.backend.start(&d, 2, HV_VSND_FMT_S16, 44100) == 0, "matching stream is accepted again");
     printf(fails ? "RESULT FAIL %d\n" : "RESULT pass\n", fails);
     return fails != 0;
 }

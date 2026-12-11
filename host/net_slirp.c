@@ -123,7 +123,7 @@ static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque) {
     if (len > MAX_FRAME) return (slirp_ssize_t)len;
     log_frame("rx", buf, (uint32_t)len);
     hv_net_status_frame(&g_status, 1, buf, (uint32_t)len);
-    if (push(&to_guest, buf, (uint32_t)len)) hv_machine_wake(machine);
+    if (!push(&to_guest, buf, (uint32_t)len)) HVNS_ADD(g_status.rx_qdrop); else hv_machine_wake(machine);
     return (slirp_ssize_t)len;
 }
 
@@ -260,10 +260,11 @@ static void dns_send(const uint8_t *frame, uint32_t len, int guest) {
         log_frame("rx dns", frame, len);
         hv_net_status_frame(&g_status, 1, frame, len);
         if (push(&to_guest, frame, len)) hv_machine_wake(machine);
+        else HVNS_ADD(g_status.rx_qdrop);
     } else if (push(&to_host, frame, len)) {
         char c = 0;
         (void)!write(wake_pipe[1], &c, 1);
-    }
+    } else HVNS_ADD(g_status.tx_qdrop);
 }
 
 /* CPU thread: the guest sent a frame. */
@@ -278,7 +279,7 @@ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
     if (push(&to_host, frame, len)) {
         char c = 0;
         (void)!write(wake_pipe[1], &c, 1);
-    }
+    } else HVNS_ADD(g_status.tx_qdrop);
 }
 
 void hv_net_poll(void) {

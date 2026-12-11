@@ -261,7 +261,7 @@ static void status_line(const char *tag) {
            ok ? (unsigned long long)st.cmds_dropped : 0ull, (unsigned long long)wc, (unsigned long long)wr, (unsigned long long)hv_net_tx_frames, (unsigned long long)hv_net_rx_frames,
            ok ? st.recovered : 0u, ok ? "" : " (stats lock not taken)");
     {   /* log only: the network stage line (dhcp/dns/tcp/tls as the host saw the frames). It was printed once at attach, before the guest sent anything, so no log could say whether DHCP/DNS ever happened. A separate line: the line above keeps its shape. */
-        char nl[640]; nl[0] = 0;
+        char nl[1024]; nl[0] = 0;
         if (hv_vm_net_status(nl, sizeof nl) > 0 && nl[0]) printf("ui_runner_vm_clone %s net: %s\n", tag, nl);
     }
     {   /* log only: the pointer-moved doorbell (+0x1220) and the words the display page held at the last one (x/y = -1: "no pointer"). A separate line: the line above keeps its shape. */

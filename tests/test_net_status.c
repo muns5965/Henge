@@ -73,6 +73,23 @@ int main(void) {
     { uint8_t j[20] = {0}; hv_net_status_frame(&s, 0, j, 20); hv_net_status_frame(&s, 1, f, 0); uint8_t a[60] = {0}; put16(a + 12, 0x0806); hv_net_status_frame(&s, 0, a, 60); CHECK(1, "short/ARP/zero-length frames ignored"); }
     /* 10. share route word */
     hv_net_status_reset(&s); s.share_route = 0; line(&s, l, sizeof l); CHECK(strstr(l, "share_route=failed") != NULL, "failed share route is reported, not hidden");
+    /* 11. RST split: frames FOR the guest (rx, RST and RST|ACK), frames the guest SENT (tx), and the first distinct connections */
+    {
+        HvNetStatus r; hv_net_status_reset(&r); char t2[300];
+        for (int i = 0; i < 6; i++) {   /* 6 distinct remote ports, the first three also repeated */
+            n = tcp(f, 443, 50000 + (unsigned)i, i % 2 ? 0x14 : 0x04, NULL, 0); f[26] = 17; f[27] = 253; f[28] = 1; f[29] = (uint8_t)i;
+            hv_net_status_frame(&r, 1, f, n);
+            if (i < 3) hv_net_status_frame(&r, 1, f, n);
+        }
+        n = tcp(f, 50000, 443, 0x04, NULL, 0); hv_net_status_frame(&r, 0, f, n);
+        n = tcp(f, 443, 50000, 0x10, NULL, 0); hv_net_status_frame(&r, 1, f, n);   /* plain ACK: not an RST */
+        hv_net_rst_text(&r, t2, sizeof t2);
+        CHECK(r.tcp_rst == 9 && r.tcp_rst_ack == 4 && r.tcp_rst_tx == 1, "rst counters: rx=9 (per frame), rx|ACK=4, guest-sent=1, plain ACK not counted: %s", t2);
+        CHECK(strstr(t2, "rst_top=17.253.1.0:443/50000*2,17.253.1.1:443/50001*2,17.253.1.2:443/50002*2,17.253.1.3:443/50003*1") != NULL, "rst_top keeps the first 4 distinct connections with per-connection counts, the 5th/6th are not stored: %s", t2);
+        HvNetStatus z; hv_net_status_reset(&z); hv_net_rst_text(&z, t2, sizeof t2);
+        CHECK(strstr(t2, "rst_top=none") && strstr(t2, "rx_qdrop=0 tx_qdrop=0"), "no RST: rst_top=none: %s", t2);
+        line(&r, l, sizeof l); CHECK(strstr(l, "tcp_rst=9 ") && strstr(l, " rst_rx=9 ") && strstr(l, "rst_top=17.253.1.0"), "status line carries the split");
+    }
     printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

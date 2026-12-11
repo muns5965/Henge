@@ -954,7 +954,7 @@ int hv_vm_create(const HvVmConfig *c, char *err, size_t errlen) {
         } else if (hv_net_state() != HV_NET_ATTACH_OK) hv_net_status_set(HV_NET_ATTACH_FAILED, "attach_returned_ok_but_state_not_ok");   /* never trust a 0 the status does not back */
         else net_on = 1;
     }
-    { char nl[640]; hv_net_status_line_get(nl, sizeof nl); fprintf(stderr, "%s\n", nl); fflush(stderr); }
+    { char nl[1024]; hv_net_status_line_get(nl, sizeof nl); fprintf(stderr, "%s\n", nl); fflush(stderr); }
     if (board.snd && !c->no_sound) hv_audio_attach(board.snd);
     board.poll = board_poll;
     if (board.vusb && (getenv("HV_VUSB_PROBE") || c->usb_probe_on_normal_boot)) hv_usb_probe_start(board.vusb);

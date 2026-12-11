@@ -3270,3 +3270,5 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 제품(henge 60e3ad8c): DNS 프록시 시작·정지 이식(정지 시 새 조회 거절, 진행 중 조회 응답 차단, 최대 1.5초 대기; 원본의 무한 대기와 다름). hv_net_attach 시작 / hv_net_detach 정지. 호스트 시험(일반·ASan·TSan, 오류 주입 4종 검출) 통과. Android NDK 빌드·Apple 백엔드 컴파일·기기 미확인.
 - 제품(lagfx 87ef84f, 문서 1cc74c6): 렌더 태그 165/166 — 버퍼·오프셋은 125/126과 같게 적용, 게스트가 보낸 stride를 draw 시점에 파이프라인 stride와 비교·집계(g7-gpu-vbstride), 잘못된 레코드 거절. 동적 stride 적용은 미구현이며 게스트에 광고하지 않음(Y700 실행에서 이 태그가 온 적 없음). 154(multiview·amplification_id 매핑 필요), 컴퓨트 205/209/210/217/218(정답 레이아웃 근거 없음, 205/217/218)은 문서화만. 호스트 전체 337/22/0/6(-O0), 오류 주입(125가 stride를 남김) 검출.
 - lagfx 고정 SHA: 1cc74c6a2579f2fed0df9ac0a0f16b08df716ee0.
+
+432. (2026-12-11, Agent 2 통합) docs/audit/ANDROID_FEATURES.md B-001..B-021 표를 존재/호스트 시험/CI/기기 열로 근거와 함께 다시 씀. 게임패드(B-021)는 소스 전수 검색에서 코드 없음 → docs/audit/ANDROID_GAMEPAD_DESIGN.md에 선택지 A/B/C와 비용을 적고 구현하지 않음(제품 결정 필요). 명시적 Recovery(B-003)는 근거 NVRAM 변수가 없어 구현하지 않음(필요 자료 기재). 제품 코드 변경 없음 → APK 재빌드 불필요. 검사: 시험 플래그 검사 OK, 실행 액티비티 소스 규칙 OK, 자바 시험 ALL PASS. CI 48680307844/48680356585는 확인 시점에 진행 중.

@@ -8,16 +8,33 @@
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <pthread.h>
+
+/* A condition variable that pthread_cond_timedwait_relative_np waits on: Apple's relative wait needs nothing special. */
+static inline int hv_cond_init_relative(pthread_cond_t *cv) { return pthread_cond_init(cv, NULL); }
 #else
 #include <pthread.h>
 #include <stdint.h>
 #include <time.h>
 
+/* A condition variable that pthread_cond_timedwait_relative_np (below) waits on must be made with this: it runs on the monotonic clock, as the wait does.
+   A plain condition variable runs on the wall clock, which Android steps (network time, the user): a step back during a short wait made the waiting thread sleep for
+   as long as the step (a guest CPU in WFI whose nobody-signals timer then lagged by that long). */
+static inline int hv_cond_init_relative(pthread_cond_t *cv) {
+    pthread_condattr_t attr;
+    int r = pthread_condattr_init(&attr);
+    if (r) return r;
+    r = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    if (!r) r = pthread_cond_init(cv, &attr);
+    pthread_condattr_destroy(&attr);
+    return r;
+}
+
 /* Wait on a condition variable for a time from now (Apple's relative form).
-   The wait is made absolute against the clock a plain condition variable uses. */
+   The wait is made absolute against the monotonic clock, which the condition variable must have been made for (hv_cond_init_relative). */
 static inline int pthread_cond_timedwait_relative_np(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *rel) {
     struct timespec abs;
-    clock_gettime(CLOCK_REALTIME, &abs);
+    clock_gettime(CLOCK_MONOTONIC, &abs);
     abs.tv_sec += rel->tv_sec;
     abs.tv_nsec += rel->tv_nsec;
     if (abs.tv_nsec >= 1000000000L) {

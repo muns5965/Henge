@@ -130,7 +130,7 @@ static int init_rest(HvMachine *m) {
             if (!p->stash[k].slot || !p->stash[k].ent) return -1;
         }
         pthread_mutex_init(&p->wake_mu, NULL);
-        pthread_cond_init(&p->wake_cv, NULL);
+        hv_cond_init_relative(&p->wake_cv); /* waited on with pthread_cond_timedwait_relative_np (core/dispatch.c wait_for_interrupt) */
         pthread_mutex_init(&p->req_mu, NULL);
     }
     HV_STAGE("cpu_tables");

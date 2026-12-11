@@ -101,6 +101,13 @@ $(B)/test_emitfail: tests/test_emitfail.c core/emitfail.h | $(B)
 test-emitfail: $(B)/test_emitfail
 	$(B)/test_emitfail
 
+# The relative timed wait of a guest CPU in WFI (host/platform.h): its condition variable and its clock must match.
+$(B)/test_wait_clock: tests/test_wait_clock.c host/platform.h | $(B)
+	$(CC) $(CFLAGS) tests/test_wait_clock.c -o $@ -lpthread
+test-wait-clock: $(B)/test_wait_clock
+	$(B)/test_wait_clock
+.PHONY: test-wait-clock
+
 test: all
 	@ulimit -s 65520; for t in $(TESTS); do echo "== $$t"; $$t || exit 1; done # a test keeps a whole HvCpu (2 MB of TLB and more) on its stack
 

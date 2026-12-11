@@ -19,7 +19,8 @@
 
 typedef enum { HV_NET_OFF = 0, HV_NET_REQUESTED = 1, HV_NET_ATTACH_OK = 2, HV_NET_ATTACH_FAILED = 3 } HvNetState;
 
-#define HVNS_RST_TOP 4
+#define HVNS_RST_TOP 4      /* connections printed */
+#define HVNS_RST_TRACK 64   /* connections tracked: the first 64 distinct ones that got an RST (bounded, 1 KiB) */
 typedef struct HvNetStatus {
     int state;                       /* HvNetState, relaxed atomics */
     char reason[96];                 /* why OFF / FAILED (written before state, read after it) */
@@ -30,7 +31,10 @@ typedef struct HvNetStatus {
     uint64_t tcp_rst_tx;             /* RST frames the guest SENT (dir 0); tcp_rst above is only the frames FOR the guest (dir 1) */
     uint64_t tcp_rst_ack;            /* of tcp_rst: how many carried ACK too (libslirp's reset of a closed/unknown connection is RST|ACK) */
     uint64_t rx_qdrop, tx_qdrop;     /* frames libslirp/the DNS proxy produced for the guest (rx) or the guest sent (tx) that did not fit the 512-slot queue: dropped, never delivered */
-    uint64_t rst_key[HVNS_RST_TOP], rst_cnt[HVNS_RST_TOP];   /* first HVNS_RST_TOP distinct connections (remote ip, remote port, guest port) that got an RST, and how many each */
+    uint64_t rst_key[HVNS_RST_TRACK], rst_cnt[HVNS_RST_TRACK];   /* the first HVNS_RST_TRACK distinct connections (remote ip, remote port, guest port) that got an RST, and how many RST frames each */
+    uint64_t rst_untracked;          /* RST frames for connections beyond the HVNS_RST_TRACK tracked ones (a table full of other connections): rx total = tracked sum + this */
+    uint64_t rx_dev_drop;            /* virtio-net rx_dropped as last sampled by hv_net_poll: frames the guest's posted receive buffer was too small for (dropped after being counted as delivered) */
+    uint64_t rx_nobuf;               /* hv_net_poll rounds that found a frame waiting but no receive buffer posted by the guest (the frame stays queued; a long run of these = guest RX starved) */
     int share_route;                 /* -1 not asked, 1 route added, 0 asked but failed (non-fatal: a log line says so) */
 } HvNetStatus;
 
@@ -92,14 +96,17 @@ static inline void hv_net_status_frame(HvNetStatus *s, int dir, const uint8_t *f
         else if (dir == 1 && (fl & 0x12) == 0x12) HVNS_ADD(s->tcp_synack);
         else if (dir == 1 && (fl & 0x04)) {
             HVNS_ADD(s->tcp_rst); if (fl & 0x10) HVNS_ADD(s->tcp_rst_ack);
-            /* key = remote ip (the frame's source) | remote port | guest port; first HVNS_RST_TOP distinct connections only, claimed with a compare-exchange (bounded, no allocation, no lock) */
+            /* key = remote ip (the frame's source) | remote port | guest port. The first HVNS_RST_TRACK distinct connections are tracked (compare-exchange claim, bounded, no allocation, no lock);
+               later ones are only added to rst_untracked, so a mass of RSTs outside the table is visible as such. */
             uint64_t key = (uint64_t)f[26] << 56 | (uint64_t)f[27] << 48 | (uint64_t)f[28] << 40 | (uint64_t)f[29] << 32 | (uint64_t)hvns_r16(l4) << 16 | hvns_r16(l4 + 2);
-            for (int i = 0; i < HVNS_RST_TOP; i++) {
+            int hit = 0;
+            for (int i = 0; i < HVNS_RST_TRACK && !hit; i++) {
                 uint64_t cur = __atomic_load_n(&s->rst_key[i], __ATOMIC_RELAXED), zero = 0;
                 if (cur == 0 && __atomic_compare_exchange_n(&s->rst_key[i], &zero, key, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) cur = key;
                 else if (cur == 0) cur = __atomic_load_n(&s->rst_key[i], __ATOMIC_RELAXED);
-                if (cur == key) { HVNS_ADD(s->rst_cnt[i]); break; }
+                if (cur == key) { HVNS_ADD(s->rst_cnt[i]); hit = 1; }
             }
+            if (!hit) HVNS_ADD(s->rst_untracked);
         }
         else if (dir == 0 && (fl & 0x04)) HVNS_ADD(s->tcp_rst_tx);
         if (off >= 20 && l4n >= off + 6) {   /* TLS record header + handshake type */
@@ -132,26 +139,37 @@ static inline const char *hv_net_evidence(const HvNetStatus *s) {
     return "none";
 }
 
-/* "rst_rx=N rst_rx_ack=N rst_tx=N rx_qdrop=N tx_qdrop=N rst_top=ip:rport/gport*count,..." (or "none"): the split the plain tcp_rst count lacks. rst_rx = per-FRAME count of RSTs for the guest, so one dead
-   connection the guest keeps talking to counts many times; rst_top shows whether it is a few connections or many. */
+/* "rst_rx=N rst_rx_ack=N rst_tx=N rx_qdrop=N tx_qdrop=N rx_dev_drop=N rx_nobuf=N rst_conns=N rst_untracked=N rst_top=ip:rport/gport*count,..." (or "none"): the split the plain tcp_rst count lacks.
+   rst_rx = per-FRAME count of RSTs for the guest, so one dead connection the guest keeps talking to counts many times. rst_conns = distinct connections that got an RST (saturates at HVNS_RST_TRACK, printed
+   with a "+"); rst_untracked = RST frames of connections that did not fit the table; rst_top = the HVNS_RST_TOP tracked connections with the MOST RST frames (chosen among the first HVNS_RST_TRACK seen). */
 static inline int hv_net_rst_text(const HvNetStatus *s, char *buf, size_t cap) {
-    int n = snprintf(buf, cap, "rst_rx=%llu rst_rx_ack=%llu rst_tx=%llu rx_qdrop=%llu tx_qdrop=%llu rst_top=", (unsigned long long)HVNS_GET(s->tcp_rst), (unsigned long long)HVNS_GET(s->tcp_rst_ack),
-                     (unsigned long long)HVNS_GET(s->tcp_rst_tx), (unsigned long long)HVNS_GET(s->rx_qdrop), (unsigned long long)HVNS_GET(s->tx_qdrop));
-    int any = 0;
-    for (int i = 0; i < HVNS_RST_TOP && n > 0 && (size_t)n < cap; i++) {
-        uint64_t k = HVNS_GET(s->rst_key[i]); if (!k) continue;
-        n += snprintf(buf + n, cap - (size_t)n, "%s%u.%u.%u.%u:%u/%u*%llu", any ? "," : "", (unsigned)(k >> 56) & 255, (unsigned)(k >> 48) & 255, (unsigned)(k >> 40) & 255, (unsigned)(k >> 32) & 255,
-                      (unsigned)(k >> 16) & 0xffff, (unsigned)k & 0xffff, (unsigned long long)HVNS_GET(s->rst_cnt[i]));
-        any = 1;
+    int used = 0, order[HVNS_RST_TOP], no = 0;
+    for (int i = 0; i < HVNS_RST_TRACK; i++) {
+        if (!HVNS_GET(s->rst_key[i])) continue;
+        used++;
+        uint64_t c = HVNS_GET(s->rst_cnt[i]); int p = no < HVNS_RST_TOP ? no : HVNS_RST_TOP;
+        if (no == HVNS_RST_TOP && c <= HVNS_GET(s->rst_cnt[order[HVNS_RST_TOP - 1]])) continue;
+        if (no < HVNS_RST_TOP) no++;
+        p = no - 1;
+        while (p > 0 && HVNS_GET(s->rst_cnt[order[p - 1]]) < c) { order[p] = order[p - 1]; p--; }
+        order[p] = i;
     }
-    if (!any && n > 0 && (size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, "none");
+    int n = snprintf(buf, cap, "rst_rx=%llu rst_rx_ack=%llu rst_tx=%llu rx_qdrop=%llu tx_qdrop=%llu rx_dev_drop=%llu rx_nobuf=%llu rst_conns=%d%s rst_untracked=%llu rst_top=", (unsigned long long)HVNS_GET(s->tcp_rst),
+                     (unsigned long long)HVNS_GET(s->tcp_rst_ack), (unsigned long long)HVNS_GET(s->tcp_rst_tx), (unsigned long long)HVNS_GET(s->rx_qdrop), (unsigned long long)HVNS_GET(s->tx_qdrop),
+                     (unsigned long long)HVNS_GET(s->rx_dev_drop), (unsigned long long)HVNS_GET(s->rx_nobuf), used, used >= HVNS_RST_TRACK ? "+" : "", (unsigned long long)HVNS_GET(s->rst_untracked));
+    for (int j = 0; j < no && n > 0 && (size_t)n < cap; j++) {
+        int i = order[j]; uint64_t k = HVNS_GET(s->rst_key[i]);
+        n += snprintf(buf + n, cap - (size_t)n, "%s%u.%u.%u.%u:%u/%u*%llu", j ? "," : "", (unsigned)(k >> 56) & 255, (unsigned)(k >> 48) & 255, (unsigned)(k >> 40) & 255, (unsigned)(k >> 32) & 255,
+                      (unsigned)(k >> 16) & 0xffff, (unsigned)k & 0xffff, (unsigned long long)HVNS_GET(s->rst_cnt[i]));
+    }
+    if (!no && n > 0 && (size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, "none");
     return n;
 }
 
 /* One log line, "g7-net-status: key=value ...", no spaces inside a value. Returns the length (like snprintf, truncated to cap). */
 static inline int hv_net_status_line(const HvNetStatus *s, char *buf, size_t cap) {
     int st = __atomic_load_n(&s->state, __ATOMIC_ACQUIRE);
-    char rt[200]; hv_net_rst_text(s, rt, sizeof rt);
+    char rt[400]; hv_net_rst_text(s, rt, sizeof rt);
     return snprintf(buf, cap, "g7-net-status: state=%s reason=%s dhcp=%s dns=%s tcp=%s tls=%s evidence=%s dns_q=%llu dns_ok=%llu tcp_syn=%llu tcp_synack=%llu tcp_rst=%llu tls_ch=%llu tls_sh=%llu share_route=%s %s "
                     "(host view of frames at the virtio-net boundary; a successful attach only means libslirp started, not that the network works; tls completion is never claimed)",
                     hv_net_state_name(st), s->reason[0] ? s->reason : "none", hv_net_stage_dhcp(s), hv_net_stage_dns(s), hv_net_stage_tcp(s), hv_net_stage_tls(s), hv_net_evidence(s),

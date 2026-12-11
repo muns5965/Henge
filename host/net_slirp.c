@@ -290,7 +290,8 @@ void hv_net_poll(void) {
         if (to_guest.head != to_guest.tail) f = to_guest.f[to_guest.head % QUEUE];
         pthread_mutex_unlock(&to_guest.mu);
         if (!f.data) return;
-        if (!hv_virtio_net_receive(net, f.data, f.len)) return; /* no buffer posted yet: try again later */
+        if (!hv_virtio_net_receive(net, f.data, f.len)) { HVNS_ADD(g_status.rx_nobuf); return; } /* no buffer posted yet: try again later (counted: a long run = guest RX starved) */
+        __atomic_store_n(&g_status.rx_dev_drop, net->rx_dropped, __ATOMIC_RELAXED);   /* too-small-buffer drops: a plain read of the device's own counter */
         __atomic_fetch_add(&hv_net_rx_frames, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&hv_net_rx_bytes, f.len, __ATOMIC_RELAXED);
         pthread_mutex_lock(&to_guest.mu);

@@ -85,10 +85,24 @@ int main(void) {
         n = tcp(f, 443, 50000, 0x10, NULL, 0); hv_net_status_frame(&r, 1, f, n);   /* plain ACK: not an RST */
         hv_net_rst_text(&r, t2, sizeof t2);
         CHECK(r.tcp_rst == 9 && r.tcp_rst_ack == 4 && r.tcp_rst_tx == 1, "rst counters: rx=9 (per frame), rx|ACK=4, guest-sent=1, plain ACK not counted: %s", t2);
-        CHECK(strstr(t2, "rst_top=17.253.1.0:443/50000*2,17.253.1.1:443/50001*2,17.253.1.2:443/50002*2,17.253.1.3:443/50003*1") != NULL, "rst_top keeps the first 4 distinct connections with per-connection counts, the 5th/6th are not stored: %s", t2);
+        CHECK(strstr(t2, "rst_conns=6 rst_untracked=0 rst_top=17.253.1.0:443/50000*2,17.253.1.1:443/50001*2,17.253.1.2:443/50002*2,17.253.1.3:443/50003*1") != NULL, "rst_top = the 4 tracked connections with the most RST frames (ties keep first-seen order), 6 distinct seen: %s", t2);
         HvNetStatus z; hv_net_status_reset(&z); hv_net_rst_text(&z, t2, sizeof t2);
-        CHECK(strstr(t2, "rst_top=none") && strstr(t2, "rx_qdrop=0 tx_qdrop=0"), "no RST: rst_top=none: %s", t2);
+        CHECK(strstr(t2, "rst_top=none") && strstr(t2, "rx_qdrop=0 tx_qdrop=0 rx_dev_drop=0 rx_nobuf=0 rst_conns=0 rst_untracked=0"), "no RST: rst_top=none: %s", t2);
         line(&r, l, sizeof l); CHECK(strstr(l, "tcp_rst=9 ") && strstr(l, " rst_rx=9 ") && strstr(l, "rst_top=17.253.1.0"), "status line carries the split");
+    }
+    /* 12. a mass of RSTs: one late connection with a huge count beats the early ones in rst_top; connections beyond the table are counted as untracked, conns saturates with "+" */
+    {
+        HvNetStatus m; hv_net_status_reset(&m); char t3[500]; uint8_t g[80]; uint32_t k;
+        for (unsigned i = 0; i < HVNS_RST_TRACK + 10; i++) { k = tcp(g, 443, 40000 + i, 0x04, NULL, 0); g[26] = 9; g[27] = 9; g[28] = 9; g[29] = 9; hv_net_status_frame(&m, 1, g, k); }
+        k = tcp(g, 443, 40000 + 20, 0x04, NULL, 0); g[26] = 9; g[27] = 9; g[28] = 9; g[29] = 9; for (int i = 0; i < 1000; i++) hv_net_status_frame(&m, 1, g, k);   /* tracked connection #20: 1001 frames */
+        k = tcp(g, 443, 40000 + HVNS_RST_TRACK + 3, 0x04, NULL, 0); g[26] = 9; g[27] = 9; g[28] = 9; g[29] = 9; for (int i = 0; i < 50; i++) hv_net_status_frame(&m, 1, g, k);   /* beyond the table */
+        hv_net_rst_text(&m, t3, sizeof t3);
+        CHECK(m.tcp_rst == HVNS_RST_TRACK + 10 + 1000 + 50, "mass: every RST frame counted: %llu", (unsigned long long)m.tcp_rst);
+        CHECK(strstr(t3, "rst_conns=64+ ") && strstr(t3, "rst_untracked=60 ") && strstr(t3, "rst_top=9.9.9.9:443/40020*1001,") != NULL, "mass: 64+ tracked, 10+50 untracked (the beyond-table connection is not tracked), the hot connection leads rst_top: %s", t3);
+        uint64_t sum = m.rst_untracked; for (int i = 0; i < HVNS_RST_TRACK; i++) sum += m.rst_cnt[i];
+        CHECK(sum == m.tcp_rst, "mass: tracked sum + untracked == rst_rx");
+        m.rx_dev_drop = 7; m.rx_nobuf = 9; hv_net_rst_text(&m, t3, sizeof t3); CHECK(strstr(t3, "rx_dev_drop=7 rx_nobuf=9"), "device drop / no-buffer counters are printed");
+        line(&m, l, sizeof l); CHECK(strlen(l) < 1000, "status line fits the 1024-byte buffers: %zu", strlen(l));
     }
     printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;

@@ -96,6 +96,32 @@ public final class RomPrepTest {
             check(!w3.isAlive() && res3[0] == null && flag[0], "interrupt while waiting returns null and keeps the interrupt flag");
         } finally { RomPrep.LOCK.unlock(); }
 
+
+        // download(): a local server answers a Range request; the file gets exactly len bytes, cancel mid-stream ends it early
+        com.sun.net.httpserver.HttpServer srv = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        final java.util.concurrent.atomic.AtomicInteger sent = new java.util.concurrent.atomic.AtomicInteger();
+        srv.createContext("/ok", ex -> { byte[] b = new byte[100000]; ex.sendResponseHeaders(206, b.length); ex.getResponseBody().write(b); ex.close(); });
+        srv.createContext("/short", ex -> { byte[] b = new byte[10]; ex.sendResponseHeaders(206, b.length); ex.getResponseBody().write(b); ex.close(); });
+        srv.createContext("/200", ex -> { ex.sendResponseHeaders(200, 0); ex.close(); });
+        srv.createContext("/slow", ex -> { ex.sendResponseHeaders(206, 1000000); java.io.OutputStream o = ex.getResponseBody();
+            try { for (int i = 0; i < 100; i++) { o.write(new byte[10000]); o.flush(); sent.incrementAndGet(); Thread.sleep(50); } } catch (Exception e) { } ex.close(); });
+        srv.start();
+        try {
+            String base = "http://127.0.0.1:" + srv.getAddress().getPort();
+            File dl = new File(d, "dl.bin");
+            check(RomPrep.download(base + "/ok", 0, 100000, dl, null) == null && dl.length() == 100000, "download: exact length -> success");
+            String sh = RomPrep.download(base + "/short", 0, 100000, dl, null);
+            check(sh != null && sh != RomPrep.CANCELLED && sh.contains("받은 바이트"), "download: short body -> failure text");
+            String st = RomPrep.download(base + "/200", 0, 100000, dl, null);
+            check(st != null && st.contains("200"), "download: HTTP 200 -> failure text");
+            AtomicBoolean cx = new AtomicBoolean(false);
+            final String[] r = {"unset"};
+            Thread t = new Thread(() -> r[0] = RomPrep.download(base + "/slow", 0, 1000000, dl, cx));
+            t.start(); Thread.sleep(300); cx.set(true); t.join(5000);
+            check(!t.isAlive() && r[0] == RomPrep.CANCELLED && sent.get() < 90, "download: cancel mid-stream ends it early (chunks sent " + sent.get() + ")");
+            check(RomPrep.download(base + "/ok", 0, 100000, dl, new AtomicBoolean(true)) == RomPrep.CANCELLED, "download: cancel already set -> CANCELLED");
+        } finally { srv.stop(0); }
+
         System.out.println(fails == 0 ? "ALL PASS" : "FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

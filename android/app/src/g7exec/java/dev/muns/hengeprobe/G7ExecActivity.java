@@ -367,7 +367,7 @@ public class G7ExecActivity extends Activity {
             prepBtn.setOnClickListener(v -> confirmPrep());
             autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 실행"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
             autoBootBtn.setOnClickListener(v -> chooseBootMode());
-            prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); prepStop.setEnabled(false); });
+            prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); java.util.concurrent.atomic.AtomicBoolean rc = prepRomCancel; if (rc != null) rc.set(true); prepStop.setEnabled(false); });
             adv = new LinearLayout(this); adv.setOrientation(LinearLayout.VERTICAL); adv.setVisibility(View.GONE);
             java.util.List<View> keep = java.util.Arrays.asList(titleV, status, cloneBar, consent, start, cancel);
             java.util.List<View> move = new ArrayList<>();
@@ -2885,6 +2885,8 @@ public class G7ExecActivity extends Activity {
         runOnUiThread(() -> { if (!t.equals(prepShown)) { prepShown = t; prepText.setText(t); } });
     }
 
+    private volatile java.util.concurrent.atomic.AtomicBoolean prepRomCancel;   // set by the stop button while the ROM is prepared
+
     private void runPrep(final boolean needEcid, final boolean needRom, final boolean needIpsw) {
         if (prepRunning) return;
         prepRunning = true; prepCancel = false;
@@ -2903,8 +2905,13 @@ public class G7ExecActivity extends Activity {
             if (!fail && needRom) {
                 prepShow(done + "▶ ROM 받는 중…");
                 StringBuilder acc = new StringBuilder();
-                File rom = RomPrep.ensure(filesDir, cacheDir, nativeDir, acc);
-                done.append(rom != null ? "✔ ROM 준비됨\n" : "✖ ROM 준비 실패\n" + acc + "\n");
+                final java.util.concurrent.atomic.AtomicBoolean romCancel = new java.util.concurrent.atomic.AtomicBoolean(prepCancel);
+                prepRomCancel = romCancel;
+                runOnUiThread(() -> prepStop.setEnabled(true));
+                File rom;
+                try { rom = RomPrep.ensure(filesDir, cacheDir, nativeDir, acc, romCancel); }
+                finally { prepRomCancel = null; runOnUiThread(() -> prepStop.setEnabled(false)); }
+                done.append(rom != null ? "✔ ROM 준비됨\n" : romCancel.get() ? "• ROM: 중단했습니다. 다시 누르면 처음부터 받습니다.\n" : "✖ ROM 준비 실패\n" + acc + "\n");
                 fail = rom == null;
             }
             if (!fail && needIpsw && !prepCancel) {

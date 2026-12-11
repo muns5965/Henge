@@ -42,6 +42,43 @@ final class RomPrep {
         }
     }
 
+    /** Returned by download() (compared by identity) when cancel ended it. */
+    static final String CANCELLED = new String("cancelled");
+
+    /**
+     * One HTTP Range request for len bytes at off into file. null = got exactly len bytes; CANCELLED = cancel was set (checked between
+     * 64 KiB chunks, so a stalled read still ends at the 30 s read timeout); else the failure text. A SecurityException propagates.
+     */
+    static String download(String url, long off, int len, File file, java.util.concurrent.atomic.AtomicBoolean cancel) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("Range", "bytes=" + off + "-" + (off + len - 1));
+            int status = c.getResponseCode();
+            if (status != 206) return "HTTP 상태 " + status + " (206 아님: Range 요청이 받아들여지지 않음)";
+            long total = 0;
+            try (java.io.InputStream in = c.getInputStream(); java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    total += n;
+                    if (cancel != null && cancel.get()) return CANCELLED;
+                }
+            }
+            if (cancel != null && cancel.get()) return CANCELLED;
+            return total != len ? "받은 바이트 " + total + " (기대 " + len + ")" : null;
+        } catch (SecurityException e) {
+            throw e;
+        } catch (Exception e) {
+            return "네트워크 오류: " + e;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     private static File ensureLocked(File filesDir, File cacheDir, File nativeLibDir, StringBuilder acc, java.util.concurrent.atomic.AtomicBoolean cancel) {
         File dir = new File(filesDir, "vm");
         dir.mkdirs();
@@ -59,36 +96,14 @@ final class RomPrep {
         boolean got = false;
         for (int attempt = 1; attempt <= 3 && !got; attempt++) {
             if (cancel != null && cancel.get()) { acc.append("ROM: 취소됨.\n"); block.delete(); return null; }
-            java.net.HttpURLConnection c = null;
             try {
-                c = (java.net.HttpURLConnection) new java.net.URL(ROM_URL).openConnection();
-                c.setConnectTimeout(20000);
-                c.setReadTimeout(30000);
-                c.setRequestProperty("Range", "bytes=" + ROM_BLOCK_OFFSET + "-" + (ROM_BLOCK_OFFSET + ROM_BLOCK_LENGTH - 1));
-                int status = c.getResponseCode();
-                if (status != 206) {
-                    failure = "HTTP 상태 " + status + " (206 아님: Range 요청이 받아들여지지 않음)";
-                } else {
-                    long total = 0;
-                    try (java.io.InputStream in = c.getInputStream(); java.io.FileOutputStream out = new java.io.FileOutputStream(block)) {
-                        byte[] buf = new byte[65536];
-                        int n;
-                        while ((n = in.read(buf)) > 0) {
-                            out.write(buf, 0, n);
-                            total += n;
-                        }
-                    }
-                    if (total != ROM_BLOCK_LENGTH) failure = "받은 바이트 " + total + " (기대 " + ROM_BLOCK_LENGTH + ")";
-                    else got = true;
-                }
+                failure = download(ROM_URL, ROM_BLOCK_OFFSET, ROM_BLOCK_LENGTH, block, cancel);
             } catch (SecurityException e) {
                 acc.append("ROM 다운로드 중단: 앱에 네트워크 권한(INTERNET)이 없습니다 (재시도하지 않음): ").append(e).append('\n');
                 return null;
-            } catch (Exception e) {
-                failure = "네트워크 오류: " + e;
-            } finally {
-                if (c != null) c.disconnect();
             }
+            if (failure == null) got = true;
+            else if (failure == CANCELLED) { acc.append("ROM: 취소됨 (다운로드 중).\n"); block.delete(); return null; }
             if (!got) {
                 acc.append("ROM 다운로드 ").append(attempt).append("/3 실패: ").append(failure).append('\n');
                 try { Thread.sleep(attempt * 1000L); } catch (InterruptedException e) {

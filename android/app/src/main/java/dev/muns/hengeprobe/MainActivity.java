@@ -105,6 +105,8 @@ public class MainActivity extends Activity {
     private volatile boolean dlDialogOpen;   // the confirmation dialog is up (or its status read is running): no second dialog, no delete meanwhile
     private volatile boolean dlWatching;     // watching a download that another process (earlier tap, other window) is already running
     private Button dlStopButton;
+    private Button romStopButton;                                   // enabled only while the ROM is being prepared (RomPrep.ensure)
+    private volatile java.util.concurrent.atomic.AtomicBoolean romCancel;
     private ScrollView pageScroll;
 
     @Override
@@ -427,6 +429,11 @@ public class MainActivity extends Activity {
         dlStopButton.setEnabled(false);
         dlStopButton.setOnClickListener(v -> { IpswDownload d = ipswDl; if (d != null) { d.cancel(); Toast.makeText(this, "중단 요청함", Toast.LENGTH_SHORT).show(); } });
         root.addView(dlStopButton);
+        romStopButton = new Button(this);
+        romStopButton.setText("ROM 준비 중단");
+        romStopButton.setEnabled(false);
+        romStopButton.setOnClickListener(v -> { java.util.concurrent.atomic.AtomicBoolean c = romCancel; if (c != null) { c.set(true); Toast.makeText(this, "중단 요청함", Toast.LENGTH_SHORT).show(); } });
+        root.addView(romStopButton);
         final Button dlStatusButton = new Button(this);
         dlStatusButton.setText("IPSW 다운로드 상태 보기");
         dlStatusButton.setOnClickListener(v -> showIpswStatus());
@@ -1335,7 +1342,15 @@ public class MainActivity extends Activity {
      * libromextract.so. Each failure has its own message in acc. Returns null on failure.
      */
     private File ensureRom(StringBuilder acc) {
-        return RomPrep.ensure(getFilesDir(), getCacheDir(), new File(getApplicationInfo().nativeLibraryDir), acc);
+        final java.util.concurrent.atomic.AtomicBoolean cancel = new java.util.concurrent.atomic.AtomicBoolean(false);
+        romCancel = cancel;
+        runOnUiThread(() -> { if (romStopButton != null) romStopButton.setEnabled(true); });
+        try {
+            return RomPrep.ensure(getFilesDir(), getCacheDir(), new File(getApplicationInfo().nativeLibraryDir), acc, cancel);
+        } finally {
+            romCancel = null;
+            runOnUiThread(() -> { if (romStopButton != null) romStopButton.setEnabled(false); });
+        }
     }
 
     private static byte[] readAll(java.io.InputStream in) throws IOException {

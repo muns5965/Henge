@@ -87,3 +87,51 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | c20420ac | 복원 ramdisk를 IPSW에서 스트리밍 | fork에 이미 이식 | 22d527d6, `irecv_send_recovery_stream`, `img4_build_envelope` 존재 |
 | 71310221 | 코드 변경 시 해당 페이지의 chain만 해제(페이지별 목록) | fork에 동등 구현 | 시험 cherry-pick에서 `xhead`/`slot_xnext` 페이지별 목록이 이미 있어 충돌만 발생, 버림 |
 | a47f5e11 | chain 시 모든 CPU 대기 없이 icache 라인만 무효화 | 이식 보류 | 다른 CPU의 명령 갱신 보장을 줄이는 변경(`ic ivau`+`dsb`, ISB 없음). iOS에서의 이득 측정은 있으나 Android(Linux arm64)에서의 이득·안전성은 미측정 → 측정 가능한 시험(성능 비교 + 다중 CPU 코드 수정 시험)이 생길 때 재평가 |
+
+## 7. 영역별 7단계 상태표 (2026-12-11, Agent 1)
+근거는 이 저장소의 기존 감사 문서(THREE_WAY_CONFLICTS 1·2, LIFETIME_ANDROID, 위 5·6절, 원장)와 이번에 읽은 상위 7b557301의 `host/snapshot.[ch]`·`host/vm.c`뿐이다. 새 소스 감사는 하지 않았다. 호스트/CI 시험 기준이며 기기 검증은 아니다.
+상태 7종: ① 보존(원본과 같음을 확인) ② 동등 구현(다른 형태로 같은 동작) ③ Android용 변경 ④ 이식함 ⑤ 불필요 ⑥ 미구현 ⑦ 미조사. 한 영역에 여러 상태가 섞이면 항목별로 나눠 적는다.
+
+| 영역 | 항목 | 상태 | 근거 |
+|---|---|---|---|
+| CPU | SCTLR_EL1 ITD/SED/CP15BEN, CNTVOFF | ① 보존(동일) | 5절 |
+| CPU | TCR_EL1/PAR_EL1/PAN 인라인 읽기 | ④ 이식함 | 5절 cd7d79b2 |
+| CPU | exception.c, cpu.h(HV_HALT_SAVE 제외) | ② 동등 | THREE_WAY 7·8 |
+| CPU | HV_HALT_SAVE | ⑥ 미구현 | 일시정지와 묶임(아래 PAUSE_RESUME_FEASIBILITY) |
+| CPU | 단계 표지 HV_PHASE_*(진단) | ⑤ 불필요 | 진단 전용, THREE_WAY_2 |
+| JIT | 페이지별 chain 해제 | ② 동등 | 6절 71310221 |
+| JIT | a47f5e11 chain 시 icache 라인만 무효화, finish_branch | ⑥ 미구현(보류) | 6절, 측정 시험이 생길 때 재평가 |
+| JIT | 인라인 읽기 외 최적화·정확성 전반 | ⑦ 미조사 | 165커밋 중 core 5건 외 개별 대조 없음 |
+| MMU/TLB | TLBI 대기 탐침 | ⑤ 불필요 | macOS 전용 진단, THREE_WAY 1·2 |
+| MMU/TLB | 번역·권한 비트 전체 검증 | ⑦ 미조사 | 개발 항목 "MMU 전체 검증" 미착수 |
+| 시스템 레지스터 | SCTLR/TCR/PAR/CNTVOFF | ① ④ 위 CPU 행 | 5절 |
+| 시스템 레지스터 | 그 외 sysreg 전체 대조 | ⑦ 미조사 | |
+| 타이머 | CNTVOFF, 가상 카운터 | ① 보존 | 5절 |
+| 타이머 | 일시정지 후 시계 보정(`hv_vm_resume_counter`) | ⑥ 미구현 | 일시정지 없음 |
+| ROM/iBoot | 상위 대조 | ⑦ 미조사 | 이번 범위 밖 |
+| ROM/iBoot | dt_fixup(`host/dt_fixup.[ch]`) | ⑥ 미구현(보류) | THREE_WAY_2, 조사 후 보류 |
+| IPSW 복원 | ramdisk 스트리밍(c20420ac) | ② 동등 | 6절 |
+| IPSW 복원 | recovery.c | ③ Android용 변경(fork가 앞섬) | THREE_WAY 19 |
+| IPSW 복원 | IPSW 내려받기·취소 | ③ Android용 변경 | INSTALL_PATH_REVIEW |
+| 디스크 | host/disk.c, virtio_blk stop/start/idle/destroy | ② 동등 | THREE_WAY 12·15 |
+| 디스크 | `hv_vm_disk_identity` | ⑥ 미구현 | 저장 상태와 짝, 일시정지와 묶임 |
+| 네트워크 | slirp 종료 `hv_net_detach` | ④ 이식함 | 7e5c24dd |
+| 네트워크 | DNS 프록시 start/stop | ④ 이식함 | 577bbf70. 세션 세대 번호 없음(아래 문서 4절) |
+| 네트워크 | `hv_vm_link_flap` | ⑥ 미구현 | 재개 직후 호출용, 호출 시점 없음 |
+| 네트워크 | Recovery 인터넷 | ⑦ 미조사(기기 결과 대기) | `net:` 줄 |
+| USB/xHCI | 슬롯 ID 범위 검사 | ① 보존(동일) | 5절 |
+| USB/xHCI | 포트 2 | ③ Android용 변경(HID 태블릿) vs 상위 Magic Trackpad 2 | THREE_WAY 14, 설계 선택으로 보류 |
+| VirtIO | blk/net/snd 기본 동작 | ② 동등(blk만 확인) | THREE_WAY 12. net·snd는 ⑦ |
+| VMAPPLE | panic 정지, cntvoff | ② 동등 | THREE_WAY_2 |
+| VMAPPLE | `hv_vmapple_destroy`, `avp_regs` | ⑥ 미구현 | 프로세스 종료가 해제를 대신 |
+| PVG(공통 층) | old_driver, 프로토콜 | ④ 이식함 | 원장 416 |
+| PVG(공통 층) | `hv_pvg_lite_state/set_state/display_state/quiesce/destroy` | ⑥ 미구현 | 저장·복원용. 종료용은 `hv_pvg_lite_stop`로 ② |
+| VM 수명 | 종료·재시작(6a73e934/6aefa035) | ② 동등 | 6절 |
+| VM 수명 | `hv_vm_destroy`(같은 프로세스 재생성) | ⑤ 현 구조에서 불필요 | LIFETIME_ANDROID, 프로세스 1개 = VM 1개 |
+| VM 수명 | `hv_vm_pause/continue/finish_pause` | ⑥ 미구현(필요성 별도 판단) | PAUSE_RESUME_FEASIBILITY |
+| 스냅샷 | `host/snapshot.[ch]`(Instant Resume) | ⑥ 미구현 | 이번에 내용 비교함: PAUSE_RESUME_FEASIBILITY |
+| macOS 13/14 | GPU 0x37, old_driver 프로토콜 | ④ 이식함 | 5절, 원장 416 |
+| macOS 13/14 | 실제 화면 동작 | ⑦ 미조사(기기 결과 대기) | |
+| macOS 13/14 | 부팅·설치 전반의 13/14 호환 | ⑦ 미조사 | |
+
+집계(위 표 행 기준, 기준 분모 = 이 표의 행 수 39): ① 보존 4 · ② 동등 7 · ③ Android용 변경 3 · ④ 이식함 5 · ⑤ 불필요 3 · ⑥ 미구현 10 · ⑦ 미조사 7 (한 행이 두 상태를 갖는 경우 앞 상태로 셈). 이 숫자는 완료율이 아니며 ⑦ 항목은 판정이 없다.

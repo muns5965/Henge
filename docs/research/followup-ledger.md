@@ -3288,3 +3288,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 게임패드(henge 045168ff, 문서 d2a25231): 옵트인(입력 페이지 체크박스, 기본 꺼짐, 기억 안 함). 순수 Java 변환기 G7GamepadMap: 십자키(hat 또는 D-pad 키)=방향키, 왼쪽 스틱=방향키(데드존 0.20, 누름 0.55, 뗌 0.40), A·Start=Enter, B=Esc, X=Space, 오른쪽 스틱=절대 좌표 가상 포인터(데드존 0.15, 속도는 편향의 제곱, 최대 900 px/s), 오른쪽 스틱 누름=가상 포인터 위치 클릭(초기 매핑에 없던 추가). 연결 해제·포커스 상실·onPause·체크 해제에서 keyup all. 게스트에는 게임패드가 생기지 않음. JVM 시험 38개 통과. Android 컴파일·실기기 미확인(일부 패드가 오른쪽 스틱을 RX/RY로 보고하는 경우와 십자키 hat/키 코드 두 방식의 실기 확인 필요).
 - 설치 경로(Agent 3, henge 667ad8b8, 문서 d787d888·96aba497): (1) IpswDownload.cancel()이 프로세스 시작 전에 들어오면 버려져 다운로드가 계속됨 → 취소 요청을 기억했다가 시작 즉시 SIGTERM. (2) API 33 미만에서 취소가 "실행 오류(-1)"로 보임 → 취소 때문에 생긴 읽기 실패는 코드 5(중단). (3) RomPrep: 다운로드 3회 모두 실패 시 rom_block.bin 부분 파일이 캐시에 남음 → 삭제(HTTP 없이 시험 불가, 코드 확인만). 새 시험 IpswDownloadTest 3건: 수정 전 4개 확인 중 3개 실패 → 수정 후 통과. host/ipsw_dl.c(잠금, .part와 메타 커밋, ETag 재개, 검증 후 이름 변경, 여유 공간)는 이상 없음. 미해결: RomPrep.ensure()에 취소 경로·추출기 타임아웃·동시 호출 잠금 없음(영향 증거 없음, 문서만). 읽지 않은 클래스: ConstFinder, G7NetState, G7LiveView, G7ShmFrame, G7ClonePicker.
 - 운영: 이번 두 에이전트는 push 없이 로컬 커밋만 수행(규칙 준수).
+
+## 436 — 2026-12-11: 전체 CI 성공, 공통 엔진 문서 반영, 다음 슬롯
+- 엔진 CI 48699674277(linux-arm64, android-ndk, lagfx-host-tests)과 APK 48699720680(versionCode 29731078, Henge 39baabbc, lagfx 1cc74c6, 아티팩트 16480054878) 모두 성공.
+- Agent 1 문서 반영(3a6be1f5의 cherry-pick): COMMON_PARITY 7절 39행 상태표(분모 = 표 행 39, 완성률 아님: 보존 4 / 동등 7 / Android 변경 3 / 이식 5 / 불필요 3 / 미구현 10 / 미조사 7), PAUSE_RESUME_FEASIBILITY. Pause/Continue, Instant Resume, 동일 프로세스 VM 재생성은 영구 미구현이 아니라 우선순위 보류(정상 설치·실행 이후 재검토).
+- 다음 슬롯: Agent 3(RomPrep·IPSW 잔여, 미검토 설치 클래스), Agent 4 또는 6(원본 Metal 의미와 Vulkan 대응이 명확하고 호스트 시험 가능한 GPU 잔여 항목).
+- 기기 대기 항목(언어 화면 반복, Recovery 인터넷, 1920×1080, SSA 5, DIFF, G1)은 추측성 수정 없음.

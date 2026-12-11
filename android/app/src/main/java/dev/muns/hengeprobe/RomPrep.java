@@ -16,6 +16,33 @@ final class RomPrep {
      * libromextract.so. Each failure has its own message in acc. Returns null on failure. Blocking: call from a worker thread.
      */
     static File ensure(File filesDir, File cacheDir, File nativeLibDir, StringBuilder acc) {
+        return ensure(filesDir, cacheDir, nativeLibDir, acc, null);
+    }
+
+    /** One preparation at a time per process: two callers would write the same cache block and ROM files. */
+    static final java.util.concurrent.locks.ReentrantLock LOCK = new java.util.concurrent.locks.ReentrantLock();
+    /** An extractor that has not finished by now is killed (the real one takes well under a second). */
+    static final long EXTRACT_TIMEOUT_MS = 60000;
+
+    /** Same as above; setting cancel (from any thread) ends the wait for the lock, the download retries and the extractor. */
+    static File ensure(File filesDir, File cacheDir, File nativeLibDir, StringBuilder acc, java.util.concurrent.atomic.AtomicBoolean cancel) {
+        try {
+            while (!LOCK.tryLock(200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (cancel != null && cancel.get()) { acc.append("ROM: 취소됨 (다른 준비가 끝나기를 기다리던 중).\n"); return null; }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            acc.append("ROM: 중단됨 (대기 중 스레드 인터럽트).\n");
+            return null;
+        }
+        try {
+            return ensureLocked(filesDir, cacheDir, nativeLibDir, acc, cancel);
+        } finally {
+            LOCK.unlock();
+        }
+    }
+
+    private static File ensureLocked(File filesDir, File cacheDir, File nativeLibDir, StringBuilder acc, java.util.concurrent.atomic.AtomicBoolean cancel) {
         File dir = new File(filesDir, "vm");
         dir.mkdirs();
         File rom = new File(dir, "AVPBooter.vmapple2.bin");
@@ -31,6 +58,7 @@ final class RomPrep {
         String failure = "응답 없음";
         boolean got = false;
         for (int attempt = 1; attempt <= 3 && !got; attempt++) {
+            if (cancel != null && cancel.get()) { acc.append("ROM: 취소됨.\n"); block.delete(); return null; }
             java.net.HttpURLConnection c = null;
             try {
                 c = (java.net.HttpURLConnection) new java.net.URL(ROM_URL).openConnection();
@@ -63,7 +91,12 @@ final class RomPrep {
             }
             if (!got) {
                 acc.append("ROM 다운로드 ").append(attempt).append("/3 실패: ").append(failure).append('\n');
-                try { Thread.sleep(attempt * 1000L); } catch (InterruptedException ignored) { }
+                try { Thread.sleep(attempt * 1000L); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();   // keep the flag for the caller; stop retrying
+                    acc.append("ROM: 중단됨 (스레드 인터럽트).\n");
+                    block.delete();
+                    return null;
+                }
             }
         }
         if (!got) { block.delete(); return null; }   // a short or failed block would otherwise stay in the cache folder (up to ~0.9 MB) until the next try
@@ -74,24 +107,7 @@ final class RomPrep {
                 acc.append("ROM 추출기(libromextract.so)가 이 APK에 없습니다.\n");
                 return null;
             }
-            Process p = new ProcessBuilder(exe.getAbsolutePath(), block.getAbsolutePath(), rom.getAbsolutePath()).redirectErrorStream(true).start();
-            String out = new String(readAllBytes(p.getInputStream()), StandardCharsets.UTF_8);
-            int rc = p.waitFor();
-            acc.append(out);
-            if (rc != 0 || !VmRomCheck.isGenuine(rom)) {
-                String why;
-                switch (rc) {
-                    case 3: why = "받은 조각의 크기가 다릅니다"; break;
-                    case 4: why = "LZFSE 해제 실패"; break;
-                    case 5: why = "내부 리소스 포크 형식 오류"; break;
-                    case 6: why = "LZVN 해제 실패"; break;
-                    case 7: why = "크기 또는 SHA-256 불일치 (받은 데이터가 예상한 ROM이 아님)"; break;
-                    default: why = "추출기 종료 코드 " + rc;
-                }
-                acc.append("ROM 추출 실패: ").append(why).append('\n');
-                rom.delete();
-                return null;
-            }
+            if (!extract(exe, block, rom, EXTRACT_TIMEOUT_MS, cancel, VmRomCheck::isGenuine, acc)) return null;
             acc.append("ROM: 추출 성공, 크기와 SHA-256 확인됨.\n");
             return rom;
         } catch (Exception e) {
@@ -102,12 +118,66 @@ final class RomPrep {
         }
     }
 
-
-    private static byte[] readAllBytes(java.io.InputStream in) throws IOException {
-        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-        return bo.toByteArray();
+    /**
+     * Runs the extractor into rom + ".part" and renames it over rom only after it exited 0 and the file passed genuine, so a killed,
+     * hung or wrong run never leaves a file under the final name. At most timeoutMs; cancel kills it earlier. The extractor's output is
+     * read on its own thread so the timeout also covers a program that never closes its output.
+     */
+    static boolean extract(File exe, File block, File rom, long timeoutMs, java.util.concurrent.atomic.AtomicBoolean cancel,
+                           java.util.function.Predicate<File> genuine, StringBuilder acc) {
+        File part = new File(rom.getPath() + ".part");
+        part.delete();
+        Process p = null;
+        try {
+            p = new ProcessBuilder(exe.getAbsolutePath(), block.getAbsolutePath(), part.getAbsolutePath()).redirectErrorStream(true).start();
+            final java.io.InputStream is = p.getInputStream();
+            final java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            Thread reader = new Thread(() -> {
+                try { byte[] b = new byte[8192]; int n; while ((n = is.read(b)) > 0) synchronized (bo) { bo.write(b, 0, n); } } catch (IOException ignored) { }
+            }, "rom-extract-out");
+            reader.setDaemon(true);
+            reader.start();
+            long end = System.currentTimeMillis() + timeoutMs;
+            boolean done = false;
+            while (!(done = p.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS))) {
+                if (cancel != null && cancel.get()) { acc.append("ROM 추출 취소됨.\n"); break; }
+                if (System.currentTimeMillis() >= end) { acc.append("ROM 추출 시간 초과 (").append(timeoutMs / 1000).append("초)\n"); break; }
+            }
+            if (!done) { p.destroyForcibly(); p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS); part.delete(); return false; }
+            reader.join(2000);
+            String out;
+            synchronized (bo) { out = new String(bo.toByteArray(), StandardCharsets.UTF_8); }
+            int rc = p.exitValue();
+            acc.append(out);
+            if (rc != 0 || !genuine.test(part)) {
+                String why;
+                switch (rc) {
+                    case 3: why = "받은 조각의 크기가 다릅니다"; break;
+                    case 4: why = "LZFSE 해제 실패"; break;
+                    case 5: why = "내부 리소스 포크 형식 오류"; break;
+                    case 6: why = "LZVN 해제 실패"; break;
+                    case 7: why = "크기 또는 SHA-256 불일치 (받은 데이터가 예상한 ROM이 아님)"; break;
+                    case 0: why = "추출기는 성공했지만 파일의 크기나 SHA-256이 맞지 않습니다"; break;
+                    default: why = "추출기 종료 코드 " + rc;
+                }
+                acc.append("ROM 추출 실패: ").append(why).append('\n');
+                part.delete();
+                return false;
+            }
+            rom.delete();
+            if (!part.renameTo(rom)) { acc.append("ROM 추출 실패: 임시 파일 이름 바꾸기 실패\n"); part.delete(); return false; }
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (p != null) p.destroyForcibly();
+            part.delete();
+            acc.append("ROM 추출 중단됨 (스레드 인터럽트).\n");
+            return false;
+        } catch (Exception e) {
+            if (p != null) p.destroyForcibly();
+            part.delete();
+            acc.append("ROM 추출 중 오류: ").append(e).append('\n');
+            return false;
+        }
     }
 }

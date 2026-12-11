@@ -122,6 +122,9 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7CrashLogTest || R10=1
 # IpswDownload (cancel before the process exists) with a shell script standing in for libipswdl.so; android.os/android.system stubs
 javac -encoding UTF-8 -d "$O9" $J/IpswDownload.java tests/java/android-stub/android/os/Build.java tests/java/android-stub/android/system/Os.java tests/java/android-stub/android/system/OsConstants.java tests/java/IpswDownloadTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (ipswdownload)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.IpswDownloadTest || R10=1
+# RomPrep (lock, cancel, extractor timeout, verify-then-rename) with shell scripts standing in for the ROM extractor
+javac -encoding UTF-8 -d "$O9" $J/RomPrep.java $J/VmRomCheck.java $J/RomSlice.java tests/java/RomPrepTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (romprep)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.RomPrepTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7IpswReplace.java tests/java/G7IpswReplaceTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (ipswreplace)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7IpswReplaceTest || R10=1
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7CrashExport.java $X/G7ExecLauncher.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7CrashExportTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (crashexport)"; head -30 "$O9/javac.log"; exit 1; }

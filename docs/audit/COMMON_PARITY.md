@@ -167,3 +167,35 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | 스냅샷(Instant Resume) | 가능, 같은 문서 | 근거 없음 | 불필요 |
 
 결론: 이번에 소스로 새로 드러난 결함은 없다. 제품 코드 변경은 하지 않았다. ⑥ 10행은 모두 일시정지·저장 또는 외형 기능과 묶여 있고, 정상 설치·실행 이후 재검토 대상이다. 남은 ⑦ 3행(Recovery 인터넷, macOS 13/14 실제 화면, 13/14 호환 전반)은 모두 기기 자료가 필요하다.
+
+### 7.2 dispatch.c 전체 실행 경로와 xhci.c 상위 고유분 (2차)
+
+표의 행 수(39)와 상태 집계는 그대로다(보존 5, 동등 10, Android 변경 3, 이식 5, 불필요 3, 미구현 10, 미조사 3). 이번 읽기는 같은 행의 근거를 보강하고 결함 하나를 찾았다.
+
+**core/dispatch.c — 전체(1~1422행)를 읽음.** 대조는 상위와 다른 줄이 아니라 실행 경로 전체를 따라갔다.
+
+| 경로 | 읽은 범위 | 결과 |
+|---|---|---|
+| 블록 비우기·정지·재개(`hv_flush_blocks`, `park`/`unpark`, `stop_the_world`) | 23~109, 1096~1134 | 상위와 같은 순서(모든 CPU 정지 → 비우기 → 재개). 추가는 `HV_JIT_RELEASE`(기본 꺼짐)와 진단뿐 |
+| 번역 조회·게시·중복·가득 참(`lookup`) | 199~388 | 상위의 흐름에 방출 실패 판정(`emitfail`)과 `HV_LK_*` 결과가 더해짐. 실패를 한 번 재시도한 뒤 엔진 치명으로 전체 정지(`engine_fatal_stop`). 상위는 무한 재시도였음 |
+| 체인(`chain`) | 982~1045 | 코드 쓰기는 `hv_jit_write`(4바이트는 원자적 저장, 쓰기 별칭), 마무리는 `hv_jit_finish` = `__builtin___clear_cache`(쓰기 후 DC CVAU·IC IVAU). 분기 → 분기 교체는 동시 실행이 허용되는 명령 쌍. 상위는 한 라인만 무효화하는 `finish_branch`(⑥ 행, 측정 대기) |
+| SVC·ERET 빠른 재개, 헬퍼 | 447~577 | 상위와 같음 |
+| WFE·WFI(`wfe`, `wait_for_interrupt`) | 398~441, 615~665 | 아래 결함 1건 |
+| 2차 CPU 정지·재시작(`wait_while_off`, PSCI CPU_ON/OFF, `hv_machine_halt`) | 1074~1091, core/exception.c 235~270, core/machine.c 360~400 | `parked_off` 설정은 대상의 `wake_mu` 안, CPU_ON은 같은 잠금에서 리셋·`off=0`·신호를 하므로 놓치는 순서가 없음. 정지(halt)도 같은 잠금으로 확인 |
+| 실행 루프(`run_loop`) | 1178~1422 | kicker·인터럽트·타이머·`pending_chain` 정리 순서가 상위와 같음. 예외 후 `pending_chain=NULL`은 체인이 벡터로 이어지지 않게 막는 것 |
+
+W^X: Android는 memfd 이중 매핑(`rw_diff != 0`)이라 `pthread_jit_write_protect_np`는 쓰이지 않는다. 코드 읽기는 RX, 쓰기는 RW 별칭이고 둘이 같은 물리 페이지라 `clear_cache`(RX 주소)로 충분하다. 확인한 것은 소스 읽기이며 기기 실행이 아니다.
+
+**결함 1건(수정함, 제품 커밋 ae2ef7b0).** `wait_for_interrupt`는 CPU의 WFI를 `pthread_cond_timedwait_relative_np`(Linux·Android에서는 `host/platform.h`의 대용 함수)로 기다린다. 대용 함수는 절대 기한을 `CLOCK_REALTIME`으로 만들고 기본(벽시계) 조건 변수에서 기다렸다. 이 CPU의 타이머가 도래할 때까지 아무도 이 조건 변수에 신호하지 않는다(1 ms kicker는 `exit_req`만 세운다). 그래서 대기 중에 벽시계가 뒤로 가면(네트워크 시간 동기화, 사용자 시계 변경) 그 CPU는 단계의 크기만큼 자고, 게스트 타이머가 그만큼 밀린다. 수정: 대용 함수를 `CLOCK_MONOTONIC`으로, `wake_cv`는 `hv_cond_init_relative`(`pthread_condattr_setclock`)로 만든다. Apple 경로는 그대로다. 시험 `tests/test_wait_clock.c`는 짝이 맞는지를 고정한다(짝이 어긋나면 대기가 즉시 끝나 실패. 확인함). 벽시계를 실제로 움직이는 시험은 호스트에서 할 수 없어 못 했다. 영향 크기는 기기에서 시계가 뒤로 간 횟수를 알 수 없어 미확인이며, 앞으로 가는 단계는 해가 없다.
+
+**devices/xhci.c — 상위 고유분 블록별 판정.** 상위 고유분의 줄 수는 보고마다 다르게 센다(차이 줄 889). 의미 있는 블록은 둘이다.
+
+| 블록 | 판정 |
+|---|---|
+| Magic Trackpad 2 장치(`tp_*`: 설명자, 센서 레지스터 `tp_register`/`tp_select`, 멀티터치 보고서 `tp_build_report`, 포트 2 고속) | ⑤ 불필요(설계 차이). fork는 같은 포트 2에 QEMU 방식 절대 좌표 태블릿(보고서 6바이트, 휠)을 둔다. 원장의 xhci 포트 2 항목과 같은 결정. 차이: 두 손가락 제스처와 힘 감지는 없음(휠로 스크롤은 됨). |
+| 키보드 보고서 큐, 포트 수·ERDP 읽기 폭 | fork가 더 많은 것을 가짐(`kbd_resync`, 큐 가득 참 처리, 인터럽터 0 강제 옵션, 통계). 상위에 없는 것을 포팅할 일 없음 |
+| 키 사용 코드 표 | 상위는 0x64(비미국 백슬래시), 0x46(PrintScreen), 0x49(Insert)를 0으로 둠. fork는 값을 가짐. fork가 상위를 포함 |
+
+호스트 시험: `make test-xhci-keys`(키 큐·가득 참·입력 이벤트) 통과. 태블릿 쪽 시험(`make test-input-inject`)은 이번에 돌리지 않았다.
+
+**읽지 않은 것·미검증:** `core/dispatch.c`의 통계 출력(749~975행)은 진단이라 정확성 확인에서 뺐다. `metallib.c` 519줄은 GPU 범위. `xhci.c`의 fork 고유 코드(키보드 재동기화·태블릿 큐)의 정확성은 읽지 않았고 기존 시험에 맡긴다. ARM64 빌드가 없어(샌드박스 x86) 엔진 실행은 호스트 JIT 시험(`tests/test_jit_host.sh test_jit_chain`, 96 확인 0 실패)에서 `machine.c`의 새 초기화까지만 돌렸다.

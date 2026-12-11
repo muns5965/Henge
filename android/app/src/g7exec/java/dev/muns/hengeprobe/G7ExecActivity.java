@@ -1433,6 +1433,7 @@ public class G7ExecActivity extends Activity {
             if (optWbdSp != null) optWbdSp.setSelection(0);   // whole-surface write-back
             if (optDvSp != null) optDvSp.setSelection(0);   // per-segment disk I/O (earlier path)
             if (optLnSp != null) optLnSp.setSelection(0);   // device lock not narrowed
+            if (optWaSp != null) optWaSp.setSelection(0);   // write-back audit OFF (diagnostic: it hashes every write-back and slows the install)
             if (optFpsSp != null) optFpsSp.setSelection(0);   // 10 fps publish rate (the pump only: it does not limit guest CPU, GPU execution or write-back)
             refresh.run();
         }));

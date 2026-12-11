@@ -266,5 +266,9 @@ l1=$(grep -n 'if (g_boot_env_export) {' $R | head -1 | cut -d: -f1); l2=$(grep -
 grep -q 'g_boot_env_export && direct' $R || bad "$R: --boot-env-export must be refused together with --direct"
 grep -q '.disk_fd = cl.disk_fd, .aux_fd = cl.aux_fd' $R || bad "$R: the export must read the descriptors that hv_clone_open checked (cl.disk_fd, cl.aux_fd)"
 
+# the macOS-install preset must switch every diagnostic spinner OFF (the write-back audit once stayed on from a saved choice and cost ~470 s of hashing per run)
+PRE=$(sed -n '/"macOS 설치용"/,/refresh.run();/p' $XJ/G7ExecActivity.java)
+for sp in optCpuSp optLogSp optWbdSp optDvSp optLnSp optWaSp optFpsSp; do echo "$PRE" | grep -q "$sp.setSelection(0)" || bad "the install preset does not reset $sp"; done
+
 [ $fail = 0 ] && echo "OK  G7 execution launcher source rules (switch off, one process creation, no ECID on a command line, no delete/move, not in the general source set)"
 exit $fail

@@ -30,9 +30,9 @@
 | B-018 | ROM 분석 도구(개발용) | AddrRefFinder(348), ConstFinder(301), RomBranchFinder(197), RomSlice(227) | ○ | AddrRefFinderTest, RomBranchFinderTest, RomSliceTest, RomSliceResultSlotTest. **ConstFinder 시험 없음** | ○ | — |
 | B-019 | 빌드 정보·APK 표식 | G7BuildInfo(20), CI build-info.txt | ○ | G7BuildInfoTest | ○ | — |
 | B-020 | 물리 키보드 | 실행 액티비티 `dispatchKeyEvent`(551–554행, 화면 안 대화상자 쪽), `G7InputMap.keyChord`, 좌우 보조키(04a3717a) | ○ | G7InputMapTest | ○ | 이번 Y700 실행의 키 172건이 화면 키보드·물리 키보드 중 어느 쪽인지 로그로 구분 **불가**. 물리 키보드 전용 시험은 미확인 |
-| B-021 | 게임패드 | 소스 전수 검색(android, host, devices, core에서 gamepad/joystick/AXIS 패턴) 결과 **없음** | ✕ | ✕ | — | ✕ |
+| B-021 | 게임패드 | 선택지 B 구현(게임패드 → 게스트 키보드+포인터, 기본 꺼짐): `G7GamepadMap`, 입력 페이지 체크박스 | ○ | G7GamepadMapTest(JVM 로직만) | △ 안드로이드 연결은 CI 컴파일·실기 미확인 | 미확인 |
 
-B-021: 2026-12-11 전수 검색으로 "다른 이름으로 구현돼 있을 가능성"을 배제했다(검색한 이름: gamepad, joystick, GAMEPAD, SOURCE_JOYSTICK, MotionEvent.AXIS). 구현 선택지와 비용은 `docs/audit/ANDROID_GAMEPAD_DESIGN.md`.
+B-021: 아래 전수 검색(구현 전)과 결정 B는 `docs/audit/ANDROID_GAMEPAD_DESIGN.md` 1.3–1.5. 구현 전 2026-12-11 전수 검색으로 "다른 이름으로 구현돼 있을 가능성"을 배제했다(검색한 이름: gamepad, joystick, GAMEPAD, SOURCE_JOYSTICK, MotionEvent.AXIS). 구현 선택지와 비용은 `docs/audit/ANDROID_GAMEPAD_DESIGN.md`.
 
 이번 재감사에서 확인한 시험 공백(구현은 있으나 전용 JVM 시험이 없는 것): IpswDownload, RomPrep, ConstFinder, G7LiveView, G7ShmFrame, G7NetState, G7ClonePicker. 이 클래스들은 컴파일(CI)과 기기 사용으로만 확인된다.
 

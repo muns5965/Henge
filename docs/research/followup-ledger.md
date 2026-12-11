@@ -3294,3 +3294,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Agent 1 문서 반영(3a6be1f5의 cherry-pick): COMMON_PARITY 7절 39행 상태표(분모 = 표 행 39, 완성률 아님: 보존 4 / 동등 7 / Android 변경 3 / 이식 5 / 불필요 3 / 미구현 10 / 미조사 7), PAUSE_RESUME_FEASIBILITY. Pause/Continue, Instant Resume, 동일 프로세스 VM 재생성은 영구 미구현이 아니라 우선순위 보류(정상 설치·실행 이후 재검토).
 - 다음 슬롯: Agent 3(RomPrep·IPSW 잔여, 미검토 설치 클래스), Agent 4 또는 6(원본 Metal 의미와 Vulkan 대응이 명확하고 호스트 시험 가능한 GPU 잔여 항목).
 - 기기 대기 항목(언어 화면 반복, Recovery 인터넷, 1920×1080, SSA 5, DIFF, G1)은 추측성 수정 없음.
+
+## 437 — 2026-12-11: RomPrep 보강, GPU 슬롯 결과
+- RomPrep(henge 86260f67): 추출기 출력을 별도 스레드로 읽고 60초 또는 취소 시 종료, rom.part에 쓴 뒤 종료코드·크기·SHA-256 확인 후 이름 변경, 프로세스 전체 잠금(대기 중 취소 가능), 재시도 대기 중 인터럽트 보존, 취소 가능한 오버로드 추가(기존 시그니처는 위임). tests/java/RomPrepTest 11건(가짜 추출기). 수정 전/후 비교는 하지 못함(이전 코드에 호출 지점 없음). 호출하는 두 화면은 아직 취소 플래그를 넘기지 않음(ROM 단계에서 정지 버튼이 숨김), HTTP 다운로드 중간 취소 없음. Android 컴파일은 CI로만 확인.
+- 설치 문서(b00c4be5): ConstFinder, G7NetState, G7LiveView, G7ShmFrame, G7ClonePicker 확정 결함 없음. 미확정 3건: G7NetState 시간 초과 후 데몬 조회 스레드 최대 약 30개 잔존, G7ClonePicker.build() 기본 선택 인덱스 가정, G7ShmFrame.open() 이미 열린 핸들에 다른 경로 무시.
+- GPU 슬롯(Agent 4): 구현 없음. 165/166 동적 stride는 lagfx가 지원을 알리면 모든 게스트 동작이 바뀌고 Y700 실행에 태그가 없어 부분 구현 유지, 118/131 이후는 번역기가 viewport index를 만들지 않아 변경 불필요, 209/210은 의도된 건너뜀, 205/217/218·154·테셀레이션은 근거 부족.

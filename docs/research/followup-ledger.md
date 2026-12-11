@@ -3315,3 +3315,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Agent 2: AAudio 스트림이 죽으면(경로 변경, 이어폰 분리, 오디오 서버 재시작) 게스트가 스트림을 다시 시작할 때까지 재열기도 링 소비도 없어 게스트 오디오 시계가 멈추는 결함 확정. dc65daa3: 백엔드 선택적 poll(), AAudio는 1초에 한 번 재열기, 그동안 시계 기준 소비. 7f483353: 열린 스트림의 채널 수·형식이 다르면 거부(콜백이 요청 크기로 쓰기 때문). 샘플레이트 차이는 프레임워크가 변환하므로 거부 안 함. 문서 AUDIO_REATTACH_REVIEW: 앱 프로세스 사망 후 재연결은 러너가 앱의 자식이고 stdin 닫힘이 의도된 종료라 불가, 실제 구현엔 별도 서비스 프로세스·살아남는 제어 채널·무주인 실행 정책·기기 실험이 모두 필요 → P3, Pause/Continue와 함께 보류.
 - Agent 5(lagfx ce4f595, 문서): metallib.c 업스트림 전용 약 470줄은 macOS 15 라이브러리를 iOS 17로 라벨링해 Apple Metal이 받게 하는 코드라 Android(자체 AIR 리더)에 불필요. 원본 pvg_metal.m: 165/166 정의 확인(lagfx 해석과 필드 단위 일치), 205/217/218/210은 원본 switch에 case 없음(default에서 건너뜀). 동적 레이아웃 PSO 기록은 캡처된 적 없어 시험 불가. macOS 13/14 메탈립은 AIR 덤프 필요.
 - 미검증: audio_android.c의 -laaudio 신규 심볼 Android 컴파일(CI), HV_AAUDIO=1 실기기 동작, platform.h 변경의 Android 컴파일(CI).
+
+## 441 — 2026-12-11: CI 전체 성공, APK 29736757
+- 엔진 48711530906(linux-arm64, android-ndk, lagfx-host-tests)와 APK 48711578031 성공. APK: Henge e1c71d21, lagfx 1cc74c6, versionCode 29736757, SHA-256 5c39a6b9579c9e9077cc1336152e23c13482c8e2da3ec574934e4be778acc1ad, 아티팩트 16486412836, 서명 eb9cad5e…1fec(동일). platform.h와 AAudio 신규 심볼의 Android 컴파일은 CI로 확인됨(이전 "CI 대기"를 정정). 벽시계 역행 실기 재현과 AAudio 실기 동작은 여전히 미검증. WFI 시계 수정이 언어 화면 반복·부팅 지연을 해결한다는 근거는 없음(별도 정확성 개선).
+- AAudio: g_dead를 volatile에서 _Atomic으로 변경(오류 콜백 스레드 ↔ CPU 스레드 공유; g_started는 CPU 스레드 전용으로 주석). 호스트 시험 통과. 열린 샘플레이트 차이 시 소비 속도 일치, 재열기의 장치 잠금 점유, 콜백 종료 후 시계 소비 전환은 기기 검증 대상. 이 변경은 다음 APK 빌드에 포함(아직 CI 안 돌림).
+- 분류 정정: 205/210/217/218은 "의미 없음"이 아니라 "원본 Henge에 처리 case가 없어 이식할 의미가 확인되지 않음". 원본 대비 기능 격차는 확인되지 않았고 전체 Apple GPU 프로토콜 지원 여부는 미확인. 메탈립 버전 재작성은 Apple Metal 전용이라 이식 안 함. macOS 13/14 메탈립은 미검증 유지(장기 호환성 시험).

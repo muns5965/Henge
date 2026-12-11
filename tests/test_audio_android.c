@@ -12,6 +12,7 @@ static int fails;
 static uint32_t last_pull_len; static int pulls;
 uint32_t hv_virtio_snd_pull(HvVirtioSnd *d, void *buf, uint32_t len) { (void)d; memset(buf, 0, len); last_pull_len = len; pulls++; return 0; }
 
+static uint64_t fake_now_v; static uint64_t now_fake(void) { return fake_now_v; }
 static int n_open, n_start, n_stop, n_close, fail_open, last_rate, last_ch, last_fmt, last_dir, last_perf;
 static aa_data_cb dcb; static aa_err_cb ecb; static void *dud;
 static AAudioStreamBuilder *B = (AAudioStreamBuilder *)1; static AAudioStream *S = (AAudioStream *)2;
@@ -58,6 +59,26 @@ int main(void) {
     CHECK(d.backend.start(&d, 2, HV_VSND_FMT_S16, 48000) == -1, "open failure makes start return -1 (virtio_snd then drains by the clock)");
     fail_open = 0;
     CHECK(d.backend.start(&d, 2, 99, 48000) == -1, "unknown format refused");
+
+    /* a dead stream is reopened from poll(), rate limited, and poll() reports "cannot play" meanwhile */
+        hv_audio_android_use_clock(now_fake);
+    fake_now_v = 5000000000ull;
+    fail_open = 0; d.backend.stop(&d);
+    CHECK(d.backend.start(&d, 2, HV_VSND_FMT_S16, 48000) == 0, "restart for the poll tests");
+    CHECK(d.backend.poll && d.backend.poll(&d) == 0, "poll: healthy stream returns 0");
+    int o0 = n_open;
+    ecb(S, dud, -899);
+    fail_open = 1;
+    CHECK(d.backend.poll(&d) == 1 && n_open == o0 + 1, "poll: dead stream, reopen fails -> 1 (the device drains by the clock)");
+    CHECK(d.backend.poll(&d) == 1 && n_open == o0 + 1, "poll: no second attempt inside one second");
+    fake_now_v += 999000000ull;
+    CHECK(d.backend.poll(&d) == 1 && n_open == o0 + 1, "poll: still inside the interval at 999 ms");
+    fake_now_v += 2000000ull; fail_open = 0;
+    CHECK(d.backend.poll(&d) == 0 && n_open == o0 + 2, "poll: after the interval the stream is reopened -> 0");
+    CHECK(d.backend.poll(&d) == 0 && n_open == o0 + 2, "poll: healthy again, no further open");
+    d.backend.stop(&d);
+    ecb(S, dud, -899);
+    CHECK(d.backend.poll(&d) == 0 && n_open == o0 + 2, "poll: a stopped stream is never reopened");
     printf(fails ? "RESULT FAIL %d\n" : "RESULT pass\n", fails);
     return fails != 0;
 }

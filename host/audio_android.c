@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "audio_mac.h"
 
@@ -40,6 +41,12 @@ static AAudioStream *g_stream;
 static volatile int g_dead, g_started;
 static unsigned g_ch, g_fmt, g_rate, g_frame_bytes;
 static HvVirtioSnd *g_snd;
+static int g_want;                 /* the guest's stream is started (start() succeeded, stop() not yet called) */
+static uint64_t g_retry_at_ns;     /* poll(): no reopen attempt before this time */
+static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
+static uint64_t (*g_now)(void) = mono_ns;
+void hv_audio_android_use_clock(uint64_t (*now)(void)) { g_now = now ? now : mono_ns; }   /* tests only */
+enum { REOPEN_INTERVAL_NS = 1000000000 };
 
 /* tests only: replace the library (a fake that records calls); NULL goes back to dlopen */
 void hv_audio_android_use_api(const HvAAudioApi *api) { g_api = api; }
@@ -108,6 +115,7 @@ static int start(void *opaque, unsigned channels, unsigned format, unsigned rate
         if (a->req_start(g_stream) != 0) { close_stream(a); return -1; }
         g_started = 1;
     }
+    g_want = 1;
     return 0;
 }
 
@@ -116,9 +124,22 @@ static void stop(void *opaque) {
     const HvAAudioApi *a = g_api;
     if (a && g_stream && g_started) a->req_stop(g_stream);   /* asynchronous; the stream stays for the next start() */
     g_started = 0;
+    g_want = 0;
 }
 
-void hv_audio_attach_android(HvVirtioSnd *d) { d->backend = (HvVirtioSndBackend){start, stop, d}; }
+/* CPU thread, each tick while the guest's stream runs. A dead stream (the error callback only marks it: a headset pulled out, a route change, the audio server
+   restarted) is reopened here, at most once a second; until it plays again the device drains the ring by the clock (return 1), so the guest's audio clock keeps moving. */
+static int poll(void *opaque) {
+    (void)opaque;
+    if (!g_want || (g_stream && !g_dead)) return 0;
+    uint64_t now = g_now();
+    if (now < g_retry_at_ns) return 1;
+    g_retry_at_ns = now + REOPEN_INTERVAL_NS;
+    if (!g_snd || start(g_snd, g_ch, g_fmt, g_rate) != 0) return 1;
+    return 0;
+}
+
+void hv_audio_attach_android(HvVirtioSnd *d) { d->backend = (HvVirtioSndBackend){start, stop, d, poll}; }
 
 #ifdef HV_AAUDIO_LINKED
 void hv_audio_attach(HvVirtioSnd *d) {

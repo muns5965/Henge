@@ -213,8 +213,15 @@ static void take_tx(HvVirtioSnd *d) {
 void hv_virtio_snd_poll(HvVirtioSnd *d) {
     if (!d) return;
     HvVirtio *v = &d->vio;
+    /* A backend that cannot play right now (poll() != 0) is treated like no backend for this tick; the clock restarts from the current position when that begins. */
+    int down = d->running && d->backend.start && d->backend.poll && d->backend.poll(d->backend.opaque) != 0;
+    if (down && !d->backend_down) {
+        d->clock_start_ns = now_ns();
+        d->clock_start_consumed = atomic_load(&d->consumed);
+    }
+    d->backend_down = down;
     /* No backend: the stream plays at its rate by the wall clock. */
-    if (d->running && !d->backend.start && d->frame_bytes) {
+    if (d->running && (!d->backend.start || down) && d->frame_bytes) {
         uint64_t now = now_ns();
         uint64_t target = d->clock_start_consumed +
                           (now - d->clock_start_ns) * d->rate_hz / 1000000000ull * d->frame_bytes;

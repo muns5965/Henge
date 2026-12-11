@@ -30,6 +30,10 @@ typedef struct HvVirtioSndBackend {
     int (*start)(void *opaque, unsigned channels, unsigned format, unsigned rate_hz);
     void (*stop)(void *opaque);
     void *opaque;
+    /* Optional. Called on the CPU thread each tick while the stream runs and the backend is still set. Return 0 when the host is playing, nonzero when it cannot
+       right now (a stream that died, a route change): the ring then drains by the wall clock that tick, so the guest's audio clock keeps moving, and the backend
+       is called again on the next tick (it may reopen, rate limited by itself). */
+    int (*poll)(void *opaque);
 } HvVirtioSndBackend;
 
 typedef struct HvVirtioSnd {
@@ -39,6 +43,7 @@ typedef struct HvVirtioSnd {
     unsigned channels, format, rate, frame_bytes, rate_hz;
     uint32_t buffer_bytes, period_bytes;
     int prepared, running;
+    int backend_down; /* the backend's poll() said it cannot play: the clock drains the ring */
     /* ring: written by the CPU thread, read by the backend */
     uint8_t *ring;
     _Atomic uint64_t written, consumed;

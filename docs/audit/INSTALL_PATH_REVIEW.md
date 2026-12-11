@@ -1,6 +1,6 @@
 # Install-path review (Agent 3), base 7cc9e7bc
 
-Scope read: IpswDownload.java, RomPrep.java, host/ipsw_dl.c (free-space, lock, commit, resume, SHA-256, refusal paths), callers in MainActivity / G7ExecActivity.
+Scope read: IpswDownload.java, RomPrep.java, host/ipsw_dl.c (free-space, lock, commit, resume, SHA-256, refusal paths), callers in the main and the execution screens.
 
 ## Fixed (product commit)
 - **IpswDownload.cancel() before the process exists was lost** (`proc == null` → return). Both callers create the instance, publish it (`prepDl = d` / `ipswDl = d`) and then start the worker, so a Stop tap in that gap was ignored and the multi-GB download ran on. Now a pending flag is applied right after start. Below API 33 `destroy()` closes the pipe and the read failed with "실행 오류" (code -1); a cancel-caused failure now reports code 5 (interrupted). Test: tests/java/IpswDownloadTest.java (3 tests; failed 3/4 before, all pass after), wired into tools/g7-exec-launcher-test.sh with android.os/android.system stubs.

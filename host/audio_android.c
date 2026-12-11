@@ -5,6 +5,7 @@
    This file defines the strong hv_audio_attach (stubs_portable.c keeps a weak no-op), and attaches only when HV_AAUDIO=1.
    Rules kept: the error callback only marks the stream dead (it never closes or reopens it; the next start() does that from the CPU thread); stop() asks for a
    stop and keeps the stream for the next start (a format change closes it); nothing is allocated or logged in the data callback. */
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,7 +41,8 @@ enum { AA_OUTPUT = 0, AA_PERF_LOW_LATENCY = 12, AA_FMT_I16 = 1, AA_FMT_FLOAT = 2
 
 static const HvAAudioApi *g_api;
 static AAudioStream *g_stream;
-static volatile int g_dead, g_started;
+static _Atomic int g_dead;      /* set by the AAudio error callback thread, read by the CPU thread */
+static int g_started;          /* CPU thread only */
 static unsigned g_ch, g_fmt, g_rate, g_frame_bytes;
 static HvVirtioSnd *g_snd;
 static int g_want;                 /* the guest's stream is started (start() succeeded, stop() not yet called) */

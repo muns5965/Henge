@@ -65,6 +65,41 @@ static atomic_int inflight;
 static atomic_int unanswered_in_a_row;
 #endif
 static atomic_ullong answered, handed_back, timed_out;
+/* Lifecycle (VM stop): once stopping is set, no new lookup is taken and no lookup sends anything; stop waits (bounded) for the lookups still running. A lookup thread is detached and
+   a getaddrinfo call cannot be interrupted, so the wait is bounded and a lookup that outlives it only frees its own query and ends. */
+static atomic_int stopping;
+static pthread_mutex_t lifecycle_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t lifecycle_cv = PTHREAD_COND_INITIALIZER;
+static void lookup_finished(void) {
+    pthread_mutex_lock(&lifecycle_mu);
+    atomic_fetch_sub(&inflight, 1);
+    pthread_cond_broadcast(&lifecycle_cv);
+    pthread_mutex_unlock(&lifecycle_mu);
+}
+void hv_dns_proxy_start(void) {
+    pthread_mutex_lock(&lifecycle_mu);
+    atomic_store(&stopping, 0);
+    atomic_store(&answered, 0);
+    atomic_store(&handed_back, 0);
+    atomic_store(&timed_out, 0);
+#ifndef HV_DNS_GAI
+    atomic_store(&unanswered_in_a_row, 0);
+#endif
+    pthread_mutex_unlock(&lifecycle_mu);
+}
+int hv_dns_proxy_stop(int wait_ms) {
+    struct timespec dl;
+    clock_gettime(CLOCK_REALTIME, &dl);
+    dl.tv_sec += wait_ms / 1000;
+    dl.tv_nsec += (long)(wait_ms % 1000) * 1000000L;
+    if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&lifecycle_mu);
+    atomic_store(&stopping, 1);
+    while (atomic_load(&inflight) && pthread_cond_timedwait(&lifecycle_cv, &lifecycle_mu, &dl) == 0) { }
+    int left = atomic_load(&inflight);
+    pthread_mutex_unlock(&lifecycle_mu);
+    return left ? -1 : 0;
+}
 #define GIVE_UP 8 /* lookups in a row the resolver took but never answered: back to libslirp for the session */
 
 #ifndef HV_DNS_GAI
@@ -148,6 +183,7 @@ static uint16_t ip_checksum(const uint8_t *p, uint32_t n) {
 static void tcp_deliver(const Query *q, const uint8_t *dns, uint32_t n);
 /* The reply frame, from 10.0.2.3:53 to the guest's port, with rcode and the answers that fit. */
 static void reply(Query *q, int rcode) {
+    if (atomic_load(&stopping)) return;   /* the VM is stopping: the send queue may already be gone */
     static const size_t cap = 14 + 20 + 8 + 4096;
     uint8_t *f = calloc(1, cap);
     if (!f) return;
@@ -247,7 +283,7 @@ static void *lookup(void *arg) {
     reply(q, rcode);
     atomic_fetch_add(&answered, 1);
     free(q);
-    atomic_fetch_sub(&inflight, 1);
+    lookup_finished();
     return NULL;
 }
 #else
@@ -259,16 +295,18 @@ static void *lookup(void *arg) {
     if (err != kDNSServiceErr_NoError && q->tcp) {
         reply(q, 2); /* a TCP query cannot go back to libslirp as a UDP frame: SERVFAIL */
     } else if (err != kDNSServiceErr_NoError) {
-        q->send(q->frame, q->len, 0); /* libslirp, as before */
-        atomic_fetch_add(&handed_back, 1);
+        if (!atomic_load(&stopping)) {
+            q->send(q->frame, q->len, 0); /* libslirp, as before */
+            atomic_fetch_add(&handed_back, 1);
+        }
     } else {
         int fd = DNSServiceRefSockFD(ref);
         int64_t end = now_ms() + TIMEOUT_MS;
-        while (!q->done) {
+        while (!q->done && !atomic_load(&stopping)) {
             int64_t left = end - now_ms();
             if (left <= 0) break;
             struct pollfd p = {fd, POLLIN, 0};
-            int r = poll(&p, 1, (int)left);
+            int r = poll(&p, 1, (int)(left < 100 ? left : 100));
             if (r > 0 && DNSServiceProcessResult(ref) != kDNSServiceErr_NoError) {
                 q->failed = 1;
                 break;
@@ -288,7 +326,7 @@ static void *lookup(void *arg) {
         atomic_fetch_add(&answered, 1);
     }
     free(q);
-    atomic_fetch_sub(&inflight, 1);
+    lookup_finished();
     return NULL;
 }
 
@@ -339,11 +377,14 @@ static int take_udp(const uint8_t *p, uint32_t len, HvDnsSend send, int tcp_slot
         free(q);
         return 0;
     }
-    if (atomic_fetch_add(&inflight, 1) >= MAX_INFLIGHT) {
-        atomic_fetch_sub(&inflight, 1);
+    pthread_mutex_lock(&lifecycle_mu);
+    if (atomic_load(&stopping) || atomic_load(&inflight) >= MAX_INFLIGHT) {
+        pthread_mutex_unlock(&lifecycle_mu);
         free(q);
         return 0;
     }
+    atomic_fetch_add(&inflight, 1);
+    pthread_mutex_unlock(&lifecycle_mu);
     memcpy(q->frame, p, 14 + iplen);
     q->len = 14 + iplen;
     q->ip_off = 14, q->udp_off = 14 + ihl, q->dns_off = 14 + ihl + 8, q->qend = q->dns_off + qend;
@@ -357,8 +398,8 @@ static int take_udp(const uint8_t *p, uint32_t len, HvDnsSend send, int tcp_slot
     int ok = pthread_create(&t, &at, lookup, q) == 0;
     pthread_attr_destroy(&at);
     if (!ok) {
-        atomic_fetch_sub(&inflight, 1);
         free(q);
+        lookup_finished();
         return 0;
     }
     return 1;

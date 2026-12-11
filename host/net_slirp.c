@@ -359,6 +359,7 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
         return attach_fail("net_thread_create_failed");
     }
     atomic_store(&net_thread_live, 1);
+    hv_dns_proxy_start();
     net = n;
     n->transmit = transmit;
     hv_net_status_set(HV_NET_ATTACH_OK, "");
@@ -371,6 +372,7 @@ int hv_net_attach(HvMachine *m, HvVirtioNet *n) {
 int hv_net_detach(void) {
     if (!atomic_load(&net_thread_live)) return 0;
     atomic_store(&net_detached, 1);
+    if (hv_dns_proxy_stop(1500) != 0) fprintf(stderr, "hengevm: dns: a lookup was still running after 1500 ms; it sends nothing and ends by itself\n");
     atomic_store(&net_stop, 1);
     { char c = 0; (void)!write(wake_pipe[1], &c, 1); }
     for (int waited = 0; !atomic_load(&net_ended); waited++) {

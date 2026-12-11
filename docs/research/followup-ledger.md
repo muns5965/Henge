@@ -3262,3 +3262,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - CI 확인(이전 통합분): APK run 48671748641 성공: Henge e92c7dda, lagfx 3b20eaa, versionCode 29719321, SHA-256 5cdde9eff659b67e63e43caed3feb31f0c179fcb588eb6561cc8f70a5bf5efd7, 서명 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec, 아티팩트 16468420963. 경과시간 표시와 변화 기반 캡처의 Android 컴파일 통과(기기 미시험). 엔진 run 48671690151: android-ndk, lagfx-host-tests 성공(linux-arm64는 기록 시점에 진행 중).
 - 판정 기준 보완(429 정정): trace의 g7-gpu-image swap=2 mapping=1 nonblack 해석. 같은 표면·같은 시점에서 GPU 쪽 nonblack가 약 673,280인데 게스트 메모리가 0이면 되쓰기·표시 순서 문제의 강한 증거. nonblack=0이면 GPU와 게스트가 일치한다는 것만 확인되며, 렌더 누락 등 호스트 결함은 배제하지 못함. 그 밖의 값은 부분 렌더링으로 추가 해석. held_old_picture / pvg_read_failed / gpu_lost = 0은 해당 계측에서 오류가 관찰되지 않았다는 뜻일 뿐, 게스트 메모리의 이전 프레임 가능성을 배제하지 않음. 언어 선택 사이의 로고 재등장은 계속 원인 미확정.
 - 변화 기반 캡처의 mapping 번호는 별도 잠금 호출로 읽으므로 캡처 픽셀과 완전히 같은 시점의 값이라는 보장은 없음(진단 정보). 500ms 평가 간격과 이후 3초·10초 저장 간격 때문에 짧은 전환은 누락될 수 있음.
+
+## 431 — 2026-12-11: 에이전트 역할 체계, 감사 문서 갱신, DNS 수명주기, 태그 165/166
+- 운영: 에이전트 0~6 역할 고정(0 총괄, 1 공통 엔진, 2 Android, 3 설치·네트워크, 4 GPU 프로토콜, 5 셰이더, 6 Vulkan 실행). 병렬 슬롯 2개. 이번 라운드는 Agent 1(슬롯 1)과 Agent 4(슬롯 2).
+- CI 확인(이전 통합분): 엔진 run 48671690151 전부 성공(linux-arm64 포함, 외부 검토 확인). 직전 APK run 48671748641 versionCode 29719321.
+- 감사 문서(henge 5f066f2f, 7be97e16): THREE_WAY_CONFLICTS 22개 파일별 상태(분모: 7b557301 기준 텍스트 충돌 파일 22개, 완료율 미산정), ANDROID_FEATURES B-022~B-032 추가(구현·호스트·CI·기기 열 분리, 기기 검증은 Y700 run 20261211-001843-269 확인분뿐), INTEGRATION/TEST/SOURCE/ROADMAP 갱신(호스트 365: 337 OK / 22 예상 실패 / 6 건너뜀 / 0 실패), GPU_FEATURE_MATRIX 재작성. 미수행: COMMON_PARITY 7단계 상태표, B-001~021 재감사, 7b557301 이후 업스트림 비교(원격 미설정), host/snapshot 비교.
+- 제품(henge 60e3ad8c): DNS 프록시 시작·정지 이식(정지 시 새 조회 거절, 진행 중 조회 응답 차단, 최대 1.5초 대기; 원본의 무한 대기와 다름). hv_net_attach 시작 / hv_net_detach 정지. 호스트 시험(일반·ASan·TSan, 오류 주입 4종 검출) 통과. Android NDK 빌드·Apple 백엔드 컴파일·기기 미확인.
+- 제품(lagfx 87ef84f, 문서 1cc74c6): 렌더 태그 165/166 — 버퍼·오프셋은 125/126과 같게 적용, 게스트가 보낸 stride를 draw 시점에 파이프라인 stride와 비교·집계(g7-gpu-vbstride), 잘못된 레코드 거절. 동적 stride 적용은 미구현이며 게스트에 광고하지 않음(Y700 실행에서 이 태그가 온 적 없음). 154(multiview·amplification_id 매핑 필요), 컴퓨트 205/209/210/217/218(정답 레이아웃 근거 없음, 205/217/218)은 문서화만. 호스트 전체 337/22/0/6(-O0), 오류 주입(125가 stride를 남김) 검출.
+- lagfx 고정 SHA: 1cc74c6a2579f2fed0df9ac0a0f16b08df716ee0.

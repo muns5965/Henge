@@ -101,14 +101,14 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | CPU | 단계 표지 HV_PHASE_*(진단) | ⑤ 불필요 | 진단 전용, THREE_WAY_2 |
 | JIT | 페이지별 chain 해제 | ② 동등 | 6절 71310221 |
 | JIT | a47f5e11 chain 시 icache 라인만 무효화, finish_branch | ⑥ 미구현(보류) | 6절, 측정 시험이 생길 때 재평가 |
-| JIT | 인라인 읽기 외 최적화·정확성 전반 | ⑦ 미조사 | 165커밋 중 core 5건 외 개별 대조 없음 |
+| JIT | 인라인 읽기 외 최적화·정확성 전반 | ② 동등(fork가 상위를 포함) | 7.1절. translate.c·dispatch.c·cpu.h의 상위 고유분은 통계·진단·HV_HALT_SAVE뿐, 예외 하나(`hv_jit_finish2` 한 번에 마무리)는 성능 미세 최적화로 미이식 |
 | MMU/TLB | TLBI 대기 탐침 | ⑤ 불필요 | macOS 전용 진단, THREE_WAY 1·2 |
-| MMU/TLB | 번역·권한 비트 전체 검증 | ⑦ 미조사 | 개발 항목 "MMU 전체 검증" 미착수 |
+| MMU/TLB | 번역·권한 비트 전체 검증 | ① 보존(소스 수준) | 7.1절. core/mmu.c는 상위와 1줄 차이(bionic `PAGE_MASK`), memop.c도 1줄. 실행 시험은 이 호스트에서 불가 |
 | 시스템 레지스터 | SCTLR/TCR/PAR/CNTVOFF | ① ④ 위 CPU 행 | 5절 |
-| 시스템 레지스터 | 그 외 sysreg 전체 대조 | ⑦ 미조사 | |
+| 시스템 레지스터 | 그 외 sysreg 전체 대조 | ② 동등 | 7.1절. sysreg.c 차이 16줄 = 플랫폼 헤더, 통계 카운터, 검사 비율(1/32 대 1/128; 기본 꺼짐이라 작동 안 함) |
 | 타이머 | CNTVOFF, 가상 카운터 | ① 보존 | 5절 |
 | 타이머 | 일시정지 후 시계 보정(`hv_vm_resume_counter`) | ⑥ 미구현 | 일시정지 없음 |
-| ROM/iBoot | 상위 대조 | ⑦ 미조사 | 이번 범위 밖 |
+| ROM/iBoot | 상위 대조 | ② 동등 | 7.1절. vmapple.c 상위 고유분은 destroy·avp_regs(별도 ⑥ 행)뿐, panic 정지는 fork가 래치로 더 자세함 |
 | ROM/iBoot | dt_fixup(`host/dt_fixup.[ch]`) | ⑥ 미구현(보류) | THREE_WAY_2, 조사 후 보류 |
 | IPSW 복원 | ramdisk 스트리밍(c20420ac) | ② 동등 | 6절 |
 | IPSW 복원 | recovery.c | ③ Android용 변경(fork가 앞섬) | THREE_WAY 19 |
@@ -121,7 +121,7 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | 네트워크 | Recovery 인터넷 | ⑦ 미조사(기기 결과 대기) | `net:` 줄 |
 | USB/xHCI | 슬롯 ID 범위 검사 | ① 보존(동일) | 5절 |
 | USB/xHCI | 포트 2 | ③ Android용 변경(HID 태블릿) vs 상위 Magic Trackpad 2 | THREE_WAY 14, 설계 선택으로 보류 |
-| VirtIO | blk/net/snd 기본 동작 | ② 동등(blk만 확인) | THREE_WAY 12. net·snd는 ⑦ |
+| VirtIO | blk/net/snd 기본 동작 | ② 동등 | THREE_WAY 12, 7.1절. net은 링크 함수 위치만 다름(fork 쪽이 이미 변화 없으면 건너뜀), snd는 일시정지용 `hv_virtio_snd_resume`만 없음. 호스트 시험 virtio-net(일반+ASan/UBSan)·audio-android 통과 |
 | VMAPPLE | panic 정지, cntvoff | ② 동등 | THREE_WAY_2 |
 | VMAPPLE | `hv_vmapple_destroy`, `avp_regs` | ⑥ 미구현 | 프로세스 종료가 해제를 대신 |
 | PVG(공통 층) | old_driver, 프로토콜 | ④ 이식함 | 원장 416 |
@@ -134,4 +134,36 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | macOS 13/14 | 실제 화면 동작 | ⑦ 미조사(기기 결과 대기) | |
 | macOS 13/14 | 부팅·설치 전반의 13/14 호환 | ⑦ 미조사 | |
 
-집계(위 표 행 기준, 기준 분모 = 이 표의 행 수 39): ① 보존 4 · ② 동등 7 · ③ Android용 변경 3 · ④ 이식함 5 · ⑤ 불필요 3 · ⑥ 미구현 10 · ⑦ 미조사 7 (한 행이 두 상태를 갖는 경우 앞 상태로 셈). 이 숫자는 완료율이 아니며 ⑦ 항목은 판정이 없다.
+집계(위 표 행 기준, 기준 분모 = 이 표의 행 수 39; 7.1절 재분류 반영, 이전 집계는 ① 4 · ② 7 · ⑦ 7): ① 보존 5 · ② 동등 10 · ③ Android용 변경 3 · ④ 이식함 5 · ⑤ 불필요 3 · ⑥ 미구현 10 · ⑦ 미조사 3 (한 행이 두 상태를 갖는 경우 앞 상태로 셈). 이 숫자는 완료율이 아니며 ⑦ 항목은 판정이 없다.
+
+### 7.1 미조사·미구현 행의 판정 (2026-12-11, Agent 1, 상위 7b557301 대조)
+
+방법: 상위 7b557301을 얕게 복제해 core/, devices/, host/의 같은 이름 파일을 줄 단위로 비교했다. 아래 "상위 고유분"은 상위에만 있는 줄이다. (a) 소스·호스트 시험으로 판정 가능 / (b) 제품 적용 필요 / (c) 기기 자료 필요.
+
+**① 소스로 판정해 재분류한 행(⑦ → ①·②, 4행)**
+
+| 대상 | 비교 결과 | 상태 |
+|---|---|---|
+| JIT 전반 | translate.c 상위 고유분 3줄(오류 반환값을 -1로 합침, `hv_jit_finish2`). dispatch.c 상위 고유분 56줄은 mach 헤더, 통계·단계 표지(진단), `hv_jit_finish_branch` 호출, `cpu->halted` 직접 읽기. `xhead` 초기화와 `slot_xnext` 연결은 fork에도 같은 줄로 있음. fork 고유분은 오류 이름, 시험 훅, chunk 부족 시 재시도 등. `hv_jit_finish2`는 hot·cold 두 부분의 캐시 마무리를 `dsb`/`isb` 한 쌍으로 묶는 성능 최적화이고 Android는 W^X 전환이 없어 이득이 작음 | ② (b) 불필요, (c) 측정 시 재평가 |
+| MMU/TLB | mmu.c 1줄(`#undef PAGE_MASK`), memop.c 1줄(`hv_mmio_diag_pc`). 번역·권한 코드는 상위와 같음 | ① (실행 시험은 호스트가 x86이라 `enter.S` 때문에 엔진 빌드 불가, 확인 못 함) |
+| 시스템 레지스터 | sysreg.c 상위 고유분 중 의미 있는 것은 `HV_SWITCH_FLUSH=2`의 검사 비율 1/128(fork 1/32). 이 노브는 fork도 2026-11-21부터 기본 꺼짐이라 기본 동작에서는 사용되지 않음 | ② |
+| ROM/iBoot | vmapple.c 상위 고유분 93줄 = `hv_vmapple_destroy`, `avp_regs`, 해제 코드뿐. panic 정지는 fork가 sticky 래치로 확장 | ② |
+
+**② VirtIO·GIC·PCIe 보충(표 행 변경 없음)**: virtio_net.c(18줄)는 링크 상태 함수가 양쪽에 모두 있음. virtio_snd.c(10줄)는 일시정지용 재개 함수만 없음. virtio.c, gicv3.c, pcie.c, virtio_blk.c, virtio_input.c, virtio_usb.c, bdif.c의 상위 고유분은 fork가 더 안전한 형태로 이미 가진 코드(잠금, 중복 head 처리)이거나 진단 전용이다. GIC의 EOImode와 DIR 처리 의미는 같음.
+
+**③ ⑥ 미구현 10행의 (a)(b)(c)**
+
+| 행 | (a) 소스·호스트로 판정 | (b) 제품 적용 | (c) 기기 자료 |
+|---|---|---|---|
+| HV_HALT_SAVE | 가능, 판정 끝 | 일시정지가 정해지면 | 불필요 |
+| a47f5e11 chain 시 icache | 가능(의미 확인됨) | 측정 전까지 보류 | 필요(성능 측정) |
+| `hv_vm_resume_counter` | 가능 | 일시정지와 묶임 | 불필요 |
+| dt_fixup | 가능(상위 `test_dt_fixup`은 순수 C라 이식 가능). 상위 기능은 "이 Mac 정보" 창과 hw.model의 문자열만 바꾸는 외형용이고 호출처는 상위의 앱 쪽이라 이 저장소에는 연결 지점이 없음 | 필요 없음(기능 영향 없음) | 연결 지점 설계 시 필요 |
+| `hv_vm_disk_identity` | 가능 | 저장 상태와 묶임 | 불필요 |
+| `hv_vm_link_flap` | 가능 | 재개 직후 호출용, 호출 시점 없음 | 불필요 |
+| `hv_vmapple_destroy`, `avp_regs` | 가능 | 같은 프로세스 재생성 때만 | 불필요 |
+| `hv_pvg_lite_state` 등 | 가능, 단 lagfx 쪽 직렬화 API 없음이 선행 조건 | 저장·복원 때만 | 불필요 |
+| `hv_vm_pause/continue/finish_pause` | 가능, PAUSE_RESUME_FEASIBILITY | 현 구조에서 근거 없음 | 불필요 |
+| 스냅샷(Instant Resume) | 가능, 같은 문서 | 근거 없음 | 불필요 |
+
+결론: 이번에 소스로 새로 드러난 결함은 없다. 제품 코드 변경은 하지 않았다. ⑥ 10행은 모두 일시정지·저장 또는 외형 기능과 묶여 있고, 정상 설치·실행 이후 재검토 대상이다. 남은 ⑦ 3행(Recovery 인터넷, macOS 13/14 실제 화면, 13/14 호환 전반)은 모두 기기 자료가 필요하다.

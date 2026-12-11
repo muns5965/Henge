@@ -1,67 +1,76 @@
-# GPU_FEATURE_MATRIX — C. Metal → PVG → Vulkan
+# GPU_FEATURE_MATRIX — C. Metal → PVG → Vulkan (2026-12-11 갱신)
 
-lagfx: src 304 파일 / 96,462행. 업스트림(MattJackson) 대비 src/vulkan 86, src/protocol 69, src/air2spv 29, src/handlers 14, src/translate 9, src/dispatchers 8 파일이 변경/추가.
-이번에 읽은 경로만 판정한다. 나머지 Metal 기능은 "미조사".
+이 문서는 완성도(%)를 계산하지 않는다. 분모(조사 대상 목록)가 고정되지 않았기 때문이다.
+각 줄은 네 칸을 따로 적는다: **구현**(소스에 있음) / **호스트 시험**(lavapipe·단위) / **CI**(엔진 워크플로 통과) / **기기**(Android 실기에서 확인).
+"기기" 칸이 비어 있거나 "미확인"이면 실기에서 확인된 것이 없다는 뜻이다. 근거는 lagfx 커밋·파일, Henge ledger 번호로 적는다.
 
-| 단계 | 기능 | 구현 위치 | 소스 감사 | 호스트 시험 | 기기 | 알려진 한계 |
-|---|---|---|---|---|---|---|
-| 캡처 | coordinate-lite 기록, Pass/RT/Pipeline 병합 키 | `arm64_capture*.c/.h`, exec_run cap_lite | 읽음 | arm64-capture-unit(변이 확인) | 1920×1080 실행 필요 | `LAGFX_ARM64_DUMP_COORD_MAX` 8000 초과분은 기록되지 않고 first_dropped로만 표시 |
-| 실행 | async 파이프라인 결과 소비(READY/FAILED/PENDING/REFUSED) | `arm64_exec_run.c` ~1007–1090 | 읽음, 결함 없음 | quarantine/transient/DEVICE_LOST 시험 | Qualcomm −13 재현 필요 | DEVICE_LOST는 sticky, 장치 재생성 경로 없음(최종 확인 미완). `LAGFX_PIPE_RETRY=1`은 opt-in |
-| 쓰기 되돌림 | 전체 복사 vs 변경 행 복사(`LAGFX_WB_DIRTY` 0/1/2) | `arm64_resources.c` | 읽음+수정 | wb-dirty-unit, wb-audit-unit (모드 간 바이트 동일) | Y700 시험 필요 | 기본값 0(전체 복사). 1은 실제 밴드 복사 |
-| 쓰기 되돌림 | blit 목적지 dirty 행 한정 | `ms_mark_blit_dst`, `buf_tex_copy`, `blit_303` | 읽음+수정 | 모드 0/1/2 동일 | 미측정 | 호스트 합성 부하에서 복사량 100%→73.3%→61.6% |
-| 쓰기 되돌림 | 세대(G1) 중복 복사 제거 | 미구현 | — | — | — | `clean_sync`/`stale_no_tracked_write` 우선 설계 예정 |
-| 쓰기 되돌림 | 감사 해시(WB Audit) | `lagfx_wba_hash`, stage_map | 읽음 | wb-audit-unit | Y700 보고: 78회/887 MiB, 약 190 MB/s | 해시가 측정 병목일 수 있음, 제품 성능 비교 시 끄기 |
-| 쓰기 되돌림 | staging 읽기 측정 | `wb_readbench` | 읽음+추가 | 호스트 소형면 | 기기 미실행 | staging은 이미 DEVICE_LOCAL\|HOST_VISIBLE\|COHERENT\|CACHED. 느림 원인 미확정 |
-| 변환 | AIR→SPIR-V | `src/air2spv` | 미조사 | 89개 키워드 일치 시험 중 대부분 | — | 실제 캡처 AIR 시험 5개가 건너뜀 |
-| 장치 | 포맷/샘플러/capability | `src/vulkan` | 미조사 | 11개(키워드) | — | — |
-| 화면 | 1920×1080에서 (480,270) 어긋남 | 미확정 | 미조사 | 재현 불가 | **원인 미확정** | 480/270 보정·HiDPI 강제 해제·크기 변경 금지 |
+기준 계층(원본 → 현재):
 
-## 확인되지 않은 것
+1. 원본 Henge Metal 호스트: `devices/pvg_metal.m` (기록 레이아웃의 정답).
+2. 원본 MattJackson lagfx: x86 프로토콜 핸들러만 있고 ARM64 exec 경로 없음.
+3. 현재 ARM64 lagfx: `src/protocol/arm64_*`, `src/air2spv`, `src/vulkan`.
+4. 실제 Android Vulkan 실행: Y700 / Adreno 730 (기기 칸).
 
-- PSO 33 불일치, Qualcomm −13, aux attachment NaN, n03/n14 1 LSB, MTXSCAN, Deferred Draw: 이번 감사에서 읽지 않음.
+세부 표: 안쪽 태그는 lagfx `docs/agx-tag-correspondence.md`, 바깥 FIFO는 `FIFO_OPCODE_MATRIX.md`. 이 문서는 요약이며 태그별 판정을 복사하지 않는다.
 
----
+## 1. 렌더 태그 (type 0)
 
-# 추가 (2차): 명령 계층별 대응표 — FIFO 오페코드 층
+| 항목 | 구현 | 호스트 시험 | CI | 기기 | 비고 |
+|---|---|---|---|---|---|
+| 기본 draw/state 태그 (대응표의 "implemented" 41개 기준 시점) | 있음 | 있음(exec-run, draw-lavapipe 등) | 통과(엔진 run 48671690151) | 일부(Y700 per-tag 결과에 나온 태그: 1,3,7,26,110,111,112,114,116,117,125,126,130,157,161,162) | 위 나열 외 태그는 기기 실행 기록이 없다 |
+| 109/124 래스터 확장 | opt-in `LAGFX_RASTER_EXT=1` | 있음 | 통과 | 미확인 | 기본 꺼짐 |
+| 118/131 | 부분(entry 0만 적용) | 있음 | 통과 | 미확인 | 나머지 entry 미적용 |
+| **165 / 166 vertex stride** | **부분(lagfx `289a3c4`, 아직 통합 전)**: stride 기록·로그·draw 시점 비교, 실제 draw는 파이프라인 stride 유지 | 있음(exec-run-unit, 변이 확인 1건) | 통합 전이라 해당 없음 | **미확인**: 게스트가 `supportsDynamicAttributeStride`를 광고받지 않아 어떤 Y700 실행에도 165/166이 나타난 적 없음 | 동적 stride 적용에는 capability 광고 + `VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE`/`vkCmdBindVertexBuffers2` 파이프라인 + PSO stride 디코더의 동적 표식 인식이 필요(문서화만, 미구현) |
+| 154 viewport/RT array index offset | 미구현 | — | — | — | multiview/array layer + AIR `amplification_id` 매핑 필요. 정답 레이아웃은 pvg_metal.m에 있으나 Vulkan 대응 설계 없음 |
+| 테셀레이션 12–15, 18, 19, 122, 123 | 미구현 | — | — | — | 미착수. 원본이 적용하는 태그 |
+| tile 바인드 156/158/159/160/163 | 있음(원본 Apple은 건너뜀) | 있음 | 통과 | 미확인 | |
 
-기준: lagfx `src/protocol/opcodes.h`(열거 51개 오페코드), `src/dispatchers/channel_0_dispatcher.c`(채널 0 case 35개), Henge `devices/pvg_lite.c` `do_root()`.
-이 층은 GPU 명령 전체의 **바깥 층**(채널/태스크/메모리/IOSurface/디스플레이)이다. 안쪽(AGX 명령 버퍼의 draw/compute/blit 태그)은 `arm64_exec_decode.c`·`arm64_draw_decode.c`가 맡으며 이번에는 **대응표를 만들지 못했다.**
+## 2. 컴퓨트 태그 (type 1)
 
-## 방법과 한계
+| 항목 | 구현 | 호스트 시험 | CI | 기기 | 비고 |
+|---|---|---|---|---|---|
+| 기본 dispatch/bind | 있음 | 있음 | 통과 | 미확인 | |
+| 216 imageblock | 의도적 거부(ledger 420) | 거부 경로 시험 | 통과 | 미확인 | imageblock 실제 메모리 없음 |
+| 209 setStageInRegion (MTLRegion 48 B) / 205 / 210 / 217 / 218 | 미적용, stage-in 커널 미변환이라 taint 유지 | taint 시험 | 통과 | — | 205/217/218은 정답 레이아웃 근거 없음 |
 
-채널 0 case를 정규식으로 "핸들러 호출 / 로그만 남김(TODO 포함)"으로 1차 분류한 값이다(휴리스틱). 분류가 헬퍼 호출을 놓칠 수 있어 아래는 "후보"이며, 확인한 항목에만 근거를 적었다.
+## 3. Blit / 리소스 / 정보
 
-## 1. 확인된 사실
+| 항목 | 구현 | 호스트 시험 | CI | 기기 | 비고 |
+|---|---|---|---|---|---|
+| Blit 태그 | 있음 | blit 시험, 모드 0/1/2 바이트 동일 | 통과 | 미확인 | 목록은 agx-tag-correspondence.md |
+| 리소스 관리/IOSurface | 있음 | 있음 | 통과 | 미확인 | |
+| gpuResourceID 466–468 | 발급만 있고 소비처 없음 | 있음 | 통과 | — | ArgumentBuffersTier 1, 인자 버퍼 변환 없음(ledger 423/424) |
 
-1. **ARM64 모드의 루트 디코더는 기준 구현(Henge `pvg_lite.c do_root`)과 같게 0x38과 0x3a만 처리**하고 나머지는 건너뛰며 stamp는 완료시킨다(pvg_lite.c:243, 248 / lagfx channel_0_dispatcher.c:173 주석). 따라서 채널 0에서 "로그만 남김"인 오페코드 다수는 **기준 구현과 동일한 동작**이지 lagfx의 누락이 아니다. (이것은 x86 프로토콜 경로의 TODO와 구분해야 한다.)
-2. 채널 0 case 35개 중 핸들러가 호출되는 것: DEFINE_TASK2, DELETE_TASK, MAP_MEMORY2, UNMAP_MEMORY, GET_DEVICE_INFO, GET_DEVICE_INFO_2, NOP, DEBUG, EXEC_INDIRECT2, IOSURFACE_CREATE/LOOKUP/UPDATE/UNMAP, DELETE_IOSURFACE_BACKING, SYNCHRONIZE_RESOURCES(0x42) — 15개. 나머지 20개는 로그만 남기는 후보(DEFINE_CHILD_CHANNEL, SET_RESOURCE_HEAP, DEFINE/DELETE_CHILD_FIFO, INVALIDATE/DISCARD/DELETE_RESOURCE(0x06–0x08), REPLACE_PHYSICAL(0x09), GET_COMPUTE_INFO, DELAY, EXEC_INDIRECT3(0x21), SYNCHRONIZE_DISCARD(0x23), HEAP_TEX_SIZE_ALIGN(0x80), RESET_RASTERIZATION_RATE(0x81), DELETE_SHARED_TEX_BACK(0x82), FREE_VIRTUAL_CHANNEL, NEW_USER_CLIENT, VCHAN_REPLACE_PHYSICAL, EXEC_INDIRECT_EXT_41, DEFINE_HOST_TASK). 0x08, 0x09는 소스에서 로그만 남김을 직접 확인했다.
-3. **명시적 미구현 표시 3곳**(`LAGFX_HANDLER_ERR_NOT_IMPLEMENTED`):
-   - `handlers/util/util.c:22` `lagfx_util_device_info` — 호출하는 곳이 없다(grep 0건). 실제 CmdGetDeviceInfo2는 `protocol/ops_misc.c:213`에 구현됨. **죽은 코드**로 보이며 기능 누락은 아님.
-   - `handlers/sync/sync.c:40` CmdSynchronizeResources — "cache flush not implemented yet". 채널 0이 0x42에서 이 핸들러를 호출한다(channel_0_dispatcher.c:318). ARM64 모드에서도 이 경로가 쓰이는지, 쓰인다면 쓰기 되돌림(write-back)이 그 역할을 대신하는지는 **미확인**. 가시성/일관성 결함 후보.
-   - `handlers/compute/exec_cmdbuf.c:498` — ARM64 모드에서는 일부러 거부(레거시 4 KiB 워커 우회). 의도된 동작.
-4. 채널 compute/display 디스패처에도 TODO가 1개씩 있다(내용 미확인).
+## 4. 셰이더 (AIR → SPIR-V)
 
-## 2. 후보 결함 / 확인 과제
+| 항목 | 구현 | 호스트 시험 | CI | 기기 | 비고 |
+|---|---|---|---|---|---|
+| SIMD shuffle/reduction/scan/broadcast | 있음 | 있음 | 통과 | 미확인 | |
+| active-lane ballot/all/any/is_first/active_threads_mask/broadcast_first, quad_all/any | 없음 | — | — | — | |
+| 인자 버퍼 | 없음 | — | — | — | |
+| imageblock | 없음(컴퓨트에서 거부) | — | — | — | |
 
-| ID | 내용 | 상태 |
-|---|---|---|
-| C-010 | 0x42 SynchronizeResources "cache flush not implemented" — ARM64 경로에서 도달하는가, write-back과의 관계 | 미확인 |
-| C-011 | `lagfx_util_device_info` 죽은 코드 정리 여부 | 확인됨(호출 없음), 조치 미정 |
-| C-012 | 0x08 DELETE_RESOURCE / 0x09 REPLACE_PHYSICAL을 기준 구현이 어떻게 처리하는지(둘 다 root에서 skip이면 동일) | 기준 구현 쪽 확인 필요 |
-| C-013 | 업스트림 623d9f11(macOS 13 명령 0x37→0x43 재생, 24바이트 리소스 엔트리), 1f0c0c60(macOS 14 오브젝트 리스트 0x4000, 0x200 surface), 73a9315a/ce2b938a(x420/420f 영상 surface, 텍스처 시작 위치) 가 fork의 `pvg_lite.c`에 반영되었는가 | 미조사. 충돌 파일(pvg_lite.c/h)이므로 먼저 볼 것 |
-| C-014 | 안쪽 AGX 태그 층의 Metal 대응표 | **미작성** |
+## 5. 파이프라인 / Vulkan 실행
 
-## 3. 3단 대응표 상태
+| 항목 | 구현 | 호스트 시험 | CI | 기기 | 비고 |
+|---|---|---|---|---|---|
+| async 파이프라인 결과 소비 | 있음 | quarantine/transient/DEVICE_LOST | 통과 | Qualcomm −13 재현 있음 | DEVICE_LOST는 sticky, 장치 재생성 경로 없음 |
+| A2Xghfc −13 변형 5 (SSA 승격) | `3b20eaa`, 기본 ON(`LAGFX_PIPE_FALLBACK_SSA=0`으로 끔) | lavapipe 시험 | 통과 | **미확인(Adreno 효과 미검증)** | FS a08c83bf 286,428 B |
+| PSO 33 불일치 | 원인 미확정 | — | — | 미확인 | |
 
-| 단계 | 상태 |
-|---|---|
-| ① 원본 Henge Metal(`pvg_metal.m` 2,610행, `pvg_lite.c` 1,850행) 지원 명령 | 바깥 층만 확인, 안쪽 미작성 |
-| ② 원본 MattJackson lagfx 대비 | 트리 차이 규모만 측정(1,167 파일). 기능 대응 미작성 |
-| ③ 현재 ARM64 lagfx | 바깥 층 위 1·2·3항, 안쪽 미작성 |
-| ④ 실제 Android GPU 실행 | 미조사 |
+## 6. 쓰기 되돌림 / 화면
 
-## 정정 및 갱신 (3차)
+| 항목 | 구현 | 호스트 시험 | CI | 기기 | 비고 |
+|---|---|---|---|---|---|
+| WB_DIRTY 0/1/2 | 있음 | wb-dirty-unit, wb-audit-unit | 통과 | Y700: 모드 1 절감 0%(scissor 합집합이 전체 행을 덮음, 실제 변경 행 13.4%) | 기본 0 |
+| WB_DIRTY_DIFF (`60ce679`) | opt-in, 기본 꺼짐, 앱 선택지 3 | 있음 | 통과 | 미확인 | 모드 1 필요, G1과 병용 불가 |
+| G1 | opt-in 기본 꺼짐 | 있음 | 통과 | 미확인 | 기기 결과 전 추가 보강 없음 |
+| Display swap가 in-flight exec를 기다리지 않음 | 설계상 간극(arm64_resources.c:2625) | — | — | 결함 미확정 | 로고 재등장 조사는 `g7-gpu-image` 추적 실행 대기 |
+| 1920×1080 (480,270) 어긋남 | 원인 미확정 | 재현 불가 | — | A/B(HV_DISPLAY_MM) 대기 | 보정·HiDPI 해제·크기 변경 금지 |
 
-- 2차의 "로그만 남기는 후보 20개" 목록은 정규식 오분류를 포함했다(0x30, 0x33, 0x38은 처리됨). 정정본은 FIFO_OPCODE_MATRIX.md.
-- C-013 진행: 업스트림 623d9f11(macOS 13 0x37→0x43)은 Henge의 Metal 백엔드(pvg_metal.m)의 변경이며, lagfx ARM64 경로에는 대응이 없었다(0x37 거부·집계만). **lagfx b54e1d3에서 0x37을 0x43으로 재포장**하도록 구현했다. 호스트 시험: arm64-exec-integ-unit이 같은 render+blit 체인을 0x37로 보내 동일 이미지를 확인(0x37 재포장 비활성 변이는 384행 assertion에서 실패). 한계: 실제 macOS 13 게스트에서의 확인은 없다.
-- C-013 나머지: 1f0c0c60(macOS 14: 오브젝트 리스트 task offset 0x4000, 0x200바이트 surface 설명, surface 재시도/재생성), 73a9315a/ce2b938a(x420/420f 영상 surface, 텍스처 시작 위치)는 pvg_metal.m 변경이며 lagfx 쪽 대응 미조사. 텍스처 type 3을 type 2로 만드는 부분(623d9f11 후반)도 lagfx의 객체 생성에서 확인하지 않았다.
+## 7. 확인되지 않은 것
+
+- 안쪽 태그 중 "기기에서 한 번도 나타나지 않은 태그"의 실제 동작.
+- aux attachment NaN, n03/n14 1 LSB, MTXSCAN, Deferred Draw: 이번 갱신에서 새로 읽지 않음.
+- 업스트림 변경(1f0c0c60, 73a9315a, ce2b938a)의 lagfx 쪽 대응: 미조사.
+- 이전 판의 "G1 미구현", "안쪽 대응표 미작성" 서술은 폐기한다(G1은 opt-in 구현, 안쪽 대응표는 lagfx `docs/agx-tag-correspondence.md`).

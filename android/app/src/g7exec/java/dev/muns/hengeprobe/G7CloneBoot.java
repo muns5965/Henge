@@ -137,8 +137,10 @@ public final class G7CloneBoot {
     static final int MAX_LOG_BYTES = 2 * 1024 * 1024;
     /** After the ordinary cap is reached only the periodic statistics lines (and the runner's VERDICT / RESULT) are still written, up to this many more bytes: the 2 MiB cap alone ended wd-cpu / g7-jit / g7-mem / stats at 390-680 s of 900-2347 s runs (three device logs), so the late part of a long run had no CPU / JIT / memory numbers. */
     static final int PERIODIC_EXTRA_BYTES = 6 * 1024 * 1024;
+    /** The runner's one-time line when the library's device-lost latch is first seen (devices/pvg_lagfx.c). */
+    static boolean isGpuLostLine(String t) { return t.contains("hengevm: lagfx: GPU device LOST"); }
     static boolean periodicLine(String t) {
-        return t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("g7-lock") || t.startsWith("stats")
+        return isGpuLostLine(t) || t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("g7-lock") || t.startsWith("stats")
                 // display state for black-screen analysis (about 0.3 KB/s together): frame hash, display-policy transitions/summary, display/swap counters, command-gap summary
                 || t.startsWith("ui_runner_vm_clone BLACKWATCH") || t.startsWith("ui_runner_vm_clone FRAME-STAMP") || t.startsWith("hengevm: display-policy:") || t.startsWith("ui_runner_vm_clone status display-policy:") || t.startsWith("ui_runner_vm_clone final display-policy:")
                 || t.startsWith("g7-gpu-display:") || t.startsWith("g7-gap-final:") || t.startsWith("g7-gap: ")
@@ -576,6 +578,9 @@ public final class G7CloneBoot {
         /** Milliseconds since this run was started (the same clock origin for the whole run, so closing and reopening the live screen does not restart it). */
         public long elapsedMs() { return Math.max(0, System.currentTimeMillis() - t0); }
         public boolean finished() { return finished; }
+        /** True once the runner reported that the Vulkan device was lost (the library latches this; no GPU work follows, the guest keeps running with a frozen picture). */
+        public boolean gpuLost() { return gpuLost; }
+        private volatile boolean gpuLost;
         public boolean wasCancelled() { return cancelled; }
         /** The parsed VERDICT line, or null (no line, or one that does not parse). */
         public G7RunVerdict parsedVerdict() { return G7RunVerdict.parse(verdictLine); }
@@ -647,6 +652,7 @@ public final class G7CloneBoot {
                 synchronized (this) {   // short: PID parse and the screen tail (what the UI thread reads under the same lock)
                     java.util.regex.Matcher pm = PID.matcher(text);
                     if (pm.find()) { try { runnerPid = Integer.parseInt(pm.group(1)); } catch (NumberFormatException ignored) { } }
+                    if (isGpuLostLine(text)) gpuLost = true;
                     tail.append(text); if (tail.length() > 6000) tail.replace(0, tail.length() - 6000, "");
                 }
                 if (log == null) return;

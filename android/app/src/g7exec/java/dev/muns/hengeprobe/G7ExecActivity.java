@@ -550,8 +550,12 @@ public class G7ExecActivity extends Activity {
         final android.app.Dialog d = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
             @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
                 if (e.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) { if (e.getAction() == android.view.KeyEvent.ACTION_UP) closeLiveScreen(); return true; }
-                if (G7InputMap.holdNameForAndroid(e.getKeyCode()) != null) return G7ExecActivity.this.dispatchKeyEvent(e);   // hardware keyboard: the page's key path
+                if (G7InputMap.holdNameForAndroid(e.getKeyCode()) != null || G7GamepadMap.handlesKey(e.getKeyCode())) return G7ExecActivity.this.dispatchKeyEvent(e);   // hardware keyboard / gamepad: the page's key path
                 return super.dispatchKeyEvent(e);
+            }
+            @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+                if (G7ExecActivity.this.gamepadMotion(e)) return true;
+                return super.dispatchGenericMotionEvent(e);
             }
         };
         final android.widget.FrameLayout fl = new android.widget.FrameLayout(this);
@@ -613,7 +617,7 @@ public class G7ExecActivity extends Activity {
     private void liveMove(int gx, int gy, boolean force) {
         long now = android.os.SystemClock.uptimeMillis();
         if (!force && (now - liveMoveMs < 40 || (Math.abs(gx - liveMoveX) < 2 && Math.abs(gy - liveMoveY) < 2))) return;
-        liveMoveMs = now; liveMoveX = gx; liveMoveY = gy;
+        liveMoveMs = now; liveMoveX = gx; liveMoveY = gy; gamepad.syncPointer(gx, gy);
         liveSend("실시간 이동", G7InputMap.move(gx, gy));
     }
 
@@ -621,6 +625,7 @@ public class G7ExecActivity extends Activity {
     private final G7InputMap.HeldKeys heldKeys = new G7InputMap.HeldKeys();
     /** Keys held down on a hardware keyboard are released in the guest when the window loses focus or the activity pauses (the UP would go to another window): one "keyup all", sent only when something is held. */
     private void releaseHeldKeys(String why) {
+        gamepadSend(gamepad.releaseAll(), "gamepad released (" + why + ")");
         String line = heldKeys.releaseAllLine(); if (line == null) return;
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (r != null && !r.finished()) { String f = r.sendInject(line); r.injectNote("app: held keys released (" + why + ")" + (f == null ? "" : " FAILED: " + f)); }
@@ -2508,6 +2513,10 @@ public class G7ExecActivity extends Activity {
         injPreviewClick = new CheckBox(this); injPreviewClick.setText("위 미리보기 이미지를 탭하면 그 게스트 위치를 클릭(끄면 좌표만 표시)"); injPreviewClick.setChecked(true); root.addView(injPreviewClick);
         injPreviewMoveOnly = new CheckBox(this); injPreviewMoveOnly.setText("미리보기는 클릭 없이 포인터 이동만(손가락/마우스를 따라 이동)"); root.addView(injPreviewMoveOnly);
         injKeys = new CheckBox(this); injKeys.setText("하드웨어 키보드/D-pad 전달: 방향키, Enter, Tab, Space, Esc, Backspace, Delete를 게스트로(복제본 부팅 실행 중일 때만)"); injKeys.setChecked(true); root.addView(injKeys);
+        injPad = new CheckBox(this); injPad.setText("게임패드를 키보드/포인터로 전달(기본 꺼짐, 기억 안 함): 십자키·왼쪽 스틱=방향키, A·Start=Enter, B=Esc, X=Space, 오른쪽 스틱=포인터 이동, 오른쪽 스틱 누름=클릭. 게스트에는 게임패드가 생기지 않습니다(키보드와 포인터로만 보입니다)");
+        injPad.setChecked(gamepad.enabled());
+        injPad.setOnCheckedChangeListener((b, on) -> gamepadSend(gamepad.setEnabled(on), on ? null : "gamepad off, keys released"));
+        root.addView(injPad);
         CheckBox injStrict = new CheckBox(this); injStrict.setText("엄격 클릭: 좌표 지정 클릭은 게스트 포인터 피드백으로 도달이 확인될 때만(좌표 없는 '현재 위치' 클릭은 해당 없음, 기본 꺼짐)"); root.addView(injStrict);
         injStrict.setOnCheckedChangeListener((strictBtn, on) -> { G7CloneBoot.Run r = G7CloneBoot.current(); if (r == null || r.finished()) { injNote("실행 중인 복제본 부팅이 없습니다(엄격 클릭 설정은 실행 중에만 보냅니다)."); return; } String why = r.sendInject(G7InputMap.strict(on)); injNote(why == null ? "엄격 클릭 " + (on ? "켬" : "끔") + " 명령을 러너 입력에 썼습니다(적용 여부는 입력 로그의 'strict click mode' 줄로 확인)." : "엄격 클릭 보내기 실패: " + why); });
         injCoord = new TextView(this); injCoord.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); injCoord.setText("미리보기 터치: 아직 없음"); root.addView(injCoord);
@@ -2554,7 +2563,38 @@ public class G7ExecActivity extends Activity {
     }
 
     /** Keyboard path: a hardware keyboard / D-pad / remote key that has a guest key name goes to the runner as "inject key NAME" (down+up pair made by the runner); everything else stays with Android. */
+    /** Gamepad (option B, opt-in): an Android gamepad drives the guest's existing keyboard and pointer; the guest has no gamepad. Off by default, not remembered; see G7GamepadMap. */
+    private final G7GamepadMap gamepad = new G7GamepadMap(G7InputMap.GUEST_W, G7InputMap.GUEST_H);
+    private CheckBox injPad;
+    private void gamepadSend(java.util.List<String> lines, String note) {
+        if (lines.isEmpty()) return;
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (r == null || r.finished()) return;
+        String why = null;
+        for (String l : lines) { String w = r.sendInject(l); if (w != null) why = w; }
+        if (note != null) r.injectNote("app: " + note + (why == null ? "" : " FAILED: " + why));
+    }
+    /** Joystick motion events (sticks and the D-pad hat). Returns true when the event was a gamepad one and the option is on. */
+    boolean gamepadMotion(android.view.MotionEvent e) {
+        if (!gamepad.enabled() || (e.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) != android.view.InputDevice.SOURCE_JOYSTICK || e.getAction() != android.view.MotionEvent.ACTION_MOVE) return false;
+        G7CloneBoot.Run r = G7CloneBoot.current();
+        if (r == null || r.finished()) return false;
+        float rx = e.getAxisValue(android.view.MotionEvent.AXIS_Z), ry = e.getAxisValue(android.view.MotionEvent.AXIS_RZ);   // most pads report the right stick as Z / RZ ...
+        if (rx == 0f && ry == 0f) { rx = e.getAxisValue(android.view.MotionEvent.AXIS_RX); ry = e.getAxisValue(android.view.MotionEvent.AXIS_RY); }   // ... some as RX / RY
+        gamepadSend(gamepad.axes(e.getAxisValue(android.view.MotionEvent.AXIS_X), e.getAxisValue(android.view.MotionEvent.AXIS_Y), e.getAxisValue(android.view.MotionEvent.AXIS_HAT_X), e.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y), rx, ry, android.os.SystemClock.uptimeMillis()), null);
+        return true;
+    }
+    @Override public boolean onGenericMotionEvent(android.view.MotionEvent e) { return gamepadMotion(e) || super.onGenericMotionEvent(e); }
+
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if (gamepad.enabled() && (e.getSource() & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD && G7GamepadMap.handlesKey(e.getKeyCode())) {
+            G7CloneBoot.Run gr = G7CloneBoot.current();
+            if (gr != null && !gr.finished()) {
+                if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) gamepadSend(gamepad.key(e.getKeyCode(), true), null);
+                else if (e.getAction() == android.view.KeyEvent.ACTION_UP) gamepadSend(gamepad.key(e.getKeyCode(), false), null);
+                return true;
+            }
+        }
         String name = G7InputMap.holdNameForAndroid(e.getKeyCode());
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (name == null || injKeys == null || !injKeys.isChecked() || r == null || r.finished()) return super.dispatchKeyEvent(e);

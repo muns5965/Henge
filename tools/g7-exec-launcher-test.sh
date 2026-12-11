@@ -58,6 +58,8 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7CloneHistoryTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7CloneMonitorTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7RestartPolicyTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7InputMapTest || R10=1
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7GamepadMap.java $X/G7InputMap.java tests/java/G7GamepadMapTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (gamepad)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7GamepadMapTest || R10=1
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7ExecDumpExport.java $X/G7ExecLauncher.java $X/G7Isolation.java $X/G7Storage.java $X/G7Clone.java $X/G7CloneProgress.java $J/G7ProbeLauncher.java $J/VmRomCheck.java $J/RomSlice.java $J/VmEcid.java $J/VmRunnerInstalledLauncher.java tests/java/G7ExecDumpExportTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O9/javac.log" || { echo "FAILED javac (dumpexport)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7ExecDumpExportTest || R10=1
 # [run id + ZIP verification] one run id for all artefacts of a run; the ZIP-internal check (members, size/CRC, manifest vs files) on synthetic ZIPs and on the exporter's own ZIPs

@@ -66,7 +66,7 @@ final class RomPrep {
                 try { Thread.sleep(attempt * 1000L); } catch (InterruptedException ignored) { }
             }
         }
-        if (!got) return null;
+        if (!got) { block.delete(); return null; }   // a short or failed block would otherwise stay in the cache folder (up to ~0.9 MB) until the next try
         acc.append("ROM: 859,848바이트 받음 (HTTP 206).\n");
         try {
             File exe = new File(nativeLibDir, "libromextract.so");

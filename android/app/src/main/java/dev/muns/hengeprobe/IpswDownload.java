@@ -26,6 +26,7 @@ final class IpswDownload {
     private final File exe;
     private final File dir;
     private volatile Process proc;
+    private volatile boolean cancelRequested;   // a cancel() that arrives before the process exists is kept and applied as soon as it starts
     private int parallel = 1;   // connections for --full runs (1, 2, 4 or 8; the program refuses anything else)
 
     void setParallel(int n) { parallel = (n == 2 || n == 4 || n == 8) ? n : 1; }
@@ -45,25 +46,29 @@ final class IpswDownload {
             cmd.add("--full");   // to the end; the program then checks the SHA-256 and installs the file only if it matches
             cmd.add("--parallel"); cmd.add(Integer.toString(parallel));
         }
-        return exec(cmd, l);
+        return exec(cmd, l, true);
     }
 
     Result status() {
         List<String> cmd = new ArrayList<>();
         cmd.add(exe.getAbsolutePath()); cmd.add("--status"); cmd.add("--dir"); cmd.add(dir.getAbsolutePath());
-        return exec(cmd, null);
+        return exec(cmd, null, false);
     }
 
     Result deletePartial() {
         List<String> cmd = new ArrayList<>();
         cmd.add(exe.getAbsolutePath()); cmd.add("--delete-partial"); cmd.add("--dir"); cmd.add(dir.getAbsolutePath());
-        return exec(cmd, null);
+        return exec(cmd, null, false);
     }
 
     /** SIGTERM: the program flushes its state and exits with 5; a kill would also leave a consistent state, but this is the clean way. */
     void cancel() {
+        cancelRequested = true;
         Process p = proc;
-        if (p == null) return;
+        if (p != null) terminate(p);
+    }
+
+    private static void terminate(Process p) {
         try {
             // Process.pid() exists from API 33 (looked up by name: the build's language level does not see it)
             if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -75,12 +80,13 @@ final class IpswDownload {
         }
     }
 
-    private Result exec(List<String> cmd, Listener l) {
+    private Result exec(List<String> cmd, Listener l, boolean cancellable) {
         Result r = new Result();
         try {
             dir.mkdirs();
             Process p = new ProcessBuilder(cmd).directory(dir).redirectErrorStream(true).start();
             proc = p;
+            if (cancellable && cancelRequested) terminate(p);   // cancel() came before the process existed (or in the gap before proc was set)
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
                 while ((line = br.readLine()) != null) {
@@ -102,8 +108,8 @@ final class IpswDownload {
             int rc = p.waitFor();
             if (r.code < 0) { r.code = rc; if (r.text.isEmpty()) r.text = "프로그램이 결과 줄 없이 끝났습니다 (종료 코드 " + rc + ")"; }
         } catch (Exception e) {
-            r.code = -1;
-            r.text = "실행 오류: " + e;
+            if (cancellable && cancelRequested) { r.code = 5; r.text = "중단됨 (사용자 요청)"; }   // below API 33 destroy() also closes the pipe: the read then fails, which is the cancel, not an error
+            else { r.code = -1; r.text = "실행 오류: " + e; }
         } finally {
             proc = null;
         }

@@ -4,7 +4,7 @@
 
 | 통합 경로 | 소스 | 호스트 | CI | 기기 | 시각 | 메모 |
 |---|---|---|---|---|---|---|
-| Henge APK ↔ lagfx (LAGFX_SHA 고정) | ○ | | ○ | | | 워크플로가 lagfx를 해당 SHA로 체크아웃하고 HEAD 일치를 단언. 현재 핀 20877be, 로컬 e3706eb는 핀에 없음 |
+| Henge APK ↔ lagfx (LAGFX_SHA 고정) | ○ | | ○ | | | 워크플로가 lagfx를 해당 SHA로 체크아웃하고 HEAD 일치를 단언. (갱신 2026-12-11) 현재 핀 3b20eaa(SSA variant 5), 직전 핀에 WB_DIRTY_DIFF 60ce679 포함. APK run 48671748641 성공(Henge e92c7dda / lagfx 3b20eaa) |
 | 앱 설정(WB 감사/READBENCH) → 게스트 환경변수 | ○ | ○ | ○ | | | `G7CloneBoot` 시험. 기기 반영은 export 로그로 확인 필요 |
 | 게스트 → pvg_lite → lagfx exec → Vulkan | 일부 | 일부 | | 일부 | | 전체 경로 감사 미완 |
 | lagfx 진단 → 실행 자료 내보내기 → 사용자 | ○ | | | 일부 | | 사용자가 내보낸 로그로만 기기 정보 확보 |

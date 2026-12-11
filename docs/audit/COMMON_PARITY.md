@@ -76,7 +76,9 @@ patch-id가 다르다는 것은 "fork에 같은 기능이 없다"가 아니라 "
 | 623d9f11 macOS 13 0x37 | **이번에 반영(lagfx)** | GPU_FEATURE_MATRIX 3차 |
 | 6a73e934 / 6aefa035 종료·재시작, c20420ac ramdisk 스트리밍, a47f5e11·71310221 chain/unchain | 413에서 판정 완료 | 위 표와 원장 413 |
 | 충돌 22개 중 core/dispatch.c, core/machine.c, host/vm.c 3자 비교 | 완료(원장 414) | `THREE_WAY_CONFLICTS.md`. vm.c의 링크 플랩·hv_vm_destroy·pause가 fork에 없음 |
-| Instant resume(pause/continue) 및 나머지 충돌 19개 | 미조사 | |
+| Instant resume(pause/continue) | 미이식(not implemented) | 러너가 VM당 1프로세스라 우선순위 낮음 |
+| 나머지 충돌 19개 | 비교 완료 | THREE_WAY_CONFLICTS_2.md |
+| DNS 프록시 start/stop 수명 | 이식함(ported) | 커밋 577bbf70, 호스트 시험, 기기 미검증 |
 
 ## 6. 상위 후보 기능별 판정 추가 (2026-12-10)
 | 상위 커밋 | 내용 | 판정 | 근거 |

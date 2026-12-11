@@ -1,6 +1,8 @@
 # TEST_COVERAGE — lagfx 호스트 시험 분류 (meson, /tmp/e-build 마지막 실행)
 
-결과: 전체 359 = OK 331 / EXPECTEDFAIL 22 / SKIP 6 / FAIL 0. (testlog.json에서 직접 집계)
+결과(원 기준선): 전체 359 = OK 331 / EXPECTEDFAIL 22 / SKIP 6 / FAIL 0. (testlog.json에서 직접 집계)
+갱신(원장 430 기준, -O0): 전체 365 = OK 337 / EXPECTEDFAIL 22 / SKIP 6 / FAIL 0. 3절의 분포는 359개 기준 그대로이며 재분류하지 않았다.
+Henge 쪽 호스트 시험 추가(이 갱신): tests/test_dns_lifecycle.c + tools/dns-lifecycle-test.sh(plain/ASan+UBSan/TSan, 변이 4종 검출 필수). 이 시험은 meson 집계에 포함되지 않는다.
 
 ## 1. 기대실패 22개 — 전부 "변이(mutation) 민감도" 시험
 

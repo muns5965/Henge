@@ -1,7 +1,35 @@
 # 충돌 22개 파일 3자 비교 (공통 조상 17e9ed9d / 상위 Henge 7b557301 / 현재 Android fork)
 
 방법: `git diff 17e9ed9d 7b557301 -- <file>`(상위가 바꾼 것)과 `git diff 17e9ed9d cw -- <file>`(fork가 바꾼 것)을 함수·기호 단위로 대조하고, 상위 고유 기호가 fork에 있는지 `git grep`으로 확인했다. 상위를 통째로 병합하지 않는다. 이 문서는 소스 판독 결과이며 기기·호스트 시험을 하지 않았다.
-진행: 22개 중 3개(core/dispatch.c, core/machine.c, host/vm.c). 나머지 19개는 미착수.
+진행(갱신): **22개 파일 모두 소스 판독으로 비교 완료**. 나머지 19개의 상세 표는 THREE_WAY_CONFLICTS_2.md에 있다(이 문서의 이전 문구 "3/22, 나머지 19개 미착수"는 낡았다).
+분모: 감사 시점(fork cw 087a229c 대 상위 7b557301)에 `git merge-tree --write-tree`가 텍스트 충돌로 보고한 **파일 22개**. 파일 단위 분모이며 함수 단위·전체 완성도 척도가 아니다. 이 문서는 전체 완료율을 산정하지 않는다.
+비교하지 않은 것: 7b557301 이후의 상위 커밋(상위 원격이 설정돼 있지 않아 가져오지 못함, origin만 있음), 충돌이 없었던 상위 전용 새 파일 중 host/snapshot.[ch](이름만 확인, 내용 미비교)·host/dt_fixup.[ch](조사 후 보류)·tests/test_{dns,vm,pvg}_lifecycle·docs/guest-shutdown.md.
+
+## 파일별 상태 (근거: 이 문서 / THREE_WAY_CONFLICTS_2.md / 원장 414·416, 기기·호스트 시험 아님)
+| # | 파일 | 비교 | 판정 | 이후 조치 |
+|---|---|---|---|---|
+| 1 | core/dispatch.c | 비교함 | 동등(finish_branch 보류, 단계 통계 진단 전용) | 없음 |
+| 2 | core/machine.c | 비교함 | 동등(locks_initialized 낮은 우선순위, TLBI 탐침 macOS 전용) | 없음 |
+| 3 | host/vm.c | 비교함 | 실제 격차: link_flap·destroy·pause/continue/resume 시계·disk_identity | 미이식(일시정지 설계와 묶임) |
+| 4 | host/vm.h | 비교함 | vm.c와 동일 | 위와 같음 |
+| 5 | Makefile | 비교함 | 이식 안 함(macOS/iOS 전용) | 없음 |
+| 6 | README.md | 비교함 | 이식 안 함 | 없음 |
+| 7 | core/cpu.h | 비교함 | 동등(HV_HALT_SAVE만 없음, 일시정지와 묶임) | 없음 |
+| 8 | core/exception.c | 비교함 | 동등 | 없음 |
+| 9 | core/machine.h | 비교함 | 진단 HV_PHASE_* 이식 안 함 | 없음 |
+| 10 | devices/metallib.c | 비교함 | 이식 안 함(+519 AIR 재작성기, Apple 호스트 Metal 지향) | 없음 |
+| 11 | devices/pvg_lite.c/.h | 비교함 | old_driver 격차 → 프로토콜 층 이식됨(원장 416). 상태 저장/복원/destroy 없음 | 일부 이식 |
+| 12 | devices/virtio_blk.c/.h | 비교함 | 동등 | 없음 |
+| 13 | devices/vmapple.c | 비교함 | 부분: hv_vmapple_destroy/avp_regs 없음 | 미이식 |
+| 14 | devices/xhci.c/.h | 비교함 | 설계 차이(상위 포트2=Magic Trackpad 2, fork 포트2=USB HID 태블릿) | 보류(설계 선택) |
+| 15 | host/disk.c | 비교함 | 동등 | 없음 |
+| 16 | host/dns_proxy.c | 비교함 | 격차: start/stop 수명 | **이식함**(커밋 577bbf70, 대기 상한 1500 ms; 시험 tests/test_dns_lifecycle.c) |
+| 17 | host/jit_region.c | 비교함 | finish2/finish_branch는 Apple 전용 | 보류 |
+| 18 | host/net_slirp.c | 비교함 | 격차: hv_net_detach | 이식함(7e5c24dd), dns 수명 연결(577bbf70) |
+| 19 | third_party/idevicerestore/src/recovery.c | 비교함 | fork가 앞섬 | 없음 |
+
+(표는 .c/.h 쌍 3개(pvg_lite, virtio_blk, xhci)를 한 줄로 묶어 19줄이다. 쌍을 풀면 19+3=22개 파일이다.)
+
 
 ## core/dispatch.c (상위 +28/-4, fork +333/-32)
 | 상위 변경 | fork 상태 | 판정 |

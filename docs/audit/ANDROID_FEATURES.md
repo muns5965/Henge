@@ -19,7 +19,7 @@
 | B-009 | 화면 출력(SHM 프레임, 라이브 뷰, 확대/이동) | G7LiveView(134), G7LiveXform(67), G7FrameFile(130), G7ShmFrame(29), VmDisplayActivity(542), cpp/ui_jni.c(474), g7shm_jni.c(89) | ○ | 미조사 | 부분(1920×1080 어긋남 미해결) |
 | B-010 | 해상도 선택(디스플레이 모드) | G7CloneBoot `displayModeArg` | ○ | 미조사 | 부분 |
 | B-011 | 입력(터치/마우스/USB 태블릿/키보드) | G7InputMap(131), G7CloneBoot `--usb-mode`, G7_INJECT_TAP | ○ | 미조사 | 부분 |
-| B-012 | 오디오 | host/stubs_portable.c:30 `hv_audio_attach` = 빈 함수("does nothing and says so"), host/vm.c:875가 호출, virtio_snd 장치는 있음 | ○ | ○(스텁 확인) | **Android 호스트 출력 없음(무음)** |
+| B-012 | 오디오 | 기본은 스텁(무음). AAudio 출력은 `HV_AAUDIO=1` 선택형으로 추가됨(원장 416·417, `-laaudio` 링크) | ○ | ○ | AAudio는 CI 컴파일만, **기기 미검증**. 기본값은 여전히 무음 |
 | B-013 | 메모리·JIT 영역·종료 처리 | cpp/mem_jni.c(636), cpp/mt_jni.c(586), G7RunService(161), G7RestartPolicy(46), G7ExitInfo(81), G7ExitTrace(43) | ○ | 미조사 | 일부 |
 | B-014 | GPU 드라이버 선택(내장/외부 Turnip) | G7ExternalDriver(112), G7GpuIdentity(126), G7GpuCompat(110), G7GpuCompatBatch(49), VulkanProbe(18), cpp/vkprobe_jni.c(82) | ○ | 미조사 | 일부 |
 | B-015 | 파이프라인 재현·변형 배치 | G7PipeRepro(707), G7VariantBatch(121), G7VariantResult(64) | ○ | 미조사 | 일부 |
@@ -28,7 +28,7 @@
 | B-018 | ROM 분석 도구(개발용) | AddrRefFinder(348), ConstFinder(301), RomBranchFinder(197), RomSlice(227) | ○ | 미조사 | — |
 | B-019 | 빌드 정보·APK 표식 | G7BuildInfo(20), CI build-info.txt | ○ | ○(CI 쪽) | — |
 | B-020 | 물리 키보드 | G7 실행 액티비티.dispatchKeyEvent(550–553행) + `G7InputMap.keyChord` | ○ | 일부(경로만) | 미시험 |
-| B-021 | 게임패드 | 소스에서 찾지 못함 | 미확인 | — | — |
+| B-021 | 게임패드 | 소스에서 찾지 못함 | 미확인 | — | 미구현 |
 
 존재 "미확인"(B-021)은 해당 이름의 소스를 찾지 못했다는 뜻이며, 다른 이름으로 구현되어 있을 가능성은 배제하지 못했다(소스 전수 검색 전).
 
@@ -43,3 +43,23 @@
 ## 3. 공통 코드의 Android 수정에 따른 회귀
 
 미조사. COMMON_PARITY의 충돌 22개 파일 중 host/{disk, dns_proxy, jit_region, net_slirp, vm}.c가 Android 계층과 겹치므로 우선 대상이다.
+
+## 4. 최근 Android 작업 (원장 413–430) — 구현 / 호스트 시험 / CI / 기기 검증을 분리
+
+범례: ○ 있음, — 해당 없음, ✕ 없음. "기기"는 사용자가 확인한 것만 ○. 마지막 기기 확인은 Y700 실행 20261211-001843-269(1280×720 Recovery 메뉴, 정상 중지)뿐이며 아래 새 항목은 그 이후 변경이라 기기 미검증이다. CI = 엔진 run 48671690151, APK run 48671748641(versionCode 29719321, 성공; Android 컴파일 확인).
+
+| ID | 기능 | 구현(커밋/원장) | 호스트 시험 | CI | 기기 |
+|---|---|---|---|---|---|
+| B-022 | 알림 Stop + 서비스 수명주기 + wake lock | 7302716d / 424 | ✕(앱 계층, JVM 단위 시험 범위 별도) | ○ 컴파일 | ✕ |
+| B-023 | 좌/우 보조키(Shift/Ctrl/Opt/Cmd) 구분 | 04a3717a / 423 | ○ 키 매핑 시험 | ○ | ✕ |
+| B-024 | 블루투스/입력장치 제거 시 키 해제 | f2981b98 / 427 | ○ | ○ | ✕ |
+| B-025 | 키 DOWN/UP 분리 | 8363bbf9 / 418 | ○ | ○ | ✕ |
+| B-026 | 쓰기 되돌림 범위 선택 3(perf_wbd_v1에 저장됨, 427 정정) | 51dc3abe / 426 | 일부 | ○ | ✕ |
+| B-027 | 상태줄 경과 시간 | dcf18bf5 / 428 | — | ○ | ✕ |
+| B-028 | 변화 감지 캡처(32×18 휘도 격자, 500 ms, 40장/160 MiB) | 0e788e32 / 429 | 일부 | ○ | ✕ |
+| B-029 | 네트워크 단계 상태줄 | 2f886083 / 425 | ○(net 시험 일부) | ○ | ✕ |
+| B-030 | `HV_DISPLAY_MM` 옵션 | 99892e60 / 421 | ○ | ○ | ✕ |
+| B-031 | 호스트 네트워크 분리(hv_net_detach, 중지 시) | 7e5c24dd / 419 | ○ tools/slirp-net-test.sh(변이 시험 포함) | ○ | ✕ |
+| B-032 | DNS 프록시 수명(start/stop, 대기 상한 1500 ms) | 577bbf70 (이 브랜치, 미푸시) | ○ tools/dns-lifecycle-test.sh | 미실행 | ✕ |
+
+B-001..B-021의 "구현 감사" 열은 기준 커밋 087a229c 때의 값이며, 이번 갱신에서 바뀐 것은 B-012(AAudio)와 B-021(미구현 표시)뿐이다. 나머지는 재감사하지 않았다.

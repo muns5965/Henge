@@ -458,10 +458,11 @@ int main(void) {
 #endif
     /* ---- 7. VM stop: hv_net_detach ends the network thread and frees libslirp; nothing is serviced afterwards ---- */
     { int th0 = count_threads();
-      uint64_t tx0 = hv_net_tx_frames; int wakes0 = g_wakes;
+      uint64_t tx0 = hv_net_tx_frames; int wakes0;
       void (*saved_tx)(void *, const uint8_t *, uint32_t) = g_net.transmit; void *saved_op = g_net.opaque;
       CHECK(hv_net_detach() == 0, "hv_net_detach returns 0 (thread joined, libslirp released)");
       CHECK(count_threads() < th0, "the network thread is gone (threads %d -> %d)", th0, count_threads());
+      wakes0 = g_wakes;   /* sampled after the join: teardown itself may still send (and wake for) a last frame while the thread ends; the check below is about what happens AFTER the stop */
       uint8_t junk[60]; memset(junk, 0xff, sizeof junk); junk[12] = 0x08; junk[13] = 0x06;
       CHECK(g_net.transmit == NULL, "the device's transmit hook is removed (virtio_net skips a NULL hook)");
       saved_tx(saved_op, junk, sizeof junk);   /* a stale caller: the backend still drops it */

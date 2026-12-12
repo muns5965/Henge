@@ -3515,3 +3515,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 시험(모두 meson 연결): air-spec-unit, spec-rt-cache-unit, spec-rt-conform-unit, arm64-exec-run-unit(test_exec_spec_rt 추가), spec-rt-pixel-equiv.sh. 에이전트가 자체 시험으로 info.mask 채움 줄 삭제 실수를 잡아 복구(커밋된 적 없음).
 - 통합 검증: lagfx 전체 스위트 Ok 344 / Expected Fail 22 / Fail 0 / Skipped 6.
 - 증명 못 한 것: 실제 resolve → spec_fs_cb → exec 전체 연결의 호스트 종단 시험(조각별 시험만, 접착 코드는 컴파일 확인), Adreno 730/840의 vkCreateGraphicsPipelines 수용 여부, Adreno의 f32→f16 반올림, 기기에서 첫 draw 번역 비용(호스트 약 3 ms). 검은 화면 해결 주장 없음. 한계: 함수 본문 4096 명령·로컬 상수 256개 초과 시 거절, 정수 SCCP 한 함수만(범용 최적화기 아님).
+
+## 472 — 2026-12-12: 게스트 RAM 선택 기능(Agent 1, 제품 기능) 통합
+- 기능: 클론별 게스트 RAM 2048(기본)/3072/4096 MiB. 저장은 ECID 디렉터리의 guest_ram_mb.txt(name=MiB, 원본 쌍 직접 부팅은 @original, 항목 없으면 2048). G7CloneBoot.startCore0가 시작·재시작마다 값을 다시 읽어 --ram-mb로 전달. UI는 JIT 크기 옆 "게스트 RAM" 스피너와 기본값 복원, "macOS 설치용" 프리셋은 건드리지 않음.
+- 적용 단계: 클론 일반 부팅(게스트 설치기 포함), Recovery 부팅·재설치는 적용, 복원(DFU/idevicerestore)은 미적용(2048 유지), 원본 쌍 직접 부팅은 UI 선택 없이 2048.
+- 메모리 거절: 3072는 총 메모리 7000 MiB 미만, 4096은 10500 MiB 미만, 가용 메모리가 RAM+JIT+1024(Turnip +256) 미만, 메모리 미확인이면 시작 전에 한글 메시지로 거절(조용한 조정 없음). 한계값은 에이전트의 추정이며 기기 측정 아님.
+- 2048 가정 점검(core/, devices/, host/, Java): RAM 크기에 따라 깨지는 곳 없음. 게스트 RAM은 0x70000000부터이고 4096 MiB는 0x170000000에서 끝나 4 GiB를 넘지만 그 위에 매핑된 장치 없음, mmu 48비트, PVG 페이지 번호 31비트×16 KiB 시프트로 수용. ring/stamp/프레임 메모리는 RAM 크기 기준 배치 없음. 하드코딩 2048은 변경하지 않은 진입점(g7_runner, g7_probe, ui_runner_vm_g4 복원, vmrun, vm.c ram_mb 0)에만 남음.
+- 시험: G7GuestRamTest(기본값, 유효·무효값, 클론별 유지와 손상 복구, 2048/3072/4096 명령행 인자, 저메모리 거절, 디스크·AUX·상태 파일 불변), g7-exec-launcher-test ALL PASS(1524 PASS), check-no-test-flags OK, 소스 규칙 OK.
+- 미검증: UI 대화상자 코드는 android.jar가 없어 컴파일하지 못함(구문 점검만) → APK 빌드로 확인 필요. 3072/4096에서 게스트 부팅·설치, Android가 프로세스를 유지하는지, RAM 변경 후 기존 설치 계속 여부, 거절 한계값은 기기 시험 필요. 서비스 재시작이 대화상자 이전 새 프로세스에서 /proc/meminfo를 쓰는 경로의 읽기 가능 여부 미확인.

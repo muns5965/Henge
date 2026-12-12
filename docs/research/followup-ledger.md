@@ -3469,3 +3469,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 라이선스 방침: Reims-vGPU(LGPL-3.0), apple-silicon-anyos(GPL-2.0)의 코드는 열람·복사·이식하지 않음(MIT 클린룸 유지). 계획자가 전달한 공개 동작 설명(게스트는 공유 메모리 stamp를 확인하고, 목표에 못 미치면 대기하다 인터럽트 후 다시 확인)만 가설의 근거로 삼는다.
 - lagfx 완료 순서 대조(src/protocol/stamp.c): complete_stamp_slot_noirq가 stamp 셀을 단조 증가로 기록(lagfx_advance_stamp_cell) → pending_stamps_bitmask에 release 순서로 슬롯 비트 설정 → lagfx_protocol_raise_completion_irq가 셸의 raise_interrupt 호출(diag2.irq_raised 증가). 즉 stamp 기록 → 상태 비트 → IRQ 순서이고 BAR 읽기 쪽은 acquire로 읽는 계약이 문서화되어 있음. 이 순서만으로는 설명된 게스트 대기 구조와 어긋나는 점을 찾지 못함. 결함 판정 아님(인터럽트가 게스트에서 실제로 소비되는지는 호스트 시험·기기 자료 없이는 모름).
 - 아직 안 한 대조(우선순위 순): 0x44 처리 시 이전 exec이 해당 task 목록을 아직 쓰는지(lists_set 덮어쓰기 vs 진행 중 exec), 제출 stamp 대 완료 stamp 기준 배리어(first_blocker), 스왑 시점 표면 보존. 실제 구현 차이를 찾으면 호스트에서 재현하고 수정한다. Timeline Semaphore 도입은 하지 않음(Y700 미지원).
+
+## 466 — 2026-12-12: stamp 쓰기 실패 경로 조사 결과(Agent 4) 및 판정 기준 보완
+- 판정 기준(계획자 보완, 수용): 원본 Henge와 코드가 같은지가 아니라 최종 동작이 같은지로 판단한다. 원본과 결과가 같으면 수정하지 않고, 코드는 같아도 Vulkan 실행 결과가 다르면 수정, Metal에는 불필요하지만 Vulkan에는 필요한 기능은 구현, 실제로 일어날 수 없는 가상 결함은 수정하지 않는다. 0x3c처럼 원본이 처리하지 않는 명령도 Vulkan 리소스 쪽에 필요한 처리가 있는지 따로 본다(Agent 6 조사 중).
+- Agent 4 결과(stamp 쓰기 실패): 확인된 결함 없음, 제품 코드 변경 없음. 근거: 실제 Android 셸의 write_memory(devices/pvg_lagfx.c cb_write_memory → core/machine.c hv_phys_ptr)는 대상 주소가 RAM 영역 밖일 때만 실패하고 그 실패는 영구적이며 락·크기·정렬 때문에는 실패하지 않음. 셀 주소는 호출마다 ring_base_pfn으로 계산되고 등록 시 RAM 유효성 검사는 없음(정상 게스트에서는 거의 불가). 실패 시 lagfx(셀 불변, pending 비트 세트, IRQ 1회)와 원본 pvg_lite.c hv_pvg_lite_complete(셀 저장만 건너뛰고 status 비트와 GIC pend는 무조건 수행)의 게스트 가시 결과가 같음. 슬롯 stamp는 단조 증가라 일시 실패는 다음 성공이 덮음.
+- 회귀 시험 추가(lagfx 44b64ac, 로컬): tests/stamp-write-fail-unit.c 15개 검사 — 영구 실패, 일시 실패 후 성공(셀 비감소), 배치 경로(_noirq 두 슬롯 + IRQ 1회), ring_base_pfn==0. 수정 전 실패 시험은 없음(결함 없음). 기존 stamp-unit 19/0, 계약·지연 완료 시험 통과.
+- 증명 못 한 것: 실제 실행에서 ring_base_pfn이 RAM 안인지(런타임 stderr에 "no RAM there"가 찍혔는지는 02:45 cboot에서 확인되지 않음), 같은 pfn 재등록 시 이전 stamp 반영 여부(시험 안 함). 기기 필요: 위 stderr 줄 유무.
+- 다음: Agent 6(0x3c·0x38/0x44·exec 경쟁), Agent 4(화면 교환 데이터 확보 순서) 결과 후 통합; 그다음 A2Xghfc −13과 GPU 지원 구분(하드웨어 / 드라이버 / AIR→SPIR-V / lagfx 미구현).

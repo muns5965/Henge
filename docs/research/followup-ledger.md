@@ -3579,3 +3579,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 기기 필요: G7_LOCK_NARROW 0 대 2를 한 번에 하나씩, 캡처 OFF·기본 쓰기 되돌림에서 비교. 확인 필드: g7-lock(gpu_doorbell 보유, tick/gpu_poll hold_max, virtio·xhci·mmio·other의 wait/wait_max), g7-lagfx-mu(r1018_*, r100c_*, wr_db_*, tick_skip, skip_run_max, gap_max_ms, rd_on, rd_defer, rd_run), g7-gpu-slow(x_submit, x_wait, x_finish, f_wb, f_hook), g7-gpu-hold 요약, g7-pump-snap, 스왑 비율·입력 지연·DEVICE_LOST 여부.
 - 위험: 비트 2의 lagfx_mu는 공정하지 않아 0x1018/0x100c 읽기가 연속 드레인 뒤에서 기다릴 수 있음. '라이브러리 완료 큐 잠금을 쥐는 모든 호출자는 lagfx_mu를 쥔다'는 불변식을 기계적으로 지키는 장치가 없고(문서 10.6) 현재는 TSan 억제로 덮여 있음. D는 작업 스레드 깨우기와 stamp 지연을 더함.
 - 인과: 검은 화면과의 관계 미확정. Adreno 이득 주장 없음.
+
+## 479 — 2026-12-12: 원장 478 검토 반영(계획자 정정, 문서만)
+- 정정 1: 02:45 실행의 3.08 s 장치 잠금 최대치는 f_hook 2922 ms가 지배적. 이 이상치가 write-back 때문이 아니라는 것만 확인된 것이며 write-back 성능 병목 전체가 부정된 것은 아님(22:32 실행의 16 MB 즉시 write-back 지연은 별도 항목으로 유지). 원장 478 서술 중 '쓰기 되돌림 병목 가설과 맞지 않음'은 3.08 s 이상치에 한정해 읽을 것.
+- 정정 2: f_hook은 캡처 마무리 훅이며 WB Audit 자체의 실행 비용과 동일시하지 않음(그 실행에서 draw/pass 캡처가 켜져 있었다는 것까지만 확인).
+- G7_LOCK_NARROW 모드 2는 기존 구현을 사용. 기본값 변경은 승인되지 않았고 기기 검증 전 금지. 미검증 위험 유지: lagfx_mu 공정성, 틱의 완료 처리(dev_mu 보유), 완료 큐 잠금 계약의 기계적 강제 부재, TSan 억제.
+- 보류 확정: 장치 잠금 신규 구조, 런타임 특화 추가 수정(기기 검증 전), RST 직접 수정(원인 확인 전), 신규 진단·캡처, 불필요한 APK 재빌드, 같은 가설 반복 조사. 기기 결과 없이 에이전트를 억지로 배정하지 않음.
+- 설치 시험 설정(APK 48981423657, 아티팩트 16620212289, Henge fc6eeca8 / lagfx 6b16e98): 프리셋 macOS 설치용, 게스트 RAM 2048 MiB, vCPU 2, JIT 256 MiB, 1920x1080, 시스템 Vulkan, GPU·Compute ON, 인터넷 ON, 시간 제한 없음, 장치 잠금 축소 0, WB 범위 0, WB Audit OFF, 캡처·진단 OFF. 문제가 계속되면 그다음에 RAM 증가 또는 장치 잠금 축소 모드 2를 한 번에 하나씩 결정. 아티팩트 zip SHA-256 일치는 계획자가 확인했고 APK 내부 SHA-256과 서명은 아무도 직접 확인하지 않음.
+- 검은 화면 해결·설치 완료는 미확정.

@@ -58,6 +58,15 @@ Device evidence below is already in the repos (not re-fetched). Identity caveat 
 ## 5. Host-reproducible gap
 **None found.** The only source-visible asymmetry (Layer / ViewportIndex never emitted, no capability or feature check) is a fidelity question that needs a real AIR fixture to turn into a fails-before/passes-after test; none is on hand (`oss-air-builtins.md`: "proposal, no Apple-compiler evidence"). No lagfx edit and no Henge product change was made.
 
+## 5b. Corrections after planner review (ledger 481)
+1. **dynamicRendering is not a global requirement.** The first item of section 3 ("only one hard requirement") is wrong as worded. The library has a legacy render-pass backend; on the stock Adreno 730 of the Y700 the device log records `backend=legacy reason=no_dynamic_rendering dynamic_rendering=0` (checked in the 12-12 run log under the uploaded export; a Recovery screen rendered with it per the planner). dynamicRendering is a requirement of the dynamic backend only.
+2. **Framebuffer fetch, three separate levels:** legacy render-pass path implemented (yes); executed on Adreno 730 (yes, same log); pixel equivalence of every individual fetch operation (not verified). "Host-verified only" in section 3 refers to the first attempt of one sub-case and must not be read as the state of the whole path.
+3. **shaderInt64:** narrowing is acceptable only for address arithmetic proven to fit; general 64-bit integer arithmetic needs a meaning-preserving translation; constants beyond 32 bits are never narrowed arbitrarily; 64-bit atomics need separate support; everything else is refused and counted. The present gate-and-refuse structure stays.
+4. **Layer / viewport-index outputs:** potential fidelity gap; no implementation without evidence that a real guest shader writes them, and without checking the AIR meaning and the original Metal behaviour.
+5. **A2Xghfc specialization:** the table-based key y01 has a recorded use on the Y700 (12-12 run log: `g7-spec-fs draws_with_specialized_module=84 modules_built=16 pipeline_create_failed=0 variant_reused=68`; that run predates the runtime specialization counters). The newer runtime specialization and its pixel equivalence on a GPU are still unverified. The two must not be recorded as one state.
+6. **A2Xghfc vs the iDroid 840 report:** comparable only as "similar Adreno compatibility trouble". Same shader: unconfirmed. Same root cause: unconfirmed. Applicability of any iDroid fix: undetermined.
+7. **Classification wording:** lagfx-side analysis complete; external iDroid comparison partial (no page was readable here).
+
 ## 6. Not claimed
 - Not claimed: that any iDroid page says what the planner relayed (none was read).
 - Not claimed: that any item here fixes, causes or explains the black screen.

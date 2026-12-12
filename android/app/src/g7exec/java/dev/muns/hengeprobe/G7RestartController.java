@@ -26,6 +26,9 @@ public final class G7RestartController {
     public static final class Params {
         public final File cloneDir; public final int usbMode, seconds;
         public Params(File cloneDir, int usbMode, int seconds) { this.cloneDir = cloneDir; this.usbMode = usbMode; this.seconds = seconds; }
+        /** The options of a boot of the restored ORIGINAL pair itself (no clone folder): a guest reset restarts it the same way, with the same consent the person gave at the first start. */
+        public static Params direct(int usbMode, int seconds) { return new Params(null, usbMode, seconds); }
+        public boolean isDirect() { return cloneDir == null; }
     }
     public static final long NOT_FINISHED_RETRY_MS = 500; public static final int NOT_FINISHED_RETRIES = 40;
 
@@ -41,7 +44,7 @@ public final class G7RestartController {
     public synchronized void register(Params p, Starter s) {
         policy.reset(); gen++; params = p; starter = s; waiting = false; settledNoRestart = false; decided = null; message = ""; retries = 0;
     }
-    /** A person started something that never restarts (a direct boot), or the restart is over. */
+    /** The restart is over (or a start that must never restart, which no start of this app is any more: a direct boot registers Params.direct). */
     public synchronized void unregister() { policy.reset(); gen++; params = null; starter = null; waiting = false; settledNoRestart = false; message = ""; }
 
     /** The person pressed stop: a waiting restart is cancelled and nothing further restarts. True when a restart was waiting. */

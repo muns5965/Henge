@@ -55,7 +55,12 @@ public final class G7RunService extends Service {
     public static G7RestartController restart() { return RESTART; }
     /** The start of an automatic restart: the same G7CloneBoot.start gates as a person's start, with the options captured at that start. */
     public static G7RestartController.Starter starterFor(final java.io.File nativeDir, final java.io.File extDir, final java.io.File priv, final java.io.File filesDir) {
-        return p -> { G7CloneBoot.Start st = G7CloneBoot.start(nativeDir, extDir, priv, filesDir, p.cloneDir, true, () -> G7ExecLauncher.runnerStatus(android.os.Process.myPid(), filesDir), p.usbMode, p.seconds); return new G7RestartController.StartResult(st.started, st.message); };
+        return p -> {
+            final java.util.function.IntSupplier rs = () -> G7ExecLauncher.runnerStatus(android.os.Process.myPid(), filesDir);
+            G7CloneBoot.Start st = p.isDirect() ? G7CloneBoot.startDirect(nativeDir, extDir, priv, filesDir, true, rs, p.usbMode, p.seconds)   // the restored original pair booted directly (no copy): same gates as the person's direct start
+                    : G7CloneBoot.start(nativeDir, extDir, priv, filesDir, p.cloneDir, true, rs, p.usbMode, p.seconds);
+            return new G7RestartController.StartResult(st.started, st.message);
+        };
     }
     private final Runnable restartTick = new Runnable() {
         @Override public void run() {

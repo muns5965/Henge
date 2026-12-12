@@ -980,7 +980,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.Start st = G7CloneBoot.startDirect(nativeDirRef, extDirRef, privDir, getFilesDir(), ok.isChecked(), runnerSt(), G7CloneBoot.USB_NONE, seconds);
                     status.setText(st.message);
                     showStartRefused(st, null);
-                    if (st.started) { G7RunService.restart().unregister(); cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
+                    if (st.started) { G7RunService.restart().register(G7RestartController.Params.direct(G7CloneBoot.USB_NONE, seconds), G7RunService.starterFor(nativeDirRef, extDirRef, privDir, getFilesDir())); cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
                 }).show();
     }
 

@@ -111,6 +111,13 @@ public class G7RestartControllerTest {
         e.fireTimer(); check(e.starts.get(e.starts.size() - 1).cloneDir.getName().equals("clone-002") && e.starts.get(e.starts.size() - 1).seconds == 60, "restart follows the newest person's start");
         e.c.unregister(); e.cur.finished = true; e.c.tick(); check(e.timers.isEmpty(), "unregistered (direct boot): never restarts");
 
+        // 8b. a boot of the restored ORIGINAL pair (no clone folder) restarts after a guest reset like a clone boot, with the person's options; a flush failure still does not
+        e = new Env(); e.c.register(G7RestartController.Params.direct(0, 900), e.starter); e.cur = new FakeRun(RESET, false); e.cur.finished = true; e.c.tick(); e.fireTimer();
+        check(e.starts.size() == 1 && e.starts.get(0).isDirect() && e.starts.get(0).cloneDir == null && e.starts.get(0).seconds == 900 && e.starts.get(0).usbMode == 0, "direct (original pair) boot: a guest reset restarts it as a direct start with the same options");
+        check(!new G7RestartController.Params(clone, 0, 600).isDirect(), "a clone start is not a direct start");
+        e = new Env(); e.c.register(G7RestartController.Params.direct(0, 900), e.starter); e.cur = new FakeRun(line("FAILED", "restart", "SYSTEM_RESET", "1", ""), false); e.cur.finished = true; e.c.tick();
+        check(e.timers.isEmpty() && e.starts.isEmpty(), "direct boot: a failed disk flush never restarts (same policy as a clone)");
+
         // 9. service stop policy: a waiting restart is a live run
         check(!G7RunServicePolicy.stopSelf(false, true, 10 * 60_000L) && G7RunServicePolicy.holdLock(false, true, 10 * 60_000L), "restart waiting: the service does not stop itself and holds the lock");
         check(G7RunServicePolicy.stopSelf(false, false, 10 * 60_000L) && !G7RunServicePolicy.holdLock(false, false, 10 * 60_000L), "nothing live and nothing waiting: the existing stop and lock-release rules");

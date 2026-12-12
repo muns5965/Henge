@@ -3439,3 +3439,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 제품 수정: 복사 제출 시각 기록, swap_poll이 LAGFX_GPU_HARD_TIMEOUT_MS(기본 30000, 0=끔)에 도달하면 기존 GPU FAULT 진입(lagfx_arm64_gpu_fault; 이미 FAULT/장치 손실이면 무동작), 이후 FAILED 반환으로 보류 해제. 펜스·커맨드 버퍼·이미지·스테이징은 해제하지 않고 보존(leak), 표면은 owed로 유지, swap_flushed/mapped_written_back에 세지 않음(새 카운터 swap_fault), 늦은 신호가 와도 폐기된 복사는 반영 안 됨. 정상 타이밍 불변.
 - 시험: arm64-mapped-unit에 시험 훅 13(스왑 펜스 영원히 미신호) 추가 — 한도 안에서는 PENDING·FAULT 없음, 한도(150 ms) 초과 시 FAILED·swap_fault 정확히 1회; 기한 검사를 제거한 빌드에서 같은 시험이 poll==FAILED 단언에서 실패(수정 전 실패 확인), 수정 후 통과. 전체 스위트 Ok 337/XF 22/Fail 0/Skip 6(환경 재시작 후 재실행 포함).
 - 미증명: 실제 기기에서 이 펜스가 영원히 걸린다는 증거 없음; 214 s 검은 화면의 원인으로 기록하지 않음; 큐 없는 환경의 환경변수/기본값 직접 읽기 경로는 단독 시험 없음. 기기 필요: Adreno에서 스왑 복사 펜스 정체 여부, 30 s 후 FAULT에 대한 게스트 반응.
+
+## 461 — 2026-12-12: 통합 APK 29815610 수용, 엔진 CI 최종
+- 엔진 CI 48917218963 최종 success(android-ndk, lagfx-host-tests, linux-arm64 모두 성공). APK CI 48917221438 success, versionCode 29815610(Henge 5b3d4959 / lagfx 88f313f), SHA-256 4d7e73ee…cbf46, 서명 eb9cad5e…1fec, 아티팩트 16592231187.
+- 계획자 승인: 이번 기기 시험은 설치 완료 자체가 목적. 진단 기능·추가 소스 감사 중단. sw_fence 수정은 무한 대기 방지일 뿐 GPU 복구·214 s 검은 화면 해결이 아님.
+- 기기 시험 대기: macOS 설치용 프리셋(인터넷 ON, 시간 제한 없음, WB 범위 0, WB Audit OFF, 캡처/이력/Replay/Dump OFF). 확인 순서: 설치 파일 다운로드 → 디스크 쓰기 → 첫 재부팅 → 서비스 자동 재시작 → 설치 볼륨 부팅 → 데스크톱.

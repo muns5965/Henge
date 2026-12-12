@@ -3458,3 +3458,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 상한 이후에도 남는 줄로 본 간접 자료: (a) g7-lock의 gpu_doorbell 획득 횟수(게스트 도어벨 MMIO 처리) 10 s 간격: 403 s +1119, 413 s +921, 423 s +0, 433 s +0, 443 s +22, 453 s 이후 +0. 도어벨이 약 411 s에 멈추고 439.5 s 부근에서 다시 22회(프레임 2장분: 정상 구간은 스왑 1회당 도어벨 약 12회). (b) lagfx 로그에 FAULT/hard timeout/"gave up waiting"(배리어 포기) 0건, 가장 긴 g7-gpu-slow 3.08 s, wd dev_lock max 3.08 s: 호스트가 30 s 막혀 있었다는 흔적 없음; 30000 ms 하드 타임아웃이 발동했다면 FAULT 후 GPU가 멈춰야 하는데 439.5 s 이후 스왑이 정상 처리됨. 배리어 포기는 시간이 아니라 재시도 횟수 기반이라 30 s와 맞지 않음. (c) 같은 계열 공백 길이가 일정하지 않음: 09:08 실행은 20.4 s, 60.3 s, 02:45 실행은 29.4 s, 03:07(외부 분석)은 약 31 s → 30 s 고정 타임아웃의 증거로 보기 어려움.
 - 판정: 간접 자료는 '게스트가 약 29 s 명령을 내지 않음' 쪽이지만, 0x44 직후 약 1 s 안에 제출된 0x43이 보류되었을 가능성은 배제 못 함(도어벨 표본이 10 s 간격). 확정 아님.
 - 발견한 결함(제품 쪽 로깅 정책): G7CloneBoot.periodicLine 허용 목록에 g7-ring-state, gfx-ch, g7-gpu-sync가 없어, 상한 이후에는 (설계 목적이 바로 이 질문인) g7-ring-state의 silent/final 줄이 APK 29815610에서도 버려진다. 02:45처럼 약 345 s에 상한이 걸리는 실행에서 같은 질문에 다시 답하지 못함. 수정안(허용 목록에 3개 접두어 추가, 약 100 KB 이내)은 사용자 승인 대기, 아직 반영하지 않음.
+
+## 464 — 2026-12-12: 로그 상한 이후 허용 목록 보강(제품 코드: 로그 필터만)
+- 승인된 수정: G7CloneBoot.periodicLine에 `gfx-ch:`, `g7-gpu-sync:`, `g7-ring-state:`, `g7-net-status:`, `ui_runner_vm_clone status net:` 추가. 2 MiB 일반 상한과 추가 6 MiB 통계 상한은 그대로, 새 로그 생성·GPU 계측 없음, lagfx 변경 없음(핀 88f313f 유지).
+- 계획자 제안 5개와의 차이: `g7-service:` 줄은 G7CloneBoot.note()가 always=true로 쓰므로 상한과 무관하게 이미 기록됨(02:45 로그 7196·7368행에서 상한 이후 줄 확인) → 추가 불필요. 대신 02:45 로그에서 30 s 상태 줄은 `g7-net-status:` 단독 줄이 아니라 `ui_runner_vm_clone status net: g7-net-status: ...` 형태(11회)이므로 그 접두어를 추가(BLACKWATCH 사본은 기존 접두어로 이미 통과).
+- 시험: G7CloneBootTest에 상한 이후 통과 5종 + 계속 막히는 줄(g7-gpu-slow, g7-gpu:) 확인 추가, g7-exec-launcher-test ALL PASS, 소스 규칙 OK, check-no-test-flags OK. 용량 추정(100 KB 이내)은 02:45 로그의 줄 크기·빈도 기준 계산이며 기기 실측 아님.
+- 미증명: 이 수정이 검은 화면 원인 규명에 충분한지는 다음 기기 로그가 나와야 알 수 있음. 고정 30 s 하드 타임아웃 가설은 우선순위 하향(공백 20.4/29.4/~31/60.3 s, FAULT 기록 없음).

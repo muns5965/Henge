@@ -144,6 +144,10 @@ public final class G7CloneBoot {
                 // display state for black-screen analysis (about 0.3 KB/s together): frame hash, display-policy transitions/summary, display/swap counters, command-gap summary
                 || t.startsWith("ui_runner_vm_clone BLACKWATCH") || t.startsWith("ui_runner_vm_clone FRAME-STAMP") || t.startsWith("hengevm: display-policy:") || t.startsWith("ui_runner_vm_clone status display-policy:") || t.startsWith("ui_runner_vm_clone final display-policy:")
                 || t.startsWith("g7-gpu-display:") || t.startsWith("g7-gap-final:") || t.startsWith("g7-gap: ")
+                // is a long silence the guest's or the host's? ring read/write pointers (every 10 s, about 0.5 KB), completion/barrier hold counters (about 1 KB) and the silent/final ring-state line (at most 7 lines): about 100 KB for a 10 minute run
+                || t.startsWith("gfx-ch:") || t.startsWith("g7-gpu-sync:") || t.startsWith("g7-ring-state:")
+                // network state for the RST analysis (the runner prints it as its own line and as the 30 s status line; the black-watch copy is already kept by its prefix): about 0.6 KB every 30 s
+                || t.startsWith("g7-net-status:") || t.startsWith("ui_runner_vm_clone status net:")
                 || t.startsWith("ui_runner_vm_clone VERDICT:") || t.startsWith("ui_runner_vm_clone RESULT:");
     }
     static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 25_000;

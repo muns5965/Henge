@@ -20,6 +20,10 @@ echo "== baseline"; "$OUT/test_slirp_net" || { echo "FAILED  baseline"; exit 1; 
 # RST accounting: what libslirp answers when the guest keeps sending on a connection that no longer exists (one RST per segment, whether or not the guest ever saw the first one)
 $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC -Icore -Ihost tests/test_slirp_rst.c host/dns_proxy.c -o "$OUT/test_slirp_rst" $LIBS -lpthread || { echo "FAILED  build (rst)"; exit 1; }
 echo "== rst reproduction"; "$OUT/test_slirp_rst" || { echo "FAILED  rst reproduction"; exit 1; }
+# RST study (docs/research/rst-mechanism-analysis.md): which scripted situations give sustained RST traffic, with which flags (scripted guest policies, no device data)
+$CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -g -O1 -DHV_DNS_GAI $INC -Icore -Ihost tests/test_slirp_rst_loop.c host/dns_proxy.c -o "$OUT/test_slirp_rst_loop" $LIBS -lpthread || { echo "FAILED  build (rst loop)"; exit 1; }
+echo "== rst loop reproduction"; "$OUT/test_slirp_rst_loop" > "$OUT/rst_loop.log" 2>&1 || { echo "FAILED  rst loop reproduction, see $OUT/rst_loop.log"; grep -E '^FAIL' "$OUT/rst_loop.log"; exit 1; }
+tail -1 "$OUT/rst_loop.log"
 rc=0
 for m in mask dns net host; do
   echo "== mutation: $m (must FAIL)"

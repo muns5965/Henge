@@ -47,8 +47,8 @@ public final class G7CloneBoot {
     static String vkDriverName(int v) { return v == 1 ? "turnip" : v == 2 ? "turnip-a8xx" : v == VK_EXTERNAL ? "external-" + externalDriverName : "system"; }
     static final int RUN_SECONDS = 900;
     /** The run times a person may choose (seconds; 0 = no limit, the run then ends by the stop button, a guest end, a fatal engine error or the app closing). Anything else is refused. The stop, quiesce and flush path is the same for all of them. */
-    /** What every clone boot passes to the runner (not a dialog choice). */
-    public static final int RAM_MB = 2048, CPUS = 2;
+    /** What a clone boot passes to the runner when nothing else is chosen: RAM_MB is the DEFAULT guest RAM (the person may choose 3072 or 4096 per VM, see G7GuestRam; the value is read from the VM's own setting at every start). */
+    public static final int RAM_MB = G7GuestRam.DEFAULT_MB, CPUS = 2;
     public static final int[] RUN_SECONDS_CHOICES = {180, 300, 600, 900, 1800, 3600, 0};
     static boolean validSeconds(int seconds) { for (int c : RUN_SECONDS_CHOICES) if (c == seconds) return true; return false; }
     /** JIT code region sizes (MiB) a person may choose for the runner's --jit-mb (the runner itself accepts 16..768). The default 64 is what every earlier build passed; anything outside this set is refused here and never reaches the command line. */
@@ -779,6 +779,8 @@ public final class G7CloneBoot {
             final int vkd = vkDriver;   // one read: the check, the command line and the log use this value
             if (vkd < 0 || (vkd >= VK_DRIVER_FILES.length && vkd != VK_EXTERNAL)) return new Start(false, "알 수 없는 Vulkan 드라이버 선택이라 시작하지 않았습니다.", null);
             final boolean tu = vkd != 0;
+            final int ram = G7GuestRam.load(priv, G7GuestRam.keyFor(cloneDir, direct));   // this VM's remembered guest RAM (default 2048; nothing valid stored = 2048), read once per start
+            { String ramWhy = G7GuestRam.refusal(ram, jit, tu, G7GuestRam.mem); if (ramWhy != null) return new Start(false, ramWhy, null); }   // 3072/4096 only when this device can hold it; 2048 is never checked
             final boolean net = guestNet;   // one read
             final String exeName = runnerName(tu, net);
             if (net && !new File(nativeLibDir, net && tu ? LIB_NAME_NET_TU : LIB_NAME_NET).isFile()) return new Start(false, "게스트 인터넷 실행 파일(" + LIB_NAME_NET + ")이 이 빌드에 없어 시작하지 않았습니다. 인터넷 없이 시작하지 않았습니다.", null);
@@ -812,7 +814,7 @@ public final class G7CloneBoot {
             if (direct) cmd.add("--direct"); else { cmd.add(cow ? "--cow-clone-dir" : "--clone-dir"); cmd.add(cdir.getPath()); }
             cmd.add("--ecid-dir"); cmd.add(pdir.getPath());   // plain canonical paths: the runner refuses anything else
             cmd.add("--seconds"); cmd.add(String.valueOf(seconds));   // 0 = no limit (the runner then waits for the stop request, a guest end or a fatal error)
-            cmd.add("--ram-mb"); cmd.add(String.valueOf(RAM_MB)); cmd.add("--cpus"); cmd.add(String.valueOf(validCpus(cpus) ? cpus : CPUS)); cmd.add("--disk-vectored"); cmd.add(validDiskVectored(diskVectored) ? diskVectored : "0"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
+            cmd.addAll(java.util.Arrays.asList(G7GuestRam.runnerArgs(ram))); cmd.add("--cpus"); cmd.add(String.valueOf(validCpus(cpus) ? cpus : CPUS)); cmd.add("--disk-vectored"); cmd.add(validDiskVectored(diskVectored) ? diskVectored : "0"); cmd.add("--jit-mb"); cmd.add(String.valueOf(jit));   // validated against JIT_MB_CHOICES above; default 256
             cmd.add("--usb-mode"); cmd.add(String.valueOf(usbMode));
             { final String dm = displayModeArg(displayModeIdx); if (dm != null) { cmd.add("--mode"); cmd.add(dm); } }   // experimental, default OFF: the size the display offers the guest
             cmd.add("--perf-dir"); cmd.add(new File(filesDir, rid.perfDirName()).getPath());   // g7_perf.csv + g7_perf_summary.json of this run (host/g7_perf.h): small, independent of the 2+6 MiB log cap, put into the crash export

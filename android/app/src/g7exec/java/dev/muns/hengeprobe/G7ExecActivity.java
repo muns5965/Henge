@@ -1058,6 +1058,7 @@ public class G7ExecActivity extends Activity {
         final String[] names = new String[clones.size()];
         for (int i = 0; i < names.length; i++) names[i] = clones.get(i).getName();   // the spinner is only the value holder now; the person sees the picker below
         final int[] pick = {0};
+        final Runnable[] ramSync = {null};   // set below: reloads the guest-RAM choice when another clone is picked
         { String want = cloneToBoot; if (want != null) for (int i = 0; i < clones.size(); i++) if (clones.get(i).getName().equals(want)) pick[0] = i; }   // preselect the clone a Recovery preparation just edited
         final int pad = (int) (8 * getResources().getDisplayMetrics().density);
         final String[] um = {"A. USB 없음", "B. USB 포트만", "C. 포트 + 초기 열거", "D. C + getenv 조회", "E. D + auto-boot 저장"};
@@ -1067,7 +1068,7 @@ public class G7ExecActivity extends Activity {
         cloneSp.setSelection(pick[0]);
         final G7ClonePicker.View2 cloneView = G7ClonePicker.build(this, G7ClonePicker.rowsOf(getFilesDir(), privDir, clones), pick[0], "선택된 복제본", i -> { pick[0] = i; cloneSp.setSelection(i); });
         cloneSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { pick[0] = i; }
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { pick[0] = i; if (ramSync[0] != null) ramSync[0].run(); }
             @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
         });
         final android.widget.Spinner usbSp = new android.widget.Spinner(this); usbSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, um));
@@ -1083,6 +1084,24 @@ public class G7ExecActivity extends Activity {
         for (int i = 0; i < jm.length; i++) jm[i] = G7CloneBoot.JIT_MB_CHOICES[i] + " MiB" + (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT ? " (기본)" : "");
         final android.widget.Spinner jitSp = new android.widget.Spinner(this); jitSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, jm));
         jitSp.setSelection(jitIndexFor(G7CloneBoot.readJitMarker(privDir)));   // default 256 (JIT_MB_DEFAULT); the test marker file jit_mb only preselects, anything else falls back to 256; never remembered by the app
+        // guest RAM (2048 default / 3072 / 4096 MiB): remembered PER CLONE (G7GuestRam, file next to vm_ecid.txt), applied to the runner's --ram-mb at the next start only; no disk or NVRAM is changed by it
+        final String[] rl = new String[G7GuestRam.CHOICES.length];
+        for (int i = 0; i < rl.length; i++) rl[i] = G7GuestRam.CHOICES[i] + " MiB" + (G7GuestRam.CHOICES[i] == G7GuestRam.DEFAULT_MB ? " (기본)" : i == rl.length - 1 ? " (실험, 기기 검증 전)" : " (기기 검증 전)");
+        final android.widget.Spinner ramSp = new android.widget.Spinner(this); ramSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, rl));
+        optRamSp = ramSp;
+        final TextView ramNote = new TextView(this); ramNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); ramNote.setTextColor(0xFF555555);
+        final Runnable ramShow = () -> {
+            int mb = G7GuestRam.CHOICES[Math.max(0, Math.min(G7GuestRam.CHOICES.length - 1, ramSp.getSelectedItemPosition()))];
+            G7GuestRam.mem = activityMem();
+            boolean tuNow = G7CloneBoot.vkDriver != 0;
+            String why = G7GuestRam.refusal(mb, G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))], tuNow, G7GuestRam.mem);
+            ramNote.setText(G7GuestRam.describe(mb, G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))], tuNow, G7GuestRam.mem)
+                    + "\n이 복제본에만 기억되고 다음 시작에 적용됩니다. 디스크·NVRAM은 바뀌지 않으며 설치된 macOS는 지워지지 않습니다. 복원(DFU) 단계에는 적용되지 않습니다(복원은 항상 2048 MiB).");
+            ramNote.setTextColor(why != null ? 0xFFB00020 : mb != G7GuestRam.DEFAULT_MB ? 0xFF9A6700 : 0xFF555555);
+        };
+        ramSync[0] = () -> { ramSp.setSelection(G7GuestRam.indexOf(G7GuestRam.load(privDir, names[Math.max(0, Math.min(names.length - 1, pick[0]))]))); ramShow.run(); };
+        ramSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() { @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { ramShow.run(); } @Override public void onNothingSelected(android.widget.AdapterView<?> p) { } });
+        ramSp.setSelection(G7GuestRam.indexOf(G7GuestRam.load(privDir, names[Math.max(0, Math.min(names.length - 1, pick[0]))])));
         final android.widget.RadioGroup gw = new android.widget.RadioGroup(this); gw.setOrientation(android.widget.RadioGroup.HORIZONTAL);
         final String[] gwl = {"끔", "즉시", "지연"};
         for (int i = 0; i < gwl.length; i++) { android.widget.RadioButton rb = new android.widget.RadioButton(this); rb.setText(gwl[i]); rb.setId(3000 + i); rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); gw.addView(rb); }
@@ -1171,7 +1190,7 @@ public class G7ExecActivity extends Activity {
         dd.setOnCheckedChangeListener((b, c) -> ddShow.run()); ddShow.run();
         final CheckBox ok = shortBox("복제본 디스크·AUX 쓰기 동의(원본은 쓰지 않음)");
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(pad * 2, pad, pad * 2, pad);
-        box.addView(cloneView.root); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp));
+        box.addView(cloneView.root); box.addView(labelRow("USB 모드", usbSp)); box.addView(labelRow("부팅 모드", bmSp)); box.addView(bmNote); box.addView(labelRow("실행 시간", limSp)); box.addView(labelRow("JIT 크기", jitSp)); box.addView(labelRow("게스트 RAM", ramSp)); box.addView(ramNote);
         final android.widget.Spinner fpsSp = new android.widget.Spinner(this); fpsSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, FPS_LABELS)); fpsSp.setSelection(Math.max(0, Math.min(FPS_MS.length - 1, opts.getInt(KEY_FPS, 0))));   // the last choice is remembered (default 10 fps = the runner default); it overrides the older "빠른 화면 게시" box when above 10
         box.addView(labelRow("화면 갱신 속도 (10fps 초과를 고르면 아래 '빠른 화면 게시' 설정보다 우선)", fpsSp));
         optFpsSp = fpsSp;
@@ -1232,6 +1251,9 @@ public class G7ExecActivity extends Activity {
                       final int ai = Math.max(0, Math.min(G7CloneBoot.WB_AUDIT_CHOICES.length - 1, waSp.getSelectedItemPosition())); G7CloneBoot.wbAudit = G7CloneBoot.WB_AUDIT_CHOICES[ai];
                       opts.edit().putInt(KEY_PERF_CPU, ci).putInt(KEY_PERF_LOG, li).putInt(KEY_PERF_WBD, wi).putInt(KEY_PERF_DV, di).putInt(KEY_PERF_LN, ni).putInt(KEY_PERF_WA, ai).apply(); }
                     G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
+                    final int ramSel = G7GuestRam.CHOICES[Math.max(0, Math.min(G7GuestRam.CHOICES.length - 1, ramSp.getSelectedItemPosition()))];
+                    { final boolean ramSaved = G7GuestRam.save(privDir, clones.get(pick[0]).getName(), ramSel);   // this clone's own setting; the start reads it back, so a restart uses the same value
+                      if (!ramSaved) { status.setText("게스트 RAM 설정을 저장하지 못해 시작하지 않았습니다."); return; } }
                     final int fpsSel = Math.max(0, Math.min(FPS_MS.length - 1, fpsSp.getSelectedItemPosition()));   // 10/20/30/60 fps = the runner's shared-memory publish interval 100/50/33/16 ms; 10 fps = the runner's own default (nothing on the command line)
                     G7CloneBoot.quarantineFile = (qrc.isChecked() || qac.isChecked()) ? new java.io.File(getFilesDir(), "g7_lagfx_quarantine.txt").getPath() : null; G7CloneBoot.quarantineApply = qac.isChecked(); G7CloneBoot.quarantineReset = qxc.isChecked(); G7CloneBoot.pipeRetry = !prc.isChecked() ? 0 : pra.isChecked() ? 2 : 1; G7CloneBoot.dontCareMode = dcc.isChecked() ? 2 : dlc.isChecked() ? 1 : 0; G7CloneBoot.unwrittenMaskOff = umo.isChecked(); G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = (ffc.isChecked() || fpsSel > 0) ? (G7ShmFrame.LOADED ? 500 : 250) : 1000;
                     G7CloneBoot.gpuProfile = Math.max(0, Math.min(G7CloneBoot.GPU_PROFILE_ENV.length - 1, gpSp.getSelectedItemPosition()));
@@ -1334,8 +1356,17 @@ public class G7ExecActivity extends Activity {
     /** Boot-dialog options that are remembered between starts (SharedPreferences, private to the app). Every default is OFF except GPU 실제 실행 (ON since the first macOS boot tests). */
     /** the performance options of the start dialog (vCPU count, library log level, write-back range): remembered like the others; the macOS install preset sets log=info, wb=0, vCPU=2 and the 10 fps publish rate */
     static final String KEY_PERF_CPU = "perf_cpu_v1", KEY_PERF_LOG = "perf_log_v1", KEY_PERF_WBD = "perf_wbd_v1", KEY_PERF_DV = "perf_dv_v1", KEY_PERF_LN = "perf_ln_v1", KEY_PERF_WA = "perf_wa_v1";
-    private android.widget.Spinner optCpuSp, optLogSp, optWbdSp, optFpsSp, optDvSp, optLnSp, optWaSp;
+    private android.widget.Spinner optRamSp, optCpuSp, optLogSp, optWbdSp, optFpsSp, optDvSp, optLnSp, optWaSp;
     static final String OPTS_PREFS = "g7exec_boot_options", KEY_USB_TABLET = "usb_tablet_v2", KEY_GUEST_NET = "guest_net_v1", KEY_COMPUTE_V2 = "compute_v2",   /* v2: Compute became a default-ON feature; no earlier key existed (it was never remembered) */ KEY_GPU_EXEC_V2 = "gpu_exec_v2",   /* v2: the old "gpu_exec" key was written on every start, so a stored false could be the old default, not a choice; it is ignored */ KEY_REPLAY = "render_replay", KEY_REPLAY_FROM = "render_replay_from", KEY_DRAW_DIAG = "draw_diag", KEY_FPS = "fps_sel";   // the write consent is NOT here: it is ticked by hand for every run
+
+    /** Device memory as Android reports it (ActivityManager.MemoryInfo: totalMem, availMem), for the guest-RAM check; unknown = -1. */
+    private G7GuestRam.MemProvider activityMem() {
+        return new G7GuestRam.MemProvider() {
+            private android.app.ActivityManager.MemoryInfo mi() { android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE); if (am == null) return null; android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(m); return m; }
+            @Override public long totalMib() { android.app.ActivityManager.MemoryInfo m = mi(); return m == null ? -1 : m.totalMem >> 20; }
+            @Override public long availMib() { android.app.ActivityManager.MemoryInfo m = mi(); return m == null ? -1 : m.availMem >> 20; }
+        };
+    }
 
     /** The activity takes no Intent input (a source rule), so the test hook is a marker file; see G7CloneBoot.readJitMarker. */
     static int jitIndexFor(int mb) { int def = 0; for (int i = 0; i < G7CloneBoot.JIT_MB_CHOICES.length; i++) { if (G7CloneBoot.JIT_MB_CHOICES[i] == mb) return i; if (G7CloneBoot.JIT_MB_CHOICES[i] == G7CloneBoot.JIT_MB_DEFAULT) def = i; } return def; }
@@ -1400,7 +1431,7 @@ public class G7ExecActivity extends Activity {
             for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced && c != gpu[4]) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
             G7BootDialogUi.paint(gx);
             sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
-            sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + G7CloneBoot.RAM_MB + " MiB · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
+            sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + (optRamSp != null ? optRamSp.getSelectedItem() : G7CloneBoot.RAM_MB + " MiB") + " · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
                     + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · Compute " + (gpu[4].isChecked() && gx.isChecked() ? "켜짐" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
                     + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
         };
@@ -1408,7 +1439,7 @@ public class G7ExecActivity extends Activity {
             for (CheckBox c : all) c.setChecked(false);
             screen[4].setChecked(true);   // utc: the USB tablet default is ON
             gpu[4].setChecked(true);      // cpc: Compute is a default-ON GPU feature (gpu[4]; keep the array order in sync)
-            dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); gw.check(3001);
+            dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); if (optRamSp != null) optRamSp.setSelection(0); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
             if (optCpuSp != null) optCpuSp.setSelection(0); if (optLogSp != null) optLogSp.setSelection(0); if (optWbdSp != null) optWbdSp.setSelection(0); if (optDvSp != null) optDvSp.setSelection(0); if (optLnSp != null) optLnSp.setSelection(0); if (optWaSp != null) optWaSp.setSelection(0);
         };

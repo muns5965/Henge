@@ -3476,3 +3476,7 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 회귀 시험 추가(lagfx 44b64ac, 로컬): tests/stamp-write-fail-unit.c 15개 검사 — 영구 실패, 일시 실패 후 성공(셀 비감소), 배치 경로(_noirq 두 슬롯 + IRQ 1회), ring_base_pfn==0. 수정 전 실패 시험은 없음(결함 없음). 기존 stamp-unit 19/0, 계약·지연 완료 시험 통과.
 - 증명 못 한 것: 실제 실행에서 ring_base_pfn이 RAM 안인지(런타임 stderr에 "no RAM there"가 찍혔는지는 02:45 cboot에서 확인되지 않음), 같은 pfn 재등록 시 이전 stamp 반영 여부(시험 안 함). 기기 필요: 위 stderr 줄 유무.
 - 다음: Agent 6(0x3c·0x38/0x44·exec 경쟁), Agent 4(화면 교환 데이터 확보 순서) 결과 후 통합; 그다음 A2Xghfc −13과 GPU 지원 구분(하드웨어 / 드라이버 / AIR→SPIR-V / lagfx 미구현).
+
+## 467 — 2026-12-12: 02:45 cboot의 "no RAM there" 줄(ledger 466의 기기 확인 항목에 대한 답)
+- 02:45 cboot에는 `hengevm: lagfx: gpa … no RAM there` 줄이 2건뿐이며(180·181행), 둘 다 부팅 직후(+약 80 ms, display page 이전) 길이 32바이트 읽기(gpa 0x1e66a000, 0x1e9b5000; 비교용으로 0x8e…에서 읽은 값은 0)다. 길이 4바이트 stamp 쓰기 실패 줄은 없다(실패 로그는 최대 16건까지 기록되므로 2건 이후 추가 실패는 없었다고 볼 수 있음).
+- 따라서 이 실행에서 stamp 쓰기 실패의 증거는 없다. 이 2건의 부팅 초기 읽기는 검은 화면(약 440 s)과 시간상 무관하고, 이번 라운드 범위에서 별도 조사하지 않는다(무엇을 읽으려던 요청인지는 미확인).

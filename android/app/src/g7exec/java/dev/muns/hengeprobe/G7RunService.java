@@ -41,6 +41,29 @@ public final class G7RunService extends Service {
     private boolean foreground;
     /** True from startForeground() until onDestroy(): what the system really did, as opposed to start()'s 'request accepted'. */
     private static volatile boolean ACTIVE, LOCK_HELD;
+    /** The one restart owner of this process (the Activity registers/cancels and only reads its state; this service drives it). */
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final G7RestartController RESTART = new G7RestartController(new G7RestartPolicy(), System::currentTimeMillis, (r, d) -> MAIN.postDelayed(r, d), () -> {
+        final G7CloneBoot.Run r = G7CloneBoot.current();
+        return r == null ? null : new G7RestartController.RunView() {
+            @Override public Object id() { return r; }
+            @Override public boolean finished() { return r.finished(); }
+            @Override public G7RunVerdict verdict() { return r.parsedVerdict(); }
+            @Override public boolean cancelledOrFailed() { return r.wasCancelled() || r.exitCode() != 0; }
+        };
+    });
+    public static G7RestartController restart() { return RESTART; }
+    /** The start of an automatic restart: the same G7CloneBoot.start gates as a person's start, with the options captured at that start. */
+    public static G7RestartController.Starter starterFor(final java.io.File nativeDir, final java.io.File extDir, final java.io.File priv, final java.io.File filesDir) {
+        return p -> { G7CloneBoot.Start st = G7CloneBoot.start(nativeDir, extDir, priv, filesDir, p.cloneDir, true, () -> G7ExecLauncher.runnerStatus(android.os.Process.myPid(), filesDir), p.usbMode, p.seconds); return new G7RestartController.StartResult(st.started, st.message); };
+    }
+    private final Runnable restartTick = new Runnable() {
+        @Override public void run() {
+            RESTART.tick();
+            if (RESTART.takeSettledNoRestart() && !G7ExecLauncher.hasLiveRun()) { stopSelf(); return; }   // the run ended and nothing restarts: the service has nothing left to do
+            if (RESTART.active()) handler.postDelayed(this, 1000);
+        }
+    };
     public static boolean isActive() { return ACTIVE; }
     public static boolean lockHeld() { return LOCK_HELD; }
 
@@ -112,6 +135,7 @@ public final class G7RunService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && G7RunServicePolicy.isStopAction(intent.getAction())) {   // the Stop button of the notification: the same path as the screen's stop button
+            RESTART.cancel();   // a waiting automatic restart is cancelled too, so nothing starts after the person pressed stop
             boolean any = stopLiveRuns(true);
             note("notification Stop pressed, live run " + (any ? "asked to stop" : "none"));
             if (!any || !foreground) stopSelf(startId);   // with a run the service stays until it ended (the poll stops it after IDLE_STOP_MS)
@@ -145,6 +169,7 @@ public final class G7RunService extends Service {
         G7CrashLog.step("SVC-ready", "wakelock_held=" + (LOCK_HELD ? 1 : 0));
         note("wakelock " + (lock != null && lock.isHeld() ? "held (max " + LOCK_MAX_MS / 3600_000L + " h, renewed while a run is live)" : "NOT held"));
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(restartTick); handler.post(restartTick);
         idleMs = 0;
         handler.postDelayed(poll, POLL_MS);
         return START_NOT_STICKY;   // a killed process has no run left to protect
@@ -152,7 +177,7 @@ public final class G7RunService extends Service {
 
     private final Runnable poll = new Runnable() {
         @Override public void run() {
-            if (G7ExecLauncher.hasLiveRun()) {   // a restore run or a clone boot
+            if (G7ExecLauncher.hasLiveRun() || RESTART.waiting()) {   // a restore run, a clone boot, or an automatic restart that is waiting for its start
                 idleMs = 0;
                 if (lock != null) lock.acquire(LOCK_MAX_MS);   // renewed: a run without a time limit is not cut off by the lock's own timeout
                 sinceNoteMs += POLL_MS;
@@ -161,15 +186,16 @@ public final class G7RunService extends Service {
                 idleMs += POLL_MS;
                 if (lock != null && lock.isHeld() && !G7RunServicePolicy.holdLock(false, idleMs)) { lock.release(); note("no live run for " + idleMs / 1000 + " s: wakelock released (the service stays for the restart wait)"); }
             }
-            if (G7RunServicePolicy.stopSelf(G7ExecLauncher.hasLiveRun(), idleMs)) { stopSelf(); return; }
+            if (G7RunServicePolicy.stopSelf(G7ExecLauncher.hasLiveRun(), RESTART.waiting(), idleMs)) { stopSelf(); return; }
             handler.postDelayed(this, POLL_MS);
         }
     };
 
     @Override public void onDestroy() {
         G7CrashLog.step("SVC-onDestroy", "enter");
-        handler.removeCallbacks(poll);
+        handler.removeCallbacks(poll); handler.removeCallbacks(restartTick);
         ACTIVE = false; LOCK_HELD = false;
+        RESTART.cancel();   // no restart without the protection of this service
         boolean was = lock != null && lock.isHeld();
         // A service ended while a clone boot still lives (nothing in the app does this; a system stop would): the runner is asked to stop on its own path (no SIGKILL), and the lock is kept for STOP_LOCK_MS so the CPU stays awake for the flush, then it times out by itself
         boolean live = stopLiveRuns(false);

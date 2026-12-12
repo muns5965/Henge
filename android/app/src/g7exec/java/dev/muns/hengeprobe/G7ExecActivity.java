@@ -43,11 +43,10 @@ public class G7ExecActivity extends Activity {
     private String cbMonShown = "", cbNoteShown = "", logShown = "";
     private TextView auxOut;
     // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
-    private final G7RestartPolicy restartPolicy = new G7RestartPolicy();
+    // (the restart decision and start live in the run service's G7RestartController; this screen registers the person's options and only shows its state)
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
     private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button restoreBtn, recExpBtn; private LinearLayout storageBox; private Button storageToggle; private TextView cloneHint; private volatile int cloneCountCache = 0, cowCountCache = 0; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
-    private File restartClone; private int restartUsb, restartSeconds = G7CloneBoot.RUN_SECONDS; private volatile boolean restartPending; private int restartGen;   // restartGen changes whenever a scheduled restart is cancelled or a run starts: an old callback then does nothing
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
     // integ7b T9: the live picture is the runner's full-resolution file (G7FrameFile), read into ONE reused Bitmap; the hex FRAME line is only a diagnostic text
     private final G7FrameFile.Reader cbReader = new G7FrameFile.Reader();
@@ -281,8 +280,7 @@ public class G7ExecActivity extends Activity {
         cbtn.setOnClickListener(v -> confirmCloneBoot());
         directBtn.setOnClickListener(v -> confirmDirectBoot());
         cbStop.setOnClickListener(v -> {
-            boolean wasPending = restartPending;
-            restartPending = false; restartClone = null; restartGen++;
+            boolean wasPending = G7RunService.restart().cancel();   // cancels a waiting restart and every later one
             G7CloneBoot.Run r = G7CloneBoot.current();
             if (wasPending) { cbtn.setEnabled(true); directBtn.setEnabled(true); cbStop.setEnabled(false); G7RunService.stop(this); status.setText("예약된 자동 재시작을 취소했습니다."); }
             else if (r != null) { r.cancel(); status.setText("복제본 부팅 중지를 요청했습니다."); }
@@ -339,7 +337,7 @@ public class G7ExecActivity extends Activity {
             setDeleteButtons(false); cloneBtn.setEnabled(false); cloneFromBtn.setEnabled(false); cancel.setEnabled(true); showCloneProgress();
         }
         G7CloneBoot.Run cLive = G7CloneBoot.current();
-        if (cLive != null && !cLive.finished()) { cbtn.setEnabled(false); cbStop.setEnabled(true); cbootPoll(); }
+        if (cLive != null && (!cLive.finished() || G7RunService.restart().active())) { cbtn.setEnabled(false); cbStop.setEnabled(true); cbootPoll(); }   // also while the service waits to restart: a re-attached screen shows that state
         G7NetProbe.Run netLive = G7NetProbe.current();
         if (netLive != null && !netLive.finished()) { netStop.setEnabled(true); netPoll(); }
         start.setOnClickListener(v -> startRestore());
@@ -982,7 +980,7 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.Start st = G7CloneBoot.startDirect(nativeDirRef, extDirRef, privDir, getFilesDir(), ok.isChecked(), runnerSt(), G7CloneBoot.USB_NONE, seconds);
                     status.setText(st.message);
                     showStartRefused(st, null);
-                    if (st.started) { restartPolicy.reset(); restartGen++; restartClone = null; restartPending = false; cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
+                    if (st.started) { G7RunService.restart().unregister(); cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
                 }).show();
     }
 
@@ -1271,7 +1269,7 @@ public class G7ExecActivity extends Activity {
                     status.setText(st.message);
                     showStartRefused(st, bootClone);
                     if (st.started) {
-                        restartPolicy.reset(); restartGen++; restartClone = bootClone; restartUsb = mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode; restartSeconds = seconds; restartPending = false;
+                        G7RunService.restart().register(new G7RestartController.Params(bootClone, mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode, seconds), G7RunService.starterFor(nativeDirRef, extDirRef, privDir, getFilesDir()));
                         cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll();
                     }
                     } catch (RuntimeException | Error ex) {   // the start must show its reason, not close the app
@@ -1519,17 +1517,6 @@ public class G7ExecActivity extends Activity {
         if (atEnd) cbScroll.post(() -> cbScroll.scrollTo(0, Math.max(0, cbMon.getHeight() - cbScroll.getHeight())));
     }
 
-    /** The guest asked for a restart and the policy allowed it: the same clone again, through the same gates as a person's start (validate, isolation, ROM/ECID). */
-    private void restartCloneBoot(int gen) {
-        if (gen != restartGen || !restartPending || restartClone == null) return;   // cancelled, or a newer start/restart replaced this one
-        restartPending = false;
-        G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), restartClone, true, runnerSt(), restartUsb, restartSeconds);
-        status.setText("자동 재시작: " + st.message);
-        showStartRefused(st, null);
-        if (st.started) { cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll(); }
-        else { restartClone = null; cbtn.setEnabled(true); directBtn.setEnabled(true); cbStop.setEnabled(false); }   // the restart did not start: the person can start by hand again
-    }
-
     /** The live monitor box and the picture/note. Not called while the person has paused the refresh (it is called once on resume and when the run has finished). */
     private void refreshCloneView(G7CloneBoot.Run r) {
         showCloneBox(r);
@@ -1554,18 +1541,22 @@ public class G7ExecActivity extends Activity {
         if (r.finished()) {
             cbtn.setEnabled(true); directBtn.setEnabled(true); cbStop.setEnabled(false);
             String msg = "복제본 부팅이 끝났습니다(종료 코드 " + r.exitCode() + "). " + r.verdict();
-            if (restartClone != null && !restartPending) {
-                G7RestartPolicy.Decision d = restartPolicy.decide(r.parsedVerdict(), r.wasCancelled() || r.exitCode() != 0, System.currentTimeMillis());
-                msg += "\n" + d.reason;
-                if (d.restart) {
-                    restartPending = true; final int gen = ++restartGen;
-                    cbtn.setEnabled(false); cbStop.setEnabled(true);   // while waiting: no second start, and the stop button cancels the restart
-                    log.postDelayed(() -> restartCloneBoot(gen), d.delayMs);
-                } else { restartClone = null; G7RunService.stop(this); }
+            // the service decides and starts any restart; this screen only shows what it says (and keeps polling until that is settled)
+            G7RestartController rc = G7RunService.restart();
+            if (rc.active()) {
+                if (rc.waiting()) {
+                    cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true);   // while waiting: no second start, and the stop button cancels the restart
+                    msg += "\n" + rc.message() + " (약 " + Math.max(0, (rc.dueMs() - System.currentTimeMillis() + 999) / 1000) + "초 후 서비스가 시작합니다)";
+                } else msg += "\n자동 재시작 여부를 서비스가 판단하는 중입니다.";
+                status.setText(msg);
+                log.postDelayed(this::cbootPoll, 1000);
+                return;
             }
+            if (!rc.message().isEmpty()) msg += "\n" + rc.message();
             status.setText(msg);
             return;
         }
+        if (G7RunService.restart().active()) { cbtn.setEnabled(false); directBtn.setEnabled(false); cbStop.setEnabled(true); }   // a run the service restarted: the screen follows it
         log.postDelayed(this::cbootPoll, 2000);
     }
 

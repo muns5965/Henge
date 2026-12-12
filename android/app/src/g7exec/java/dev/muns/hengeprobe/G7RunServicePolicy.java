@@ -19,6 +19,10 @@ public final class G7RunServicePolicy {
     /** Whether the service should end itself now. */
     public static boolean stopSelf(boolean liveRun, long idleMs) { return !liveRun && idleMs >= IDLE_STOP_MS; }
 
+    /** The service counts a waiting automatic restart as a live run: it neither stops itself nor lets the lock go. */
+    public static boolean stopSelf(boolean liveRun, boolean restartWaiting, long idleMs) { return stopSelf(liveRun || restartWaiting, idleMs); }
+    public static boolean holdLock(boolean liveRun, boolean restartWaiting, long idleMs) { return holdLock(liveRun || restartWaiting, idleMs); }
+
     /** True for the intent of the notification's Stop button (a null intent, as after a restart of the service, is not one). */
     public static boolean isStopAction(String action) { return ACTION_STOP.equals(action); }
 }

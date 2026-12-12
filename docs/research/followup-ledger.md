@@ -3505,3 +3505,13 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 기타 차이(인과 미증명): 게스트 RAM 2048 MiB 고정(원본은 4 GB 이상 권장), 시리얼·MAC 고정값(원본은 ECID 기반, 262e5ba), NVRAM 편집이 부팅 간 유지, '계속' 클릭 이후 입력 없음.
 - Hamachi: 공개 정보 가져오기가 권한 단계에서 응답되지 않아 읽지 못함. 모든 Hamachi 판정은 '미확인'. 계획자 설명의 시계 0 시작 변경은 우리 쪽이 이미 반영(원본 기준).
 - 기기 시험 후보: (1) 검은 화면 후 터치·키 입력(이미 요청 중), (2) 복원 경로 전체 후 일반 부팅의 검은 화면 시점, (3) Recovery 실행에 RAM 4096 MiB(코드 변경 필요, 미시행).
+
+## 471 — 2026-12-12: A2Xghfc 런타임 특화 통합(lagfx 90e7283, Agent 5) — 제품 기능 추가
+- 구현: src/air2spv/air_spec.[ch](AIR 수준 정수 상수 전파 + 확정된 br/switch 분기 제거 + 도달 불가 블록·phi 정리, LLVM 없이 lagfx 자체 C 코드). 값을 상수로 치환하지 않고 살아남은 config 로드는 실행 시 Buffer0를 읽으므로 모듈은 info.mask가 같은 모든 구성에 유효. 부동소수점 연산 변경 없음. 이해하지 못하는 구조는 거절(decline)하고 모듈을 건드리지 않음. 클린룸 유지(Reims-vGPU·apple-silicon-anyos 코드 미열람).
+- 배선: 원본 파이프라인 실패 시에만 동작, 사전 제작 표를 먼저 시도하고 표에 키가 없거나 쌍이 표에 없을 때만 런타임 특화. 실패·거절 시 기존 그리기 생략 경로 유지(카운터). 특화 모듈은 프래그먼트 변형 슬롯 1개로 취급(슬롯 상한 48 불변). 끄기 스위치 LAGFX_SPEC_RT=0 또는 LAGFX_SPEC_FS=0. 로그는 특화당 g7-spec-rt 1줄, 카운터 4종 추가.
+- 캐시(spec_rt): 프로세스 전역, 뮤텍스 보호, 키 = 쉐이더 쌍 + 번역 설정 + 마스크 적용 config 바이트, 상한 24개·SPIR-V 합계 1 MiB, LRU, 실패 결과도 정확 키로 캐시, 바이트 복사만 보관(0x20 task drop·파이프라인 재생성과 무관).
+- 호스트 측정: 원본 fs 286,428 B → K-C 10,984 B, K-A 10,004 B, K-B 6,732 B. 캡처된 68개 구성 + K-A/B/C 모두 6.6~13.9 KB, spirv-val 통과, Int64 불필요. LLVM 사전 제작 모듈(약 3.6 KB)보다 3~5 KB 큼(미사용 로컬 상수 미정리).
+- 픽셀 동등성(lavapipe, 구성당 18비교): 63/69 비트 동일. 6개(s26_01, s26_02, yb_02=K-B/s03 키, y7_04~06)는 fmt97에서 fp16 한 단계(최대 2^-11~2^-9) 차이. K-B 분석: 마지막 출력 select 분기 접힘 후 f32→f16→f32 OpFConvert 사슬이 남고, lavapipe 하향이 원본보다 반 ulp 낮게 나옴. 불투명 런타임 select를 끼우면 원본과 동일 → 특화 의미는 맞고 호스트 하향 차이로 보이나, 번역기가 OpFConvert에 FPRoundingMode RTE를 붙이지 않는 번역 충실도 간극이 있음(Metal은 최근접 짝수). 수정 안 함(RoundingModeRTE 기능·기기 지원 필요). y7_04~06은 같은 원인으로 추정하나 미검증. Adreno 동작은 미지.
+- 시험(모두 meson 연결): air-spec-unit, spec-rt-cache-unit, spec-rt-conform-unit, arm64-exec-run-unit(test_exec_spec_rt 추가), spec-rt-pixel-equiv.sh. 에이전트가 자체 시험으로 info.mask 채움 줄 삭제 실수를 잡아 복구(커밋된 적 없음).
+- 통합 검증: lagfx 전체 스위트 Ok 344 / Expected Fail 22 / Fail 0 / Skipped 6.
+- 증명 못 한 것: 실제 resolve → spec_fs_cb → exec 전체 연결의 호스트 종단 시험(조각별 시험만, 접착 코드는 컴파일 확인), Adreno 730/840의 vkCreateGraphicsPipelines 수용 여부, Adreno의 f32→f16 반올림, 기기에서 첫 draw 번역 비용(호스트 약 3 ms). 검은 화면 해결 주장 없음. 한계: 함수 본문 4096 명령·로컬 상수 256개 초과 시 거절, 정수 SCCP 한 함수만(범용 최적화기 아님).

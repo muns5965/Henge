@@ -3542,3 +3542,12 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - compute/tile/imageblock: shader-open-items 순위의 모든 공백(SIMD active-lane, imageblock, tier-2 argument buffer, MSAA 샘플 내장)이 'AIR 캡처 필요'로 막혀 있음. tile tag 155-164는 구현, compute는 기본 OFF. 사용 증거 없이 의미를 만들어내지 않음.
 - 필요한 데이터(없어서 진행 불가): 게스트가 165/166을 실제로 보내는 macOS 13/14 이상 캡처와 동적 레이아웃 PSO 디스크립터 바이트, imageblock·SIMD-ballot·argument buffer를 쓰는 AIR 캡처, 0x1c2 상수가 실제 게스트 사용과 맞는지 보는 기기 확인(새 진단 없이는 불가).
 - 영향: 검은 화면과의 관련 주장 없음.
+## 475 — 2026-12-12: 일반 설치 경로(복원 → 첫 일반 부팅) 점검과 직접 부팅 자동 재시작 수정(Agent 1)
+- 결과 문서: docs/research/restore-to-first-boot-path.md.
+- 1) 복원은 부팅 선택을 호스트에서 쓰지 않음(복원 옵션은 AutoBootDelay=0 등). NVRAM 편집은 G7RecoveryExp뿐이고 COW 복제본·미참조 복사본에만 씀(원본 쌍은 안 씀). 편집값은 부팅 간 유지됨(ledger 240의 clone-005, 02:45 after 기록의 두 뱅크). 수동 부팅 대화상자의 기본 '일반 부팅'이 boot-command·recovery-boot-mode·iboot-failure-reason을 먼저 지움 → 같은 복제본의 이후 일반 시작이 Recovery로 가지 않음. 확정 결함 없음. 지우지 않는 것: R4/R5가 지운 boot-volume(백업 복원 필요), V1의 boot-args. 자동 재시작은 NVRAM을 그대로 둠(설치기가 스스로 바꿔야 하는지 미확인).
+- 2) 복원과 부팅의 신원 일치: 같은 vm_ecid.txt, seed 0, 시리얼 1234, 고정 MAC(복원 installer=1, 부팅 installer=0). 단계 혼동 없음. 원본은 비설치기 부팅에만 ECID 기반 신원을 씀(설치기는 기본값) → 원본도 복원/부팅 신원이 다름.
+- 결함 1건 수정(bf2dfed8): 원본 쌍 직접 부팅은 서비스 재시작 제어기에서 등록 해제되어, 첫 부팅 중 게스트 재설정(PSCI)이 일어나면 복제본과 달리 재시작되지 않았음. Params.direct로 등록하고 서비스 시작기가 startDirect(같은 관문)로 재시작. 시험 G7RestartControllerTest(수정 전 컴파일 실패, 후 통과). 첫 부팅이 실제로 재설정하는지는 미확인.
+- 3) UI: 복원 후 자동 부팅 없음(각 부팅은 별도 동의), 복제본을 먼저 만들거나 직접 부팅 버튼 사용. 상태 문구는 있음. 변경 안 함.
+- 4) 복원 RAM: 2048 유지. 저장값은 복제본별(@original은 UI 없음)이라 복원 시점에 값이 없고, RAM은 디스크에 기록되지 않는 부팅별 설정. 적용하지 않음.
+- 기기 시험 필요: 직접 부팅 중 재설정 시 재시작, 복원 직후 복제본 첫 부팅의 NVRAM 읽기 전용 기록, 설치기 첫 재부팅 통과.
+

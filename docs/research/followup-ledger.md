@@ -3551,3 +3551,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 4) 복원 RAM: 2048 유지. 저장값은 복제본별(@original은 UI 없음)이라 복원 시점에 값이 없고, RAM은 디스크에 기록되지 않는 부팅별 설정. 적용하지 않음.
 - 기기 시험 필요: 직접 부팅 중 재설정 시 재시작, 복원 직후 복제본 첫 부팅의 NVRAM 읽기 전용 기록, 설치기 첫 재부팅 통과.
 
+
+## 476 — 2026-12-12: Android 네트워크 경로와 원본 Henge 비교(Agent 3, 코드 변경 없음)
+- 결과 문서: docs/research/android-network-vs-upstream.md. 원본 main 86c81d0을 읽기 전용으로 가져와 host/net_slirp.c, host/dns_proxy.c, devices/virtio_net.c, devices/virtio.c, host/vm.c, core/dispatch.c를 대조. 제품 결함을 찾지 못했고 제품 코드 변경 없음, 기기 실행 없음.
+- 같음: libslirp 연결(프레임 전달·수신, 차이는 상태 카운터·net_detached 수명·disable_host_loopback뿐), 패킷 순서, vCPU/네트워크 스레드 깨우기, slirp 시계(CLOCK_MONOTONIC ms, 게스트 시계·CNTVOFF·vCPU 정지·WFI와 무관), FIN/종료(libslirp 무패치 v4.9.1), MTU/MSS 1500, 체크섬 오프로드 없음, poll 타임아웃.
+- 다름(결함 미발견): Android DNS 서버 주소(getaddrinfo 백엔드, 우리 전용), DNS over TCP/53(자체 미니 TCP, host/dns_proxy.c), 수신 큐 역압: 512 프레임 큐가 slirp를 멈추지 않고 조용히 버림(host/net_slirp.c:27, :126) — 원본도 같고 QEMU와 다름, 02:45 로그는 rx_qdrop·rx_nobuf·rx_dev_drop 카운터 이전이라 도달 여부 불명.
+- 확인한 것: SIGPIPE 기본이면 호스트 상대가 정상 종료한 뒤 게스트가 계속 보낼 때 프로세스가 죽음(rc 141), 무시하면 slirp가 게스트 세그먼트마다 RST 1개를 보냄. 러너는 네트워크 시작 전에 SIGPIPE를 무시함(ui_runner_vm_clone.c:771, vm.c:902, 원본과 동일) → 결함 아님. dns_q=52/dns_ok=27은 카운터 의미 때문(응답이 있는 경우만 dns_ok, AAAA·HTTPS의 빈 NOERROR는 dns_bad). tcp_rst는 send_packet()에서 큐에 넣기 전에 셈(net_slirp.c:124-126)이라 버려지거나 전달되지 않은 RST도 포함; 게스트 TX 프레임의 약 절반이 RST를 받았고, 이는 게스트가 받지 않거나 처리하지 않는 상황과 부합하나 '호스트 상대가 닫음'과 기존 자료로는 구분 불가.
+- 미증명·기기 필요: 새 카운터(rx_qdrop, rx_nobuf, rx_dev_drop, rst_conns, rst_top)가 있는 APK로 한 번의 Recovery 실행(수신이 멈춘 동안 RST가 늘었는지로 구분), 기기에서 libslirp에 되넘긴 DNS 질의 수(hv_dns_proxy_stats), 앱이 백그라운드·Doze일 때의 네트워크 스레드 동작, 호스트 시험이 libslirp 4.7.0 기준(배포는 4.9.1).
+- RST 차단·제한·타임아웃 연장·새 진단은 하지 않음.

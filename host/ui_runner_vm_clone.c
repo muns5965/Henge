@@ -411,17 +411,23 @@ static void screen_history_look(void) {
     g_sh_looks++;
     uint64_t hash = hv_frame_hash(s_hbuf, w, h);
     if (first_pic == (uint64_t)-1) { first_pic = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-picture t_ms=%llu seq=%llu src=%ux%u hash=%016llx\n", (unsigned long long)t, (unsigned long long)seen, w, h, (unsigned long long)hash); fflush(stdout); }
+    hv_sh_first(&g_sh, t);
+    static uint64_t last_look_hash; static int have_look;
+    int changed = !have_look || hash != last_look_hash; last_look_hash = hash; have_look = 1;
     int due = hv_sh_decide(&g_sh, t, hash);
-    if (!due && first_nb != (uint64_t)-1) {
+    if (!due && first_nb != (uint64_t)-1 && !changed) {
         if (g_sh.full && !warned) { warned = 1; printf("ui_runner_vm_clone SCREEN-HISTORY full: %u files, %llu bytes (caps %u files / %llu bytes): no more pictures are saved, except the last one at the end\n", g_sh.saved, (unsigned long long)g_sh.bytes, g_sh.max_files, (unsigned long long)g_sh.max_bytes); fflush(stdout); }
     } else {
         unsigned long nb = hv_sh_downscale(s_hbuf, w, h, s_hrgb, HV_SH_W, HV_SH_H);
+        HvShSig sg; hv_sh_sig(s_hrgb, HV_SH_W, HV_SH_H, &sg);   /* a changed picture only: the structure of it is judged on the 480x270 copy that is made anyway (no extra read of the share, no GPU read-back) */
         if (nb > 0 && first_nb == (uint64_t)-1) {
             first_nb = t; printf("ui_runner_vm_clone SCREEN-FIRST kind=first-nonblack t_ms=%llu seq=%llu src=%ux%u nonblack_pct=%lu canvas_nonblack_ppm=%lu content_nonblack_ppm=%lu hash=%016llx estimate=pixel-statistics-only\n", (unsigned long long)t, (unsigned long long)seen, w, h, nb * 100 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / ((unsigned long)HV_SH_W * HV_SH_H), nb * 1000000 / hv_sh_content_px(w, h, HV_SH_W, HV_SH_H), (unsigned long long)hash); fflush(stdout);
             if (!due && !g_sh.full && !g_sh.gave_up) due = 1;   /* the first non-black picture is always kept, whatever the interval says */
         }
-        if (due && hv_sh_decide(&g_sh, t, hash) == 1) sh_write(NULL, t, seen, w, h, nb, hash);
-        else if (due && g_sh.saved == 0) sh_write(NULL, t, seen, w, h, nb, hash);
+        if (hv_sh_is_key(&g_sh, &sg, HV_SH_W * HV_SH_H, t)) {   /* a structural change (black <-> picture, the picture's place or size jumps): kept past the interval, from the reserve */
+            if (sh_write("key", t, seen, w, h, nb, hash) == 0) hv_sh_key_saved(&g_sh, t, hash, &sg);
+        } else if (due && hv_sh_decide(&g_sh, t, hash) == 1) { if (sh_write(NULL, t, seen, w, h, nb, hash) == 0) hv_sh_baseline(&g_sh, &sg); }
+        else if (due && g_sh.saved == 0) { if (sh_write(NULL, t, seen, w, h, nb, hash) == 0) hv_sh_baseline(&g_sh, &sg); }
     }
     double d = (now() - c0) * 1000.0; g_sh_cost_ms += d; g_sh_cost_n++; if (d > g_sh_cost_max_ms) g_sh_cost_max_ms = d;
     if (g_sh_cost_n % 240 == 0) { printf("ui_runner_vm_clone SCREEN-HISTORY-COST looks=%lu avg_ms=%.2f max_ms=%.2f (copy + hash + downscale per look every 250 ms; compare runs with and without --screen-history-dir)\n", g_sh_looks, g_sh_cost_ms / (double)g_sh_cost_n, g_sh_cost_max_ms); fflush(stdout); }

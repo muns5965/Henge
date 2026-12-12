@@ -37,3 +37,6 @@ None reproduced, none fixed. Candidates considered and why they are not defects 
 2. Whether any DNS query was handed back to libslirp on the device (no resolver there): needs `dns` hand-back count from a device log (`hv_dns_proxy_stats`, already collected by the runner; not in the 02:45 log).
 3. Behaviour of the network thread when the app is in the background: not testable on the host.
 4. Host tests ran against libslirp 4.7.0 (4.9.1 not obtainable here); 4.9.1 behaviour is read from sources and CI only.
+
+## Correction (ledger 484)
+Row 12 says a guest TCP connection to the blocked gateway gets an RST. Reading the libslirp 4.7.0 sources (the version the host tests link; 4.9.1 could not be fetched) shows that with the host-loopback block a guest SYN to that address is answered with ICMP unreachable, not RST. 4.9.1 behaviour is unproven. Also, the earlier "hypothesis 1" in the RST review (slirp answering data on a dead connection) is contradicted by the observed 99.996 percent RST|ACK share, see the RST mechanism analysis.

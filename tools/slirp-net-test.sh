@@ -1,7 +1,7 @@
 #!/bin/bash
 # Host test of the guest network: real libslirp with Henge's SlirpConfig (tests/test_slirp_net.c): DHCP lease, DNS via host/dns_proxy.c, TCP through the NAT to a
 # loopback listener. Linux, loopback only, no internet. Includes a config-drift check against host/net_slirp.c and mutation runs that MUST fail.
-# Usage: [CC=cc] [SLIRP_PREFIX=<dir with include/slirp and lib/>] tools/slirp-net-test.sh <outdir>
+# Usage: [CC=cc] [SLIRP_PREFIX=<dir with include/slirp and lib/>] [SLIRP_PATCHED=1 [SLIRP_UNPATCHED_PREFIX=<stock prefix>]] tools/slirp-net-test.sh <outdir>
 set -u
 OUT=${1:-/tmp/slirp-net-test}; mkdir -p "$OUT"; CC=${CC:-cc}
 INC=""; LIBS=""
@@ -24,6 +24,16 @@ echo "== rst reproduction"; "$OUT/test_slirp_rst" || { echo "FAILED  rst reprodu
 $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -g -O1 -DHV_DNS_GAI $INC -Icore -Ihost tests/test_slirp_rst_loop.c host/dns_proxy.c -o "$OUT/test_slirp_rst_loop" $LIBS -lpthread || { echo "FAILED  build (rst loop)"; exit 1; }
 echo "== rst loop reproduction"; "$OUT/test_slirp_rst_loop" > "$OUT/rst_loop.log" 2>&1 || { echo "FAILED  rst loop reproduction, see $OUT/rst_loop.log"; grep -E '^FAIL' "$OUT/rst_loop.log"; exit 1; }
 tail -1 "$OUT/rst_loop.log"
+# SLIRP_PATCHED=1: the library under test carries tools/patches/libslirp-4.9.1-no-reset-for-reset.patch (an incoming RST is never answered); the rst loop test then expects that. Unset/0: stock libslirp expectations.
+# Mutation (patched mode): SLIRP_UNPATCHED_PREFIX=<prefix of a library WITHOUT the patch> makes the same binary run against it; that run MUST fail.
+if [ "${SLIRP_PATCHED:-0}" = 1 ]; then
+  grep -q 'mode: PATCHED' "$OUT/rst_loop.log" || { echo "FAILED  patched mode was not active in the rst loop test"; exit 1; }
+  if [ -n "${SLIRP_UNPATCHED_PREFIX:-}" ]; then
+    echo "== mutation: patch missing (stock library, patched expectations; must FAIL)"
+    if LD_LIBRARY_PATH="$SLIRP_UNPATCHED_PREFIX/lib/x86_64-linux-gnu" "$OUT/test_slirp_rst_loop" > "$OUT/rst_loop_unpatched_lib.log" 2>&1; then echo "FAILED  patch-missing mutation was NOT detected"; exit 1
+    else echo "OK  patch-missing mutation detected: $(grep -c '^FAIL' "$OUT/rst_loop_unpatched_lib.log") failing checks"; fi
+  else echo "SKIPPED  patch-missing mutation (set SLIRP_UNPATCHED_PREFIX)"; fi
+fi
 rc=0
 for m in mask dns net host; do
   echo "== mutation: $m (must FAIL)"

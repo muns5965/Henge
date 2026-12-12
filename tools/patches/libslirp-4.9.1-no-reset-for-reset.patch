@@ -1,0 +1,16 @@
+--- a/src/tcp_input.c
++++ b/src/tcp_input.c
+@@ -1376,6 +1376,13 @@
+     return;
+ 
+ dropwithreset:
++    /* An incoming segment that itself carries RST is never answered with a
++     * reset (RFC 9293, reset generation: in CLOSED state an incoming RST is
++     * discarded). Without this, an RST for a tuple with no socket is answered
++     * with RST|ACK and two such stacks can reset each other without end.
++     * Henge patch; resets for non-RST segments are unchanged. */
++    if (tiflags & TH_RST)
++        goto drop;
+     /* reuses m if m!=NULL, m_free() unnecessary */
+     if (tiflags & TH_ACK)
+         tcp_respond(tp, ti, m, (tcp_seq)0, ti->ti_ack, TH_RST, af);

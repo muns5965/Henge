@@ -92,9 +92,12 @@ static void send_to(Conn *c, uint32_t seq, uint32_t ack, unsigned fl, const char
 static void reset_peer(Conn *c) { struct linger lg = { 1, 0 }; setsockopt(c->acc, SOL_SOCKET, SO_LINGER, &lg, sizeof lg); close(c->acc); c->acc = -1; for (int i = 0; i < 30; i++) pump_once(10); }
 
 static int g_ok = 1;
+static int PATCHED;   /* SLIRP_PATCHED=1: the library carries tools/patches/libslirp-4.9.1-no-reset-for-reset.patch; the expectations for an incoming RST then change (never answered) */
 #define EXPECT(c, ...) do { if (c) { g_pass++; printf("PASS "); } else { g_fail++; g_ok = 0; printf("FAIL "); } printf(__VA_ARGS__); printf("\n"); } while (0)
 
 int main(void) {
+    PATCHED = getenv("SLIRP_PATCHED") && *getenv("SLIRP_PATCHED") == '1';
+    printf("mode: %s\n", PATCHED ? "PATCHED (an incoming RST is never answered)" : "UNPATCHED (stock libslirp)");
     signal(SIGPIPE, SIG_IGN);   /* as host/vm.c does before the network starts */
     hv_knob[HV_K_DNSPROXY] = 1;
     printf("libslirp header %s\n", SLIRP_VERSION_STRING);
@@ -110,8 +113,10 @@ int main(void) {
     for (unsigned i = 0; i < sizeof P / sizeof P[0]; i++) {
         t = probe(P[i].fl, P[i].pl, P[i].pn, 1000, 555, gp++);
         printf("INFO S0 guest %-9s -> slirp frames: RST|ACK=%d RST=%d other=%d  (last RST flags=%s seq=%u ack=%u)\n", P[i].name, t.rst_ack, t.rst_only, t.other_tcp + t.icmp + t.other, fl_name(g_last_flags), g_last_seq, g_last_ack);
-        if (P[i].fl == 0x04) { EXPECT(t.rst_ack == 1 && t.rst_only == 0, "S0: a guest pure RST on an unknown tuple is answered with ONE RST|ACK (no 'never answer an RST' rule)"); EXPECT(g_last_seq == 0 && g_last_ack == 1000, "S0: that RST|ACK has seq=0 and ack=guest seq (%u/%u)", g_last_seq, g_last_ack); }
-        if (P[i].fl == 0x14) EXPECT(t.rst_only == 1 && t.rst_ack == 0 && g_last_seq == 555, "S0: a guest RST|ACK is answered with ONE pure RST, seq = guest ack (got RST|ACK=%d RST=%d seq=%u)", t.rst_ack, t.rst_only, g_last_seq);
+        if (P[i].fl == 0x04 && PATCHED) EXPECT(t.rst_ack + t.rst_only == 0, "S0/patched: a guest RST on an unknown tuple is NOT answered (RST|ACK=%d RST=%d)", t.rst_ack, t.rst_only);
+        else if (P[i].fl == 0x04) { EXPECT(t.rst_ack == 1 && t.rst_only == 0, "S0: a guest pure RST on an unknown tuple is answered with ONE RST|ACK (no 'never answer an RST' rule)"); EXPECT(g_last_seq == 0 && g_last_ack == 1000, "S0: that RST|ACK has seq=0 and ack=guest seq (%u/%u)", g_last_seq, g_last_ack); }
+        if (P[i].fl == 0x14 && PATCHED) EXPECT(t.rst_ack + t.rst_only == 0, "S0/patched: a guest RST|ACK on an unknown tuple is NOT answered (RST|ACK=%d RST=%d)", t.rst_ack, t.rst_only);
+        else if (P[i].fl == 0x14) EXPECT(t.rst_only == 1 && t.rst_ack == 0 && g_last_seq == 555, "S0: a guest RST|ACK is answered with ONE pure RST, seq = guest ack (got RST|ACK=%d RST=%d seq=%u)", t.rst_ack, t.rst_only, g_last_seq);
         if (P[i].fl == 0x10 || P[i].fl == 0x18 || P[i].fl == 0x11) EXPECT(t.rst_only == 1 && t.rst_ack == 0, "S0: guest %s draws a pure RST (not RST|ACK)", P[i].name);
         if (P[i].fl == 0x01) EXPECT(t.rst_ack == 1 && t.rst_only == 0, "S0: guest FIN without ACK draws RST|ACK");
     }
@@ -121,7 +126,7 @@ int main(void) {
       EXPECT(t.rst_ack + t.rst_only == 0, "S0: a guest RST on an existing connection closes it and is NOT answered (RST frames: %d)", t.rst_ack + t.rst_only);
       send_to(&c, c.iss + 1, c.srv + 1, 0x14, NULL, 0); settle(5); t = drain();
       printf("INFO S0: the SAME RST again (now no socket) draws RST|ACK=%d RST=%d\n", t.rst_ack, t.rst_only);
-      EXPECT(t.rst_ack + t.rst_only == 1, "S0/d: a duplicated guest RST frame costs exactly one extra slirp RST");
+      EXPECT(t.rst_ack + t.rst_only == (PATCHED ? 0 : 1), "S0/d: a duplicated guest RST frame costs %d extra slirp RST (got %d)", PATCHED ? 0 : 1, t.rst_ack + t.rst_only);
       close_conn(&c); }
 
     /* ---- S1: ping-pong with a scripted guest ---- */
@@ -129,10 +134,11 @@ int main(void) {
     int tx, ra, ro, mx, rounds = 3000;
     pingpong(POLICY_RFC, 3, rounds, &tx, &ra, &ro, &mx);
     printf("INFO S1 policy RFC (never answers an RST): guest RST sent=%d, slirp RST|ACK=%d RST=%d\n", tx, ra, ro);
-    EXPECT(tx == 3 && ra == 3 && ro == 0, "S1: a guest that never answers an RST ends the exchange after one slirp RST per tuple");
+    EXPECT(tx == 3 && ra == (PATCHED ? 0 : 3) && ro == 0, "S1: a guest that never answers an RST ends the exchange after %d slirp RST per tuple", PATCHED ? 0 : 1);
     pingpong(POLICY_RST_TO_ACK_SEGMENT, 3, rounds, &tx, &ra, &ro, &mx);
     printf("INFO S1 policy RST-to-ACK-segment (a stack WITHOUT the 'never answer an RST' rule: answers a segment that carries ACK with RST seq=ack): guest RST sent=%d, slirp RST|ACK=%d RST=%d, max per tuple=%d (rounds=%d)\n", tx, ra, ro, mx, rounds);
-    EXPECT(ra >= rounds && ro == 0 && tx - ra >= 0 && tx - ra <= 3, "S1: without that rule on the guest side the exchange never ends on its own: slirp RST|ACK=%d, guest RST=%d (tx-rx=%d, one chain start per tuple), no pure slirp RST", ra, tx, tx - ra);
+    if (PATCHED) EXPECT(tx == 3 && ra == 0 && ro == 0, "S1/patched: guest RST 1 per tuple (%d), slirp responses %d: the exchange stops in the first round", tx, ra + ro);
+    else EXPECT(ra >= rounds && ro == 0 && tx - ra >= 0 && tx - ra <= 3, "S1: without that rule on the guest side the exchange never ends on its own: slirp RST|ACK=%d, guest RST=%d (tx-rx=%d, one chain start per tuple), no pure slirp RST", ra, tx, tx - ra);
 
     /* ---- S(a): peer resets / closes while the guest keeps sending data ---- */
     printf("== Sa peer resets or closes while the guest still sends\n");

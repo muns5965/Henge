@@ -38,3 +38,21 @@ jobs:
           SLIRP_PREFIX="$PWD/pfx" tools/slirp-net-test.sh /tmp/slirp-net-out 2>&1 | tee slirp-test.txt | tail -60
           echo "::notice title=slirp-net-test v4.9.1::$(tail -25 slirp-test.txt | sed 's/$/%0A/' | tr -d '\n')"
           true
+      - name: Build libslirp v4.9.1 WITH tools/patches/libslirp-4.9.1-no-reset-for-reset.patch (second prefix)
+        run: |
+          set -o pipefail
+          rm -rf slirp-patched && mkdir slirp-patched && tar xf slirp.tgz -C slirp-patched
+          ( cd slirp-patched/libslirp-v4.9.1 && patch -p1 -F0 < "$GITHUB_WORKSPACE/tools/patches/libslirp-4.9.1-no-reset-for-reset.patch" )
+          F=slirp-patched/libslirp-v4.9.1/src/tcp_input.c
+          L=$(grep -n "^dropwithreset:" $F | head -1 | cut -d: -f1)
+          sed -n "$((L-2)),$((L+14))p" $F | tee dropwithreset-patched.txt
+          echo "::notice title=v4.9.1 dropwithreset (patched)::$(sed -n "$((L-2)),$((L+14))p" $F | sed 's/$/%0A/' | tr -d '\n')"
+          meson setup slirp-bp slirp-patched/libslirp-v4.9.1 --prefix "$PWD/pfx-patched" --libdir lib/x86_64-linux-gnu --default-library shared > /dev/null
+          ninja -C slirp-bp install > /dev/null
+      - name: slirp host tests, PATCHED mode against the patched build, and the patch-missing mutation against the stock build
+        run: |
+          set +e
+          SLIRP_PATCHED=1 SLIRP_PREFIX="$PWD/pfx-patched" SLIRP_UNPATCHED_PREFIX="$PWD/pfx" tools/slirp-net-test.sh /tmp/slirp-net-out-patched 2>&1 | tee slirp-test-patched.txt | tail -60
+          echo "::notice title=slirp-net-test v4.9.1 PATCHED::$(grep -E 'RESULT|rst loop|patch-missing|FAILED|SKIPPED' slirp-test-patched.txt | sed 's/$/%0A/' | tr -d '\n')"
+          grep -E '^(PASS|FAIL|INFO) (S0|S1)' /tmp/slirp-net-out-patched/rst_loop.log | head -30
+          true

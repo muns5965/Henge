@@ -4,6 +4,7 @@
 # Every source is downloaded, hashed and printed. A hash given in <NAME>_SHA256 (environment) must match; a name without one prints "UNPINNED" with the hash it saw, so it can be pinned from the first run.
 # Usage: NDK_ROOT=<ndk> tools/android-slirp-deps-build.sh <work dir> <prefix>
 set -eu
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)   # before any cd: the patch file lives next to this script
 W=$(realpath -m "${1:?work dir}"); P=$(realpath -m "${2:?prefix}"); : "${NDK_ROOT:?NDK_ROOT}"
 TC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"; API=${API:-30}; TRIPLE=aarch64-linux-android
 export CC="$TC/bin/${TRIPLE}${API}-clang" AR="$TC/bin/llvm-ar" RANLIB="$TC/bin/llvm-ranlib" STRIP="$TC/bin/llvm-strip" CFLAGS="-O2 -fPIC" 
@@ -26,6 +27,11 @@ fetch() {  # name url expected-sha -> prints "src <name> <sha> <PINNED|UNPINNED>
   tar xf "$f"
 }
 fetch libffi "$LIBFFI_URL" "$LIBFFI_SHA256"; fetch pcre2 "$PCRE2_URL" "$PCRE2_SHA256"; fetch glib "$GLIB_URL" "$GLIB_SHA256"; fetch libslirp "$SLIRP_URL" "$SLIRP_SHA256"
+# Henge patch on the EXTRACTED libslirp (the tarball pin above is unchanged): an incoming RST on a tuple with no socket is no longer answered with RST|ACK (docs/research/rst-mechanism-analysis.md). No fuzz; the build fails if it does not apply.
+SLIRP_PATCH="$SELF_DIR/patches/libslirp-4.9.1-no-reset-for-reset.patch"
+( cd libslirp-v4.9.1 && patch -p1 -F0 < "$SLIRP_PATCH" ) || { echo "FAILED  libslirp patch does not apply: $SLIRP_PATCH"; exit 1; }
+grep -n -A1 'if (tiflags & TH_RST)' libslirp-v4.9.1/src/tcp_input.c | grep -B1 'goto drop;' | tail -2 | sed 's/^/patched line: /'
+grep -q 'Henge patch; resets for non-RST segments' libslirp-v4.9.1/src/tcp_input.c || { echo "FAILED  libslirp patch marker missing"; exit 1; }
 
 echo "== libffi"
 ( cd libffi-3.4.6 && ./configure --host=$TRIPLE --prefix="$P" --disable-shared --enable-static --disable-docs --disable-multi-os-directory > ../libffi.log 2>&1 && make -j4 >> ../libffi.log 2>&1 && make install >> ../libffi.log 2>&1 ) || { tail -30 libffi.log; exit 1; }

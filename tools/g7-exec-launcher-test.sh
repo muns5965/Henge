@@ -57,6 +57,9 @@ javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7Clon
 jrun -cp "$O9" dev.muns.hengeprobe.G7CloneHistoryTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7CloneMonitorTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7RestartPolicyTest || R10=1
+# the service-owned restart controller (fake runs, clock, timer and starter; no Activity)
+javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7RestartController.java $X/G7RunServicePolicy.java tests/java/G7RestartControllerTest.java || { echo "FAILED javac (restart controller)"; R10=1; }
+jrun -cp "$O9" dev.muns.hengeprobe.G7RestartControllerTest || R10=1
 jrun -cp "$O9" dev.muns.hengeprobe.G7InputMapTest || R10=1
 javac -encoding UTF-8 -sourcepath android/app/src/g7exec/java -d "$O9" $X/G7GamepadMap.java $X/G7InputMap.java tests/java/G7GamepadMapTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (gamepad)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7GamepadMapTest || R10=1

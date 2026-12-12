@@ -270,5 +270,12 @@ grep -q '.disk_fd = cl.disk_fd, .aux_fd = cl.aux_fd' $R || bad "$R: the export m
 PRE=$(sed -n '/"macOS 설치용"/,/refresh.run();/p' $XJ/G7ExecActivity.java)
 for sp in optCpuSp optLogSp optWbdSp optDvSp optLnSp optWaSp optFpsSp; do echo "$PRE" | grep -q "$sp.setSelection(0)" || bad "the install preset does not reset $sp"; done
 
+# the guest-reboot auto-restart belongs to the run service's controller: the screen registers the person's options and shows state, it never decides or starts a restart
+ACT=$XJ/G7ExecActivity.java
+! grep -qE 'restartPolicy|\.decide\(|restartCloneBoot|G7RestartPolicy' "$ACT" || bad "the activity must not decide or start an automatic restart (the run service's controller owns it)"
+[ "$(grep -c 'G7CloneBoot.start(' "$ACT")" = 1 ] || bad "the activity must have exactly one clone-boot start (the person's own); a restart start there would be a second path"
+grep -q 'restart().register(' "$ACT" && grep -q 'restart().cancel()' "$ACT" || bad "the activity must register the person's start options with the controller and cancel through it"
+grep -q 'RESTART.tick()' $XJ/G7RunService.java && grep -q 'RESTART.waiting()' $XJ/G7RunService.java || bad "the run service must drive the controller and count a waiting restart as live"
+
 [ $fail = 0 ] && echo "OK  G7 execution launcher source rules (switch off, one process creation, no ECID on a command line, no delete/move, not in the general source set)"
 exit $fail

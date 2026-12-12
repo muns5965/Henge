@@ -15,6 +15,7 @@ jobs:
       - name: Build libslirp v4.9.1 for the host
         run: |
           set -o pipefail
+          sudo apt-get update -qq > /dev/null
           sudo apt-get install -y -qq pkg-config libglib2.0-dev > /dev/null
           pip install --break-system-packages meson ninja 2>&1 | tail -1
           curl -fsSL -o slirp.tgz https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.1/libslirp-v4.9.1.tar.gz

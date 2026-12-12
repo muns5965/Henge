@@ -3464,3 +3464,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 계획자 제안 5개와의 차이: `g7-service:` 줄은 G7CloneBoot.note()가 always=true로 쓰므로 상한과 무관하게 이미 기록됨(02:45 로그 7196·7368행에서 상한 이후 줄 확인) → 추가 불필요. 대신 02:45 로그에서 30 s 상태 줄은 `g7-net-status:` 단독 줄이 아니라 `ui_runner_vm_clone status net: g7-net-status: ...` 형태(11회)이므로 그 접두어를 추가(BLACKWATCH 사본은 기존 접두어로 이미 통과).
 - 시험: G7CloneBootTest에 상한 이후 통과 5종 + 계속 막히는 줄(g7-gpu-slow, g7-gpu:) 확인 추가, g7-exec-launcher-test ALL PASS, 소스 규칙 OK, check-no-test-flags OK. 용량 추정(100 KB 이내)은 02:45 로그의 줄 크기·빈도 기준 계산이며 기기 실측 아님.
 - 미증명: 이 수정이 검은 화면 원인 규명에 충분한지는 다음 기기 로그가 나와야 알 수 있음. 고정 30 s 하드 타임아웃 가설은 우선순위 하향(공백 20.4/29.4/~31/60.3 s, FAULT 기록 없음).
+
+## 465 — 2026-12-12: 유사 PVG 프로젝트 비교 지시에 대한 첫 대조(lagfx 자체 소스만, 외부 코드는 열지 않음)
+- 라이선스 방침: Reims-vGPU(LGPL-3.0), apple-silicon-anyos(GPL-2.0)의 코드는 열람·복사·이식하지 않음(MIT 클린룸 유지). 계획자가 전달한 공개 동작 설명(게스트는 공유 메모리 stamp를 확인하고, 목표에 못 미치면 대기하다 인터럽트 후 다시 확인)만 가설의 근거로 삼는다.
+- lagfx 완료 순서 대조(src/protocol/stamp.c): complete_stamp_slot_noirq가 stamp 셀을 단조 증가로 기록(lagfx_advance_stamp_cell) → pending_stamps_bitmask에 release 순서로 슬롯 비트 설정 → lagfx_protocol_raise_completion_irq가 셸의 raise_interrupt 호출(diag2.irq_raised 증가). 즉 stamp 기록 → 상태 비트 → IRQ 순서이고 BAR 읽기 쪽은 acquire로 읽는 계약이 문서화되어 있음. 이 순서만으로는 설명된 게스트 대기 구조와 어긋나는 점을 찾지 못함. 결함 판정 아님(인터럽트가 게스트에서 실제로 소비되는지는 호스트 시험·기기 자료 없이는 모름).
+- 아직 안 한 대조(우선순위 순): 0x44 처리 시 이전 exec이 해당 task 목록을 아직 쓰는지(lists_set 덮어쓰기 vs 진행 중 exec), 제출 stamp 대 완료 stamp 기준 배리어(first_blocker), 스왑 시점 표면 보존. 실제 구현 차이를 찾으면 호스트에서 재현하고 수정한다. Timeline Semaphore 도입은 하지 않음(Y700 미지원).

@@ -42,7 +42,7 @@ public class G7ExecActivity extends Activity {
     private volatile boolean uiPaused; private CheckBox cbPause; private LinearLayout inputPanel; private ScrollView inputScroll; private Button inputToggle, cbBig; private TextView injMsg;
     private String cbMonShown = "", cbNoteShown = "", logShown = "";
     private TextView auxOut;
-    // Restart after a guest SYSTEM_RESET (same clone, same options, never the E-mode NVRAM write again); only a confirmed clean stop, with a loop limit (G7RestartPolicy).
+    // Restart after a guest SYSTEM_RESET: owned by the run service's controller (same clone, same options, only a confirmed clean stop, loop limit); this screen registers the options and shows its state.
     // (the restart decision and start live in the run service's G7RestartController; this screen registers the person's options and only shows its state)
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
     private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button restoreBtn, recExpBtn; private LinearLayout storageBox; private Button storageToggle; private TextView cloneHint; private volatile int cloneCountCache = 0, cowCountCache = 0; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";

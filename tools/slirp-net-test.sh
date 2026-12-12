@@ -17,6 +17,9 @@ grep -qE 'cfg\.(restricted|in6_enabled|disable_dhcp)' host/net_slirp.c && { echo
 echo "config drift check: OK"
 $CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC -Icore -Ihost tests/test_slirp_net.c host/dns_proxy.c -o "$OUT/test_slirp_net" $LIBS -lpthread || { echo "FAILED  build"; exit 1; }
 echo "== baseline"; "$OUT/test_slirp_net" || { echo "FAILED  baseline"; exit 1; }
+# RST accounting: what libslirp answers when the guest keeps sending on a connection that no longer exists (one RST per segment, whether or not the guest ever saw the first one)
+$CC -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -g -O1 -DHV_DNS_GAI $INC -Icore -Ihost tests/test_slirp_rst.c host/dns_proxy.c -o "$OUT/test_slirp_rst" $LIBS -lpthread || { echo "FAILED  build (rst)"; exit 1; }
+echo "== rst reproduction"; "$OUT/test_slirp_rst" || { echo "FAILED  rst reproduction"; exit 1; }
 rc=0
 for m in mask dns net host; do
   echo "== mutation: $m (must FAIL)"

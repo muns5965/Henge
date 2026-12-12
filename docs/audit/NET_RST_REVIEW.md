@@ -56,3 +56,15 @@ Frozen frame counters after ~812 s (CPU still executing, guest black) point at t
 
 ## Next run must log
 The final `g7-net-status` line plus one near the first display stall (~50 s) and one before the second (~800 s): `rst_conns`, `rst_untracked`, `rst_top` leader count vs `rst_rx`, `rx_qdrop`, `rx_dev_drop`, `rx_nobuf`, `rst_tx`.
+
+## Reproduction and source reading (libslirp 4.9.1, the pinned version)
+
+Source read: tcp_input.c `dropwithreset`, tcp_subr.c `tcp_respond`/`tcp_drop`, socket.c `soread`. Every RST toward the guest comes from one of:
+- a segment for a connection that has no socket (`so == NULL`, not a pure SYN) - one RST **per segment**, no rate limit;
+- a segment on a socket in LISTEN with ACK set, a SYN inside an established window, data after the host side closed (`SS_NOFDREF`), a bad ACK in SYN_RECEIVED - one RST each, and the socket is then closed (so later segments fall into the first case);
+- a host-side socket error (ECONNRESET/ECONNREFUSED/EPIPE/ENOTCONN) in `soread` -> `tcp_drop` -> one RST, socket closed.
+Nothing in slirp limits the repeats: a guest that keeps sending on a vanished connection draws one RST per segment.
+
+`tests/test_slirp_rst.c` (run by `tools/slirp-net-test.sh`, host libslirp 4.7.0; the code paths above are the same in 4.9.1) shows it: a host peer resets an established connection (1 RST toward the guest), then the guest sends 500 segments -> 500 RSTs (1:1), and the same when every frame toward the guest is dropped (the guest never sees any RST). The RST has valid IP/TCP checksums. So a mass of RSTs needs a guest that keeps sending thousands of segments to connections slirp has already closed; it does not need any slirp malfunction.
+
+What this does NOT show: why the guest kept sending (it never received/accepted the RST, or the sender is not a normal TCP). Not reproduced and no defect found in our code: `hv_net_poll`/`hv_virtio_net_receive` keep a frame queued until an RX buffer is posted; the only silent loss paths are the 512-frame guest-bound queue being full (`rx_qdrop`) and a too-small posted buffer (`rx_dev_drop`). Both counters exist and need a device run to read. The raw 134,477-RST run was not available to this review.

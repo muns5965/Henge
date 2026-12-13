@@ -126,8 +126,12 @@ jrun -cp "$O9" dev.muns.hengeprobe.G7ExternalDriverTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7CrashLog.java tests/java/G7CrashLogTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (crashlog)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7CrashLogTest || R10=1
 # IpswDownload (cancel before the process exists) with a shell script standing in for libipswdl.so; android.os/android.system stubs
-javac -encoding UTF-8 -d "$O9" $J/IpswDownload.java tests/java/android-stub/android/os/Build.java tests/java/android-stub/android/system/Os.java tests/java/android-stub/android/system/OsConstants.java tests/java/IpswDownloadTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (ipswdownload)"; head -30 "$O9/javac.log"; exit 1; }
+javac -encoding UTF-8 -d "$O9" $J/IpswRunLog.java $J/IpswDownload.java tests/java/android-stub/android/os/Build.java tests/java/android-stub/android/system/Os.java tests/java/android-stub/android/system/OsConstants.java tests/java/IpswDownloadTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (ipswdownload)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.IpswDownloadTest || R10=1
+# the per-run IPSW error log (IpswRunLog: naming, retention, size bound, no URL credentials, failure summary; IpswDownload: one log per run kept after success / failure / no space / cancel / native crash)
+javac -encoding UTF-8 -d "$O9" $J/IpswRunLog.java $J/IpswDownload.java tests/java/android-stub/android/os/Build.java tests/java/android-stub/android/system/Os.java tests/java/android-stub/android/system/OsConstants.java tests/java/IpswRunLogTest.java tests/java/IpswDownloadLogTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (ipsw run log)"; head -30 "$O9/javac.log"; exit 1; }
+jrun -cp "$O9" dev.muns.hengeprobe.IpswRunLogTest || R10=1
+jrun -cp "$O9" dev.muns.hengeprobe.IpswDownloadLogTest || R10=1
 # RomPrep (lock, cancel, extractor timeout, verify-then-rename) with shell scripts standing in for the ROM extractor
 javac -encoding UTF-8 -d "$O9" $J/RomPrep.java $J/VmRomCheck.java $J/RomSlice.java tests/java/RomPrepTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (romprep)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.RomPrepTest || R10=1

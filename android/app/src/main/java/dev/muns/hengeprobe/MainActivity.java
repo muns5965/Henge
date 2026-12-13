@@ -2227,6 +2227,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             final IpswDownload d = new IpswDownload(exe, ipswDir());
             d.setParallel(parallel);
+            d.setLog(getFilesDir(), "model=" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", hardware=" + android.os.Build.HARDWARE + ", sdk=" + android.os.Build.VERSION.SDK_INT + ", app=" + getPackageName());   // the per-run error log (g7_ipsw_dl_*.txt)
             ipswDl = d;
             final StringBuilder log = new StringBuilder();
             final String head = verifyOnly ? "이미 받은 최종 파일을 검증하는 중… (SHA-256 계산, 네트워크 없음)\n" : "IPSW 다운로드 중 (화면 켜짐 유지, 앱을 앞에 두세요)…\n";

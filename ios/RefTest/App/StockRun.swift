@@ -67,6 +67,9 @@ enum StockRun {
 
     static func runCatalog() -> (summary: [[String: Any]], files: [RunFile]) {
         var rows: [[String: Any]] = []; var files: [RunFile] = []
+        #if REFTEST_NO_STOCK
+        return ([["key": "all", "status": "skipped", "error": "stock shaders omitted in this package: licence review pending"]], [])
+        #endif
         guard let (dev, q) = device() else { return ([["status": "error", "error": "no Metal device"]], []) }
         for s in catalog {
             var row: [String: Any] = ["key": s.key, "vs": s.vs, "fs": s.fs, "expected": s.expect]

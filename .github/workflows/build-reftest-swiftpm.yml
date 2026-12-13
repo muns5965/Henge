@@ -40,7 +40,7 @@ jobs:
           printf 'module RefTestC {\n  header "%s/Sources/RefTestC/include/rt_bundle.h"\n  header "%s/Sources/RefTestC/include/rt_s3.h"\n  export *\n}\n' "$P" "$P" > "$W/module.modulemap"
           # plain swiftc has no resource accessor: stand-in for the Bundle.module SwiftPM generates (compile check only, not shipped)
           printf 'import Foundation\nextension Bundle { static var module: Bundle { .main } }\n' > "$W/ModuleStub.swift"
-          xcrun --sdk iphoneos swiftc -target $T -sdk "$SDK" -swift-version 5 -parse-as-library -wmo -module-name AppModule -D REFTEST_SWIFTPM -D REFTEST_NO_USB \
+          xcrun --sdk iphoneos swiftc -target $T -sdk "$SDK" -swift-version 5 -parse-as-library -wmo -module-name AppModule -D REFTEST_SWIFTPM -D REFTEST_NO_USB -D REFTEST_NO_STOCK \
             -Xcc -fmodule-map-file="$W/module.modulemap" -I "$P/Sources/RefTestC/include" -emit-object -o "$W/AppModule.o" "$W/ModuleStub.swift" $(find "$P/Sources/AppModule" -name '*.swift' | sort)
           ls -l "$W"/*.o
       - name: Package.swift check (best effort, not required)

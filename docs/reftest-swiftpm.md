@@ -14,8 +14,8 @@
 | 스모크 시험 (계산 1 + 그리기 1) | 있음 | 있음 |
 | 1단계 USB 통신 시험 | 있음 | **없음** (Henge 트리의 virtio, USB 호스트 소스와 헤더 경로가 필요해서 패키지에서 뺐음) |
 | Metal 기본 시험 | 있음 | 있음 |
-| 2단계 (실패 번들 ZIP 가져오기, 고정 셰이더 목록 실행, 결과 ZIP) | 있음 | 있음 (같은 소스) |
-| 3단계 (265개 항목, 결과 ZIP) | 있음 | 있음 (같은 소스, 같은 C 파일) |
+| 2단계 (실패 번들 ZIP 가져오기, 고정 셰이더 목록 실행, 결과 ZIP) | 있음 | 가져오기와 결과 ZIP은 있음. **고정 셰이더 목록(5개)은 빠짐**: 라이선스 검토 중이라 패키지에 넣지 않았고, 결과에 "stock shaders omitted in this package: licence review pending"으로 건너뜀 표시 |
+| 3단계 (265개 항목, 결과 ZIP) | 있음 | 있음 (같은 소스, 같은 C 파일, 3단계용 셰이더 5개만 포함) |
 
 3단계 265개 항목은 다시 쓰지 않았고, IPA와 같은 파일을 복사해 만듭니다. 생성 스크립트 시험이 C 소스, 헤더, 셰이더가 IPA 쪽과 바이트 단위로 같은지 확인합니다. Swift 파일은 맨 앞에 `import RefTestC` 한 줄만 더해집니다.
 
@@ -44,7 +44,7 @@
 
 ## 알려진 한계
 
-- Swift Playgrounds 실행은 미확인이고, CI는 컴파일만 검사합니다(스텁으로 `Bundle.module`을 대신해 컴파일). 리소스(셰이더 `.metal.txt`)가 실제 앱에서 `Bundle.module`로 찾아지는지는 미확인이며, 코드는 `Bundle.module`을 먼저, 없으면 `Bundle.main`을 찾습니다. 못 찾으면 셰이더가 "missing ...metal.txt"로 기록됩니다.
+- Swift Playgrounds 실행은 미확인이고, CI는 컴파일만 검사합니다(스텁으로 `Bundle.module`을 대신해 컴파일). 리소스(3단계 셰이더 `s3_*.metal.txt`)가 실제 앱에서 `Bundle.module`로 찾아지는지는 미확인이며, 코드는 `Bundle.module`을 먼저, 없으면 `Bundle.main`을 찾습니다. 못 찾으면 셰이더가 "missing ...metal.txt"로 기록됩니다.
 - 파일 앱의 "이 iPad의 앱 폴더"에 결과가 자동으로 보이는 설정(파일 공유 키)은 기본으로 넣지 않았습니다. 내보내기는 공유 시트로 합니다. 생성 스크립트에 `REFTEST_SPM_INFOPLIST=1`을 주면 그 키를 넣는 Info.plist 옵션이 켜지지만, 이것도 Playgrounds에서 받아들이는지 미확인입니다.
 - 화면 첫 로그 문장에는 USB 시험 설명이 남아 있지만 이 패키지에는 USB 버튼이 없습니다.
 - Swift Playgrounds는 앱이 백그라운드로 가면 멈출 수 있습니다. 3단계 실행 중에는 화면을 켜 두세요.

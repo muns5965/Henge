@@ -22,12 +22,15 @@ for f in $(cd "$S/App" && find . -name '*.swift' | sort); do
   tail -n +2 "$P/Sources/AppModule/$f" | cmp -s - "$S/App/$f" || bad "$f differs from ios/RefTest/App beyond the import line"
   n=$((n+1))
 done
-for f in $(cd "$S/App/Shaders" && ls); do cmp -s "$S/App/Shaders/$f" "$P/Sources/AppModule/Resources/$f" || bad "shader $f differs"; sh=$((sh+1)); done
+for f in $(cd "$S/App/Shaders" && ls s3_*); do cmp -s "$S/App/Shaders/$f" "$P/Sources/AppModule/Resources/$f" || bad "shader $f differs"; sh=$((sh+1)); done
 [ "$(cd "$P/Sources/AppModule" && find . -name '*.swift' | wc -l)" -eq "$n" ] || bad "package has swift files that ios/RefTest/App has not"
-[ "$sh" -eq 10 ] || bad "expected 10 shader sources, found $sh"
+[ "$sh" -eq 5 ] || bad "expected 5 s3_ shader sources, found $sh"
+[ "$(ls "$P/Sources/AppModule/Resources" | wc -l)" -eq 5 ] || bad "package resources must be exactly the 5 s3_ shaders"
+for k in clear color_fill blit composite_over cursor; do [ ! -e "$P/Sources/AppModule/Resources/$k.metal.txt" ] || bad "stock shader $k must not be in the package"; done
+grep -q REFTEST_NO_STOCK "$P/Package.swift" || bad "Package.swift does not define REFTEST_NO_STOCK"
 [ ! -e "$P/Sources/RefTestC/test_usb_stream.c" ] && [ ! -e "$P/Sources/RefTestC/virtio.c" ] || bad "stage 1 sources must not be in the package"
 grep -q 'REFTEST_NO_USB' "$P/Package.swift" || bad "Package.swift does not define REFTEST_NO_USB"
 grep -q 'publicHeadersPath: "include"' "$P/Package.swift" || bad "Package.swift: no publicHeadersPath"
 grep -q 'linkedLibrary("z")' "$P/Package.swift" || bad "Package.swift: zlib not linked"
 # the stage 3 case count of the IPA is unchanged by the package: same rt_s3.c, same Swift
-[ $fail -eq 0 ] && echo "OK: swiftpm generator output complete; $n swift files, 2 C sources + 2 headers, $sh shaders identical to ios/RefTest" || exit 1
+[ $fail -eq 0 ] && echo "OK: swiftpm generator output complete; $n swift files, 2 C sources + 2 headers, $sh s3_ shaders (stock shaders absent) identical to ios/RefTest" || exit 1

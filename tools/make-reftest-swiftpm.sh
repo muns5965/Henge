@@ -5,7 +5,7 @@
 # What differs from the IPA build (ios/RefTest/project.yml, which is not touched):
 #   - no Objective-C bridging header: Core/*.c becomes the C target RefTestC (public headers in include/); every Swift file gets "import RefTestC" as its first line
 #   - stage 1 (USB stream tests) is left out (REFTEST_NO_USB): it needs devices/, host/ and third_party/ headers from the Henge tree and is a C library with its own include paths
-#   - shader sources App/Shaders/*.metal.txt become package resources (Bundle.module, see App/ResourceURL.swift)
+#   - shader sources App/Shaders/s3_*.metal.txt become package resources (Bundle.module, see App/ResourceURL.swift)
 # Stage 2 (import of an Android failure bundle, stock MSL catalog) and stage 3 (265 cases) are the same Swift and C files as in the IPA.
 set -eu
 SRC=$(cd "$(dirname "$0")/../ios/RefTest" && pwd)
@@ -20,7 +20,8 @@ cp "$SRC/Core/rt_bundle.h" "$SRC/Core/rt_s3.h" "$P/Sources/RefTestC/include/"
   mkdir -p "$P/Sources/AppModule/$(dirname "$f")"
   { echo "import RefTestC"; cat "$SRC/App/$f"; } > "$P/Sources/AppModule/$f"
 done
-cp "$SRC"/App/Shaders/*.metal.txt "$P/Sources/AppModule/Resources/"
+# only the s3_* shaders (MIT headers); the five stock catalog shaders are NOT copied (licence review pending), stage 2 stock run is skipped (REFTEST_NO_STOCK)
+cp "$SRC"/App/Shaders/s3_*.metal.txt "$P/Sources/AppModule/Resources/"
 PLIST_ARG=""
 if [ "${REFTEST_SPM_INFOPLIST:-0}" = 1 ]; then
   cat > "$P/Info.plist" <<'PL'
@@ -76,7 +77,8 @@ let package = Package(
             ],
             swiftSettings: [
                 .define("REFTEST_SWIFTPM"),
-                .define("REFTEST_NO_USB")
+                .define("REFTEST_NO_USB"),
+                .define("REFTEST_NO_STOCK")
             ]
         ),
         .target(

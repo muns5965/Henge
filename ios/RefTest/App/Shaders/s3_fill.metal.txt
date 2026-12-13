@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Henge Reference Test stage 3, T4: a solid colour over triangles given in NDC.
+#include <metal_stdlib>
+using namespace metal;
+
+struct S3FillOut { float4 pos [[position]]; };
+vertex S3FillOut s3fill_vertex(uint vid [[vertex_id]], constant float2 *v [[buffer(0)]]) { S3FillOut o; o.pos = float4(v[vid], 0.0, 1.0); return o; }
+fragment float4 s3fill_fragment(S3FillOut in [[stage_in]], constant float4 &c [[buffer(0)]]) { return c; }

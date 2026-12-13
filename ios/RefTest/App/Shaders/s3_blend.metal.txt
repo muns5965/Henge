@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT
+// Henge Reference Test stage 3, T1 (blend matrix) and T2b (ring replica). Authored for this project from the public Metal Shading Language documentation.
+#include <metal_stdlib>
+using namespace metal;
+
+struct S3BOut { float4 pos [[position]]; float4 col [[flat]]; };
+
+// Which of the two triangles' corners vertex k (0..5) is: (0,1,2) (1,3,2) with corner bits cx = idx & 1, cy = idx >> 1.
+static uint s3_corner(uint k) { return k == 0u ? 0u : (k == 1u ? 1u : (k == 2u ? 2u : (k == 3u ? 1u : (k == 4u ? 3u : 2u)))); }
+
+// One-pixel quads of an n x n grid. Quad q = vid / 6 covers pixel (q % n, q / n); its colour is colors[q].
+vertex S3BOut s3b_vertex(uint vid [[vertex_id]], constant float4 *colors [[buffer(0)]], constant uint &n [[buffer(1)]]) {
+    uint q = vid / 6u;
+    uint idx = s3_corner(vid % 6u);
+    float cx = float(idx & 1u), cy = float(idx >> 1u);
+    float px = float(q % n) + cx, py = float(q / n) + cy;
+    S3BOut o;
+    o.pos = float4(px / float(n) * 2.0 - 1.0, 1.0 - py / float(n) * 2.0, 0.0, 1.0);
+    o.col = colors[q];
+    return o;
+}
+fragment float4 s3b_fragment(S3BOut in [[stage_in]]) { return in.col; }
+
+// Ring replica: rects[2*q] = target pixel rect (x0,y0,x1,y1), rects[2*q+1] = texel rect (u0,v0,u1,v1); dims = (target w, target h, texture w, texture h).
+struct S3ROut { float4 pos [[position]]; float2 uv; };
+vertex S3ROut s3r_vertex(uint vid [[vertex_id]], constant float4 *rects [[buffer(0)]], constant float4 &dims [[buffer(1)]]) {
+    uint q = vid / 6u;
+    uint idx = s3_corner(vid % 6u);
+    float cx = float(idx & 1u), cy = float(idx >> 1u);
+    float4 pr = rects[q * 2u], tr = rects[q * 2u + 1u];
+    float px = mix(pr.x, pr.z, cx), py = mix(pr.y, pr.w, cy);
+    S3ROut o;
+    o.pos = float4(px / dims.x * 2.0 - 1.0, 1.0 - py / dims.y * 2.0, 0.0, 1.0);
+    o.uv = float2(mix(tr.x, tr.z, cx) / dims.z, mix(tr.y, tr.w, cy) / dims.w);
+    return o;
+}
+fragment float4 s3r_fragment(S3ROut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, in.uv); }

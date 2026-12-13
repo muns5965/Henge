@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+// Henge Reference Test stage 3, T5: framebuffer fetch ([[color(n)]] inputs) on integer targets. 64 overlapping full-target triangles; each step is v = v * 3 + tag,
+// which is not commutative, so any change of the per-pixel order of the 64 steps changes the final value.
+#include <metal_stdlib>
+using namespace metal;
+
+struct S3FVOut { float4 pos [[position]]; uint tag [[flat]]; };
+
+// triangle k = vid / 3 of a non-instanced draw: tag = base + k + 1
+vertex S3FVOut s3f_vtx_prims(uint vid [[vertex_id]], constant uint &base [[buffer(0)]]) {
+    uint k = vid % 3u;
+    float2 p = float2(k == 1u ? 3.0 : -1.0, k == 2u ? 3.0 : -1.0);
+    S3FVOut o; o.pos = float4(p, 0.0, 1.0); o.tag = base + vid / 3u + 1u; return o;
+}
+// instanced draw of one triangle: tag = instance + 1
+vertex S3FVOut s3f_vtx_inst(uint vid [[vertex_id]], uint iid [[instance_id]]) {
+    uint k = vid % 3u;
+    float2 p = float2(k == 1u ? 3.0 : -1.0, k == 2u ? 3.0 : -1.0);
+    S3FVOut o; o.pos = float4(p, 0.0, 1.0); o.tag = iid + 1u; return o;
+}
+
+fragment uint4 s3f_init(S3FVOut in [[stage_in]]) { return uint4(1u, 0u, 0u, 0u); }
+fragment uint4 s3f_step(S3FVOut in [[stage_in]], uint4 prev [[color(0)]]) { return uint4(prev.x * 3u + in.tag, 0u, 0u, 0u); }
+
+struct S3FInit2 { uint4 c0 [[color(0)]]; uint4 c1 [[color(1)]]; };
+fragment S3FInit2 s3f_init2(S3FVOut in [[stage_in]]) { S3FInit2 o; o.c0 = uint4(1u, 0u, 0u, 0u); o.c1 = uint4(7u, 9u, 0u, 0u); return o; }
+
+// two targets read, only target 0 written: c0 = c0 * 3 + tag + c1.x (c1 stays (7,9))
+struct S3FOut0 { uint4 c0 [[color(0)]]; };
+fragment S3FOut0 s3f_step_mrt(S3FVOut in [[stage_in]], uint4 p0 [[color(0)]], uint4 p1 [[color(1)]]) { S3FOut0 o; o.c0 = uint4(p0.x * 3u + in.tag + p1.x, 0u, 0u, 0u); return o; }
+
+#ifdef S3F_PRIMID
+// the same step with the tag taken from [[primitive_id]] in the fragment stage (compiled only when the macro is set, so a failure here cannot take the other variants down)
+fragment uint4 s3f_step_pid(S3FVOut in [[stage_in]], uint4 prev [[color(0)]], uint pid [[primitive_id]]) { return uint4(prev.x * 3u + pid + 1u, 0u, 0u, 0u); }
+#endif

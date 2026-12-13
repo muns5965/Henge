@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Henge Reference Test stage 3, T2a: coverage bitmap. Triangles in NDC, every covered pixel gets 1.0 (stored as 255 in an R8 target).
+#include <metal_stdlib>
+using namespace metal;
+
+struct S3CovOut { float4 pos [[position]]; };
+vertex S3CovOut s3c_vertex(uint vid [[vertex_id]], constant float2 *v [[buffer(0)]]) { S3CovOut o; o.pos = float4(v[vid], 0.0, 1.0); return o; }
+fragment float4 s3c_fragment(S3CovOut in [[stage_in]]) { return float4(1.0, 1.0, 1.0, 1.0); }

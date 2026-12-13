@@ -40,6 +40,7 @@ void rt_pixel_stats(const uint8_t *px, uint32_t w, uint32_t h, size_t stride, ui
 typedef struct rt_zipw rt_zipw_t;
 rt_zipw_t *rt_zipw_new(void);
 int rt_zipw_add(rt_zipw_t *, const char *name, const void *data, size_t n);   /* 0 ok, -1 bad name/too big, -2 out of memory */
+int rt_zipw_add_deflated(rt_zipw_t *, const char *name, const void *data, size_t n);   /* as rt_zipw_add, raw-deflated entry (stage 3) */
 int rt_zipw_finish(rt_zipw_t *, uint8_t **out, size_t *n);                      /* malloc'd; frees the writer */
 void rt_zipw_free(rt_zipw_t *);
 

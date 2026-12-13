@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT
+// Henge Reference Test stage 3, T3: one thread per sample point; mode 0 = sample() with the bound sampler at normalised coordinates, mode 1 = read() at integer texel coordinates.
+#include <metal_stdlib>
+using namespace metal;
+
+kernel void s3s_kernel(texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant float2 *pts [[buffer(0)]], device float4 *out [[buffer(1)]],
+                       constant uint2 &cfg [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    if (i >= cfg.y) return;
+    if (cfg.x == 0u) { out[i] = t.sample(s, pts[i], level(0)); }
+    else { out[i] = t.read(uint2(pts[i])); }
+}

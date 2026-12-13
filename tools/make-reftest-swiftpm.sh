@@ -3,22 +3,22 @@
 # Usage: tools/make-reftest-swiftpm.sh <output dir>      -> <output dir>/RefTest.swiftpm
 #   REFTEST_SPM_INFOPLIST=1   also writes Info.plist (file sharing keys) and names it in Package.swift via additionalInfoPlistContentFilePath (off by default: not verified in Swift Playgrounds)
 # What differs from the IPA build (ios/RefTest/project.yml, which is not touched):
-#   - no Objective-C bridging header: Core/*.c becomes the C target RefTestC (public headers in include/); every Swift file gets "import RefTestC" as its first line
-#   - stage 1 (USB stream tests) is left out (REFTEST_NO_USB): it needs devices/, host/ and third_party/ headers from the Henge tree and is a C library with its own include paths
-#   - shader sources App/Shaders/s3_*.metal.txt become package resources (Bundle.module, see App/ResourceURL.swift)
-# Stage 2 (import of an Android failure bundle, stock MSL catalog) and stage 3 (265 cases) are the same Swift and C files as in the IPA.
+#   - PURE SWIFT: Swift Playgrounds refuses C targets ("C-based target not supported", seen on an iPad). Core/*.c is NOT in the package; App/RTCoreSwift.swift (compiled only with
+#     REFTEST_SWIFTPM) is a Swift port of the functions the Swift code calls. The IPA keeps the C code through Bridge.h. All App/*.swift files are copied byte for byte (no import line).
+#   - stage 1 (USB stream tests) is left out (REFTEST_NO_USB): it is C with the Henge tree's include paths
+#   - stage 2 (bundle import, stock catalog) is left out (REFTEST_NO_STAGE2 / REFTEST_NO_STOCK): ZIP reading and PNG writing are C-only, and the five stock shaders are on licence hold
+#   - shader sources App/Shaders/s3_*.metal.txt become package resources (looked up by App/ResourceURL.swift)
+#   - the results ZIP of stage 3 is written with stored (uncompressed) entries in the package
+# Stage 3 (265 cases) is the same Swift files as in the IPA; its expected values come from the Swift port, checked against the C code by tests/run_equiv.sh.
 set -eu
 SRC=$(cd "$(dirname "$0")/../ios/RefTest" && pwd)
 OUT=${1:?output dir}
 P="$OUT/RefTest.swiftpm"
-rm -rf "$P"; mkdir -p "$P/Sources/AppModule/Resources" "$P/Sources/RefTestC/include"
-# C target: the very same files as Core/
-cp "$SRC/Core/rt_bundle.c" "$SRC/Core/rt_s3.c" "$P/Sources/RefTestC/"
-cp "$SRC/Core/rt_bundle.h" "$SRC/Core/rt_s3.h" "$P/Sources/RefTestC/include/"
-# Swift: App/ tree, same files, plus one import line in front (the bridging header Bridge.h is not used)
+rm -rf "$P"; mkdir -p "$P/Sources/AppModule/Resources"
+# Swift: App/ tree, same files (Bridge.h is not used and not copied)
 (cd "$SRC/App" && find . -name '*.swift' | sort) | while read -r f; do
   mkdir -p "$P/Sources/AppModule/$(dirname "$f")"
-  { echo "import RefTestC"; cat "$SRC/App/$f"; } > "$P/Sources/AppModule/$f"
+  cp "$SRC/App/$f" "$P/Sources/AppModule/$f"
 done
 # only the s3_* shaders (MIT headers); the five stock catalog shaders are NOT copied (licence review pending), stage 2 stock run is skipped (REFTEST_NO_STOCK)
 cp "$SRC"/App/Shaders/s3_*.metal.txt "$P/Sources/AppModule/Resources/"
@@ -70,7 +70,6 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AppModule",
-            dependencies: ["RefTestC"],
             path: "Sources/AppModule",
             resources: [
                 .process("Resources")
@@ -78,15 +77,8 @@ let package = Package(
             swiftSettings: [
                 .define("REFTEST_SWIFTPM"),
                 .define("REFTEST_NO_USB"),
-                .define("REFTEST_NO_STOCK")
-            ]
-        ),
-        .target(
-            name: "RefTestC",
-            path: "Sources/RefTestC",
-            publicHeadersPath: "include",
-            linkerSettings: [
-                .linkedLibrary("z")
+                .define("REFTEST_NO_STOCK"),
+                .define("REFTEST_NO_STAGE2")
             ]
         )
     ]

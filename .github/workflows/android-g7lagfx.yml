@@ -59,7 +59,7 @@ on:
 env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
-  LAGFX_SHA: 63efbd1608939ce8ce0aceac224e3f97dab2e30b
+  LAGFX_SHA: a3ada1b4d39c4c7ef785bc31585ea7c49c9b1a3c
   ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 

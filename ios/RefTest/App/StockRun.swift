@@ -61,7 +61,7 @@ enum StockRun {
     ]
 
     static func source(_ key: String) -> String? {
-        guard let u = Bundle.main.url(forResource: key + ".metal", withExtension: "txt") else { return nil }
+        guard let u = RTRes.url(forResource: key + ".metal", withExtension: "txt") else { return nil }
         return try? String(contentsOf: u, encoding: .utf8)
     }
 

@@ -82,7 +82,7 @@ final class S3Env {
         let key = res + "|" + macroText
         if let l = libs[key] { return l }
         let opts = "fastMathEnabled=false languageVersion=3.0 macros=[\(macroText)]"
-        guard let u = Bundle.main.url(forResource: res + ".metal", withExtension: "txt"), let src = try? String(contentsOf: u, encoding: .utf8) else {
+        guard let u = RTRes.url(forResource: res + ".metal", withExtension: "txt"), let src = try? String(contentsOf: u, encoding: .utf8) else {
             _ = rt_s3_man_add_compile(man, res, "", opts, 0, "missing \(res).metal.txt in the app bundle"); log("COMPILE \(res): resource missing"); return nil
         }
         let o = MTLCompileOptions()

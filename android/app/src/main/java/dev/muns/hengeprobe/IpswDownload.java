@@ -21,6 +21,7 @@ final class IpswDownload {
         int code = -1;
         String text = "";
         String detail = "";   // the "dl: STATUS ..." line of status()
+        File log;             // this run's error log (g7_ipsw_dl_*.txt, see IpswRunLog); null when none could be made
     }
 
     private final File exe;
@@ -30,6 +31,11 @@ final class IpswDownload {
     private int parallel = 1;   // connections for --full runs (1, 2, 4 or 8; the program refuses anything else)
 
     void setParallel(int n) { parallel = (n == 2 || n == 4 || n == 8) ? n : 1; }
+
+    private File logDir;       // where the per-run error log goes (the app's files directory); null = no log
+    private String logCtx = "";   // one line about this device and build, given by the app; also handed to the program (HENGE_IPSW_CTX) for its start line
+    /** Turns the per-run error log on for run(): one g7_ipsw_dl_<stamp>.txt in dir per run (IpswRunLog). ctx: model, SoC, SDK, ABI, build; no secrets. */
+    void setLog(File dir, String ctx) { logDir = dir; logCtx = ctx == null ? "" : ctx; }
 
     IpswDownload(File exe, File dir) {
         this.exe = exe;
@@ -82,14 +88,23 @@ final class IpswDownload {
 
     private Result exec(List<String> cmd, Listener l, boolean cancellable) {
         Result r = new Result();
+        IpswRunLog log = null;
         try {
             dir.mkdirs();
-            Process p = new ProcessBuilder(cmd).directory(dir).redirectErrorStream(true).start();
+            if (cancellable && logDir != null) {
+                log = IpswRunLog.open(logDir, System.currentTimeMillis(), logCtx, "mode=" + (cmd.contains("--full") ? "full" : "stop_after") + " parallel=" + parallel + " program=" + exe.getName());
+                r.log = log == null ? null : log.file();
+            }
+            ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir).redirectErrorStream(true);
+            if (cancellable && !logCtx.isEmpty()) pb.environment().put("HENGE_IPSW_CTX", logCtx);
+            Process p = pb.start();
             proc = p;
             if (cancellable && cancelRequested) terminate(p);   // cancel() came before the process existed (or in the gap before proc was set)
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
                 while ((line = br.readLine()) != null) {
+                    if (log != null) log.line(line);
+                    if (line.startsWith("dl: g7-ipsw-")) continue;   // the error log's own lines go to the log file only, not to the screen's line list
                     if (line.startsWith("dl: PROGRESS ")) {
                         String[] f = line.substring(13).trim().split(" ");
                         if (f.length == 2 && l != null) {
@@ -107,7 +122,9 @@ final class IpswDownload {
             }
             int rc = p.waitFor();
             if (r.code < 0) { r.code = rc; if (r.text.isEmpty()) r.text = "프로그램이 결과 줄 없이 끝났습니다 (종료 코드 " + rc + ")"; }
+            if (log != null) { log.finish(rc, cancelRequested, r.text); log = null; }
         } catch (Exception e) {
+            if (log != null) { log.failed(e, cancellable && cancelRequested); log = null; }
             if (cancellable && cancelRequested) { r.code = 5; r.text = "중단됨 (사용자 요청)"; }   // below API 33 destroy() also closes the pipe: the read then fails, which is the cancel, not an error
             else { r.code = -1; r.text = "실행 오류: " + e; }
         } finally {

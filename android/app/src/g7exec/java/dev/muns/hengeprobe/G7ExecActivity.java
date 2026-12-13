@@ -45,6 +45,7 @@ public class G7ExecActivity extends Activity {
     // Restart after a guest SYSTEM_RESET: owned by the run service's controller (same clone, same options, only a confirmed clean stop, loop limit); this screen registers the options and shows its state.
     // (the restart decision and start live in the run service's G7RestartController; this screen registers the person's options and only shows its state)
     // step card + folded details (the install screen shows only what is needed; everything else lives in `adv`)
+    private LinearLayout ipswLogBox; private TextView ipswLogText; private Button ipswLogView, ipswLogExport; private volatile File ipswLogFile;   // the IPSW download failure box (IpswRunLog)
     private TextView stepsText; private android.widget.ProgressBar stepBar; private String stepsShown = ""; private Button restoreBtn, recExpBtn; private LinearLayout storageBox; private Button storageToggle; private TextView cloneHint; private volatile int cloneCountCache = 0, cowCountCache = 0; private Button advToggle, prepBtn, prepStop, autoBootBtn; private LinearLayout adv, dockView; private TextView prepText; private volatile IpswDownload prepDl; private volatile boolean prepRunning, prepCancel; private String prepShown = "";
     private static int indexOfSeconds(int sec) { for (int i = 0; i < G7CloneBoot.RUN_SECONDS_CHOICES.length; i++) if (G7CloneBoot.RUN_SECONDS_CHOICES[i] == sec) return i; return 0; }
     private ImageView cbImage; private TextView cbImageNote; private Object cbShownFrame;
@@ -363,6 +364,10 @@ public class G7ExecActivity extends Activity {
             prepText = new TextView(this); prepText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); prepText.setVisibility(View.GONE); card.addView(prepText);
             prepStop = new Button(this); prepStop.setAllCaps(false); prepStop.setText("준비 중단"); prepStop.setEnabled(false); prepStop.setVisibility(View.GONE); card.addView(prepStop);
             prepBtn.setOnClickListener(v -> confirmPrep());
+            ipswLogBox = new LinearLayout(this); ipswLogBox.setOrientation(LinearLayout.VERTICAL); ipswLogBox.setVisibility(View.GONE); card.addView(ipswLogBox);
+            ipswLogText = new TextView(this); ipswLogText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); ipswLogBox.addView(ipswLogText);
+            ipswLogView = new Button(this); ipswLogView.setAllCaps(false); ipswLogView.setText("오류 로그 보기"); ipswLogBox.addView(ipswLogView); ipswLogView.setOnClickListener(v -> showIpswLog());
+            ipswLogExport = new Button(this); ipswLogExport.setAllCaps(false); ipswLogExport.setText("오류 로그 내보내기"); ipswLogBox.addView(ipswLogExport); ipswLogExport.setOnClickListener(v -> exportIpswLog());
             autoBootBtn = new Button(this); autoBootBtn.setAllCaps(false); autoBootBtn.setText("macOS 실행"); autoBootBtn.setVisibility(View.GONE); card.addView(autoBootBtn);
             autoBootBtn.setOnClickListener(v -> chooseBootMode());
             prepStop.setOnClickListener(v -> { prepCancel = true; IpswDownload d = prepDl; if (d != null) d.cancel(); java.util.concurrent.atomic.AtomicBoolean rc = prepRomCancel; if (rc != null) rc.set(true); prepStop.setEnabled(false); });
@@ -378,8 +383,8 @@ public class G7ExecActivity extends Activity {
             storageViews.add(cowResetBtn);
             for (View v : move) { root.removeView(v); if (storageViews.contains(v)) storageBox.addView(v); else adv.addView(v); }
             // order on the card: 1 install files (IPSW / ROM / ECID), 2 restore (status / test / new restore), then the real restore button below it (start)
-            card.removeView(prepBtn); card.removeView(prepText); card.removeView(prepStop);
-            card.addView(prepBtn, card.indexOfChild(restoreBtn)); card.addView(prepText, card.indexOfChild(restoreBtn)); card.addView(prepStop, card.indexOfChild(restoreBtn));
+            card.removeView(prepBtn); card.removeView(prepText); card.removeView(prepStop); card.removeView(ipswLogBox);
+            card.addView(prepBtn, card.indexOfChild(restoreBtn)); card.addView(prepText, card.indexOfChild(restoreBtn)); card.addView(prepStop, card.indexOfChild(restoreBtn)); card.addView(ipswLogBox, card.indexOfChild(restoreBtn));
             root.addView(card, root.indexOfChild(titleV) + 1);
             // 3 clone + boot stay on the main screen right under the restore buttons (the same views and listeners, pulled back out of the fold): sparse clone, COW clone, clone from a clone, then normal / Recovery boot.
             // Storage management, deletion, quarantine and the developer diagnostics stay under the fold.
@@ -638,6 +643,7 @@ public class G7ExecActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         try { android.hardware.input.InputManager im = (android.hardware.input.InputManager) getSystemService(INPUT_SERVICE); if (im != null) im.registerInputDeviceListener(devListener, null); } catch (RuntimeException ignored) { }
+        refreshIpswLog();   // a failed IPSW download from an earlier run of the app (or an earlier screen) keeps its log buttons
     }
 
     /** Always release a possibly held button (screen closed, app paused): harmless when nothing is held. */
@@ -2819,7 +2825,7 @@ public class G7ExecActivity extends Activity {
         final File vmDir = privDir; final int par = ipswParallel();
         new Thread(() -> {
             final File workDir = redownload ? new File(vmDir, "ipsw_redl") : vmDir;
-            final IpswDownload d = new IpswDownload(exe, workDir); d.setParallel(par); prepDl = d;
+            final IpswDownload d = new IpswDownload(exe, workDir); d.setParallel(par); d.setLog(getFilesDir(), ipswLogCtx()); prepDl = d;
             runOnUiThread(() -> prepStop.setEnabled(true));
             final String head = redownload ? "IPSW 다시 받는 중 (새 폴더, 기존 파일은 검증 끝난 뒤에만 교체)\n" : "IPSW 무결성 검사 중 (SHA-256 계산, 네트워크 없음, 아무것도 바꾸지 않음)\n";
             prepShow(head);
@@ -2844,7 +2850,7 @@ public class G7ExecActivity extends Activity {
             prepRunning = false;
             runOnUiThread(() -> {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                prepStop.setVisibility(View.GONE); prepText.setText(result); prepShown = result; stepsShown = ""; refreshSteps();
+                prepStop.setVisibility(View.GONE); prepText.setText(result); prepShown = result; stepsShown = ""; refreshSteps(); refreshIpswLog();
             });
         }, "g7-ipsw").start();
     }
@@ -2904,6 +2910,61 @@ public class G7ExecActivity extends Activity {
         dlg.show();
     }
 
+    // ---- IPSW download error log (IpswRunLog / IpswDownload.setLog): one g7_ipsw_dl_*.txt per run in the app's files directory, kept after any outcome, newest 5 ----
+
+    /** One line about this device and build for the log's first lines (no secrets): model, SoC, SDK, ABI, app build, henge commit. */
+    private String ipswLogCtx() {
+        StringBuilder abi = new StringBuilder(); String[] abis = android.os.Build.SUPPORTED_ABIS; if (abis != null) for (String x : abis) { if (abi.length() > 0) abi.append(','); abi.append(x); }
+        String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL : "-";
+        return "model=" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", device=" + android.os.Build.DEVICE + ", board=" + android.os.Build.BOARD + ", hardware=" + android.os.Build.HARDWARE + ", soc=" + soc
+                + ", sdk=" + android.os.Build.VERSION.SDK_INT + ", abi=" + abi + ", app=" + getPackageName() + " " + BuildConfig.G7_BUILD_KIND + " " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), henge=" + G7ExecLauncher.HENGE_SHA;
+    }
+
+    /** Shows the failure box (cause, codes, resume yes/no, the two buttons) when the NEWEST IPSW log is a failure; hides it otherwise or while a download runs. Reads files off the screen thread. */
+    private void refreshIpswLog() {
+        if (ipswLogBox == null) return;
+        final File dir = getFilesDir();
+        new Thread(() -> {
+            final File lf = IpswRunLog.newest(dir);
+            final IpswRunLog.Summary s = lf == null ? null : IpswRunLog.summarize(lf);
+            final boolean fail = s != null && IpswRunLog.isFailure(s);
+            final String txt = fail ? "마지막 IPSW 다운로드가 끝까지 되지 않았습니다.\n" + IpswRunLog.describe(s) + "로그 파일: " + lf.getName() : "";
+            runOnUiThread(() -> {
+                ipswLogFile = fail ? lf : null; ipswLogText.setText(txt);
+                ipswLogBox.setVisibility(fail && !prepRunning ? View.VISIBLE : View.GONE);
+            });
+        }, "g7-ipsw-log").start();
+    }
+
+    private void showIpswLog() {
+        final File lf = ipswLogFile;
+        if (lf == null) { status.setText("볼 IPSW 로그가 없습니다."); return; }
+        new Thread(() -> {
+            final String t = IpswRunLog.readForView(lf, 60000);
+            runOnUiThread(() -> {
+                TextView tv = new TextView(this); tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); tv.setTypeface(android.graphics.Typeface.MONOSPACE); tv.setTextIsSelectable(true); tv.setText(t);
+                tv.setPadding(24, 16, 24, 16);
+                ScrollView sv = new ScrollView(this); sv.addView(tv);
+                new AlertDialog.Builder(this).setTitle(lf.getName()).setView(sv).setPositiveButton("닫기", null).show();
+            });
+        }, "g7-ipsw-log-view").start();
+    }
+
+    /** Export through the same save window / share sheet as the other logs (chooseLogExport / openLogSave / startLogWrite, shareFile). Save: the newest log, or all kept IPSW logs as one ZIP when there are several. */
+    private void exportIpswLog() {
+        final File lf = ipswLogFile;
+        if (lf == null) { status.setText("내보낼 IPSW 로그가 없습니다."); return; }
+        new AlertDialog.Builder(this).setTitle("IPSW 오류 로그 내보내기")
+                .setItems(new CharSequence[] { "파일로 저장 (ZIP 또는 TXT)", "다른 앱으로 공유 (이 로그 1개)" }, (d, which) -> {
+                    if (which == 1) { try { shareFile(lf, "IPSW 오류 로그 공유"); } catch (RuntimeException e) { status.setText("공유 실패: " + e.getClass().getSimpleName()); } return; }
+                    List<File> all = IpswRunLog.list(getFilesDir());
+                    List<G7LogExport.Item> items = new ArrayList<>();
+                    if (all.size() > 1) { for (File f : all) items.add(G7LogExport.snapshot(f)); openLogSave(items, true, G7LogExport.outName(lf, true), "IPSW 다운로드 로그 " + items.size() + "개"); }
+                    else { items.add(G7LogExport.snapshot(lf)); chooseLogExport(items, "IPSW 다운로드 로그", false); }
+                })
+                .setNegativeButton("취소", null).show();
+    }
+
     private void prepShow(final String t) {
         runOnUiThread(() -> { if (!t.equals(prepShown)) { prepShown = t; prepText.setText(t); } });
     }
@@ -2942,7 +3003,7 @@ public class G7ExecActivity extends Activity {
                 if (!exe.exists()) { done.append("✖ IPSW: libipswdl.so가 이 APK에 없습니다.\n"); fail = true; }
                 else {
                     runOnUiThread(() -> prepStop.setEnabled(true));
-                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(ipswParallel()); prepDl = d;
+                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(ipswParallel()); d.setLog(getFilesDir(), ipswLogCtx()); prepDl = d;
                     final String base = done.toString(); final long[] lastUi = {0}; final Meter pmeter = new Meter(0);
                     IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
                         @Override public void onProgress(long dn, long total) {
@@ -2963,7 +3024,7 @@ public class G7ExecActivity extends Activity {
             prepRunning = false;
             runOnUiThread(() -> {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                prepStop.setVisibility(View.GONE); prepText.setText(result); prepShown = result; stepsShown = ""; refreshSteps();
+                prepStop.setVisibility(View.GONE); prepText.setText(result); prepShown = result; stepsShown = ""; refreshSteps(); refreshIpswLog();
             });
         }, "g7-prep").start();
     }

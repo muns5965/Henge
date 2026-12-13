@@ -40,6 +40,7 @@ on:
       - tools/check-g7exec-*.sh
       - tools/g7-watch-test.sh
       - tools/g7-mem-test.sh
+      - tools/g7-hostcpu-test.sh
       - tools/g7-lat-test.sh
       - tests/test_g7_lat.c
       - host/g7_lat.h
@@ -51,9 +52,11 @@ on:
       - host/clone_dir.h
       - host/ui_runner_vm_clone.c
       - tests/test_g7_mem.c
+      - tests/test_g7_hostcpu.c
       - tests/test_g7_diag.c
       - host/g7_diag.h
       - host/g7_mem.h
+      - host/g7_hostcpu.h
       - tests/test_g7_watch.c
       - tools/g7-tssdiag-test.sh
       - tests/test_g7_tssdiag.c
@@ -96,6 +99,7 @@ jobs:
           tools/g7-bootenv-test.sh "$(mktemp -d)"
           tools/g7-watch-test.sh
           tools/g7-mem-test.sh
+          tools/g7-hostcpu-test.sh
           tools/g7-lat-test.sh
           tools/g7-diag-test.sh
           tools/g7-tssdiag-test.sh

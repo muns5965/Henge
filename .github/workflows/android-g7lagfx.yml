@@ -122,6 +122,7 @@ jobs:
           tools/check-g7exec-runner-stdout.sh
           tools/g7-watch-test.sh
           tools/g7-mem-test.sh
+          tools/g7-hostcpu-test.sh
           tools/g7-diag-test.sh
           tools/g7-tssdiag-test.sh
           tools/net-probe-test.sh build-netprobe-host

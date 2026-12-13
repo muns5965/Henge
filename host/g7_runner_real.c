@@ -15,6 +15,7 @@
 #include "net_guard.h"
 #include "g7_watch.h"
 #include "g7_mem.h"
+#include "g7_hostcpu.h"
 #include "g7_tssdiag.h"
 #include "curl_last.h"
 #include <dirent.h>
@@ -244,7 +245,20 @@ static int real_restore(void) {
     return c == HV_G7_CONCLUDED_DONE ? 0 : -1;
 }
 
+/* The host CPU line (host/g7_hostcpu.h), once, first: the kernel's hwcap words, the core types and the features the guest is told it has that this host lacks. Reports only. */
+static void host_cpu_line(void) {
+    static char ci[65536];
+    ci[0] = 0;
+    int fd = open("/proc/cpuinfo", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { ssize_t n = read(fd, ci, sizeof ci - 1); ci[n > 0 ? n : 0] = 0; close(fd); }
+    HvG7Cpu c; hv_g7c_sample(&c);
+    char line[700];
+    int n = hv_g7c_line(line, sizeof line, &c, ci, HV_G7C_GUEST_PFR0, HV_G7C_GUEST_ISAR0, HV_G7C_GUEST_ISAR1);
+    if (n > 0) { ssize_t r = write(2, line, (size_t)n); (void)r; }   /* one write: no stdio lock */
+}
+
 int g7_real_setup(const HvG7Request *r, const char *workdir, const char *ipsw_sha256, HvG7Api *api) {
+    host_cpu_line();
     memset(&S, 0, sizeof S);
     if (!r || !r->dir || !r->ipsw_dir || !workdir || !ipsw_sha256 || !api) return -1;
     if (snprintf(S.dir, sizeof S.dir, "%s", r->dir) >= (int)sizeof S.dir || snprintf(S.workdir, sizeof S.workdir, "%s", workdir) >= (int)sizeof S.workdir

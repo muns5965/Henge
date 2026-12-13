@@ -13,6 +13,7 @@ struct TestItem: Identifiable {
 }
 
 struct ContentView: View {
+    #if !REFTEST_NO_USB
     // The USB tests run tests/test_usb_stream.c on the real virtqueue rings (devices/virtio.c) with a test-side guest driver; data is generated in memory, nothing is stored.
     let usb: [TestItem] = [
         .init(title: "USB 기본 (64 MiB × 3 스트림)", detail: "OUT 2개 + IN 1개 동시, 바이트 단위 순서 검증", scenario: "stream", mb: 64),
@@ -21,6 +22,8 @@ struct ContentView: View {
         .init(title: "USB 정체·버퍼 포화 (256 MiB × 3)", detail: "게스트가 무작위로 멈춤", scenario: "stall_heavy", mb: 256),
         .init(title: "USB 전체 시나리오 (버퍼 크기 변형 포함, 64 MiB)", detail: "16390 / 70000 바이트 버퍼, 16384 바이트(잘림 계수 확인)", scenario: "all", mb: 64),
     ]
+    #endif
+    @State private var smokeText = "아직 실행하지 않음"
     @State private var log = "범위: USB 시험은 libusb 대체 계층 + virtio 링(실제 코드) + 시험용 게스트 드라이버입니다. usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않습니다. Metal 시험은 일반 셰이더와 고정 MSL 목록을 실행하며, 가져온 번들의 AIR는 metallib 형태일 때만 실행합니다.\n"
     @State private var running = false
     @State private var imported: FailureImport? = nil
@@ -31,11 +34,17 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("스모크 시험 (먼저 실행: Metal 계산 1개 + 그리기 1개)") {
+                    Button("스모크 시험 실행") { runSmoke() }.disabled(running)
+                    Text(smokeText).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                }
+                #if !REFTEST_NO_USB
                 Section("USB 통신") {
                     ForEach(usb) { t in
                         Button { runUSB(t) } label: { VStack(alignment: .leading) { Text(t.title); Text(t.detail).font(.caption).foregroundStyle(.secondary) } }.disabled(running)
                     }
                 }
+                #endif
                 Section("Metal 그래픽") {
                     Button("Metal 기본 (ColorFill, 셰이더 그리기, RGBA16Float)") { runMetal() }.disabled(running)
                 }
@@ -61,6 +70,15 @@ struct ContentView: View {
 
     func append(_ s: String) { DispatchQueue.main.async { log += s } }
 
+    func runSmoke() {
+        running = true; smokeText = "실행 중..."
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = SmokeTest.run()
+            DispatchQueue.main.async { smokeText = r.text; running = false }
+        }
+    }
+
+    #if !REFTEST_NO_USB
     func runUSB(_ t: TestItem) {
         running = true
         append("\n=== \(t.title) · \(Date().formatted(date: .omitted, time: .standard))\n")
@@ -73,6 +91,8 @@ struct ContentView: View {
             DispatchQueue.main.async { running = false }
         }
     }
+
+    #endif
 
     func runMetal() {
         running = true

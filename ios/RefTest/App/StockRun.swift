@@ -61,12 +61,15 @@ enum StockRun {
     ]
 
     static func source(_ key: String) -> String? {
-        guard let u = Bundle.main.url(forResource: key + ".metal", withExtension: "txt") else { return nil }
+        guard let u = RTRes.url(forResource: key + ".metal", withExtension: "txt") else { return nil }
         return try? String(contentsOf: u, encoding: .utf8)
     }
 
     static func runCatalog() -> (summary: [[String: Any]], files: [RunFile]) {
         var rows: [[String: Any]] = []; var files: [RunFile] = []
+        #if REFTEST_NO_STOCK
+        return ([["key": "all", "status": "skipped", "error": "stock shaders omitted in this package: licence review pending"]], [])
+        #endif
         guard let (dev, q) = device() else { return ([["status": "error", "error": "no Metal device"]], []) }
         for s in catalog {
             var row: [String: Any] = ["key": s.key, "vs": s.vs, "fs": s.fs, "expected": s.expect]

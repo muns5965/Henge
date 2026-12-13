@@ -334,6 +334,33 @@ jobs:
           cmp1 lagfx_commit "$(get lagfx_commit)" "${LAGFX_SHA}"
           [ "$fail" = 0 ] || exit 1
           echo "artifact consistency OK (build-info.txt matches the APK that is uploaded)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Collect the not-stripped native programs with their build ids (for crash analysis; separate artifact, the APK is unchanged)
+        run: |
+          T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          APK=android/app/build/outputs/apk/g7start/app-g7start.apk
+          mkdir -p symbols apk-so
+          ( cd apk-so && unzip -q -o "../$APK" 'lib/arm64-v8a/*.so' || true )
+          {
+            echo "henge_commit: ${GITHUB_SHA}"
+            echo "lagfx_commit: ${LAGFX_SHA}"
+            echo "apk_sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo "format: name | sha256 of the not-stripped file | build id of the not-stripped file | build id of the same name inside the APK | match"
+          } > symbols/symbols-manifest.txt
+          n=0
+          while IFS= read -r f; do
+            b=$(basename "$f"); cp "$f" "symbols/$b"; n=$((n+1))
+            id=$("$T/llvm-readelf" -n "$f" 2>/dev/null | sed -n 's/.*Build ID: *//p' | head -1)
+            aid=$("$T/llvm-readelf" -n "apk-so/lib/arm64-v8a/$b" 2>/dev/null | sed -n 's/.*Build ID: *//p' | head -1)
+            m=no; [ -n "$id" ] && [ "$id" = "$aid" ] && m=yes
+            echo "$b | $(sha256sum "$f" | cut -d' ' -f1) | ${id:-none} | ${aid:-not-in-apk} | $m" >> symbols/symbols-manifest.txt
+          done < <(find android/app/src -path '*jniLibs*' -name '*.so' | sort)
+          echo "collected $n native files"; cat symbols/symbols-manifest.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" -gt 0 ] || { echo "::error::no native programs collected"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: henge-g7-lagfx-symbols
+          path: symbols/
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: henge-g7-lagfx-test-apk

@@ -1,7 +1,9 @@
 #define _GNU_SOURCE 1
 #include "ipsw_dl.h"
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -14,7 +16,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "curl/curl.h"
+#include "curl_last.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/version.h"
 
 #define PATHCAP 1200
 typedef struct {
@@ -29,6 +33,14 @@ typedef struct {
     long long last_prog_ns, last_sp_ns;
     uint64_t last_sp_bytes;
     int meta_broken;              /* a metadata write failed */
+    /* error log (g7-ipsw-* lines): what failed last, in numbers. Touched by the workers too, under errmu. */
+    pthread_mutex_t errmu;
+    struct { int set; char stage[24]; int curl_code; char curl_msg[200]; int err_no; char op[24]; int http; char detail[260]; } err;
+    const char *io_op; int io_errno;   /* the file operation that failed in commit()/meta_write() and its errno (main thread only) */
+    unsigned attempts, retries;        /* requests started, reconnects (atomic) */
+    uint64_t wire;                     /* body bytes received this run, all requests (atomic) */
+    const char *sha_state;             /* "not_run", "match" or "mismatch" */
+    long long t_start;
 } Dl;
 
 static long long now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000000000LL + t.tv_nsec; }
@@ -49,6 +61,125 @@ static void setmsg(char *dst, size_t cap, const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); vsnprintf(dst, cap, fmt, ap); va_end(ap);
 }
 #define LLU(x) ((unsigned long long)(x))
+
+/* ---- the per-run error log: "dl: g7-ipsw-<kind>: key=value ..." lines (start, storage, http, error, end), written next to the existing "dl: " lines.
+   The app copies them into one log file per run (see IpswRunLog.java). Nothing here changes what the program does. Rules: no URL userinfo, query, fragment, cookie or
+   header value ever reaches a line (scheme + host + path only; scrub_urls also cleans text taken from libcurl's error message); values are one line, no quote characters. ---- */
+
+/* Removes userinfo ("user:pw@") and query/fragment ("?x=y", "#z") from every "scheme://..." found in s, in place. */
+static void scrub_urls(char *s) {
+    char *p = s;
+    while ((p = strstr(p, "://")) != NULL) {
+        char *a = p + 3, *e = a;
+        while (*e && *e != ' ' && *e != '"' && *e != '\'' && *e != ')' && *e != ',' && *e != ';' && *e != '\n' && *e != '\r' && *e != '\t') e++;   /* the URL token */
+        char *slash = a; while (slash < e && *slash != '/') slash++;
+        char *at = NULL; for (char *q = a; q < slash; q++) if (*q == '@') at = q;     /* userinfo ends at the last '@' of the authority */
+        if (at) { memmove(a, at + 1, strlen(at + 1) + 1); e -= (at + 1 - a); }
+        char *cut = a; while (cut < e && *cut != '?' && *cut != '#') cut++;
+        if (cut < e) { memmove(cut, e, strlen(e) + 1); e = cut; }
+        p = e;
+    }
+}
+/* copy of src for use inside "..." in a log line: control characters and quotes become a space / apostrophe, URLs are scrubbed, cut to cap-1 */
+static void qs(char *dst, size_t cap, const char *src) {
+    if (!cap) return;
+    size_t n = 0;
+    for (; src && src[n] && n < cap - 1; n++) { unsigned char c = (unsigned char)src[n]; dst[n] = c == '"' ? '\'' : (c < 32 || c == 127) ? ' ' : (char)c; }
+    dst[n] = 0;
+    scrub_urls(dst);
+    /* a bare "user:pw@host" token (libcurl's own messages print the host part of a URL as it was typed): keep what follows the last '@' */
+    for (char *t = dst; *t;) {
+        char *e = t; while (*e && *e != ' ') e++;
+        char *at = NULL; for (char *q = t; q < e; q++) if (*q == '@') at = q;
+        if (at) { memmove(t, at + 1, strlen(at + 1) + 1); e -= (at + 1 - t); }
+        t = *e ? e + 1 : e;
+    }
+}
+
+static void ev(const Dl *d, const char *kind, const char *fmt, ...) {
+    if (!d->c || !d->c->out) return;
+    char line[1600];
+    int k = snprintf(line, sizeof line, "dl: g7-ipsw-%s: ", kind);
+    va_list ap; va_start(ap, fmt);
+    int m = vsnprintf(line + k, sizeof line - (size_t)k - 2, fmt, ap);
+    va_end(ap);
+    size_t n = (size_t)k + (m < 0 ? 0 : (size_t)m);
+    if (n > sizeof line - 2) n = sizeof line - 2;
+    line[n++] = '\n';
+    fwrite(line, 1, n, d->c->out); fflush(d->c->out);
+}
+
+/* GNU build id of this program, from its own ELF note (the first object dl_iterate_phdr reports is the main program). "none" when the link had no build id. */
+struct bid_ctx { char *out; size_t cap; };
+static int bid_cb(struct dl_phdr_info *info, size_t size, void *ud) {
+    (void)size;
+    struct bid_ctx *b = ud;
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr) *ph = &info->dlpi_phdr[i];
+        if (ph->p_type != PT_NOTE) continue;
+        const unsigned char *q = (const unsigned char *)(info->dlpi_addr + ph->p_vaddr), *end = q + ph->p_filesz;
+        while (q + sizeof(ElfW(Nhdr)) <= end) {
+            const ElfW(Nhdr) *nh = (const ElfW(Nhdr) *)q;
+            const unsigned char *name = q + sizeof *nh, *desc = name + ((nh->n_namesz + 3) & ~3u);
+            if (desc + nh->n_descsz > end) break;
+            if (nh->n_type == NT_GNU_BUILD_ID && nh->n_namesz == 4 && !memcmp(name, "GNU", 4) && nh->n_descsz > 0 && (size_t)nh->n_descsz * 2 + 1 <= b->cap) {
+                for (unsigned j = 0; j < nh->n_descsz; j++) snprintf(b->out + 2 * j, 3, "%02x", desc[j]);
+                return 1;
+            }
+            q = desc + ((nh->n_descsz + 3) & ~3u);
+        }
+    }
+    return 1;   /* only the main program */
+}
+static void own_build_id(char *out, size_t cap) {
+    struct bid_ctx b = { out, cap };
+    snprintf(out, cap, "none");
+    dl_iterate_phdr(bid_cb, &b);
+}
+
+static const char *curl_name(int c) {
+    switch (c) {
+    case 0: return "OK"; case 1: return "UNSUPPORTED_PROTOCOL"; case 3: return "URL_MALFORMAT"; case 5: return "COULDNT_RESOLVE_PROXY"; case 6: return "COULDNT_RESOLVE_HOST";
+    case 7: return "COULDNT_CONNECT"; case 18: return "PARTIAL_FILE"; case 23: return "WRITE_ERROR"; case 28: return "OPERATION_TIMEDOUT"; case 35: return "SSL_CONNECT_ERROR";
+    case 42: return "ABORTED_BY_CALLBACK"; case 47: return "TOO_MANY_REDIRECTS"; case 51: return "PEER_FAILED_VERIFICATION_OLD"; case 52: return "GOT_NOTHING"; case 53: return "SSL_ENGINE_NOTFOUND";
+    case 55: return "SEND_ERROR"; case 56: return "RECV_ERROR"; case 58: return "SSL_CERTPROBLEM"; case 59: return "SSL_CIPHER"; case 60: return "PEER_FAILED_VERIFICATION";
+    case 63: return "FILESIZE_EXCEEDED"; case 64: return "USE_SSL_FAILED"; case 66: return "SSL_ENGINE_INITFAILED"; case 77: return "SSL_CACERT_BADFILE"; case 80: return "SSL_SHUTDOWN_FAILED";
+    case 82: return "SSL_CRL_BADFILE"; case 83: return "SSL_ISSUER_ERROR"; case 90: return "SSL_PINNEDPUBKEYNOTMATCH"; case 91: return "SSL_INVALIDCERTSTATUS";
+    default: return "OTHER";
+    }
+}
+/* Which step of the request a libcurl code belongs to. L = what the client saw on this thread (connected / tls_done). */
+static const char *curl_stage(int c, const HvCurlLast *L, int https) {
+    switch (c) {
+    case 5: case 6: return "dns";
+    case 7: return "tcp_connect";
+    case 35: case 51: case 53: case 58: case 59: case 60: case 64: case 66: case 77: case 80: case 82: case 83: case 90: case 91: return "tls_connect";
+    case 1: case 3: case 47: case 52: return "http";
+    default: break;
+    }
+    if (!L->connected) return "tcp_connect";   /* e.g. a timeout before any connection existed: the connect step (the name lookup itself cannot time out here) */
+    if (https && !L->tls_done) return "tls_connect";
+    return "transfer";
+}
+
+/* Records what failed (the last one wins) and writes the g7-ipsw-error line. retry: the caller will try again (it may still give up later; the end line has the final word). */
+static void rec_err(Dl *d, const char *stage, int ccode, const char *cmsg, int en, const char *op, int http, const char *detail, const HvCurlLast *L, int retry) {
+    char cm[200], dt[260], eb[80];
+    qs(cm, sizeof cm, cmsg ? cmsg : ""); qs(dt, sizeof dt, detail ? detail : ""); qs(eb, sizeof eb, en ? strerror(en) : "");
+    pthread_mutex_lock(&d->errmu);
+    d->err.set = 1; snprintf(d->err.stage, sizeof d->err.stage, "%s", stage); d->err.curl_code = ccode; snprintf(d->err.curl_msg, sizeof d->err.curl_msg, "%s", cm);
+    d->err.err_no = en; snprintf(d->err.op, sizeof d->err.op, "%s", op ? op : "-"); d->err.http = http; snprintf(d->err.detail, sizeof d->err.detail, "%s", dt);
+    pthread_mutex_unlock(&d->errmu);
+    char net[260] = "";
+    if (L) snprintf(net, sizeof net, " gai_rc=%d conn_errno=%d tls_rc=%d verify_flags=0x%x dns_ms=%d tcp_ms=%d tls_ms=%d connected=%d tls_done=%d request_sent=%d",
+                    L->gai_rc, L->conn_errno, L->tls_rc, L->verify_flags, L->dns_ms, L->tcp_ms, L->tls_ms, L->connected, L->tls_done, L->request_sent);
+    ev(d, "error", "stage=%s curl_code=%d curl_name=%s curl_msg=\"%s\" errno=%d errno_msg=\"%s\" op=%s http=%d retry=%s committed=%llu attempt=%u%s detail=\"%s\"",
+       stage, ccode, curl_name(ccode), cm, en, eb, op ? op : "-", http, retry ? "yes" : "no", LLU(d->committed), __atomic_load_n(&d->attempts, __ATOMIC_RELAXED), net, dt);
+}
+static void fail_at(Dl *d, const char *stage, const char *op, int en, int http, const char *fmt, ...) {
+    char t[260]; va_list ap; va_start(ap, fmt); vsnprintf(t, sizeof t, fmt, ap); va_end(ap);
+    rec_err(d, stage, 0, "", en, op, http, t, NULL, 0);
+}
 
 void dl_cfg_default(DlCfg *c) {
     memset(c, 0, sizeof *c);
@@ -83,10 +214,13 @@ static int meta_write(Dl *d) {
     if (n <= 0 || (size_t)n >= sizeof body) return -1;
     int m = snprintf(all, sizeof all, "%scheck=%016llx\n", body, LLU(fnv(body, (size_t)n)));
     int fd = open(d->metatmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) return -1;
-    int ok = write(fd, all, (size_t)m) == m && fsync(fd) == 0;
-    ok = (close(fd) == 0) && ok;
-    if (!ok || rename(d->metatmp, d->meta) != 0) { unlink(d->metatmp); return -1; }
+    if (fd < 0) { d->io_op = "meta_open"; d->io_errno = errno; return -1; }
+    int ok = 1; const char *op = NULL; int en = 0;
+    if (write(fd, all, (size_t)m) != m) { ok = 0; op = "meta_write"; en = errno; }
+    else if (fsync(fd) != 0) { ok = 0; op = "meta_fsync"; en = errno; }
+    if (close(fd) != 0 && ok) { ok = 0; op = "meta_close"; en = errno; }
+    if (ok && rename(d->metatmp, d->meta) != 0) { ok = 0; op = "meta_rename"; en = errno; }
+    if (!ok) { d->io_op = op; d->io_errno = en; unlink(d->metatmp); return -1; }
     fsync_dir(d->c->dir);
     d->durable = d->committed;
     return 0;
@@ -124,7 +258,7 @@ static int meta_read(Dl *d, uint64_t *committed, char *etag, size_t etagcap, cha
 }
 
 static int commit(Dl *d) {   /* data first, then the metadata */
-    if (fsync(d->fd) != 0) { d->meta_broken = 1; return -1; }
+    if (fsync(d->fd) != 0) { d->io_op = "fsync_part"; d->io_errno = errno; d->meta_broken = 1; return -1; }
     if (meta_write(d) != 0) { d->meta_broken = 1; return -1; }
     return 0;
 }
@@ -179,11 +313,14 @@ typedef struct {
     char r_etag[160];
     uint64_t body_got, wire;
     int paused, cancelled, io_error, io_errno;
+    const char *stage;             /* g7-ipsw log: the step a refusal belongs to (http, range_etag, disk_write) */
+    const char *io_op;             /* g7-ipsw log: the file operation behind io_error */
+    int hops;                      /* status lines seen: 1 + the number of redirects followed */
 } Rq;
 
-static void refuse(Rq *r, int transient, const char *fmt, ...) {
+static void refuse(Rq *r, int transient, const char *stage, const char *fmt, ...) {
     if (r->refused) return;
-    r->refused = 1; r->transient = transient;
+    r->refused = 1; r->transient = transient; r->stage = stage;
     va_list ap; va_start(ap, fmt); vsnprintf(r->reason, sizeof r->reason, fmt, ap); va_end(ap);
 }
 static void trim(char *s) { size_t n = strlen(s); while (n && (s[n - 1] == '\r' || s[n - 1] == '\n' || s[n - 1] == ' ')) s[--n] = 0; }
@@ -192,27 +329,27 @@ static int finish_headers(Rq *r) {
     Dl *d = r->d;
     r->headers_done = 1;
     if (r->status != 206) {
-        if (r->status == 200) refuse(r, 0, "server answered 200, not 206: Range was ignored or the file changed (If-Range failed)");
-        else if (r->status == 408 || r->status == 429 || r->status >= 500) refuse(r, 1, "server answered %d (try again later)", r->status);
-        else refuse(r, 0, "server answered %d", r->status);
+        if (r->status == 200) refuse(r, 0, "range_etag", "server answered 200, not 206: Range was ignored or the file changed (If-Range failed)");
+        else if (r->status == 408 || r->status == 429 || r->status >= 500) refuse(r, 1, "http", "server answered %d (try again later)", r->status);
+        else refuse(r, 0, "http", "server answered %d", r->status);
         return -1;
     }
-    if (!r->identity) { refuse(r, 0, "reply is content-encoded"); return -1; }
-    if (!r->have_cr) { refuse(r, 0, "206 without a usable Content-Range"); return -1; }
-    if (r->cr_total != d->c->expect_size) { refuse(r, 0, "the server's file size is %llu, expected %llu", LLU(r->cr_total), LLU(d->c->expect_size)); return -1; }
-    if (r->cr_start != r->start) { refuse(r, 0, "Content-Range starts at %llu, not at the requested %llu", LLU(r->cr_start), LLU(r->start)); return -1; }
+    if (!r->identity) { refuse(r, 0, "http", "reply is content-encoded"); return -1; }
+    if (!r->have_cr) { refuse(r, 0, "range_etag", "206 without a usable Content-Range"); return -1; }
+    if (r->cr_total != d->c->expect_size) { refuse(r, 0, "range_etag", "the server's file size is %llu, expected %llu", LLU(r->cr_total), LLU(d->c->expect_size)); return -1; }
+    if (r->cr_start != r->start) { refuse(r, 0, "range_etag", "Content-Range starts at %llu, not at the requested %llu", LLU(r->cr_start), LLU(r->start)); return -1; }
     if (r->cr_end != r->end) {
-        if (r->end == d->c->expect_size - 1) refuse(r, 0, "Content-Range ends at %llu, not at the end of the file", LLU(r->cr_end));
-        else refuse(r, 0, "Content-Range ends at %llu, not at the requested %llu", LLU(r->cr_end), LLU(r->end));
+        if (r->end == d->c->expect_size - 1) refuse(r, 0, "range_etag", "Content-Range ends at %llu, not at the end of the file", LLU(r->cr_end));
+        else refuse(r, 0, "range_etag", "Content-Range ends at %llu, not at the requested %llu", LLU(r->cr_end), LLU(r->end));
         return -1;
     }
     if (d->etag[0]) {
-        if (strcmp(r->r_etag, d->etag)) { refuse(r, 0, "ETag changed: the file on the server is not the one we started with"); return -1; }
+        if (strcmp(r->r_etag, d->etag)) { refuse(r, 0, "range_etag", "ETag changed: the file on the server is not the one we started with"); return -1; }
     } else {
-        if (r->weak) { refuse(r, 0, "only a weak ETag: refusing (a strong one is required)"); return -1; }
-        if (!r->r_etag[0]) { refuse(r, 0, "no ETag: refusing (a strong one is required)"); return -1; }
+        if (r->weak) { refuse(r, 0, "range_etag", "only a weak ETag: refusing (a strong one is required)"); return -1; }
+        if (!r->r_etag[0]) { refuse(r, 0, "range_etag", "no ETag: refusing (a strong one is required)"); return -1; }
         snprintf(d->etag, sizeof d->etag, "%s", r->r_etag);
-        if (meta_write(d) != 0) { r->io_error = 1; r->io_errno = errno; refuse(r, 1, "cannot write the metadata"); return -1; }
+        if (meta_write(d) != 0) { r->io_error = 1; r->io_errno = d->io_errno; r->io_op = d->io_op; refuse(r, 1, "disk_write", "cannot write the metadata"); return -1; }
     }
     lg(d, "REPLY %d Content-Range bytes %llu-%llu/%llu accepted (starts where asked, ends %s, size as expected, %s)", r->status,
        LLU(r->cr_start), LLU(r->cr_end), LLU(r->cr_total), r->end == d->c->expect_size - 1 ? "at the end of the file" : "where asked", r->start ? "strong ETag equals the stored one" : "strong ETag taken and stored");
@@ -226,7 +363,7 @@ static size_t hdr_cb(char *p, size_t s, size_t n, void *ud) {
     memcpy(line, p, m); line[m] = 0; trim(line);
     if (!strncmp(line, "HTTP/", 5)) {
         const char *sp = strchr(line, ' ');
-        r->status = sp ? atoi(sp + 1) : 0;
+        r->status = sp ? atoi(sp + 1) : 0; r->hops++;
         r->have_cr = 0; r->r_etag[0] = 0; r->weak = 0; r->identity = 1; r->headers_done = 0;
     } else if (!line[0]) {
         if (!r->headers_done && r->status >= 200 && r->status / 100 != 3) finish_headers(r);
@@ -249,7 +386,7 @@ static size_t chunk_body(Rq *r, char *p, size_t tot) {   /* parallel segment: st
     size_t off = 0;
     while (off < tot) {
         ssize_t w = pwrite(d->fd, p + off, tot - off, (off_t)(r->start + r->body_got + off));
-        if (w < 0) { if (errno == EINTR) continue; r->io_error = 1; r->io_errno = errno; return 0; }
+        if (w < 0) { if (errno == EINTR) continue; r->io_error = 1; r->io_errno = errno; r->io_op = "pwrite_part"; return 0; }
         off += (size_t)w;
     }
     r->body_got += tot;
@@ -258,26 +395,26 @@ static size_t chunk_body(Rq *r, char *p, size_t tot) {   /* parallel segment: st
 }
 static size_t body_cb(char *p, size_t s, size_t n, void *ud) {
     Rq *r = ud; Dl *d = r->d; size_t tot = s * n;
-    r->wire += tot;
+    r->wire += tot; __atomic_add_fetch(&d->wire, tot, __ATOMIC_RELAXED);
     if (r->rx) __atomic_add_fetch(r->rx, tot, __ATOMIC_RELAXED);
     if (!r->headers_done) finish_headers(r);
     if (r->refused) return 0;      /* nothing of a refused reply is written */
     if (d->c->cancel && *d->c->cancel) { r->cancelled = 1; return 0; }
     if (r->stop && *r->stop) { r->cancelled = 1; return 0; }
-    if (r->body_got + tot > r->end + 1 - r->start) { refuse(r, 0, "more body than the Content-Range announced"); return 0; }
+    if (r->body_got + tot > r->end + 1 - r->start) { refuse(r, 0, "range_etag", "more body than the Content-Range announced"); return 0; }
     if (r->ck || r->probe) return chunk_body(r, p, tot);
     size_t take = tot;
     if (d->c->stop_after) { uint64_t room = d->c->stop_after > d->committed ? d->c->stop_after - d->committed : 0; if (take > room) take = (size_t)room; }
     size_t off = 0;
     while (off < take) {
         ssize_t w = write(d->fd, p + off, take - off);
-        if (w < 0) { if (errno == EINTR) continue; r->io_error = 1; r->io_errno = errno; return 0; }
+        if (w < 0) { if (errno == EINTR) continue; r->io_error = 1; r->io_errno = errno; r->io_op = "write_part"; return 0; }
         off += (size_t)w;
     }
     mbedtls_sha256_update(&d->sha, (const unsigned char *)p, take);
     d->committed += take; r->body_got += take;
     if (d->c->stop_after && d->committed >= d->c->stop_after && d->committed < d->c->expect_size) { r->paused = 1; return 0; }
-    if (d->committed - d->durable >= d->commit_every) { if (commit(d) != 0) { r->io_error = 1; r->io_errno = errno; return 0; } }
+    if (d->committed - d->durable >= d->commit_every) { if (commit(d) != 0) { r->io_error = 1; r->io_errno = d->io_errno; r->io_op = d->io_op; return 0; } }
     long long t = now_ns();
     if (t - d->last_prog_ns >= 1000000000LL) { d->last_prog_ns = t; lg(d, "PROGRESS %llu %llu", LLU(d->committed), LLU(d->c->expect_size)); log_speed(d, t, d->committed, 1, 1); }
     return tot;
@@ -327,13 +464,15 @@ static int finalize(Dl *d, char *msg, size_t cap) {
     mbedtls_sha256_finish(&d->sha, dg); to_hex(dg, hex);
     lg(d, "SHA256 computed %s", hex);
     lg(d, "SHA256 expected %s", d->c->expect_sha256);
+    d->sha_state = strcasecmp(hex, d->c->expect_sha256) ? "mismatch" : "match";
     if (strcasecmp(hex, d->c->expect_sha256)) {
+        fail_at(d, "sha256", "-", 0, 0, "the file is complete but its SHA-256 differs: computed %s expected %s", hex, d->c->expect_sha256);
         setmsg(msg, cap, "the file is complete but its SHA-256 differs from the expected value: NOT installed, the .part file is kept (the file may be damaged, or the expected value may be wrong)");
         return DL_HASH_MISMATCH;
     }
-    if (fsync(d->fd) != 0) { setmsg(msg, cap, "fsync failed (%s)", strerror(errno)); return DL_INTERRUPTED; }
+    if (fsync(d->fd) != 0) { fail_at(d, "disk_write", "fsync_final", errno, 0, "fsync of the finished file failed"); setmsg(msg, cap, "fsync failed (%s)", strerror(errno)); return DL_INTERRUPTED; }
     close(d->fd); d->fd = -1;
-    if (rename(d->part, d->fin) != 0) { setmsg(msg, cap, "cannot move the file to its final name (%s)", strerror(errno)); return DL_INTERRUPTED; }
+    if (rename(d->part, d->fin) != 0) { fail_at(d, "disk_write", "rename_final", errno, 0, "cannot move the finished file to its final name"); setmsg(msg, cap, "cannot move the file to its final name (%s)", strerror(errno)); return DL_INTERRUPTED; }
     fsync_dir(d->c->dir);
     unlink(d->meta);
     setmsg(msg, cap, "complete: %llu bytes, SHA-256 verified, installed as %s", LLU(d->c->expect_size), d->c->name);
@@ -370,9 +509,27 @@ static int perform(Dl *d, Rq *r, CURLcode *crc, char *errbuf) {
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, c->connect_timeout_s ? c->connect_timeout_s : 20L);
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 0L);   /* no limit on the whole transfer; the stand-in's idle limit (60 s) applies */
     curl_easy_setopt(h, CURLOPT_USERAGENT, "Henge-ipsw-dl/1");
+    unsigned att = __atomic_add_fetch(&d->attempts, 1, __ATOMIC_RELAXED);
+    int had_etag = d->etag[0] != 0;
+    long long t_req = now_ns();
     *crc = curl_easy_perform(h);
+    HvCurlLast L; hv_curl_last(&L);   /* this thread, this request: how far the connection got */
     curl_slist_free_all(hd); curl_easy_cleanup(h);
     if (!r->refused && *crc == CURLE_OK && !r->headers_done) finish_headers(r);
+
+    /* g7-ipsw log: one line per request (all of the first few, then only the ones that went wrong), and one error line per failed request */
+    int failed = r->refused || r->io_error || (*crc != CURLE_OK && !r->cancelled && !r->paused);
+    if (att <= 6 || failed) {
+        const char *em = !r->status ? "no_reply" : !had_etag ? (r->r_etag[0] ? "new" : r->weak ? "weak" : "none") : !r->r_etag[0] ? "missing" : strcmp(r->r_etag, d->etag) ? "no" : "yes";
+        ev(d, "http", "attempt=%u tag=%s status=%d range_start=%llu range_end=%llu if_range=%s etag_match=%s redirects=%d curl_code=%d body_bytes=%llu ms=%lld dns_ms=%d tcp_ms=%d tls_ms=%d",
+           att, r->tag[0] ? r->tag : "-", r->status, LLU(r->start), LLU(r->end), had_etag ? "sent" : "no", em, r->hops > 0 ? r->hops - 1 : 0, (int)*crc, LLU(r->body_got), (now_ns() - t_req) / 1000000LL, L.dns_ms, L.tcp_ms, L.tls_ms);
+    }
+    if (failed) {
+        int https = !strncasecmp(c->url, "https://", 8);
+        if (r->io_error) rec_err(d, "disk_write", (int)*crc, errbuf, r->io_errno, r->io_op ? r->io_op : "write_part", r->status, "writing the download to disk failed", NULL, 0);
+        else if (r->refused) rec_err(d, r->stage ? r->stage : "http", (int)*crc, errbuf, 0, "-", r->status, r->reason, NULL, r->transient);
+        else rec_err(d, curl_stage((int)*crc, &L, https), (int)*crc, errbuf[0] ? errbuf : "network error", *crc == CURLE_COULDNT_CONNECT && L.conn_errno > 0 ? L.conn_errno : 0, "-", r->status, "", &L, 1);
+    }
     return 0;
 }
 
@@ -382,21 +539,21 @@ static int perform(Dl *d, Rq *r, CURLcode *crc, char *errbuf) {
 static int attempt(Dl *d, char *msg, size_t cap) {
     const DlCfg *c = d->c;
     uint64_t committed = d->committed;
-    if (lseek(d->fd, (off_t)committed, SEEK_SET) < 0) { setmsg(msg, cap, "cannot seek (%s)", strerror(errno)); return TR_FATAL; }
+    if (lseek(d->fd, (off_t)committed, SEEK_SET) < 0) { fail_at(d, "disk_write", "lseek_part", errno, 0, "cannot seek in the .part file"); setmsg(msg, cap, "cannot seek (%s)", strerror(errno)); return TR_FATAL; }
     Rq r; memset(&r, 0, sizeof r);
     r.d = d; r.start = committed; r.end = c->expect_size - 1; r.identity = 1;
     char errbuf[CURL_ERROR_SIZE]; errbuf[0] = 0; CURLcode crc = CURLE_OK;
-    if (perform(d, &r, &crc, errbuf) != 0) { setmsg(msg, cap, "curl init failed"); return TR_FATAL; }
+    if (perform(d, &r, &crc, errbuf) != 0) { fail_at(d, "internal", "curl_init", 0, 0, "curl init failed"); setmsg(msg, cap, "curl init failed"); return TR_FATAL; }
     if (d->etag[0]) commit(d);      /* leave a consistent state behind, whatever happened */
     lg(d, "PROGRESS %llu %llu", LLU(d->committed), LLU(c->expect_size));
 
     if (r.io_error) { setmsg(msg, cap, "disk write failed (%s): the partial download is kept", strerror(r.io_errno)); return TR_FATAL; }
-    if (d->meta_broken) { setmsg(msg, cap, "the state could not be saved to disk: the partial download is kept"); return TR_FATAL; }
+    if (d->meta_broken) { rec_err(d, "disk_write", 0, "", d->io_errno, d->io_op ? d->io_op : "meta_write", 0, "the state could not be saved to disk", NULL, 0); setmsg(msg, cap, "the state could not be saved to disk: the partial download is kept"); return TR_FATAL; }
     if (r.refused) { setmsg(msg, cap, "%s", r.reason); return r.transient ? TR_RETRY : TR_SERVER; }
     if (r.cancelled) { setmsg(msg, cap, "stopped on request at %llu bytes; run again to continue", LLU(d->committed)); return TR_CANCEL; }
     if (r.paused) { setmsg(msg, cap, "paused at %llu bytes as planned; run again to continue", LLU(d->committed)); return TR_PAUSED; }
     if (crc != CURLE_OK) { setmsg(msg, cap, "transfer interrupted at %llu bytes: %s", LLU(d->committed), errbuf[0] ? errbuf : "network error"); return TR_RETRY; }
-    if (d->committed != c->expect_size) { setmsg(msg, cap, "the server closed the connection at %llu of %llu bytes", LLU(d->committed), LLU(c->expect_size)); return TR_RETRY; }
+    if (d->committed != c->expect_size) { fail_at(d, "transfer", "-", 0, r.status, "the server closed the connection at %llu of %llu bytes", LLU(d->committed), LLU(c->expect_size)); setmsg(msg, cap, "the server closed the connection at %llu of %llu bytes", LLU(d->committed), LLU(c->expect_size)); return TR_RETRY; }
     return TR_COMPLETE;
 }
 /* sleeps in slices; returns 1 when a cancel arrives */
@@ -451,12 +608,12 @@ static int chunk_attempt(Pool *p, Chunk *ck, const char *tag, int *busy, char *m
     snprintf(r.tag, sizeof r.tag, "%s", tag);
     char errbuf[CURL_ERROR_SIZE]; errbuf[0] = 0; CURLcode crc = CURLE_OK;
     *busy = 0;
-    if (perform(d, &r, &crc, errbuf) != 0) { setmsg(msg, cap, "curl init failed"); return TR_FATAL; }
+    if (perform(d, &r, &crc, errbuf) != 0) { fail_at(d, "internal", "curl_init", 0, 0, "curl init failed"); setmsg(msg, cap, "curl init failed"); return TR_FATAL; }
     if (r.io_error) { setmsg(msg, cap, "disk write failed (%s): the partial download is kept", strerror(r.io_errno)); return TR_FATAL; }
     if (r.refused) { setmsg(msg, cap, "%s", r.reason); *busy = r.transient && r.status != 0; return r.transient ? TR_RETRY : TR_SERVER; }
     if (r.cancelled) { setmsg(msg, cap, "stopped on request"); return TR_CANCEL; }
     if (crc != CURLE_OK) { setmsg(msg, cap, "transfer interrupted: %s", errbuf[0] ? errbuf : "network error"); return TR_RETRY; }
-    if (chunk_get_got(ck) != ck->end + 1) { setmsg(msg, cap, "the server closed the connection before the end of the segment"); return TR_RETRY; }
+    if (chunk_get_got(ck) != ck->end + 1) { fail_at(d, "transfer", "-", 0, r.status, "the server closed the connection before the end of the segment"); setmsg(msg, cap, "the server closed the connection before the end of the segment"); return TR_RETRY; }
     return TR_COMPLETE;
 }
 
@@ -489,7 +646,7 @@ static void *worker(void *arg) {
 
         /* a failed request: the bytes it delivered stay, the next request (this worker's or another's) starts after them */
         uint64_t gained = chunk_get_got(ck) - before;
-        p->reconnects++;
+        p->reconnects++; __atomic_add_fetch(&d->retries, 1, __ATOMIC_RELAXED);
         if (gained >= DL_MIN_PROGRESS) ck->fails = 0;
         int lowered = 0;
         if ((busy || gained == 0) && p->allowed > 1) {
@@ -530,6 +687,10 @@ static int drain(Pool *p, uint64_t target, int force) {
     return 0;
 }
 
+static void drain_fail(Dl *d) {
+    if (d->meta_broken) rec_err(d, "disk_write", 0, "", d->io_errno, d->io_op ? d->io_op : "meta_write", 0, "the state could not be saved to disk", NULL, 0);
+    else rec_err(d, "disk_write", 0, "", errno, "read_back", 0, "the .part file cannot be read back", NULL, 0);
+}
 #define PAR_UNAVAILABLE (-1)
 /* The transfer from d->committed to the end (or to stop_after) in segments. TR_*; PAR_UNAVAILABLE: could not start, use the single stream. */
 static int parallel_run(Dl *d, char *msg, size_t cap) {
@@ -544,11 +705,11 @@ static int parallel_run(Dl *d, char *msg, size_t cap) {
         Rq r; memset(&r, 0, sizeof r);
         r.d = d; r.start = base; r.end = base; r.identity = 1; r.probe = 1;
         char errbuf[CURL_ERROR_SIZE]; errbuf[0] = 0; CURLcode crc = CURLE_OK;
-        if (perform(d, &r, &crc, errbuf) != 0) { setmsg(msg, cap, "curl init failed"); return TR_FATAL; }
+        if (perform(d, &r, &crc, errbuf) != 0) { fail_at(d, "internal", "curl_init", 0, 0, "curl init failed"); setmsg(msg, cap, "curl init failed"); return TR_FATAL; }
         if (r.io_error) { setmsg(msg, cap, "cannot write the metadata (%s)", strerror(r.io_errno)); return TR_FATAL; }
         if (r.refused) { setmsg(msg, cap, "%s", r.reason); return r.transient ? TR_RETRY : TR_SERVER; }
         if (r.cancelled || (d->c->cancel && *d->c->cancel)) { setmsg(msg, cap, "stopped on request at %llu bytes; run again to continue", LLU(d->committed)); return TR_CANCEL; }
-        if (crc != CURLE_OK || !d->etag[0]) { setmsg(msg, cap, "the first request failed: %s", errbuf[0] ? errbuf : "network error"); return TR_RETRY; }
+        if (crc != CURLE_OK || !d->etag[0]) { if (crc == CURLE_OK) fail_at(d, "range_etag", "-", 0, r.status, "the first request gave no strong ETag"); setmsg(msg, cap, "the first request failed: %s", errbuf[0] ? errbuf : "network error"); return TR_RETRY; }
     }
 
     Pool *p = calloc(1, sizeof *p); Chunk *cks = calloc(nck, sizeof *cks); WArg *was = calloc(c->parallel, sizeof *was); pthread_t *th = calloc(c->parallel, sizeof *th);
@@ -575,7 +736,7 @@ static int parallel_run(Dl *d, char *msg, size_t cap) {
         long long last = now_ns(); d->last_sp_ns = 0;
         for (;;) {
             uint64_t before = d->committed;
-            if (drain(p, target, 0) != 0) { pthread_mutex_lock(&p->mu); pool_end(p, TR_FATAL, "the .part file cannot be read back or the state cannot be saved"); pthread_mutex_unlock(&p->mu); break; }
+            if (drain(p, target, 0) != 0) { drain_fail(d); pthread_mutex_lock(&p->mu); pool_end(p, TR_FATAL, "the .part file cannot be read back or the state cannot be saved"); pthread_mutex_unlock(&p->mu); break; }
             pthread_mutex_lock(&p->mu);
             if (!p->stop && d->c->cancel && *d->c->cancel) pool_end(p, TR_CANCEL, "stopped on request");
             int fin = p->stop || d->committed >= target;
@@ -595,10 +756,10 @@ static int parallel_run(Dl *d, char *msg, size_t cap) {
     for (unsigned i = 0; i < started; i++) pthread_join(th[i], NULL);   /* an unfinished workers' requests end at the next callback (stop flag) */
     {
         int ok = drain(p, target, 1) == 0;    /* what is contiguous now is kept, hashed and committed, whatever ended the run */
-        if (!ok) { pthread_mutex_lock(&p->mu); pool_end(p, TR_FATAL, "the .part file cannot be read back or the state cannot be saved"); pthread_mutex_unlock(&p->mu); }
+        if (!ok) { drain_fail(d); pthread_mutex_lock(&p->mu); pool_end(p, TR_FATAL, "the .part file cannot be read back or the state cannot be saved"); pthread_mutex_unlock(&p->mu); }
     }
     lg(d, "PROGRESS %llu %llu", LLU(d->committed), LLU(c->expect_size));
-    if (d->meta_broken && !p->stop) { pthread_mutex_lock(&p->mu); pool_end(p, TR_FATAL, "the state could not be saved to disk: the partial download is kept"); pthread_mutex_unlock(&p->mu); }
+    if (d->meta_broken && !p->stop) { drain_fail(d); pthread_mutex_lock(&p->mu); pool_end(p, TR_FATAL, "the state could not be saved to disk: the partial download is kept"); pthread_mutex_unlock(&p->mu); }
     if (p->stop) { setmsg(msg, cap, "%s", p->msg); rc = p->tr; if (rc == TR_CANCEL) setmsg(msg, cap, "stopped on request at %llu bytes; run again to continue", LLU(d->committed)); }
     else if (d->committed >= target) {
         if (target < c->expect_size) { setmsg(msg, cap, "paused at %llu bytes as planned; run again to continue", LLU(d->committed)); rc = TR_PAUSED; }
@@ -610,26 +771,70 @@ done:
     return rc;
 }
 
+static const char *rc_name(int rc) {
+    switch (rc) { case DL_DONE: return "done"; case DL_REFUSED: return "refused"; case DL_STATE: return "state"; case DL_SERVER: return "server"; case DL_INTERRUPTED: return "interrupted";
+                  case DL_HASH_MISMATCH: return "hash_mismatch"; case DL_PAUSED: return "paused"; case DL_CANCELLED: return "cancelled"; default: return "other"; }
+}
+static void emit_start(Dl *d) {
+    const DlCfg *c = d->c;
+    char url[300], bid[80], ctx[420]; struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    qs(url, sizeof url, c->url ? c->url : ""); own_build_id(bid, sizeof bid); qs(ctx, sizeof ctx, getenv("HENGE_IPSW_CTX") ? getenv("HENGE_IPSW_CTX") : "");
+#if defined(__aarch64__)
+    const char *abi = "arm64-v8a";
+#elif defined(__x86_64__)
+    const char *abi = "x86_64";
+#elif defined(__arm__)
+    const char *abi = "armeabi-v7a";
+#else
+    const char *abi = "other";
+#endif
+    char mode[40]; if (c->stop_after) snprintf(mode, sizeof mode, "stop_after:%llu", LLU(c->stop_after)); else snprintf(mode, sizeof mode, "full");
+    ev(d, "start", "v=1 ts_ms=%lld pid=%d build_id=%s abi=%s tls=mbedtls-%s url=%s size=%llu mode=%s parallel=%u connect_timeout_s=%ld max_retries=%u max_total=%u ctx=\"%s\"",
+       (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, (int)getpid(), bid, abi, MBEDTLS_VERSION_STRING, url, LLU(c->expect_size), mode, c->parallel ? c->parallel : 1,
+       c->connect_timeout_s, c->max_retries, c->max_total, ctx);
+}
+/* the last line of a run (written whatever the outcome; if the process dies before it, the app notes that it is missing) */
+static void emit_end(Dl *d, int rc, const char *msg) {
+    if (rc != DL_DONE && rc != DL_PAUSED && rc != DL_CANCELLED && !d->err.set) {
+        const char *st = rc == DL_STATE ? "state" : rc == DL_REFUSED ? "refused" : rc == DL_SERVER ? "http" : rc == DL_HASH_MISMATCH ? "sha256" : "transfer";
+        fail_at(d, st, "-", 0, 0, "%s", msg ? msg : "");
+    }
+    if (rc == DL_CANCELLED) fail_at(d, "cancel", "-", 0, 0, "%s", msg ? msg : "stopped on request");
+    char fr[300]; qs(fr, sizeof fr, msg ? msg : "");
+    struct stat st; long long pb = d->part[0] && stat(d->part, &st) == 0 ? (long long)st.st_size : -1;
+    int meta = d->meta[0] && access(d->meta, F_OK) == 0;
+    const char *resume = rc == DL_DONE ? "n/a" : (rc == DL_INTERRUPTED || rc == DL_CANCELLED || rc == DL_PAUSED || rc == DL_REFUSED) ? (pb > 0 && meta ? "yes" : "from_start")
+                       : rc == DL_SERVER ? "no_server_answer_untrusted" : rc == DL_HASH_MISMATCH ? "no_hash_mismatch" : "no_state_mismatch";
+    const char *stage = rc == DL_DONE || rc == DL_PAUSED ? "-" : rc == DL_CANCELLED ? "cancel" : d->err.set ? d->err.stage : "unknown";
+    ev(d, "end", "exit=%d code=%s elapsed_ms=%lld downloaded_bytes=%llu committed_bytes=%llu expected_bytes=%llu retries=%u attempts=%u stage=%s final_reason=\"%s\" partial_preserved=%s part_bytes=%lld meta=%s sha256=%s resume=%s",
+       rc, rc_name(rc), (now_ns() - d->t_start) / 1000000LL, LLU(__atomic_load_n(&d->wire, __ATOMIC_RELAXED)), LLU(d->committed), LLU(d->c->expect_size),
+       __atomic_load_n(&d->retries, __ATOMIC_RELAXED), __atomic_load_n(&d->attempts, __ATOMIC_RELAXED), stage, fr, pb > 0 ? "yes" : "no", pb, meta ? "present" : "absent", d->sha_state ? d->sha_state : "not_run", resume);
+}
+
 int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
     Dl dl, *d = &dl; int rc;
     long long t_start = now_ns();
     if (msg && cap) msg[0] = 0;
-    if ((rc = init_paths(d, c, msg, cap))) return rc;
-    if ((rc = lock_dir(d, msg, cap))) return rc;
+    rc = init_paths(d, c, msg, cap);
+    d->t_start = t_start; d->sha_state = "not_run"; pthread_mutex_init(&d->errmu, NULL);
+    emit_start(d);
+    if (rc) { fail_at(d, "args", "-", 0, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
+    if ((rc = lock_dir(d, msg, cap))) { fail_at(d, "lock", "flock", errno, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
     mbedtls_sha256_init(&d->sha);
     char why[256];
     struct stat st;
 
     /* 1. the final file already exists: verify it, no network */
     if (stat(d->fin, &st) == 0) {
-        if ((uint64_t)st.st_size != c->expect_size) { setmsg(msg, cap, "a file with the final name exists but has %llu bytes, not %llu: not touching it", LLU(st.st_size), LLU(c->expect_size)); rc = DL_STATE; goto out; }
+        if ((uint64_t)st.st_size != c->expect_size) { fail_at(d, "state", "stat_final", 0, 0, "a file with the final name exists with another size"); setmsg(msg, cap, "a file with the final name exists but has %llu bytes, not %llu: not touching it", LLU(st.st_size), LLU(c->expect_size)); rc = DL_STATE; goto out; }
         int fd = open(d->fin, O_RDONLY);
         mbedtls_sha256_starts(&d->sha, 0);
-        if (fd < 0 || hash_prefix(d, fd, c->expect_size) != 0) { if (fd >= 0) close(fd); setmsg(msg, cap, "cannot read the existing final file"); rc = DL_STATE; goto out; }
+        if (fd < 0 || hash_prefix(d, fd, c->expect_size) != 0) { fail_at(d, "state", "read_final", errno, 0, "cannot read the existing final file"); if (fd >= 0) close(fd); setmsg(msg, cap, "cannot read the existing final file"); rc = DL_STATE; goto out; }
         close(fd);
         unsigned char dg[32]; char hex[65]; mbedtls_sha256_finish(&d->sha, dg); to_hex(dg, hex);
         lg(d, "SHA256 computed %s", hex); lg(d, "SHA256 expected %s", c->expect_sha256);
-        if (strcasecmp(hex, c->expect_sha256)) { setmsg(msg, cap, "the final file exists but its SHA-256 differs from the expected value"); rc = DL_HASH_MISMATCH; goto out; }
+        d->sha_state = strcasecmp(hex, c->expect_sha256) ? "mismatch" : "match";
+        if (strcasecmp(hex, c->expect_sha256)) { fail_at(d, "sha256", "-", 0, 0, "the final file exists but its SHA-256 differs: computed %s expected %s", hex, c->expect_sha256); setmsg(msg, cap, "the final file exists but its SHA-256 differs from the expected value"); rc = DL_HASH_MISMATCH; goto out; }
         setmsg(msg, cap, "already complete: SHA-256 verified"); rc = DL_DONE; goto out;
     }
 
@@ -637,7 +842,7 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
     uint64_t committed = 0; int have_meta = 0;
     char etag[160] = "";
     int mr = meta_read(d, &committed, etag, sizeof etag, why, sizeof why);
-    if (mr < 0) { setmsg(msg, cap, "%s: not resuming automatically (delete the partial download to start over)", why); rc = DL_STATE; goto out; }
+    if (mr < 0) { fail_at(d, "state", "meta_read", 0, 0, "%s", why); setmsg(msg, cap, "%s: not resuming automatically (delete the partial download to start over)", why); rc = DL_STATE; goto out; }
     have_meta = (mr == 0);
     /* free space, before anything is created or sent (the committed bytes are already on disk) */
     {
@@ -645,24 +850,26 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
         uint64_t cm = have_meta ? committed : 0;
         uint64_t need = (target > cm ? target - cm : 0) + (target > cm ? d->reserve : 0);
         struct statvfs sv;
-        if (statvfs(c->dir, &sv) != 0) { setmsg(msg, cap, "cannot read the free space (%s)", strerror(errno)); rc = DL_REFUSED; goto out; }
+        if (statvfs(c->dir, &sv) != 0) { fail_at(d, "storage", "statvfs", errno, 0, "cannot read the free space"); setmsg(msg, cap, "cannot read the free space (%s)", strerror(errno)); rc = DL_REFUSED; goto out; }
         uint64_t avail = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
         if (c->avail_cap && c->avail_cap < avail) avail = c->avail_cap;
-        if (need > avail) { setmsg(msg, cap, "not enough free space: %llu MiB needed (remaining bytes plus a reserve), %llu MiB free", LLU(need >> 20), LLU(avail >> 20)); rc = DL_REFUSED; goto out; }
+        { struct stat ps0; long long pb = stat(d->part, &ps0) == 0 ? (long long)ps0.st_size : -1;
+          ev(d, "storage", "required=%llu remaining=%llu reserve=%llu available=%llu avail_cap=%llu part_bytes=%lld committed=%llu", LLU(need), LLU(target > cm ? target - cm : 0), LLU(target > cm ? d->reserve : 0), LLU(avail), LLU(c->avail_cap), pb, LLU(cm)); }
+        if (need > avail) { fail_at(d, "storage", "-", ENOSPC, 0, "not enough free space: %llu bytes needed, %llu available", LLU(need), LLU(avail)); setmsg(msg, cap, "not enough free space: %llu MiB needed (remaining bytes plus a reserve), %llu MiB free", LLU(need >> 20), LLU(avail >> 20)); rc = DL_REFUSED; goto out; }
     }
 
     int pfd = open(d->part, O_RDWR);
     int part_exists = pfd >= 0;
-    if (!part_exists && errno != ENOENT) { setmsg(msg, cap, "cannot open the .part file (%s)", strerror(errno)); rc = DL_STATE; goto out; }
+    if (!part_exists && errno != ENOENT) { fail_at(d, "state", "open_part", errno, 0, "cannot open the .part file"); setmsg(msg, cap, "cannot open the .part file (%s)", strerror(errno)); rc = DL_STATE; goto out; }
     uint64_t psize = 0;
-    if (part_exists) { struct stat ps; if (fstat(pfd, &ps) != 0) { close(pfd); setmsg(msg, cap, "cannot stat the .part file"); rc = DL_STATE; goto out; } psize = (uint64_t)ps.st_size; }
-    if (part_exists && !have_meta && psize > 0) { close(pfd); setmsg(msg, cap, "a .part file without metadata: not resuming automatically (delete the partial download to start over)"); rc = DL_STATE; goto out; }
-    if (!part_exists && have_meta && committed > 0) { setmsg(msg, cap, "metadata without its .part file: not resuming automatically (delete the partial download to start over)"); rc = DL_STATE; goto out; }
-    if (part_exists && have_meta && psize < committed) { close(pfd); setmsg(msg, cap, "the .part file (%llu bytes) is shorter than the %llu bytes the metadata committed: not resuming automatically", LLU(psize), LLU(committed)); rc = DL_STATE; goto out; }
-    if (!part_exists) { pfd = open(d->part, O_RDWR | O_CREAT, 0600); if (pfd < 0) { setmsg(msg, cap, "cannot create the .part file (%s)", strerror(errno)); rc = DL_STATE; goto out; } }
+    if (part_exists) { struct stat ps; if (fstat(pfd, &ps) != 0) { fail_at(d, "state", "fstat_part", errno, 0, "cannot stat the .part file"); close(pfd); setmsg(msg, cap, "cannot stat the .part file"); rc = DL_STATE; goto out; } psize = (uint64_t)ps.st_size; }
+    if (part_exists && !have_meta && psize > 0) { fail_at(d, "state", "-", 0, 0, "a .part file without metadata"); close(pfd); setmsg(msg, cap, "a .part file without metadata: not resuming automatically (delete the partial download to start over)"); rc = DL_STATE; goto out; }
+    if (!part_exists && have_meta && committed > 0) { fail_at(d, "state", "-", 0, 0, "metadata without its .part file"); setmsg(msg, cap, "metadata without its .part file: not resuming automatically (delete the partial download to start over)"); rc = DL_STATE; goto out; }
+    if (part_exists && have_meta && psize < committed) { fail_at(d, "state", "-", 0, 0, "the .part file is shorter than the committed bytes"); close(pfd); setmsg(msg, cap, "the .part file (%llu bytes) is shorter than the %llu bytes the metadata committed: not resuming automatically", LLU(psize), LLU(committed)); rc = DL_STATE; goto out; }
+    if (!part_exists) { pfd = open(d->part, O_RDWR | O_CREAT, 0600); if (pfd < 0) { fail_at(d, "disk_write", "create_part", errno, 0, "cannot create the .part file"); setmsg(msg, cap, "cannot create the .part file (%s)", strerror(errno)); rc = DL_STATE; goto out; } }
     d->fd = pfd;
     if (!have_meta) committed = 0;
-    if (psize > committed) { lg(d, "cutting %llu uncommitted bytes off the .part file", LLU(psize - committed)); if (ftruncate(d->fd, (off_t)committed) != 0) { setmsg(msg, cap, "cannot truncate (%s)", strerror(errno)); rc = DL_STATE; goto out; } }
+    if (psize > committed) { lg(d, "cutting %llu uncommitted bytes off the .part file", LLU(psize - committed)); if (ftruncate(d->fd, (off_t)committed) != 0) { fail_at(d, "disk_write", "truncate_part", errno, 0, "cannot cut the uncommitted bytes off the .part file"); setmsg(msg, cap, "cannot truncate (%s)", strerror(errno)); rc = DL_STATE; goto out; } }
     d->committed = committed; d->durable = committed;
     if (have_meta) snprintf(d->etag, sizeof d->etag, "%s", etag);
     lg(d, "STATE committed=%llu size=%llu", LLU(committed), LLU(c->expect_size));
@@ -674,7 +881,7 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
 
     /* 5. read the committed prefix again so the final SHA-256 covers everything */
     mbedtls_sha256_starts(&d->sha, 0);
-    if (committed) { lg(d, "re-reading %llu committed bytes", LLU(committed)); if (hash_prefix(d, d->fd, committed) != 0) { setmsg(msg, cap, "the .part file cannot be read back: not resuming automatically"); rc = DL_STATE; goto out; } }
+    if (committed) { lg(d, "re-reading %llu committed bytes", LLU(committed)); if (hash_prefix(d, d->fd, committed) != 0) { fail_at(d, "state", "read_back", errno, 0, "the .part file cannot be read back"); setmsg(msg, cap, "the .part file cannot be read back: not resuming automatically"); rc = DL_STATE; goto out; } }
     if (committed == c->expect_size) { rc = finalize(d, msg, cap); goto out; }
 
     /* 6. the transfer, with bounded reconnects */
@@ -707,6 +914,7 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
             }
             long base = c->retry_base_ms ? (long)c->retry_base_ms : 2000, delay = base << (fails > 0 ? (fails - 1 > 5 ? 5 : fails - 1) : 0);
             if (delay > 60000 && base <= 60000) delay = 60000;
+            __atomic_add_fetch(&d->retries, 1, __ATOMIC_RELAXED);
             lg(d, "RECONNECT %d (%d in a row without progress, %llu of %llu bytes): %s; next request in %ld ms", ++total, fails, LLU(d->committed), LLU(c->expect_size), msg, delay);
             if (wait_ms(d, delay)) { setmsg(msg, cap, "stopped on request at %llu bytes; run again to continue", LLU(d->committed)); rc = DL_CANCELLED; break; }
         }
@@ -717,6 +925,7 @@ out:
         lg(d, "TIME wall=%lld user=%lld sys=%lld (ms) parallel=%u", (now_ns() - t_start) / 1000000LL,
            (long long)ru.ru_utime.tv_sec * 1000 + ru.ru_utime.tv_usec / 1000, (long long)ru.ru_stime.tv_sec * 1000 + ru.ru_stime.tv_usec / 1000, c->parallel ? c->parallel : 1);
     }
+    emit_end(d, rc, msg);
     mbedtls_sha256_free(&d->sha);
     cleanup(d);
     return rc;

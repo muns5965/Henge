@@ -97,6 +97,7 @@ on:
       - tools/bmprobe-build.sh
       - tools/ipswdl-build.sh
       - tools/ipswdl-test.sh
+      - tools/ipswdl-log-test.sh
       - tools/check-no-test-flags.sh
       - tools/check-apple-ca.sh
       - tools/irecv-test.sh
@@ -435,6 +436,9 @@ jobs:
 
       - name: IPSW downloader (resume, Range/ETag/If-Range, metadata recovery, SHA-256, free space, lock, cancel, >4 GiB offsets) against local Range servers; nothing leaves the runner
         run: CC=clang tools/ipswdl-test.sh build-ipswdl
+
+      - name: IPSW downloader error log (g7-ipsw-* lines of host/ipsw_dl.c - DNS, connect, TLS, HTTP 403/404/416/429/5xx, cut connection, no space, disk write, Range/ETag, SHA-256, cancel, one distinct log each; no URL credentials in any log) and its app side (IpswRunLog, plain JVM); local servers only
+        run: CC=clang tools/ipswdl-log-test.sh build-ipswdl
 
       - name: BuildManifest probe builds and scans a local manifest for the virtual machine's chip/board (no network)
         run: |

@@ -91,6 +91,11 @@ jobs:
           curl -fsSL -o ndk.zip "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
           unzip -q ndk.zip -d "$HOME"
           echo "NDK_ROOT=$HOME/android-ndk-${NDK_VERSION}" >> "$GITHUB_ENV"
+          # A compiler wrapper that adds a GNU build id when it LINKS (not for -c/-S/-E), so a crash record's build id identifies the exact not-stripped file kept as an artifact. Sits next to the real compiler (scripts take llvm-ar from the compiler's directory).
+          B="$HOME/android-ndk-${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          printf '%s\n' '#!/bin/sh' 'D=$(dirname "$0")' 'for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM) exec "$D/aarch64-linux-android30-clang" "$@";; esac; done' 'exec "$D/aarch64-linux-android30-clang" "$@" -Wl,--build-id=sha1' > "$B/aarch64-linux-android30-clang-bid"
+          chmod +x "$B/aarch64-linux-android30-clang-bid"
+          echo 'int main(void){return 0;}' > /tmp/bid.c; "$B/aarch64-linux-android30-clang-bid" /tmp/bid.c -o /tmp/bid && "$B/llvm-readelf" -n /tmp/bid | grep "Build ID"
       - name: Build libapplegfx-vulkan (pinned) as a static library WITHOUT process-start calls
         run: |
           pip install --break-system-packages meson ninja 2>&1 | tail -1
@@ -135,21 +140,21 @@ jobs:
         run: |
           command -v cmake > /dev/null || sudo apt-get install -y -qq cmake > /dev/null
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          CC="$T/aarch64-linux-android30-clang" EXTRA_LIBS="-llog" tools/engine-build.sh build-engine
-          CC="$T/aarch64-linux-android30-clang" EXTRA_LIBS="-llog" tools/devices-build.sh build-engine
-          CC="$T/aarch64-linux-android30-clang" EXTRA_LIBS="" tools/restore-g7-build.sh build-rs-g7
+          CC="$T/aarch64-linux-android30-clang-bid" EXTRA_LIBS="-llog" tools/engine-build.sh build-engine
+          CC="$T/aarch64-linux-android30-clang-bid" EXTRA_LIBS="-llog" tools/devices-build.sh build-engine
+          CC="$T/aarch64-linux-android30-clang-bid" EXTRA_LIBS="" tools/restore-g7-build.sh build-rs-g7
           tools/check-restore-g7-build.sh build-rs-g7
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" tools/g7-runner-build.sh real build-g7exec build-engine build-rs-g7
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" tools/g7-runner-build.sh real build-g7exec build-engine build-rs-g7
           "$T/llvm-readelf" -h build-g7exec/g7_runner_real | grep -E "Class|Machine|Type"
           mkdir -p android/app/src/g7exec/jniLibs/arm64-v8a
           cp build-g7exec/g7_runner_real android/app/src/g7exec/jniLibs/arm64-v8a/libg7runner.so
           # the clone-boot runner (host/ui_runner_vm_clone.c): a normal boot of a verified CLONE, storage writable only there; a separate binary so the installed runner stays read-only. Link + static check, NOT run.
           # the lagfx build of it (same file name, so the launcher is unchanged): gfx window -> libapplegfx-vulkan; link + the lagfx copy of the static check, NOT run
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" tools/lagfx-clone-build.sh build-engine build-lagfx-clone
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" tools/lagfx-clone-build.sh build-engine build-lagfx-clone
           cp build-lagfx-clone/ui_runner_vm_clone android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot.so
           "$T/llvm-readelf" -d android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot.so | grep NEEDED
           # the COW clone tool (host/cow_tool.c): makes and resets COW clone folders; its own small program so the clone-boot runner never creates, renames or removes a file. Link + static check, NOT run.
-          CC="$T/aarch64-linux-android30-clang" EXTRA_LIBS="" PF_THREADLIB="" tools/cow-tool-build.sh build-cowtool
+          CC="$T/aarch64-linux-android30-clang-bid" EXTRA_LIBS="" PF_THREADLIB="" tools/cow-tool-build.sh build-cowtool
           NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXPECT_ARCH=AArch64 tools/check-cow-tool-safe.sh build-cowtool/cow_tool
           cp build-cowtool/cow_tool android/app/src/g7exec/jniLibs/arm64-v8a/libg7cowtool.so
           echo "- lagfx clone runner: linked with libapplegfx-vulkan $LAGFX_SHA (static, LAGFX_NO_PROCESS), NEEDED listed above, lagfx static check passed, NOT run" >> "$GITHUB_STEP_SUMMARY"
@@ -161,7 +166,7 @@ jobs:
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           NDK_ROOT="$NDK_ROOT" tools/android-slirp-deps-build.sh build-slirp-work "$GITHUB_WORKSPACE/slirp-prefix" 2>&1 | tee slirp-build.log | grep -E '^(src|==|OK|FAILED)'
           # the same runner source, built with -DHV_GUEST_NET (network switched ON through hv_runner_allow_guest_net), host/net_slirp.c (-DHV_NET_NO_FWD), host/dns_proxy.c (-DHV_DNS_GAI), real net stubs; own static check
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" EXTRA_LDFLAGS="-Wl,-Map=$GITHUB_WORKSPACE/runner-net.map -Wl,--cref" NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" EXTRA_LDFLAGS="-Wl,-Map=$GITHUB_WORKSPACE/runner-net.map -Wl,--cref" NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net
           cp build-lagfx-clone-net/ui_runner_vm_clone android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot_net.so
           "$T/llvm-readelf" -d android/app/src/g7exec/jniLibs/arm64-v8a/libg7cloneboot_net.so | grep NEEDED
           echo "--- imports that matter (network / process start) in the net runner:"; "$T/llvm-nm" -D --undefined-only build-lagfx-clone-net/ui_runner_vm_clone | grep -E ' (socket|connect|bind|listen|accept|getaddrinfo|fork|vfork|exec[a-z]*|system|popen|dlopen|posix_spawn[p]?|socketpair)(@.*)?$' | tee net-imports.txt || true
@@ -190,16 +195,16 @@ jobs:
           cp turnip-dl/out/libvulkan_freedreno.so "$D/libvulkan_freedreno.so"
           cp turnip-a8-dl/out/libvulkan_freedreno_a8.so "$D/libvulkan_freedreno_a8.so"
           echo "- A8xx Turnip (libvulkan_freedreno_a8.so, EXPERIMENTAL, Mesa main $(cat turnip-a8-dl/out/mesa-sha.txt)): $(stat -c %s "$D/libvulkan_freedreno_a8.so") bytes, sha256 $(sha256sum "$D/libvulkan_freedreno_a8.so" | cut -d' ' -f1), NEEDED: $("$T/llvm-readelf" -d "$D/libvulkan_freedreno_a8.so" | grep NEEDED | sed 's/.*\[\(.*\)\]/\1/' | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-tu
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-tu
           cp build-lagfx-clone-tu/ui_runner_vm_clone "$D/libg7cloneboot_tu.so"
           "$T/llvm-readelf" -d "$D/libg7cloneboot_tu.so" | grep -E "NEEDED|RUNPATH|RPATH"
           # Turnip + guest network (same sources, NET_PREFIX): the one runner that lets a device whose system driver draws wrongly still have the internet
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net-tu
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" EXTRA_LIBS="-llog" PF_THREADLIB="" TURNIP=1 NET_PREFIX="$GITHUB_WORKSPACE/slirp-prefix" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/lagfx-clone-build.sh build-engine build-lagfx-clone-net-tu
           cp build-lagfx-clone-net-tu/ui_runner_vm_clone "$D/libg7cloneboot_net_tu.so"
           "$T/llvm-readelf" -d "$D/libg7cloneboot_net_tu.so" | grep -E "NEEDED|RUNPATH|RPATH"
           echo "- Turnip + guest-network runner (libg7cloneboot_net_tu.so): link + its static check, NOT run" >> "$GITHUB_STEP_SUMMARY"
           # the no-VM pipeline repro tool on Turnip (same stubs / libadrenotools structure; link + static check, NOT run)
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/pipe-repro-turnip-build.sh build-pipe-repro-tu
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" tools/pipe-repro-turnip-build.sh build-pipe-repro-tu
           cp build-pipe-repro-tu/pipeline_repro_tu "$D/libg7pipelinerepro_tu.so"
           echo "- pipeline repro tool on Turnip (libg7pipelinerepro_tu.so): libapplegfx-vulkan $LAGFX_SHA, libadrenotools stubs, no libvulkan, link + static check only, NOT run" >> "$GITHUB_STEP_SUMMARY"
           echo "- Turnip runner (libg7cloneboot_tu.so): Mesa turnip from-source build + libadrenotools $ADRENOTOOLS_SHA, linked with generated Vulkan stubs (no libvulkan), safety check passed, NOT run; libvulkan_freedreno.so sha256 $(sha256sum "$D/libvulkan_freedreno.so" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
@@ -208,7 +213,7 @@ jobs:
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           D=android/app/src/g7exec/jniLibs/arm64-v8a
           mkdir -p "$D"
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -pie -DLAGFX_NO_PROCESS -I"$LAGFX_DIR/include" -I"$LAGFX_DIR/src" "$LAGFX_DIR/examples/pipeline-repro.c" "$LAGFX_DIR/examples/repro-judge.c" -I"$LAGFX_DIR/examples" "$LAGFX_A" -L"$VULKAN_LIBDIR" -lvulkan -llog -lm -o "$D/libg7pipelinerepro.so"
+          "$T/aarch64-linux-android30-clang-bid" -std=gnu11 -O2 -pie -DLAGFX_NO_PROCESS -I"$LAGFX_DIR/include" -I"$LAGFX_DIR/src" "$LAGFX_DIR/examples/pipeline-repro.c" "$LAGFX_DIR/examples/repro-judge.c" -I"$LAGFX_DIR/examples" "$LAGFX_A" -L"$VULKAN_LIBDIR" -lvulkan -llog -lm -o "$D/libg7pipelinerepro.so"
           "$T/llvm-readelf" -d "$D/libg7pipelinerepro.so" | grep NEEDED
           echo "- pipeline repro tool (libg7pipelinerepro.so): libapplegfx-vulkan $LAGFX_SHA, link only, NOT run" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the GPU compat probe (tools/gpu-compat of the library; draw, framebuffer fetch, fragment subgroup; no lagfx code; system driver and both Turnips; link only, NOT run)
@@ -216,10 +221,10 @@ jobs:
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           D=android/app/src/g7exec/jniLibs/arm64-v8a
           mkdir -p "$D"
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -w -pie -I"$LAGFX_DIR/tools/gpu-compat" "$LAGFX_DIR/tools/gpu-compat/gpucompat.c" -L"$VULKAN_LIBDIR" -lvulkan -o "$D/libg7gpucompat.so"
+          "$T/aarch64-linux-android30-clang-bid" -std=gnu11 -O2 -w -pie -I"$LAGFX_DIR/tools/gpu-compat" "$LAGFX_DIR/tools/gpu-compat/gpucompat.c" -L"$VULKAN_LIBDIR" -lvulkan -o "$D/libg7gpucompat.so"
           "$T/llvm-readelf" -d "$D/libg7gpucompat.so" | grep NEEDED
           ADL=$(dirname "$(find build-adrenotools -name libadrenotools.so | head -1)")
-          CC="$T/aarch64-linux-android30-clang" NM="$T/llvm-nm" READELF="$T/llvm-readelf" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" LAGFX_DIR="$LAGFX_DIR" tools/gpucompat-turnip-build.sh build-gpucompat-tu
+          CC="$T/aarch64-linux-android30-clang-bid" NM="$T/llvm-nm" READELF="$T/llvm-readelf" ADRENO_INC="$GITHUB_WORKSPACE/adrenotools/include" ADRENO_LIBDIR="$GITHUB_WORKSPACE/$ADL" VULKAN_INC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include" LAGFX_DIR="$LAGFX_DIR" tools/gpucompat-turnip-build.sh build-gpucompat-tu
           cp build-gpucompat-tu/gpucompat_tu "$D/libg7gpucompat_tu.so"
           echo "- GPU compat probe (libg7gpucompat.so system driver, libg7gpucompat_tu.so Turnip through libadrenotools): libapplegfx-vulkan $LAGFX_SHA tools/gpu-compat, link + static check only, NOT run" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the ARM64 memory-order / GPU-visibility litmus probe (tools/arm64-litmus; REAL glue stores extracted from devices/pvg_lagfx.c + REAL src/memory/task.c of the pinned library; link only, NOT run; docs/arm64-litmus.md)
@@ -228,7 +233,7 @@ jobs:
           D=android/app/src/g7exec/jniLibs/arm64-v8a
           mkdir -p "$D" build-litmus
           tools/arm64-litmus/extract-glue.sh build-litmus/glue_extract.inc
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -pie -DLITMUS_REAL_GLUE -DLITMUS_REAL_TASK -Ibuild-litmus -Icore -I"$LAGFX_DIR/src" -I"$LAGFX_DIR/include" tools/arm64-litmus/arm64_litmus.c "$LAGFX_DIR/src/memory/task.c" -o "$D/libg7arm64litmus.so"
+          "$T/aarch64-linux-android30-clang-bid" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-function -pie -DLITMUS_REAL_GLUE -DLITMUS_REAL_TASK -Ibuild-litmus -Icore -I"$LAGFX_DIR/src" -I"$LAGFX_DIR/include" tools/arm64-litmus/arm64_litmus.c "$LAGFX_DIR/src/memory/task.c" -o "$D/libg7arm64litmus.so"
           "$T/llvm-readelf" -d "$D/libg7arm64litmus.so" | grep NEEDED
           echo "- ARM64 litmus probe (libg7arm64litmus.so): CPU memory-order tests with the glue's real stores + Vulkan write-back visibility (dlopen); link only, NOT run. On a phone: unzip it from the APK, adb push to /data/local/tmp, run with --quick (docs/arm64-litmus.md)" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the host-memory import / AHardwareBuffer probe (tools/extmem-probe of the pinned library; no lagfx code, system driver; link + static check only, NOT run on CI)
@@ -236,23 +241,23 @@ jobs:
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
           D=android/app/src/g7exec/jniLibs/arm64-v8a
           mkdir -p "$D"
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -w -pie "$LAGFX_DIR/tools/extmem-probe/extmem_probe.c" -L"$VULKAN_LIBDIR" -lvulkan -landroid -o "$D/libg7extmem.so"
+          "$T/aarch64-linux-android30-clang-bid" -std=gnu11 -O2 -w -pie "$LAGFX_DIR/tools/extmem-probe/extmem_probe.c" -L"$VULKAN_LIBDIR" -lvulkan -landroid -o "$D/libg7extmem.so"
           "$T/llvm-readelf" -d "$D/libg7extmem.so" | grep NEEDED
           echo "- External-memory probe (libg7extmem.so): per-device VK_EXT_external_memory_host support / alignment / real import / coherence / AHardwareBuffer as SEPARATE lines; link only, NOT run. Started from the app's hardware-diagnostics button." >> "$GITHUB_STEP_SUMMARY"
       - name: Build the first-time setup programs (vmrun for the ROM test and ECID, ROM extractor, IPSW downloader, HTTPS check) so one APK can do the whole setup
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          CC="$T/aarch64-linux-android30-clang" tools/g7-install-libs-build.sh build-engine android/app/src/g7exec/jniLibs/arm64-v8a
+          CC="$T/aarch64-linux-android30-clang-bid" tools/g7-install-libs-build.sh build-engine android/app/src/g7exec/jniLibs/arm64-v8a
           for f in libvmrun.so libromextract.so libipswdl.so; do "$T/llvm-readelf" -h android/app/src/g7exec/jniLibs/arm64-v8a/$f | grep -E "Machine"; done
           echo "- first-time setup programs: libvmrun.so, libromextract.so, libipswdl.so (and libcurltool.so if it built), shipped configuration, link only, NOT run" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the network probe program (handshake only, no restore, no request body; link, NOT run)
         run: |
           T="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          CC="$T/aarch64-linux-android30-clang" CURLTOOL_LIBS="" tools/curltool-build.sh build-netprobe-arm
+          CC="$T/aarch64-linux-android30-clang-bid" CURLTOOL_LIBS="" tools/curltool-build.sh build-netprobe-arm
           TP=third_party
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -D_GNU_SOURCE -Ihost -c host/net_probe.c -o build-netprobe-arm/net_probe.o
-          "$T/aarch64-linux-android30-clang" -std=gnu11 -O2 -w -D_GNU_SOURCE -Ihost -I$TP/curl_include -I$TP/mbedtls/include -c host/curl_mbedtls.c -o build-netprobe-arm/curl_ship.o
-          "$T/aarch64-linux-android30-clang" -o build-netprobe-arm/net_probe build-netprobe-arm/net_probe.o build-netprobe-arm/curl_ship.o build-netprobe-arm/obj/*.o -lm
+          "$T/aarch64-linux-android30-clang-bid" -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -D_GNU_SOURCE -Ihost -c host/net_probe.c -o build-netprobe-arm/net_probe.o
+          "$T/aarch64-linux-android30-clang-bid" -std=gnu11 -O2 -w -D_GNU_SOURCE -Ihost -I$TP/curl_include -I$TP/mbedtls/include -c host/curl_mbedtls.c -o build-netprobe-arm/curl_ship.o
+          "$T/aarch64-linux-android30-clang-bid" -o build-netprobe-arm/net_probe build-netprobe-arm/net_probe.o build-netprobe-arm/curl_ship.o build-netprobe-arm/obj/*.o -lm
           "$T/llvm-readelf" -h build-netprobe-arm/net_probe | grep -E "Class|Machine|Type"
           cp build-netprobe-arm/net_probe android/app/src/g7exec/jniLibs/arm64-v8a/libnetprobe.so
       - name: Install SDK platform, build tools and CMake
@@ -352,7 +357,7 @@ jobs:
             id=$("$T/llvm-readelf" -n "$f" 2>/dev/null | sed -n 's/.*Build ID: *//p' | head -1)
             aid=$("$T/llvm-readelf" -n "apk-so/lib/arm64-v8a/$b" 2>/dev/null | sed -n 's/.*Build ID: *//p' | head -1)
             m=no; [ -n "$id" ] && [ "$id" = "$aid" ] && m=yes
-            echo "$b | $(sha256sum "$f" | cut -d' ' -f1) | ${id:-none} | ${aid:-not-in-apk} | $m" >> symbols/symbols-manifest.txt
+            echo "$b | $(sha256sum "$f" | cut -d' ' -f1) | ${id:-none} | ${aid:-none-or-missing} | $m" >> symbols/symbols-manifest.txt
           done < <(find android/app/src -path '*jniLibs*' -name '*.so' | sort)
           echo "collected $n native files"; cat symbols/symbols-manifest.txt | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$n" -gt 0 ] || { echo "::error::no native programs collected"; exit 1; }

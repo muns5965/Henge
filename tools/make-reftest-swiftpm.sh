@@ -53,7 +53,7 @@ let package = Package(
             teamIdentifier: "",
             displayVersion: "1.0",
             bundleVersion: "1",
-            appIcon: .placeholder(icon: .gear),
+            appIcon: .placeholder(icon: .cloud),
             accentColor: .presetColor(.blue),
             supportedDeviceFamilies: [
                 .pad,

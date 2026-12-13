@@ -6,6 +6,7 @@ import UIKit
 enum RunSession {
     struct Outcome { var log: String; var zipURL: URL? }
 
+    #if !REFTEST_NO_STAGE2
     static func json(_ o: Any) -> Data { (try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8) }
 
     /// imp == nil: only the stock catalog is run.
@@ -36,6 +37,8 @@ enum RunSession {
         return Outcome(log: log + "results: \(name) (\(data.count) bytes, \(files.count) files)\n", zipURL: url)
     }
 
+    #endif
+
     /// Stage 3 (Stage3/*.swift): the Apple-GPU reference batch. Results ZIP: stage3/manifest.json, capability.json, hashes.txt, summary.txt and one raw .bin per case.
     static func runStage3() -> Outcome {
         let r = S3Harness.runAll()
@@ -48,7 +51,11 @@ enum RunSession {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do { try data.write(to: url, options: .atomic) } catch { return Outcome(log: log + "ZIP write failed: \(error)\n", zipURL: nil) }
         if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first { try? data.write(to: docs.appendingPathComponent(name), options: .atomic) }   // also visible in the Files app
+        #if REFTEST_SWIFTPM
+        let warn = data.count > 3_000_000 ? " WARNING: over 3 MB" : ""   // the package writes stored (uncompressed) ZIP entries
+        #else
         let warn = data.count > 300_000 ? " WARNING: over 300 KB" : ""
+        #endif
         return Outcome(log: log + "results: \(name) (\(data.count) bytes, \(r.files.count) files)\(warn)\n", zipURL: url)
     }
 }

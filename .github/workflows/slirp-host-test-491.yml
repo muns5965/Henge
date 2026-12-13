@@ -36,8 +36,10 @@ jobs:
         run: |
           set +e
           SLIRP_PREFIX="$PWD/pfx" tools/slirp-net-test.sh /tmp/slirp-net-out 2>&1 | tee slirp-test.txt | tail -60
+          rc=${PIPESTATUS[0]}
           echo "::notice title=slirp-net-test v4.9.1::$(tail -25 slirp-test.txt | sed 's/$/%0A/' | tr -d '\n')"
-          true
+          # the test result decides the step: script exit code, any failed count or FAIL line
+          if [ "$rc" -ne 0 ] || grep -Eq '^FAIL |fail=[1-9]' slirp-test.txt; then echo "::error::slirp host tests failed (rc=$rc)"; exit 1; fi
       - name: Build libslirp v4.9.1 WITH tools/patches/libslirp-4.9.1-no-reset-for-reset.patch (second prefix)
         run: |
           set -o pipefail
@@ -53,6 +55,9 @@ jobs:
         run: |
           set +e
           SLIRP_PATCHED=1 SLIRP_PREFIX="$PWD/pfx-patched" SLIRP_UNPATCHED_PREFIX="$PWD/pfx" tools/slirp-net-test.sh /tmp/slirp-net-out-patched 2>&1 | tee slirp-test-patched.txt | tail -60
+          rc=${PIPESTATUS[0]}
           echo "::notice title=slirp-net-test v4.9.1 PATCHED::$(grep -E 'RESULT|rst loop|patch-missing|FAILED|SKIPPED' slirp-test-patched.txt | sed 's/$/%0A/' | tr -d '\n')"
           grep -E '^(PASS|FAIL|INFO) (S0|S1)' /tmp/slirp-net-out-patched/rst_loop.log | head -30
-          true
+          if [ "$rc" -ne 0 ] || grep -Eq '^FAIL |fail=[1-9]' slirp-test-patched.txt; then echo "::error::patched-mode slirp host tests failed (rc=$rc)"; exit 1; fi
+          # the patch-missing mutation must have been detected (not merely run)
+          grep -q 'patch-missing mutation detected' slirp-test-patched.txt || { echo "::error::patch-missing mutation was not detected"; exit 1; }

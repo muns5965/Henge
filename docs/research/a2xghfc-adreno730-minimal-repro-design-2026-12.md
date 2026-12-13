@@ -24,7 +24,7 @@ Whether the cause is the module's size, a construct (loops/dispatch in apply_col
 No fix, no workaround, no new diagnostic APK, no change to the integrated APK. Results of the device comparison of the integrated APK (black L corner etc.) come first.
 
 ## Run procedure with the shipped APK (verified in source by Agent 5, 2026-12-13; nothing run)
-The integrated APK (Henge 6bc439d6, package dev.muns.hengeprobe) already has a main-screen button "Pipeline repro (VM 없이)" (G7ExecActivity) that runs libg7pipelinerepro.so / the Turnip variant on a pipefail_* bundle. No intent/adb route exists.
+The integrated APK (Henge 6bc439d6, package dev.muns.hengeprobe) already has a main-screen button "Pipeline repro (VM 없이)" that runs the packaged pipeline-repro program (and its Turnip variant) on a pipefail_* bundle. No intent/adb route exists.
 1. Y700, app NOT uninstalled and data not cleared (bundles live under Android/data/dev.muns.hengeprobe/files/g7_aircapture/run-20261213-024144-876/pipefail_6deb9e61891ae14f and pipefail_8bafea5ec4c88ee0; whether they still exist is not checked).
 2. No VM boot running. Tap "Pipeline repro (VM 없이)", pick the bundle, leave Matrix/Reduce/Draw/Raster-order/Render Replay unticked, driver "Qualcomm 기본 드라이버", start. Default run = as-is rebuild x3, expected on reproduction: `AS-IS REBUILD x3: -13 x3 -> consistent`, exit 0 "재현됨".
 3. Copy the result dialog text ("복사") and send it; "실행 자료 내보내기" afterwards also exports the copy written next to the bundle. The internal g7_pipelinerepro_<ms>.txt has no share button.

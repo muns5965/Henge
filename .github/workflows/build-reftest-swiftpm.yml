@@ -1,0 +1,68 @@
+# Builds HengeRefTest.swiftpm.zip: the Reference Test as a Swift Playgrounds app package (RefTest.swiftpm) for an iPad without a PC, a developer account or a sideloader.
+# Assembled by tools/make-reftest-swiftpm.sh from ios/RefTest (stage 2 and stage 3; stage 1 is not in the package). The IPA workflow (build-reftest-ipa.yml) is separate and untouched.
+# Validation here is a compile of the same sources against the iOS SDK. Package.swift itself is NOT proven to open in Swift Playgrounds; the dump-package / xcodebuild steps are best effort.
+name: Build Henge Reference Test Swift Playgrounds package
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'ios/RefTest/**'
+      - 'tools/make-reftest-swiftpm.sh'
+      - 'docs/reftest-swiftpm.md'
+      - '.github/workflows/build-reftest-swiftpm.yml'
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests (C core, generator output vs ios/RefTest)
+        run: |
+          set -eu
+          ios/RefTest/tests/test_swiftpm_gen.sh "$RUNNER_TEMP/spm-gen-test"
+          CC=clang ios/RefTest/tests/run_s3.sh "$RUNNER_TEMP/reftest-s3" || { echo "stage 3 host test FAILED"; exit 1; }
+          if command -v javac >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then CC=clang ios/RefTest/tests/run.sh "$RUNNER_TEMP/reftest-host"
+          else echo "javac or python3 missing on this runner: bundle host test skipped (NOT verified here)"; fi
+      - name: Assemble RefTest.swiftpm
+        run: tools/make-reftest-swiftpm.sh build/spm
+      - name: Compile the package sources against the iOS SDK (required)
+        run: |
+          set -euxo pipefail
+          P="$PWD/build/spm/RefTest.swiftpm"; W="$PWD/build/spm-compile"; rm -rf "$W"; mkdir -p "$W"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path); T=arm64-apple-ios16.0
+          # C target RefTestC: same flags as a SwiftPM C target (public include dir on the include path), zlib comes from the SDK
+          for c in rt_bundle rt_s3; do xcrun --sdk iphoneos clang -target $T -isysroot "$SDK" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -I "$P/Sources/RefTestC/include" -c "$P/Sources/RefTestC/$c.c" -o "$W/$c.o"; done
+          # module map SwiftPM would generate for include/
+          printf 'module RefTestC {\n  header "%s/Sources/RefTestC/include/rt_bundle.h"\n  header "%s/Sources/RefTestC/include/rt_s3.h"\n  export *\n}\n' "$P" "$P" > "$W/module.modulemap"
+          # plain swiftc has no resource accessor: stand-in for the Bundle.module SwiftPM generates (compile check only, not shipped)
+          printf 'import Foundation\nextension Bundle { static var module: Bundle { .main } }\n' > "$W/ModuleStub.swift"
+          xcrun --sdk iphoneos swiftc -target $T -sdk "$SDK" -swift-version 5 -parse-as-library -wmo -module-name AppModule -D REFTEST_SWIFTPM -D REFTEST_NO_USB \
+            -Xcc -fmodule-map-file="$W/module.modulemap" -I "$P/Sources/RefTestC/include" -emit-object -o "$W/AppModule.o" "$W/ModuleStub.swift" $(find "$P/Sources/AppModule" -name '*.swift' | sort)
+          ls -l "$W"/*.o
+      - name: Package.swift check (best effort, not required)
+        continue-on-error: true
+        working-directory: build/spm/RefTest.swiftpm
+        run: |
+          set +e
+          { echo "### Manifest checks (best effort)"; } >> "$GITHUB_STEP_SUMMARY"
+          swift package dump-package > "$RUNNER_TEMP/dump.json" 2> "$RUNNER_TEMP/dump.err"; rc=$?
+          if [ $rc -eq 0 ]; then echo "- dump-package: manifest parsed" >> "$GITHUB_STEP_SUMMARY"; else echo "- dump-package FAILED rc=$rc (manifest unverified)" >> "$GITHUB_STEP_SUMMARY"; head -20 "$RUNNER_TEMP/dump.err"; fi
+          xcodebuild -list > "$RUNNER_TEMP/xb-list.txt" 2>&1; head -30 "$RUNNER_TEMP/xb-list.txt"
+          xcodebuild -scheme "Henge Reference Test" -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/spm-dd" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/xb-build.txt" 2>&1; rc=$?
+          if [ $rc -eq 0 ]; then echo "- xcodebuild of the package for iOS: BUILD OK" >> "$GITHUB_STEP_SUMMARY"; else echo "- xcodebuild of the package for iOS FAILED rc=$rc (not required)" >> "$GITHUB_STEP_SUMMARY"; grep -E "error:" "$RUNNER_TEMP/xb-build.txt" | head -20; fi
+          exit 0
+      - name: Zip
+        run: |
+          set -euxo pipefail
+          (cd build/spm && zip -qry ../HengeRefTest.swiftpm.zip RefTest.swiftpm)
+          unzip -l build/HengeRefTest.swiftpm.zip | tail -25
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: HengeRefTest-swiftpm-${{ github.sha }}
+          path: build/HengeRefTest.swiftpm.zip
+          if-no-files-found: error

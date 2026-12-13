@@ -3775,3 +3775,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
    - AGPL: the build log shows "glslangValidator not on PATH; using committed stub SPIR-V from src/shaders/spv/": the committed SPIR-V of the five AGPL-headed stock shaders IS embedded in the APK's native code (exclusion is NOT in place; no meson option excludes them). Per planner instruction this is reported before any distribution; the APK is not published (no release, test artifact only).
    - C6 behaviour in this APK: a split framebuffer-fetch draw whose fragment shader reads [[primitive_id]] is skipped (fbf_split_unsupported), not rendered.
    - Not verified on any device: black L corner, red border, shadow, composite errors, A2Xghfc -13, draw loss. Device comparison against the previous APK pending (user test).
+
+507. (2026-12-13) Review of ledger 506 accepted. Henge 6bc439d6 and lagfx 17b8a0d are the fixed reference for device verification. No further Henge APK build; no further translator/GPU change until the S26 then Y700 comparison exists.
+   - Overwrite install: if the signature does not match, the user must NOT uninstall the app (ROM and restore data would be lost); no uninstall instruction is given. Whether this APK installs over the previous one is untested.
+   - AGPL: embedding of the committed SPIR-V of the five AGPL-headed shaders in the APK recorded (506); public Release, header removal and relicensing remain on hold. Whether the private Actions test artifact itself needs a distribution review is not decided by us.
+   - A2Xghfc -13: design only (docs/research/a2xghfc-adreno730-minimal-repro-design-2026-12.md), uses the already-shipped pipeline-repro tool and captured bundles; not run.
+   - C6 PrimitiveID stays unfinished. P0 (macOS install/normal boot/desktop) stays top priority.

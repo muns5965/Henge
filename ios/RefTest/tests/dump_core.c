@@ -26,7 +26,7 @@ int main(int argc, char **argv) {
     for (int h = 0; h < 0x7c00; h++) {
         double a = rt_f16_to_double((uint16_t)h), b = rt_f16_to_double((uint16_t)(h + 1));
         double m = (a + b) / 2;
-        f16from(a); f16from(-a); f16from(m); f16from(-m); f16from(nextafter(m, 0)); f16from(nextafter(m, 1e30)); f16from(-nextafter(m, 0)); f16from(-nextafter(m, 1e30));
+        f16from(a); f16from(-a); f16from(m); f16from(-m); f16from(nextafter(m, 0)); f16from(nextafter(m, INFINITY)); f16from(-nextafter(m, 0)); f16from(-nextafter(m, INFINITY));
     }
     { double sp[] = { 0.0, -0.0, INFINITY, -INFINITY, NAN, -NAN, 65504.0, 65519.0, 65519.99999999999, 65520.0, 65520.00000000001, 65536.0, 1e30, -1e30, 1e-30, -1e-30,
         ldexp(1.0, -14), nextafter(ldexp(1.0, -14), 0), nextafter(ldexp(1.0, -14), 1), ldexp(1.0, -24), ldexp(1.0, -25), nextafter(ldexp(1.0, -25), 0), nextafter(ldexp(1.0, -25), 1), ldexp(1.0, -26),

@@ -1,3 +1,4 @@
+#if !REFTEST_NO_STAGE2
 import Foundation
 
 /// Thin Swift face of Core/rt_bundle.c: all parsing (ZIP, state text, blob kinds) is in C and host-tested; nothing here interprets bytes.
@@ -70,3 +71,4 @@ enum Out {
         return (Data(bytes: out, count: n), refused)
     }
 }
+#endif

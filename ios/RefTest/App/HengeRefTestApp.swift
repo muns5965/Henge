@@ -26,7 +26,9 @@ struct ContentView: View {
     @State private var smokeText = "아직 실행하지 않음"
     @State private var log = "범위: USB 시험은 libusb 대체 계층 + virtio 링(실제 코드) + 시험용 게스트 드라이버입니다. usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않습니다. Metal 시험은 일반 셰이더와 고정 MSL 목록을 실행하며, 가져온 번들의 AIR는 metallib 형태일 때만 실행합니다.\n"
     @State private var running = false
+    #if !REFTEST_NO_STAGE2
     @State private var imported: FailureImport? = nil
+    #endif
     @State private var showPicker = false
     @State private var zipURL: URL? = nil
     @State private var zip3URL: URL? = nil
@@ -48,12 +50,16 @@ struct ContentView: View {
                 Section("Metal 그래픽") {
                     Button("Metal 기본 (ColorFill, 셰이더 그리기, RGBA16Float)") { runMetal() }.disabled(running)
                 }
+                #if !REFTEST_NO_STAGE2
                 Section("Android GPU 실패 번들 (2단계)") {
                     Button("번들 ZIP 가져오기 (g7_aircap_*.zip)") { showPicker = true }.disabled(running)
                     if let imp = imported { Text("\(imp.sourceName): 번들 \(imp.bundles.count)개, segdump \(imp.segdumpCount)개").font(.caption) }
                     Button("Metal로 실행 (고정 셰이더 목록 + 번들)") { runStage2() }.disabled(running)
                     if let u = zipURL { ShareLink(item: u) { Label("결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
                 }
+                #else
+                Section("2단계") { Text("이 패키지에서는 2단계(번들 가져오기, 고정 셰이더 목록)를 뺐습니다: Swift Playgrounds 패키지에는 C 코드가 들어갈 수 없어 ZIP 읽기와 PNG 쓰기를 옮기지 않았습니다. 3단계만 실행하세요.").font(.caption) }
+                #endif
                 Section("Metal 3단계 (Apple GPU 참조값 수집)") {
                     Button("3단계 실행 (블렌드·샘플링·로드/스토어·커버리지·프레임버퍼 페치)") { runStage3() }.disabled(running)
                     if let u = zip3URL { ShareLink(item: u) { Label("3단계 결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
@@ -64,7 +70,9 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Henge Reference Test")
+            #if !REFTEST_NO_STAGE2
             .fileImporter(isPresented: $showPicker, allowedContentTypes: [.zip, .data]) { res in importZip(res) }
+            #endif
         }
     }
 
@@ -104,6 +112,7 @@ struct ContentView: View {
         }
     }
 
+    #if !REFTEST_NO_STAGE2
     func importZip(_ res: Result<URL, Error>) {
         switch res {
         case .failure(let e): append("\n가져오기 실패: \(e.localizedDescription)\n")
@@ -129,6 +138,7 @@ struct ContentView: View {
             DispatchQueue.main.async { zipURL = o.zipURL; running = false }
         }
     }
+    #endif
 
     func runStage3() {
         running = true

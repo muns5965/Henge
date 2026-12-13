@@ -4,6 +4,8 @@ import Metal
 /// One output file of a run (relative name inside the results ZIP).
 struct RunFile { let name: String; let data: Data }
 
+#if !REFTEST_NO_STAGE2
+
 /// Runs through Metal (a) the stock MSL catalog of libapplegfx-vulkan (App/Shaders/*.metal.txt, copies of src/shaders/msl) and (b) the shaders of an imported failure bundle where Metal can load them.
 /// Every render goes to a 64x64 RGBA8 target; the readback bytes are kept as .rgba plus a PNG. Nothing here is compared with Android pixels: the summary only records what this GPU produced.
 enum StockRun {
@@ -178,3 +180,4 @@ enum StockRun {
         return (row, files)
     }
 }
+#endif

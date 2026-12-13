@@ -1,0 +1,159 @@
+# .github/workflows/air-compile-compare.yml
+#
+# Apple's Metal compiler versus lagfx's AIR translation path, ALL INSIDE ONE WORKFLOW RUN (the result is read from this run's log; no artifact has to be downloaded by hand):
+#   job "compile" (macOS):  records the toolchain, compiles every MIT-headed stage-3 reference shader (ios/RefTest/App/Shaders/s3_*.metal.txt) with the options of the Apple harness
+#                           (-std=metal3.0 -fno-fast-math; s3_fbf also with -DS3F_PRIMID=1), writes AIR, text AIR, metallib and sha256 of each, one status row per shader (a shader that does not compile is a RESULT,
+#                           not a job failure), uploads the directory as the artifact "air-ref" and prints it all.
+#   job "compare" (ubuntu): needs "compile"; downloads that artifact in the same run, checks libapplegfx-vulkan out at lagfx_sha, builds ONLY the comparison tests and runs them against the Apple
+#                           A17 Pro fixtures (tests/fixtures/metal-ref/a17pro-ipados27.3): the real metallib loader, the REAL pipeline resolver / AIR translator, spirv-val and the same executor on lavapipe.
+#                           The full per-case table is printed in the log and uploaded as "air-compare-results".
+# No compiled artifact is committed anywhere; nothing here builds or changes the app. The five stock shaders (other licence header) are never compiled. See docs/research/air-compile-compare-ci.md.
+#
+# INPUTS
+#   lagfx_sha     the libapplegfx-vulkan commit to test; it must contain tests/metal-ref-airref.h (the tier-R harness). The default below is a PLACEHOLDER that the person who dispatches this sets
+#                 before the first run; a value that is not 40 hex digits fails the run early with a message.
+#   lagfx_repo    git URL of that repository.
+#   macos_runner  runner label of the macOS job; default xcode-27, the label tested by build-reftest-ipa.yml. If that label is not available to this repository, dispatch with
+#                 macos_runner=macos-latest (a GitHub-hosted runner): the Metal compiler of its Xcode is then the one recorded in tool-versions.txt; a hosted runner may lack the Metal toolchain
+#                 component (the job tries xcodebuild -downloadComponent MetalToolchain once) and may lack the iphoneos SDK (the ios variant is then skipped and said so).
+#   ios_min       -mios-version-min of the iphoneos compile.
+name: AIR compile compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      lagfx_sha:
+        description: "libapplegfx-vulkan commit (40 hex) containing tests/metal-ref-airref.h"
+        required: true
+        default: "0000000000000000000000000000000000000000"
+      lagfx_repo:
+        description: "libapplegfx-vulkan git URL"
+        required: true
+        default: "https://github.com/muns5965/libapplegfx-vulkan"
+      macos_runner:
+        description: "runner label of the macOS job (xcode-27 as build-reftest-ipa.yml; if unavailable try macos-latest)"
+        required: true
+        default: "xcode-27"
+      ios_min:
+        description: "-mios-version-min of the iphoneos compile"
+        required: true
+        default: "17.0"
+  push:
+    branches:
+      - '**'
+    paths:
+      - '.github/workflows/air-compile-compare.yml'
+      - 'tools/air-compile-compare.sh'
+      - 'ios/RefTest/App/Shaders/s3_*.metal.txt'
+
+env:
+  # a push has no inputs: these are the defaults of the inputs above (keep in step)
+  DEFAULT_LAGFX_SHA: "0000000000000000000000000000000000000000"
+  DEFAULT_LAGFX_REPO: "https://github.com/muns5965/libapplegfx-vulkan"
+
+jobs:
+  compile:
+    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the lagfx pin and fetch the Apple fixture manifest from it
+        run: |
+          set -eu
+          SHA="${{ inputs.lagfx_sha || env.DEFAULT_LAGFX_SHA }}"; REPO="${{ inputs.lagfx_repo || env.DEFAULT_LAGFX_REPO }}"
+          case "$SHA" in *[!0-9a-f]*|"") echo "::error::lagfx_sha is not 40 hex digits: '$SHA'"; exit 1;; esac
+          if [ "${#SHA}" != 40 ] || [ "$SHA" = "0000000000000000000000000000000000000000" ]; then echo "::error::lagfx_sha is the placeholder or not 40 hex digits: dispatch with the real commit (or edit the default in this file)"; exit 1; fi
+          git clone -q "$REPO" "$RUNNER_TEMP/lagfx"
+          git -C "$RUNNER_TEMP/lagfx" checkout -q "$SHA"
+          test "$(git -C "$RUNNER_TEMP/lagfx" rev-parse HEAD)" = "$SHA"
+          test -f "$RUNNER_TEMP/lagfx/tests/fixtures/metal-ref/a17pro-ipados27.3/stage3/manifest.json"
+          echo "lagfx pin: $SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile the s3_* shaders with the Apple toolchain (a failed shader is a result, not a failure)
+        env:
+          IOS_MIN: ${{ inputs.ios_min || '17.0' }}
+        run: |
+          bash tools/air-compile-compare.sh ios/RefTest/App/Shaders "$RUNNER_TEMP/lagfx/tests/fixtures/metal-ref/a17pro-ipados27.3/stage3/manifest.json" "$RUNNER_TEMP/air-ref" 2>&1 | tee "$RUNNER_TEMP/air-ref-compile.log"
+          cp "$RUNNER_TEMP/air-ref-compile.log" "$RUNNER_TEMP/air-ref/compile-run.log"
+          { echo '### AIR compile (macOS job)'; echo '```'; cat "$RUNNER_TEMP/air-ref/status.tsv"; echo '```'; echo '```'; cat "$RUNNER_TEMP/air-ref/air-fastmath.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the artifact (also consumed by the compare job of this run)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: air-ref
+          path: ${{ runner.temp }}/air-ref
+          if-no-files-found: warn
+
+  compare:
+    needs: compile
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Install build deps (the list of libapplegfx-vulkan ci.yml)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends meson ninja-build pkg-config clang llvm-20 libvulkan-dev libvulkan1 vulkan-tools vulkan-validationlayers mesa-vulkan-drivers glslang-tools spirv-tools
+          ls -1 /usr/share/vulkan/icd.d/ || true
+          vulkaninfo --summary | head -30 || true
+          spirv-val --version | head -2
+      - name: Check out libapplegfx-vulkan at the pinned SHA
+        run: |
+          set -eu
+          SHA="${{ inputs.lagfx_sha || env.DEFAULT_LAGFX_SHA }}"; REPO="${{ inputs.lagfx_repo || env.DEFAULT_LAGFX_REPO }}"
+          if [ "${#SHA}" != 40 ] || [ "$SHA" = "0000000000000000000000000000000000000000" ]; then echo "::error::lagfx_sha is the placeholder or not 40 hex digits"; exit 1; fi
+          git clone -q "$REPO" lagfx
+          git -C lagfx checkout -q "$SHA"
+          test "$(git -C lagfx rev-parse HEAD)" = "$SHA"
+          git -C lagfx log -1 --format='lagfx pin: %H %s'
+          test -f lagfx/tests/metal-ref-airref.h || { echo "::error::lagfx_sha does not contain the tier-R harness tests/metal-ref-airref.h"; exit 1; }
+      - name: Download the artifact of the compile job (same run)
+        id: dl
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: air-ref
+          path: air-ref
+      - name: Show what was downloaded
+        run: |
+          if [ -d air-ref ]; then ls -l air-ref; echo "---- status.tsv ----"; cat air-ref/status.tsv 2>/dev/null || true; else echo "NO ARTIFACT: tier R will be reported as not run"; fi
+      - name: Build only the comparison tests
+        run: |
+          set -eu
+          cd lagfx
+          meson setup build --buildtype=debug
+          grep -q "Vulkan found" build/meson-logs/meson-log.txt
+          ninja -C build tests/metal-ref-airpath-lavapipe tests/metal-ref-blend-lavapipe tests/metal-ref-fbfetch-lavapipe tests/metal-ref-sampling-lavapipe tests/metal-ref-views-lavapipe tests/metal-ref-clearls-lavapipe tests/metal-ref-ringcover-lavapipe
+      - name: Run tier R (Apple-compiled AIR through the real path) next to the stand-in columns; print the full per-case table
+        id: run
+        run: |
+          set +e
+          mkdir -p results
+          FX="$GITHUB_WORKSPACE/lagfx/tests/fixtures/metal-ref/a17pro-ipados27.3"
+          B="$GITHUB_WORKSPACE/lagfx/build/tests"
+          REF=""; [ -d air-ref ] && REF="$GITHUB_WORKSPACE/air-ref"
+          echo "==== airpath (columns S / H / HA / R); LAGFX_AIRREF_DIR='$REF' ===="
+          LAGFX_AIRREF_DIR="$REF" LAGFX_AIRPATH_TABLE_FILE="$GITHUB_WORKSPACE/results/airpath-table.psv" LAGFX_LOG_FILE="$GITHUB_WORKSPACE/results/lagfx-airpath.log" \
+            "$B/metal-ref-airpath-lavapipe" "$FX" 2>&1 | tee results/airpath.log
+          echo "airpath exit: ${PIPESTATUS[0]}" | tee -a results/airpath.log
+          echo "$(grep -c '^TABLE|' results/airpath.log) table rows"
+          sfail=0
+          for t in blend fbfetch sampling views clearls ringcover; do
+            echo "==== column S (SPIR-V stand-ins, existing test metal-ref-$t) ===="
+            "$B/metal-ref-$t-lavapipe" "$FX" 2>&1 | tee "results/s-$t.log" | grep -E "^CATEGORY|^PASS|^FAIL|^SKIP"
+            src=${PIPESTATUS[0]}; echo "metal-ref-$t exit: $src"
+            if [ "$src" != 0 ] && [ "$src" != 77 ]; then echo "::error::the stand-in test metal-ref-$t failed (exit $src)"; sfail=1; fi
+          done
+          echo "==== sensitivity: the mutation run must FAIL, and every R row it ran must differ ===="
+          LAGFX_TEST_MUTATION=1 LAGFX_AIRREF_DIR="$REF" "$B/metal-ref-airpath-lavapipe" "$FX" > results/airpath-mutation.log 2>&1; mrc=$?
+          echo "mutation exit: $mrc (expected 1)"; grep -E "^TABLE\|R\|t(4loadstore|1blend|5fbfetch)\|" results/airpath-mutation.log | awk -F'|' '{c[$5]++} END {for (k in c) print "  mutation R rows " k ": " c[k]}'
+          if [ "$mrc" = 0 ]; then echo "::error::the mutation run passed: the comparison is not sensitive"; exit 1; fi
+          if [ -n "$REF" ] && grep -qE "^TABLE\|R\|t4loadstore\|.*\|SAME\|" results/airpath-mutation.log; then echo "::error::mutation run: an R row of t4loadstore still matches Apple"; exit 1; fi
+          { echo '### AIR compare (Linux job)'; echo '```'; grep -E "^TABLE-SUMMARY|^tier R:|^PASS|^FAIL" results/airpath.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$sfail" = 0 ] && grep -q "^PASS metal-ref-airpath-lavapipe" results/airpath.log
+      - name: Upload the results (table, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: air-compare-results
+          path: results
+          if-no-files-found: warn

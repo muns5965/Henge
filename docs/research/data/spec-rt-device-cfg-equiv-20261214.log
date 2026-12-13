@@ -1,0 +1,263 @@
+INFO c1: module 8568 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.00195312, worst differing-pixel count 2275 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c1: not pixel-identical to the original
+CFG c1 0000000000000000000000000000ff000000000000000000000000000000ff0000001f0000000100010000000000000000000000
+INFO c2: module 8568 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.00195312, worst differing-pixel count 2275 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c2: not pixel-identical to the original
+CFG c2 0000000000000000000000000000ff000000000000000000000000000000ff0000001f0000000100010000010000000000000000
+INFO c3: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c3 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000000000
+INFO c4: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c4 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000000100
+INFO c5: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c5 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000000843
+INFO c6: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c6 0000000000000000000000000000ff000000000000000000000000000000ff00010d03000000010001000001000000000000803f
+INFO c7: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c7 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000108544
+INFO c8: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c8 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000203944
+INFO c9: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c9 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000203a44
+INFO c10: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c10 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000203c44
+INFO c11: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c11 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000203e44
+INFO c12: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c12 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000204044
+INFO c13: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c13 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000204644
+INFO c14: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c14 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000204744
+INFO c15: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c15 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000204844
+INFO c16: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c16 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000204b44
+INFO c17: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c17 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000205544
+INFO c18: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c18 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000205644
+INFO c19: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c19 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000205f44
+INFO c20: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c20 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000206144
+INFO c21: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c21 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000206244
+INFO c22: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c22 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000206f44
+INFO c23: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c23 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000207044
+INFO c24: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c24 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000207744
+INFO c25: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c25 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000207944
+INFO c26: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c26 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000308644
+INFO c27: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c27 0000000000000000000000000000ff000000000000000000000000000000ff00010d0300000001000100000100000000003c003c
+INFO c28: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c28 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000603144
+INFO c29: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c29 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000603b44
+INFO c30: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c30 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000603f44
+INFO c31: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c31 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000604044
+INFO c32: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c32 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000604844
+INFO c33: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c33 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000606044
+INFO c34: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c34 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000606c44
+INFO c35: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c35 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000606f44
+INFO c36: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c36 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000607244
+INFO c37: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c37 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000607344
+INFO c38: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c38 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000607544
+INFO c39: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c39 0000000000000000000000000000ff000000000000000000000000000000ff00010d03000000010001000001000000000067873b
+INFO c40: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c40 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000807044
+INFO c41: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c41 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a03a44
+INFO c42: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c42 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a03b44
+INFO c43: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c43 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a03d44
+INFO c44: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c44 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a03e44
+INFO c45: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c45 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a03f44
+INFO c46: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c46 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a04044
+INFO c47: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c47 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a04344
+INFO c48: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c48 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a04544
+INFO c49: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c49 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a04944
+INFO c50: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c50 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a05644
+INFO c51: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c51 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a06e44
+INFO c52: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c52 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a07244
+INFO c53: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c53 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a07344
+INFO c54: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c54 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a07544
+INFO c55: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c55 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000a07744
+INFO c56: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c56 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000b08344
+INFO c57: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c57 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000c02c44
+INFO c58: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c58 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000c0fb43
+INFO c59: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c59 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e03544
+INFO c60: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c60 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e03a44
+INFO c61: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c61 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e03c44
+INFO c62: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c62 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e03e44
+INFO c63: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c63 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e04444
+INFO c64: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c64 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e04544
+INFO c65: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c65 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e04744
+INFO c66: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c66 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e05344
+INFO c67: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c67 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e05444
+INFO c68: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c68 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e05544
+INFO c69: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c69 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e05944
+INFO c70: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c70 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e05a44
+INFO c71: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c71 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e06044
+INFO c72: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c72 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e06144
+INFO c73: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c73 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e06644
+INFO c74: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c74 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e06c44
+INFO c75: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c75 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e06f44
+INFO c76: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c76 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e07044
+INFO c77: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c77 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e07544
+INFO c78: module 7672 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c78 0000000000000000000000000000ff000000000000000000000000000000ff00010d030000000100010000010000000000e07b44
+INFO c79: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c79: not pixel-identical to the original
+CFG c79 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000000000
+INFO c80: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c80: not pixel-identical to the original
+CFG c80 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000000600
+INFO c81: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c81: not pixel-identical to the original
+CFG c81 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000000800
+INFO c82: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c82: not pixel-identical to the original
+CFG c82 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000203e44
+INFO c83: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c83: not pixel-identical to the original
+CFG c83 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000205744
+INFO c84: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c84: not pixel-identical to the original
+CFG c84 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000207344
+INFO c85: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c85: not pixel-identical to the original
+CFG c85 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000207444
+INFO c86: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c86: not pixel-identical to the original
+CFG c86 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000207744
+INFO c87: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c87: not pixel-identical to the original
+CFG c87 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000407c44
+INFO c88: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c88: not pixel-identical to the original
+CFG c88 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000604644
+INFO c89: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c89: not pixel-identical to the original
+CFG c89 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000604844
+INFO c90: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c90: not pixel-identical to the original
+CFG c90 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000604b44
+INFO c91: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c91: not pixel-identical to the original
+CFG c91 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000607244
+INFO c92: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c92: not pixel-identical to the original
+CFG c92 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000607544
+INFO c93: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c93: not pixel-identical to the original
+CFG c93 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000a03d44
+INFO c94: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c94: not pixel-identical to the original
+CFG c94 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000a04244
+INFO c95: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c95: not pixel-identical to the original
+CFG c95 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000a04544
+INFO c96: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c96: not pixel-identical to the original
+CFG c96 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000a06444
+INFO c97: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c97: not pixel-identical to the original
+CFG c97 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000a07144
+INFO c98: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c98: not pixel-identical to the original
+CFG c98 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000b08144
+INFO c99: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c99: not pixel-identical to the original
+CFG c99 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000e03244
+INFO c100: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c100: not pixel-identical to the original
+CFG c100 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000e07644
+INFO c101: module 6872 bytes (original 286428), 18 pair comparisons (seed x attachment): 9 bit-identical, 9 differ; worst max-abs-diff 0.000488281, worst differing-pixel count 2060 of 4096; draw failures 0; non-trivial: 9 comparisons, 0 bit-identical
+FAIL c101: not pixel-identical to the original
+CFG c101 0000000000000000000000000000ff000000000000000000000000000000ff00010d3b0000000000010000010000000000e07744
+INFO c102: module 10020 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c102 0000000000000000000000000101ff000000000000000000000000000000ff000001030001000100000000000000000000000000
+INFO c103: module 10556 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c103 0000000000000000000000000101ff000000000000000000000000000000ff000001030001000100000000010000000000000000
+INFO c104: module 9220 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 2 comparisons, 2 bit-identical
+CFG c104 0000000000000000000000000101ff000000000000000000000000000000ff0000013b0001000000000000000000000000000000
+INFO c105: module 9352 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c105 0000000000000000000000000101ff000000000000000000000000000000ff00000b3b0001000000010000000000000000000000
+INFO c106: module 11124 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 2 comparisons, 2 bit-identical
+CFG c106 0000000000000000000000000101ff000000000000000000000000000000ff000018030001000100000000000000000000000000
+INFO c107: module 11628 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 2 comparisons, 2 bit-identical
+CFG c107 0000000000000000000000000101ff000000000000000000000000000000ff000018030001000100000000010000000000000000
+INFO c108: module 48012 bytes (original 286428), 18 pair comparisons (seed x attachment): 13 bit-identical, 5 differ; worst max-abs-diff 0.00390625, worst differing-pixel count 4061 of 4096; draw failures 0; non-trivial: 9 comparisons, 4 bit-identical
+FAIL c108: not pixel-identical to the original
+CFG c108 0000000005010600000003000101ff000000000000000000000000000000ff000001030001000100000000000000000000000000
+INFO c109: module 48484 bytes (original 286428), 18 pair comparisons (seed x attachment): 13 bit-identical, 5 differ; worst max-abs-diff 0.00390625, worst differing-pixel count 4061 of 4096; draw failures 0; non-trivial: 8 comparisons, 3 bit-identical
+FAIL c109: not pixel-identical to the original
+CFG c109 0000000005010600000003000101ff000000000000000000000000000000ff000001030001000100000000010000000000000000
+INFO c110: module 48828 bytes (original 286428), 18 pair comparisons (seed x attachment): 13 bit-identical, 5 differ; worst max-abs-diff 0.00195312, worst differing-pixel count 2077 of 4096; draw failures 0; non-trivial: 9 comparisons, 4 bit-identical
+FAIL c110: not pixel-identical to the original
+CFG c110 0000000005010600000003000101ff000000000000000000000000000000ff000003390001000100010000010000000000000000
+INFO c111: module 10208 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 0 comparisons, 0 bit-identical
+CFG c111 0005000000000000000000000101ff000000000000000000000000000000ff0000013b0001000000000000010000000000000000
+INFO c112: module 10004 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 2 comparisons, 2 bit-identical
+CFG c112 0100000000000000000000000101ff000000000000000000000000000000ff0000013b0001000000000000010000000000000000
+INFO c113: module 12964 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 0 comparisons, 0 bit-identical
+CFG c113 0b00000000000000000000000001ff000000000000000000000000000101ff00000f3b0002000100000000000000000000000000
+INFO c114: module 13976 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 0 comparisons, 0 bit-identical
+CFG c114 0b00000000000000000000000001ff000000000000000000000000000101ff00000f3b0002000100000000010000000000000000
+INFO c115: module 10160 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c115 1500000000000000000000000101ff000000000000000000000000000000ff0000030c0001000100010000000000000000000000
+INFO c116: module 9988 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c116 2600000000000000000000000000ff000000000000000000000000000000ff0000123b0001000100000000010000000000000000
+INFO c117: module 9276 bytes (original 286428), 18 pair comparisons (seed x attachment): 18 bit-identical, 0 differ; worst max-abs-diff 0, worst differing-pixel count 0 of 4096; draw failures 0; non-trivial: 9 comparisons, 9 bit-identical
+CFG c117 2600000000000000000000000000ff000000000000000000000000000000ff0000443b0001000100000000000000000000000000
+DONE bad=1

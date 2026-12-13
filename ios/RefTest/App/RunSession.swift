@@ -35,4 +35,20 @@ enum RunSession {
         do { try data.write(to: url, options: .atomic) } catch { return Outcome(log: log + "ZIP write failed: \(error)\n", zipURL: nil) }
         return Outcome(log: log + "results: \(name) (\(data.count) bytes, \(files.count) files)\n", zipURL: url)
     }
+
+    /// Stage 3 (Stage3/*.swift): the Apple-GPU reference batch. Results ZIP: stage3/manifest.json, capability.json, hashes.txt, summary.txt and one raw .bin per case.
+    static func runStage3() -> Outcome {
+        let r = S3Harness.runAll()
+        var log = r.log
+        if r.files.isEmpty { return Outcome(log: log, zipURL: nil) }
+        let z = S3Zip.make(r.files)
+        if !z.refused.isEmpty { log += "ZIP: refused names \(z.refused)\n" }
+        guard let data = z.data else { return Outcome(log: log + "ZIP: could not be built\n", zipURL: nil) }
+        let name = "henge-reftest3-\(Int(Date().timeIntervalSince1970)).zip"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do { try data.write(to: url, options: .atomic) } catch { return Outcome(log: log + "ZIP write failed: \(error)\n", zipURL: nil) }
+        if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first { try? data.write(to: docs.appendingPathComponent(name), options: .atomic) }   // also visible in the Files app
+        let warn = data.count > 300_000 ? " WARNING: over 300 KB" : ""
+        return Outcome(log: log + "results: \(name) (\(data.count) bytes, \(r.files.count) files)\(warn)\n", zipURL: url)
+    }
 }

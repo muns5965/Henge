@@ -284,6 +284,27 @@ int rt_zipw_add(rt_zipw_t *w, const char *name, const void *data, size_t n) {
     memcpy(c + 46, name, nl); w->cn += 46 + nl; w->cnt++;
     return 0;
 }
+/* Same as rt_zipw_add but the entry is raw-deflated (level 9; used by stage 3, whose manifest and rasters compress well). Added after stage 2: rt_zipw_add is unchanged. */
+int rt_zipw_add_deflated(rt_zipw_t *w, const char *name, const void *data, size_t n) {
+    size_t nl = strlen(name);
+    if (!nl || nl > 240 || name[0] == '/' || strstr(name, "..") || n > 0x7fffffffu || w->cnt >= 65000 || w->n + n > 0x7fffffffu) return -1;
+    for (size_t i = 0; i < nl; i++) { char c = name[i]; if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '/')) return -1; }
+    uint32_t crc = (uint32_t)crc32(0, data, (uInt)n), off = (uint32_t)w->n;
+    z_stream zs; memset(&zs, 0, sizeof zs);
+    if (deflateInit2(&zs, 9, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK) return -2;
+    size_t bound = (size_t)deflateBound(&zs, (uLong)n) + 16;
+    if (grow(&w->d, &w->cap, w->n + 30 + nl + bound) || grow(&w->cd, &w->ccap, w->cn + 46 + nl)) { deflateEnd(&zs); return -2; }
+    uint8_t *h = w->d + w->n; memset(h, 0, 30);
+    zs.next_in = (Bytef *)(uintptr_t)(n ? data : (const void *)h); zs.avail_in = (uInt)n; zs.next_out = h + 30 + nl; zs.avail_out = (uInt)bound;
+    if (deflate(&zs, Z_FINISH) != Z_STREAM_END) { deflateEnd(&zs); return -2; }
+    uint32_t cl = (uint32_t)zs.total_out; deflateEnd(&zs);
+    w32(h, 0x04034b50u); w16(h + 4, 20); w16(h + 6, 0x0800); w16(h + 8, 8); w32(h + 14, crc); w32(h + 18, cl); w32(h + 22, (uint32_t)n); w16(h + 26, (uint16_t)nl);
+    memcpy(h + 30, name, nl); w->n += 30 + nl + cl;   /* the compressed bytes were already written right behind the name */
+    uint8_t *c = w->cd + w->cn; memset(c, 0, 46);
+    w32(c, 0x02014b50u); w16(c + 4, 20); w16(c + 6, 20); w16(c + 8, 0x0800); w16(c + 10, 8); w32(c + 16, crc); w32(c + 20, cl); w32(c + 24, (uint32_t)n); w16(c + 28, (uint16_t)nl); w32(c + 42, off);
+    memcpy(c + 46, name, nl); w->cn += 46 + nl; w->cnt++;
+    return 0;
+}
 int rt_zipw_finish(rt_zipw_t *w, uint8_t **out, size_t *on) {
     if (grow(&w->d, &w->cap, w->n + w->cn + 22)) return -2;
     uint32_t cdoff = (uint32_t)w->n;

@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var imported: FailureImport? = nil
     @State private var showPicker = false
     @State private var zipURL: URL? = nil
+    @State private var zip3URL: URL? = nil
 
     var body: some View {
         NavigationStack {
@@ -43,6 +44,10 @@ struct ContentView: View {
                     if let imp = imported { Text("\(imp.sourceName): 번들 \(imp.bundles.count)개, segdump \(imp.segdumpCount)개").font(.caption) }
                     Button("Metal로 실행 (고정 셰이더 목록 + 번들)") { runStage2() }.disabled(running)
                     if let u = zipURL { ShareLink(item: u) { Label("결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
+                }
+                Section("Metal 3단계 (Apple GPU 참조값 수집)") {
+                    Button("3단계 실행 (블렌드·샘플링·로드/스토어·커버리지·프레임버퍼 페치)") { runStage3() }.disabled(running)
+                    if let u = zip3URL { ShareLink(item: u) { Label("3단계 결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
                 }
                 Section("결과") {
                     Text(log).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
@@ -102,6 +107,16 @@ struct ContentView: View {
             let o = RunSession.run(imp: imp)
             append(o.log)
             DispatchQueue.main.async { zipURL = o.zipURL; running = false }
+        }
+    }
+
+    func runStage3() {
+        running = true
+        append("\n=== Metal 3단계 (참조 배치) · \(Date().formatted(date: .omitted, time: .standard))\n")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let o = RunSession.runStage3()
+            append(o.log)
+            DispatchQueue.main.async { zip3URL = o.zipURL; running = false }
         }
     }
 }

@@ -1064,7 +1064,8 @@ public class G7ExecActivity extends Activity {
             String m; boolean good = false;
             try {
                 final java.io.File priv = privDir.getCanonicalFile();
-                G7DiagClone.Outcome o = G7DiagClone.make(from, src -> G7Clone.cloneFromClone(src, G7ProbeLauncher.readEcid(priv), priv, runnerSt(), EXTENTS, SIZER, privDir::getUsableSpace, () -> cloneCancel, pg));
+                G7DiagClone.Outcome o = G7DiagClone.make(from, src -> G7Clone.cloneFromClone(src, G7ProbeLauncher.readEcid(priv), priv, runnerSt(), EXTENTS, SIZER, privDir::getUsableSpace, () -> cloneCancel, pg),
+                        copy -> { G7RecoveryExp.Outcome ro = G7RecoveryExp.applyToClone(copy, G7DiagClone.LEVEL_V1); return new G7DiagClone.Outcome(ro.ok, ro.message, copy, ro.lines); });
                 m = o.message + "\n" + android.text.TextUtils.join("\n", o.lines); good = o.ok;
             } catch (java.io.IOException | RuntimeException e) { m = "진단용 복제 중 예기치 못한 오류가 났습니다. 원본은 바뀌지 않았습니다."; }
             pg.finish(good, m);

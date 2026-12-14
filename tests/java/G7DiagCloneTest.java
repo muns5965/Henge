@@ -33,6 +33,7 @@ public class G7DiagCloneTest {
             return new G7Clone.Result(true, "ok", d);
         };
     }
+    static final G7DiagClone.Applier APPLY = copy -> { G7RecoveryExp.Outcome ro = G7RecoveryExp.applyToClone(copy, G7DiagClone.LEVEL_V1); return new G7DiagClone.Outcome(ro.ok, ro.message, copy, ro.lines); };
     static void rmrf(File f) { File[] k = f.listFiles(); if (k != null) for (File c : k) rmrf(c); f.delete(); }
 
     public static void main(String[] args) throws Exception {
@@ -46,7 +47,7 @@ public class G7DiagCloneTest {
             Path t1 = Files.createDirectories(root.resolve("t1"));
             File src = mkSource(t1, "clone-001", aux, null);
             String fp0 = G7DiagClone.fingerprint(src);
-            G7DiagClone.Outcome o = G7DiagClone.make(src, copier(t1, false, false));
+            G7DiagClone.Outcome o = G7DiagClone.make(src, copier(t1, false, false), APPLY);
             check("flow ok: " + o.message, o.ok && o.dir != null && o.dir.getName().equals("clone-002"));
             check("copy has boot-args=-v serial=3", "-v serial=3".equals(G7RecoveryExpTest.val(Files.readAllBytes(new File(o.dir, "macos_aux.img").toPath()), "boot-args")));
             check("copy keeps boot-volume and auto-boot", "AAA:BBB:CCC".equals(G7RecoveryExpTest.val(Files.readAllBytes(new File(o.dir, "macos_aux.img").toPath()), "boot-volume")) && "true".equals(G7RecoveryExpTest.val(Files.readAllBytes(new File(o.dir, "macos_aux.img").toPath()), "auto-boot")));
@@ -57,13 +58,13 @@ public class G7DiagCloneTest {
             // 3. cloner failure: no copy, nothing changed
             Path t3 = Files.createDirectories(root.resolve("t3"));
             File s3 = mkSource(t3, "clone-001", aux, null); String f3 = G7DiagClone.fingerprint(s3);
-            G7DiagClone.Outcome o3 = G7DiagClone.make(s3, copier(t3, false, true));
+            G7DiagClone.Outcome o3 = G7DiagClone.make(s3, copier(t3, false, true), APPLY);
             check("cloner failure reported, source unchanged", !o3.ok && o3.message.contains("no space") && f3.equals(G7DiagClone.fingerprint(s3)));
 
             // 4. a shared write area (hard link of the disk) is refused BEFORE any boot setting is written
             Path t4 = Files.createDirectories(root.resolve("t4"));
             File s4 = mkSource(t4, "clone-001", aux, null);
-            G7DiagClone.Outcome o4 = G7DiagClone.make(s4, copier(t4, true, false));
+            G7DiagClone.Outcome o4 = G7DiagClone.make(s4, copier(t4, true, false), APPLY);
             check("hard-linked disk refused", !o4.ok && o4.message.contains("독립적이지 않아") && o4.message.contains("하드 링크"));
             check("refusal wrote no boot-args into the copy", G7RecoveryExpTest.val(Files.readAllBytes(new File(o4.dir, "macos_aux.img").toPath()), "boot-args") == null);
 
@@ -78,7 +79,7 @@ public class G7DiagCloneTest {
             check("fixture: V1 applied to a scratch copy", pre.ok && "-v serial=3".equals(G7DiagClone.bootArgsOf(withArgs)));
             // a source whose NVRAM already carries the wanted value: copy keeps it, nothing rewritten, still ok
             Files.copy(new File(withArgs, "macos_aux.img").toPath(), new File(s6, "macos_aux.img").toPath(), StandardCopyOption.REPLACE_EXISTING);
-            G7DiagClone.Outcome o6 = G7DiagClone.make(s6, copier(t6, false, false));
+            G7DiagClone.Outcome o6 = G7DiagClone.make(s6, copier(t6, false, false), APPLY);
             check("same boot-args already there: ok, not rewritten", o6.ok && o6.lines.toString().contains("다시 쓰지 않았습니다"));
 
             // 7. fingerprint tripwires

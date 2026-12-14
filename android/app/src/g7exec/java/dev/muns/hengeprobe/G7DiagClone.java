@@ -21,13 +21,15 @@ import java.util.List;
 public final class G7DiagClone {
     private G7DiagClone() {}
 
-    /** Level of G7RecoveryExp.LEVELS: V1 normal-boot diagnostics, boot-args=-v serial=3. */
+    /** Level of the recovery-exp level list: V1 normal-boot diagnostics, boot-args=-v serial=3. */
     public static final int LEVEL_V1 = 6;
     static final String WANT_ARGS = "-v serial=3";
     static final String[] MEMBERS = {"macos_disk.img", "macos_aux.img", "macos_aux.initial", "g7_state.txt"};
     static final int SAMPLES = 64, SAMPLE_BYTES = 64 * 1024;
 
     public interface Cloner { G7Clone.Result make(File source); }
+    /** Writes V1 into the COPY's NVRAM and reports. Supplied by the caller (the experiment dialog's owner, G7ExecActivity), so this class never calls the NVRAM editor itself. */
+    public interface Applier { Outcome apply(File copy); }
 
     public static final class Outcome {
         public final boolean ok; public final String message; public final File dir; public final List<String> lines;
@@ -92,7 +94,7 @@ public final class G7DiagClone {
         return null;
     }
 
-    public static Outcome make(File source, Cloner cloner) {
+    public static Outcome make(File source, Cloner cloner, Applier applier) {
         List<String> L = new ArrayList<>();
         try {
             String before = fingerprint(source);
@@ -106,7 +108,7 @@ public final class G7DiagClone {
             String had = bootArgsOf(copy);
             if (had != null && !had.trim().isEmpty() && !had.equals(WANT_ARGS)) return new Outcome(false, "복제본에 이미 다른 boot-args 가 있어 덮어쓰지 않았습니다(추가 병합은 하지 않음).", copy, L);
             if (!WANT_ARGS.equals(had)) {
-                G7RecoveryExp.Outcome o = G7RecoveryExp.applyToClone(copy, LEVEL_V1);
+                Outcome o = applier.apply(copy);
                 L.addAll(o.lines);
                 if (!o.ok) return new Outcome(false, "복제본에 V1을 적용하지 못했습니다: " + o.message, copy, L);
             } else L.add("복제본에 이미 같은 boot-args 가 있어 다시 쓰지 않았습니다");

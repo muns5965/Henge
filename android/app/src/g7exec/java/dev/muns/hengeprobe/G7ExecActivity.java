@@ -1214,6 +1214,8 @@ public class G7ExecActivity extends Activity {
         final CheckBox fb0c = shortBox("초기 프레임버퍼 관찰 (g7-fb0, 60초; 기본 꺼짐, F0 전용 실행에서만 켜고 J0/J1 시간 비교에서는 끔)"); fb0c.setChecked(false);   // default OFF, not remembered
         final CheckBox gd = shortBox("셰이더·파이프라인 저장");
         final boolean cdcWas = opts.getBoolean(KEY_REPLAY, false);   // default OFF; the last value used for a start
+        final CheckBox fdc = shortBox("최종 합성 draw 덤프 (LAGFX_ARM64_DUMP_FINAL=1, 기본 꺼짐, 기억 안 함: 화면 표면에 연결된 마지막 패스의 draw·버퍼 일부만 크기 제한으로 저장. GPU 실제 실행과 셰이더·파이프라인 저장도 필요)");
+        final CheckBox nac = shortBox("NaN 최초 발생 추적 (LAGFX_ARM64_NAN_ATTR=1, 기본 꺼짐, 기억 안 함: 관찰만 하며 값은 바꾸지 않음. GPU 실제 실행과 셰이더·파이프라인 저장도 필요)");
         final CheckBox cdc = shortBox("Render Replay 캡처 (LAGFX_ARM64_DUMP_DATA=1)"); cdc.setChecked(cdcWas);
         final TextView cdcState = new TextView(this); cdcState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         final int[] cdcFromChoices = { 0, 120, 250, 380 };   // capture window start (draw number): 0 = the library default, the first 256 draws; fixed choices only (no typed input)
@@ -1252,7 +1254,7 @@ public class G7ExecActivity extends Activity {
         box.addView(labelRow("디스크 I/O 방식 (VM 시작 때 정해짐; 1은 기기 검증 전 실험)", dvSp));
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
-        box.addView(aau); box.addView(dmm); box.addView(injFast); box.addView(injTap); box.addView(gnc); box.addView(f9c); box.addView(y541); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(ldc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(cdcState); box.addView(cdcFrom); box.addView(cdcPass); box.addView(cdcAsync); box.addView(dispMode);
+        box.addView(aau); box.addView(dmm); box.addView(injFast); box.addView(injTap); box.addView(gnc); box.addView(f9c); box.addView(y541); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(ldc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(mlc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(fdc); box.addView(nac); box.addView(cdcState); box.addView(cdcFrom); box.addView(cdcPass); box.addView(cdcAsync); box.addView(dispMode);
         box.addView(jrc);
         box.addView(sectionLabel("GPU 기능 프로필 (실험, 기본값, 기억 안 함)"));
         final android.widget.Spinner gpSp = new android.widget.Spinner(this); gpSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.GPU_PROFILE_LABEL)); gpSp.setSelection(0); box.addView(gpSp);
@@ -1266,7 +1268,7 @@ public class G7ExecActivity extends Activity {
         cdc.setOnCheckedChangeListener((b, c) -> cdcShow.run()); gx.setOnCheckedChangeListener((b, c) -> { gxShow.run(); cdcShow.run(); }); gd.setOnCheckedChangeListener((b, c) -> cdcShow.run()); cdcShow.run();
         regroupBootDialog(box, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd,
                 new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic, gnc},
-                new CheckBox[]{rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, nrc, ldc, f9c},
+                new CheckBox[]{rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, fdc, nac, nrc, ldc, f9c},
                 new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
                 new CheckBox[]{shc, nvc, nvp, dd, fcc},
                 new CheckBox[]{bec, bea});
@@ -1310,6 +1312,8 @@ public class G7ExecActivity extends Activity {
                     G7CloneBoot.vblExp = G7CloneBoot.VBL_EXP_CHOICES[Math.max(0, Math.min(G7CloneBoot.VBL_EXP_CHOICES.length - 1, vblSp.getSelectedItemPosition()))];
                     G7CloneBoot.displayEvents = de.isChecked();
                     G7CloneBoot.captureData = cdc.isChecked();
+                    G7CloneBoot.nanAttr = nac.isChecked() && gx.isChecked() && gd.isChecked();
+                    G7CloneBoot.captureFinal = fdc.isChecked() && gx.isChecked() && gd.isChecked();
                     int cdcFromVal = cdcFromChoices[Math.max(0, Math.min(cdcFromChoices.length - 1, cdcFrom.getSelectedItemPosition()))];
                     G7CloneBoot.captureDrawFrom = cdcFromVal;
                     G7CloneBoot.capturePassPreset = Math.max(0, Math.min(G7CloneBoot.CAPTURE_PASS_RANGES.length - 1, cdcPass.getSelectedItemPosition()));

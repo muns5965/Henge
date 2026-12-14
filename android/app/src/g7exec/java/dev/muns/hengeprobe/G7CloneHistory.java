@@ -137,7 +137,7 @@ public final class G7CloneHistory {
     static String briefLine(boolean cow, String baseName, String sourceState, String made, long allocated) {
         StringBuilder sb = new StringBuilder();
         if (cow) sb.append("COW · 기준 ").append(baseName == null ? "?" : baseName);
-        else sb.append(sourceState == null ? "복원 출처 미확인" : sourceState.equals("in_progress") ? "복원 미완료(복제 당시)" : "복원 완료");
+        else sb.append(sourceState == null ? "복원 출처 미확인" : sourceState.equals("in_progress") ? "복제 당시 원본: 복원 미완료(현재 상태 아님)" : "복제 당시 원본: 복원 완료");
         sb.append(" · 실제 ").append(allocated >= 0 ? G7Storage.fmt(allocated) : "측정 불가");
         sb.append(" · ").append(made == null ? "생성 시각 모름" : made);
         return sb.toString();

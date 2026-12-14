@@ -1487,14 +1487,15 @@ public class G7ExecActivity extends Activity {
         };
         // the presets are about screen / GPU diagnostics: they keep the user's guest-internet choice (only "기본값으로 되돌리기" turns it off)
         final Runnable presetReset = () -> { boolean net = gncRef.isChecked(); reset.run(); gncRef.setChecked(net); };
-        final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.HORIZONTAL);
+        final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.VERTICAL);
         final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
         final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
-        presets.addView(G7BootDialogUi.button(this, "일반 실행용", v -> { presetReset.run(); refresh.run(); }));
-        presets.addView(G7BootDialogUi.button(this, "경량(진단 끔)", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
-        presets.addView(G7BootDialogUi.button(this, "화면·입력 시험용", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
+        presets.addView(G7BootDialogUi.presetCard(this, presets, "일반 실행용", "기본값으로 되돌림(게스트 인터넷 선택은 유지): GPU 실행·Compute·USB 태블릿·그리기별 진단 켜짐, 실행 15분", v -> { presetReset.run(); refresh.run(); }));
+        presets.addView(G7BootDialogUi.presetCard(this, presets, "경량(진단 끔)", "일반 실행용과 같고 그리기별 진단만 꺼짐", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
+        presets.addView(G7BootDialogUi.presetCard(this, presets, "화면·입력 시험용", "일반 실행용 + 화면·입력 항목 켜짐, USB 모드 포트 탐침, 실행 5분", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
         // macOS install: the installer runs for hours, so no run-time limit; guest internet, GPU exec and Compute ON; every diagnostic / capture OFF. Vulkan driver, JIT size, RAM, clone and USB mode are NOT touched (the user's choices).
-        presets.addView(G7BootDialogUi.button(this, "macOS 설치용", v -> {
+        // former label "macOS 설치용" (renamed on the card: it only sets option values, it never installs or restores anything; the values below are unchanged)
+        presets.addView(G7BootDialogUi.presetCard(this, presets, "장시간 실행(제한 없음·게스트 인터넷 켜짐)", "설치·복원을 시작하지 않음. USB 태블릿·Compute·게스트 인터넷·GPU 실행 켜짐, 그리기별 진단 꺼짐, 실행 시간 제한 없음. 드라이버·JIT·RAM·복제본·USB 모드는 그대로", v -> {
             for (CheckBox c : all) c.setChecked(false);
             screen[4].setChecked(true); gpu[4].setChecked(true); gncRef.setChecked(true);   // utc (USB tablet), cpc (Compute), gnc (guest internet)
             dd.setChecked(false); gx.setChecked(true);
@@ -1508,9 +1509,12 @@ public class G7ExecActivity extends Activity {
             if (optFpsSp != null) optFpsSp.setSelection(0);   // 10 fps publish rate (the pump only: it does not limit guest CPU, GPU execution or write-back)
             refresh.run();
         }));
-        presets.addView(G7BootDialogUi.button(this, "GPU 진단용", v -> { presetReset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
-        final android.widget.HorizontalScrollView ps = new android.widget.HorizontalScrollView(this); ps.addView(presets);
+        presets.addView(G7BootDialogUi.presetCard(this, presets, "GPU 진단용", "일반 실행용 + GPU 진단·셰이더 로그 켜짐, 개발자 모드 켜짐", v -> { presetReset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
+        final LinearLayout ps = new LinearLayout(this); ps.setOrientation(LinearLayout.VERTICAL);
+        { TextView pl = new TextView(this); pl.setText("프리셋 (아래 설정값만 바꿉니다. 복원·디스크 초기화·복제본 선택·부팅 모드는 바뀌지 않습니다)"); pl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); pl.setTextColor(0xFF555555); ps.addView(pl); }
+        ps.addView(presets);
         final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });
+        resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); resetBtn.setMinHeight(0); resetBtn.setMinimumHeight(0);
         dev.setOnClickListener(v -> refresh.run());
         box.addView(sumTop); box.addView(ps); box.addView(resetBtn); box.addView(dev);
         box.addView(sectionLabel("기본 실행 설정")); box.addView(top);

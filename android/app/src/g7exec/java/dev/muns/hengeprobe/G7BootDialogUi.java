@@ -82,5 +82,25 @@ final class G7BootDialogUi {
         Button b = new Button(c); b.setText(text); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); b.setAllCaps(false); b.setOnClickListener(l); return b;
     }
 
+    /** A preset as a card: name + one line saying which values it changes; the last one pressed is highlighted. Pressing only runs the listener (it sets option values; it never starts anything). */
+    static LinearLayout presetCard(Context c, final LinearLayout group, String name, String desc, final View.OnClickListener l) {
+        final LinearLayout card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL);
+        int p = (int) (8 * c.getResources().getDisplayMetrics().density);
+        card.setPadding(p, p, p, p); card.setClickable(true);
+        final TextView t = new TextView(c); t.setText(name); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); t.setTypeface(null, Typeface.BOLD); t.setTextColor(0xFF222222);
+        final TextView d = new TextView(c); d.setText(desc); d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); d.setTextColor(0xFF555555);
+        card.addView(t); card.addView(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); lp.bottomMargin = p / 2; card.setLayoutParams(lp);
+        card.setBackgroundColor(0x11000000);
+        card.setMinimumHeight((int) (48 * c.getResources().getDisplayMetrics().density));
+        card.setOnClickListener(v -> {
+            for (int i = 0; i < group.getChildCount(); i++) { View ch = group.getChildAt(i); ch.setBackgroundColor(0x11000000); }
+            card.setBackgroundColor(TINT | 0x44000000);
+            t.setText("● " + name);
+            l.onClick(v);
+        });
+        return card;
+    }
+
     static String stateText(CheckBox cb) { return cb.getText().toString(); }
 }

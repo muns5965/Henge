@@ -3923,3 +3923,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Henge FP16→8비트(모드 0, Android): v≤0·NaN→0, v≥1(429.5·+Inf 포함)→255, 알파는 항상 255. 429.5 단독 채널은 해당 채널 255(흰색은 3채널 모두일 때), 전 채널 NaN은 불투명 검정. Java 쪽 변환은 읽지 않음. 시험 tests/test_half_semantics.c.
 - 게스트 로그 경로 문서 docs/research/guest-log-access.md: 시험 단계는 Setup Assistant가 아니라 Recovery 설치기. 진단 복제본은 'normal' 선택 시 Recovery 단계를 유지하지 않음. 모두 기기 확인 필요.
 - lagfx 호스트 전체 Ok 391 / Fail 0.
+
+## 543 — 설치 단계 판별 재검토 (정정: Recovery 설치기 단정 취소)
+- 원장 542의 "관찰 단계는 Recovery 설치기이며 Setup Assistant가 아님"은 단정이 아니라 한 에이전트의 판단이다. 상충하는 기존 기록이 있다: (a) 이 원장의 이전 항목은 한 실행에서 "Setup Assistant '시작' 화면(다국어 문구+버튼)"이 그려졌다고 적었고, 516에서는 swap 485에 "hello", 이후 중국어 인사말이 그려진 것으로 적혀 있다(플래너 분석, 원본 파일은 개발 측에 없음). (b) 510의 "라이선스 계약을 사용할 수 없음" 화면은 단일 사진이며 어느 실행인지 연결되지 않았다. 두 화면이 같은 실행·같은 단계인지 근거가 없다.
+- 따라서 현재 분류: 어느 단계(Recovery 설치기 / 복원 후 Setup Assistant)에서 막히는지 **미확정**. "hello"가 Setup Assistant인지 Recovery 쪽 화면인지도 이 저장소 자료로는 확정할 수 없다(기기 확인 필요).
+- 판별에 필요한 것(기기 실행): 부팅 변수와 `g7-boot-fb` 단계 cmdline(`-rootdmg-ramdisk` 유무), `g7-serial` 요약, 사진/프레임이 어느 실행의 것인지 대응, 설치기 첫 재부팅 여부(458: 미증명). 진단 복제본은 일반 부팅 선택 시 Recovery 변수를 지우므로, 단계를 고른 뒤 사용해야 한다. clone-001과 원본 NVRAM은 변경하지 않는다.

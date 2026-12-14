@@ -1271,7 +1271,8 @@ public class G7ExecActivity extends Activity {
                 new CheckBox[]{rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, fdc, nac, nrc, ldc, f9c},
                 new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
                 new CheckBox[]{shc, nvc, nvp, dd, fcc},
-                new CheckBox[]{bec, bea});
+                new CheckBox[]{bec, bea},
+                new CheckBox[]{aau, dmm, injFast, injTap});
         box.addView(sectionLabel("동의")); box.addView(ok);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);   // the dialog's own buttons stay at the bottom; only the options scroll
         final boolean recFlow = recoveryBootFlow; recoveryBootFlow = false;
@@ -1353,7 +1354,16 @@ public class G7ExecActivity extends Activity {
                 }).create();
         wireHelp(dlg);
         dlg.show();
+        fitFullScreen(dlg);
         if (recFlow) dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick();   // one flow: the Recovery dialog already chose the clone and said what is written; the boot dialog's remembered options apply and it starts
+    }
+
+    /** The boot dialog uses the whole window (portrait, landscape, split screen): the options scroll in the middle and the dialog's own buttons (cancel / help / start) stay in the bar at the bottom, always visible. Layout only. */
+    private static void fitFullScreen(AlertDialog dlg) {
+        android.view.Window w = dlg.getWindow();
+        if (w == null) return;
+        w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+        w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
     /** Applies the boot-mode choice made in the boot dialog (0 normal / 1 Recovery / 2 NVRAM as is / 3 cancel), then starts. Backup first; any failure shows the reason and does NOT start. Normal clears Recovery variables only when present. */
@@ -1425,13 +1435,17 @@ public class G7ExecActivity extends Activity {
     private void regroupBootDialog(final LinearLayout box, final android.widget.Spinner cloneSp, final android.widget.Spinner usbSp, final android.widget.Spinner bmSp, final android.widget.Spinner limSp,
                                    final android.widget.Spinner jitSp, final android.widget.Spinner tub, final android.widget.Spinner vblSp, final android.widget.Spinner jpkSp,
                                    final android.widget.RadioGroup gw, final CheckBox gx, final CheckBox dd,
-                                   CheckBox[] screen, CheckBox[] gpu, CheckBox[] perf, CheckBox[] log, CheckBox[] export) {
+                                   CheckBox[] screen, CheckBox[] gpu, CheckBox[] perf, CheckBox[] log, CheckBox[] export, CheckBox[] devBoxes) {
         final CheckBox gncRef = screen[screen.length - 1];   // gnc (guest internet), the last entry of the always-visible screen group
         final G7BootDialogUi.Group gScreen = new G7BootDialogUi.Group(this, "화면·입력", true, false);
         final G7BootDialogUi.Group gGpu = new G7BootDialogUi.Group(this, "GPU 고급", false, true);
         final G7BootDialogUi.Group gPerf = new G7BootDialogUi.Group(this, "성능 실험", false, true);
         final G7BootDialogUi.Group gLog = new G7BootDialogUi.Group(this, "로그·진단", false, true);
         final G7BootDialogUi.Group gExp = new G7BootDialogUi.Group(this, "부팅 환경 내보내기", false, false);
+        // the run-time tuning rows (JIT size, screen rate, vCPU, log level, write-back range / audit, device lock, disk I/O, screen write-back) and the four experimental toggles that used to sit open under the basic settings: one folded group, header always visible
+        final G7BootDialogUi.Group gDev = new G7BootDialogUi.Group(this, "속도·로그·되쓰기 등 개발자 설정", false, false);
+        final java.util.ArrayList<View> devFields = new java.util.ArrayList<>(java.util.Arrays.asList(jitSp, optFpsSp, optCpuSp, optLogSp, optWbdSp, optWaSp, optLnSp, optDvSp, gw));
+        for (CheckBox c : devBoxes) gDev.boxes.add(c);
         final java.util.IdentityHashMap<View, G7BootDialogUi.Group> gm = new java.util.IdentityHashMap<>();
         final G7BootDialogUi.Group[] gs = {gScreen, gGpu, gPerf, gLog, gExp};
         final CheckBox[][] sets = {screen, gpu, perf, log, export};
@@ -1447,6 +1461,8 @@ public class G7ExecActivity extends Activity {
             if (v instanceof CheckBox && gm.containsKey(v)) {
                 seenGrouped = true; last = gm.get(v);
                 last.body.addView(G7BootDialogUi.optionRow(this, (CheckBox) v));
+            } else if (!seenGrouped && isDevField(v, devFields, devBoxes)) {
+                gDev.body.addView(v);
             } else if (!seenGrouped) {
                 top.addView(v);
             } else if (v instanceof TextView && "Vulkan 드라이버".contentEquals(((TextView) v).getText())) {
@@ -1461,6 +1477,10 @@ public class G7ExecActivity extends Activity {
                 top.addView(v);
             }
         }
+        { boolean nonDefault = gw.getCheckedRadioButtonId() != 3001 || jitSp.getSelectedItemPosition() != jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT);
+          for (android.widget.Spinner q : new android.widget.Spinner[]{optFpsSp, optCpuSp, optLogSp, optWbdSp, optWaSp, optLnSp, optDvSp}) if (q != null && q.getSelectedItemPosition() != 0) nonDefault = true;
+          for (CheckBox c : devBoxes) if (c.isChecked()) nonDefault = true;
+          gDev.open = nonDefault; gDev.refreshHeader(); }
         final TextView sumTop = new TextView(this); sumTop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); sumTop.setTypeface(null, android.graphics.Typeface.BOLD);
         final TextView sumApplied = new TextView(this); sumApplied.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); sumApplied.setBackgroundColor(0x14000000);
         final int pd = (int) (8 * getResources().getDisplayMetrics().density); sumApplied.setPadding(pd, pd, pd, pd);
@@ -1472,7 +1492,7 @@ public class G7ExecActivity extends Activity {
             boolean d = dev.isChecked();
             gGpu.header.setVisibility(d ? View.VISIBLE : View.GONE); gPerf.header.setVisibility(d ? View.VISIBLE : View.GONE); gLog.header.setVisibility(d ? View.VISIBLE : View.GONE);
             for (G7BootDialogUi.Group g : new G7BootDialogUi.Group[]{gGpu, gPerf, gLog}) { if (!d) g.body.setVisibility(View.GONE); else g.refreshHeader(); }
-            gScreen.refreshHeader(); gExp.refreshHeader();
+            gScreen.refreshHeader(); gExp.refreshHeader(); gDev.refreshHeader();
             int n = gx.isChecked() ? 1 : 0, hidden = 0; StringBuilder names = new StringBuilder(gx.isChecked() ? "GPU 실제 실행" : "");
             for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced && c != gpu[4]) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
             G7BootDialogUi.paint(gx);
@@ -1522,6 +1542,7 @@ public class G7ExecActivity extends Activity {
         dev.setOnClickListener(v -> refresh.run());
         box.addView(sumTop); box.addView(ps); box.addView(resetBtn); box.addView(dev);
         box.addView(sectionLabel("기본 실행 설정")); box.addView(top);
+        box.addView(gDev.header); box.addView(gDev.body);
         box.addView(gScreen.header); box.addView(gScreen.body);
         box.addView(vk);
         box.addView(gGpu.header); box.addView(gGpu.body); box.addView(gPerf.header); box.addView(gPerf.body); box.addView(gLog.header); box.addView(gLog.body);
@@ -1533,6 +1554,12 @@ public class G7ExecActivity extends Activity {
         box.post(tick[0]);
     }
 
+    /** A row of the run-time tuning group: a label row whose field is one of the given spinners / the write-back radio group, or one of the experimental check boxes. */
+    private static boolean isDevField(View v, java.util.List<View> fields, CheckBox[] boxes) {
+        if (v instanceof CheckBox) { for (CheckBox c : boxes) if (c == v) return true; return false; }
+        if (v instanceof LinearLayout && ((LinearLayout) v).getChildCount() == 2) { View f = ((LinearLayout) v).getChildAt(1); for (View x : fields) if (x == f) return true; }
+        return false;
+    }
     private CheckBox shortBox(String text) { CheckBox c = new CheckBox(this); c.setText(text); c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); return c; }
     private TextView sectionLabel(String text) { TextView t = new TextView(this); t.setText(text); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); t.setTypeface(null, android.graphics.Typeface.BOLD); t.setPadding(0, (int) (10 * getResources().getDisplayMetrics().density), 0, 0); return t; }
     private LinearLayout labelRow(String label, View field) {

@@ -3974,3 +3974,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - OpUndef 엄격 모드는 기본값으로 바꾸지 않는다(선택 기능 유지). air.get_read_sampler는 의미·부수 효과 확인 전에는 무동작 처리하지 않는다. LAGFX_LOG_UNLOWERED 유지.
 - 배정: Agent 1 = 분할 경로의 논리적 BaseInstance/BaseVertex 분리·step rate 요소 선택 정상 구현 조사 및 캡처·재생 base instance/vertex 바인딩. Agent 5b = atan2, mix, dot, acosh, asinh, atanh, front_facing, sample_id, get_read_sampler 의미, constexpr 샘플러 비기본값 시험, air2ir3 조건부 재사용. Agent 7(변이 시험이 충돌·타임아웃으로 통과하지 않도록 구조 개선, PrimitiveId 오래된 문서 정정, skip 6개 입력·도구 의존성 명시)은 빈 슬롯에 배정(동시 2개 한도).
 - 기기 결과: 0.2+b90edc2 로그 대기 중. 새 APK는 검증된 제품 변경이 쌓이면 통합 빌드.
+
+## 551 (2026-12-15) Agent 1·5b·7 결과 병합 (lagfx 7bdba4f)
+- 호스트 전체(lavapipe, Metal 정답 없음): Ok 408 / Expected Fail 32 / Fail 0 / Skipped 6. 기기·CI 검증 없음. APK 미빌드(현 기기 시험 APK 0.2+b90edc2).
+- FB-fetch 분할(Agent 1): 정점 버퍼 오프셋 재바인딩 방식. 정상 구현(호스트): step rate 2~4(InstanceIndex 미사용, base 0), BaseInstance 단독, 비인덱스 BaseVertex(VertexIndex 미사용), 2스트림 혼합. 임시 안전조치 유지: InstanceIndex+BaseInstance, step≥2+InstanceIndex, step≥2+base≠0(lavapipe supportsNonZeroFirstInstance=0이라 미실행), 비인덱스 BaseVertex+VertexIndex(시험 셰이더 없음). Metal 의미는 모두 INFER. 캡처·재생: render-replay가 base instance/vertex 바인딩 재생, 왕복 시험 9구성 통과(실제 게스트 base instance 캡처는 없음).
+- AIR(Agent 5b): atan2/asinh/acosh/atanh/mix/dot(fast_/precise_ 포함), front_facing, sample_id 호스트 정상 구현(lavapipe 한정). acosh x<1 NaN 보정은 임시 안전조치. mix는 FMix, Metal x+(y-x)*a와의 일치는 INFER. sample_mask 입력·constexpr 샘플러 border/compare 의미·함수 상수 평가는 미구현. get_read_sampler는 진단 완료(동작 불변; 제3자 모듈 근거 없음). air2ir3 코드 재사용 없음.
+- 시험 구조(Agent 7): 변이 시험이 지정한 메시지로 종료 코드 1일 때만 예상 실패, 충돌·타임아웃·다른 종료는 실패. gep MUTATION 3 SIGSEGV는 버퍼 초과 쓰기 때문이었고(원인은 추정) 64 KiB 보호 영역으로 수정. struct-return M2/M3 등은 약한 변이로 문서화. PrimitiveId 오래된 문서 정정. skip 6개의 입력·도구 의존성 문서화.
+- 핀: LAGFX_SHA=7bdba4f684c38f5b47c72899dc07a2040e8568b6. 새 APK는 보류.

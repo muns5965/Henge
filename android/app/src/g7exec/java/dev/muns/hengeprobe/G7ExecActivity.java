@@ -33,7 +33,7 @@ public class G7ExecActivity extends Activity {
     private TextView status, log, summary;
     private CheckBox consent, isoConsent, netConsent;
     private android.widget.ProgressBar cloneBar;
-    private Button start, cancel, refresh, share, copy, isolate, netStart, netStop, netShare, delSel, delAll, delCur, delClone, cloneBtn, cloneFromBtn, cbtn, directBtn, cbStop, cbShare, cbLagfx, cbFrame, cbCapture, auxBtn, cbCopy, cbDump;
+    private Button start, cancel, refresh, share, copy, isolate, netStart, netStop, netShare, delSel, delAll, delCur, delClone, cloneBtn, cloneFromBtn, diagCloneBtn, cbtn, directBtn, cbStop, cbShare, cbLagfx, cbFrame, cbCapture, auxBtn, cbCopy, cbDump;
     private File pendingExport;   // the ZIP the user is about to save with the system file picker
     private List<G7LogExport.Item> pendingLogItems; private boolean pendingLogZip; private String pendingLogName;   // a log export waiting for the save window (G7LogExport)
     private static final int REQ_SAVE_ZIP = 77, REQ_EXT_DRIVER = 78, REQ_SAVE_LOG = 79;
@@ -180,6 +180,8 @@ public class G7ExecActivity extends Activity {
         cloneBtn.setOnClickListener(v -> confirmClone());
         cloneFromBtn = new Button(this); cloneFromBtn.setText("기존 복제본 복사 (그 복제본은 읽기만)"); root.addView(cloneFromBtn);
         cloneFromBtn.setOnClickListener(v -> confirmCloneFrom());
+        diagCloneBtn = new Button(this); diagCloneBtn.setText("진단용 복제본 만들기 (복제본에만 부팅 로그 설정 · 원본 불변 확인)"); root.addView(diagCloneBtn);
+        diagCloneBtn.setOnClickListener(v -> confirmDiagClone());
         cowMakeBtn = new Button(this); cowMakeBtn.setText("저용량 복제본 만들기 (COW · 디스크 복사 없음)"); root.addView(cowMakeBtn);
         cowMakeBtn.setOnClickListener(v -> confirmCowMake());
         cowResetBtn = new Button(this); cowResetBtn.setText("저용량 복제본 초기화 (변경분 삭제 + AUX 복원)"); root.addView(cowResetBtn);
@@ -391,7 +393,7 @@ public class G7ExecActivity extends Activity {
             LinearLayout cloneCard = new LinearLayout(this); cloneCard.setOrientation(LinearLayout.VERTICAL);
             final float dpc = getResources().getDisplayMetrics().density; cloneCard.setPadding(0, (int) (8 * dpc), 0, (int) (8 * dpc));
             TextView cloneHead = new TextView(this); cloneHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); cloneHead.setText("3. 복제본 관리 (선택 사항 · 원본은 읽기만)"); cloneCard.addView(cloneHead);
-            View[] cloneViews = { cloneBtn, cowMakeBtn, cloneFromBtn };
+            View[] cloneViews = { cloneBtn, cowMakeBtn, cloneFromBtn, diagCloneBtn };
             cloneHint = new TextView(this); cloneHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); cloneCard.addView(cloneHint);
             for (View cv : cloneViews) { adv.removeView(cv); cloneCard.addView(cv); }
             TextView bootHead = new TextView(this); bootHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); bootHead.setText("4. macOS 실행"); cloneCard.addView(bootHead);
@@ -1036,6 +1038,39 @@ public class G7ExecActivity extends Activity {
                             .setPositiveButton("복제", (dd, ww) -> { cloneCancel = false; runCloneFrom(from); }).show();
                 })
                 .setNegativeButton("취소", null).show();
+    }
+
+    /** Diagnostic clone (default OFF: only this button starts it). Copy of a chosen clone; boot-args "-v serial=3" is written to the COPY only; the source is fingerprinted before and after (G7DiagClone). */
+    private void confirmDiagClone() {
+        final List<File> clones = G7CloneBoot.listValid(privDir);
+        if (clones.isEmpty()) { status.setText("진단용으로 복제할 검증된 복제본이 없습니다."); return; }
+        final String[] names = new String[clones.size()];
+        for (int i = 0; i < names.length; i++) names[i] = G7CloneHistory.label(getFilesDir(), privDir, clones.get(i));
+        new AlertDialog.Builder(this).setTitle("진단용으로 복제할 복제본 고르기")
+                .setItems(names, (d, which) -> {
+                    final File from = clones.get(which);
+                    new AlertDialog.Builder(this).setTitle(from.getName() + " 을(를) 진단용으로 복제")
+                            .setMessage(from.getName() + "의 지금 디스크·AUX 를 새 복제본으로 복사하고, 새 복제본의 부팅 설정에만 boot-args=-v serial=3 을 씁니다. " + from.getName() + "는 읽기만 하며, 끝난 뒤 원본이 그대로인지 확인합니다. 새 복제본에 다른 boot-args 가 이미 있으면 덮어쓰지 않습니다. 부팅 인자가 게스트에 실제로 전달됐는지는 부팅 로그(cmdline, g7-serial)로만 알 수 있습니다.")
+                            .setNegativeButton("취소", null)
+                            .setPositiveButton("진단용 복제", (dd, ww) -> { cloneCancel = false; runDiagClone(from); }).show();
+                })
+                .setNegativeButton("취소", null).show();
+    }
+
+    private void runDiagClone(final File from) {
+        setDeleteButtons(false); cloneBtn.setEnabled(false); cloneFromBtn.setEnabled(false); diagCloneBtn.setEnabled(false); cancel.setEnabled(true);
+        final G7CloneProgress pg = G7CloneProgress.begin(from.getName(), System.currentTimeMillis()); showCloneProgress();
+        new Thread(() -> {
+            String m; boolean good = false;
+            try {
+                final java.io.File priv = privDir.getCanonicalFile();
+                G7DiagClone.Outcome o = G7DiagClone.make(from, src -> G7Clone.cloneFromClone(src, G7ProbeLauncher.readEcid(priv), priv, runnerSt(), EXTENTS, SIZER, privDir::getUsableSpace, () -> cloneCancel, pg));
+                m = o.message + "\n" + android.text.TextUtils.join("\n", o.lines); good = o.ok;
+            } catch (java.io.IOException | RuntimeException e) { m = "진단용 복제 중 예기치 못한 오류가 났습니다. 원본은 바뀌지 않았습니다."; }
+            pg.finish(good, m);
+            final String msg = m;
+            runOnUiThread(() -> { refreshStorage(); showSummary(); setDeleteButtons(true); cloneBtn.setEnabled(true); cloneFromBtn.setEnabled(true); diagCloneBtn.setEnabled(true); cancel.setEnabled(false); status.setText(msg); });
+        }, "g7-diag-clone").start();
     }
 
     private void runCloneFrom(final File from) {
@@ -2775,7 +2810,7 @@ public class G7ExecActivity extends Activity {
         boolean idle = !live && !prepRunning && !G7CloneBoot.hasLive() && !G7CloneProgress.current().running;
         boolean doneOrig = pairCache == G7UiPolicy.PairAction.KEEP_DONE;
         int nClones = cloneCountCache, nCow = cowCountCache;
-        cloneBtn.setEnabled(idle && doneOrig); cowMakeBtn.setEnabled(idle && (doneOrig || nClones > 0)); cloneFromBtn.setEnabled(idle && nClones > 0);
+        cloneBtn.setEnabled(idle && doneOrig); cowMakeBtn.setEnabled(idle && (doneOrig || nClones > 0)); cloneFromBtn.setEnabled(idle && nClones > 0); diagCloneBtn.setEnabled(idle && nClones > 0);
         cbtn.setEnabled(idle && (nClones > 0 || nCow > 0)); directBtn.setEnabled(idle && doneOrig); recExpBtn.setEnabled(idle && nCow > 0);
         String hint = doneOrig ? "" : (nClones > 0 || nCow > 0) ? "설치가 끝난 원본이 없어 새 복제본 만들기와 원본 실행은 사용할 수 없습니다. 기존 복제본은 실행할 수 있습니다." : "macOS 설치가 끝나야 복제본을 만들거나 실행할 수 있습니다.";
         if (!hint.contentEquals(cloneHint.getText())) { cloneHint.setText(hint); cloneHint.setVisibility(hint.isEmpty() ? View.GONE : View.VISIBLE); }

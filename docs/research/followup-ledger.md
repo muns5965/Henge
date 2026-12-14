@@ -3952,3 +3952,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 미해결 차이: 함수 상수 평가기 없음(D1, 실제 게스트가 이미 특수화된 AIR를 보내는지 근거 없음), constexpr 샘플러 비교 함수 무시(D6)·border 비트 거부(D7), 지원하지 않는 AIR 호출을 OpUndef로 낮추는 설계(D15, 기본 변경 안 함), MSAA 내장 변수 미번역(D16).
 - Metal 기준 자료(재활용 가능): tests/fixtures/metal-ref/a17pro-ipados27.3(iPad16,1 / iPadOS 27.3, 266건, 비교 234/238 동일), Henge air-compile-compare 워크플로(macOS 27.0.1 / Xcode 27.1 컴파일 전용, run 49087856189), 실제 Apple AIR 고정 파일. 함수 상수·base_vertex·constexpr 비교/border·half 미분·XR 형식은 기존 Metal 기준 자료에 없음. GPU 없는 macOS 러너가 Metal 장치를 주는지는 근거 없음(INFER). air2ir3의 Linux NIR/llvmpipe 빌드는 build.sh가 /opt/homebrew를 고정하고 Mesa를 gitlab에서 받으며 이 환경은 LLVM 18이라 현재 상태로는 어려움(평가만 함).
 - Agent 2(NaN 추적+최종 덤프 동시): 36 swap·24 프레임 장면에서 FINAL+NAN 병용 덤프는 FINAL 단독과 바이트 단위로 동일, NaN 적중·카운터는 NAN 단독과 동일, 예산 각각 준수, OFF 시 표면 바이트·카운터 동일, 큐 제출 53·펜스 대기 53·idle 0이 네 모드에서 동일(복사는 같은 명령 버퍼 안에서 추가). RGBA32F, DUMP_DATA 병용, 비동기 캡처(180 swap 모두 기록)까지 시험. 결함: `fin_passes_seen`을 락 없이 증가시키던 경합(TSan 재현, 로그 문구에만 영향) → _Atomic로 수정, TSan 시험 추가. 비동기 작성기가 크게 지연되면 보류 슬롯이 하나라 FINAL 덤프가 no_match로 계수됨(설계). 호스트 비용(lavapipe, 소형 이미지, 상대값): 둘 다 켜면 약 x2.3–2.5. 1920x1080 RGBA16F의 비용과 실제 기기 비용은 측정하지 못함(NAN은 float 패스당 최대 64 MiB 복사).
+
+## 548 — 통합 APK 0.2+b90edc2 확정, 다음 개발 지시
+- APK: Henge b90edc27 / lagfx 860884c, versionCode 30041458, artifact 16785835455, CI run 49340155404. 이전 0.2+47353b9를 대체.
+- 사용자 결정(붙여 넣은 검토에 대한 "검토 및 진행"): (1) air2ir3의 파일별 허용적 라이선스가 확인된 코드의 조건부 재사용 승인(원본 저장소·커밋·경로·라이선스·저작권 고지·수정 내용 기록, 원본 가져오기와 수정 커밋 분리, AIR→SPIR-V 구조·MIT 배포 유지, 전체 컴파일러/GPU 백엔드 교체 안 함). (2) OpUndef 강등: 사용처 감사 후 엄격/호환 모드 비교, 기본 정책 즉시 변경 안 함. (3) FB fetch 분할 firstInstance 공백을 문서화로 끝내지 않고 수정.
+- 기기 시험 순서 권고(계획서): 1차는 진단 OFF(최종 덤프·NaN 추적·셰이더/파이프라인 저장 OFF)로 정상 설치·성능 확인, 2차 화면 오류 재현 시 진단 ON. 호스트 비용은 둘 다 켜면 약 2.3–2.5배(소형 이미지 상대값, 기기 비용 미측정).
+- 진행: Agent 1(FB fetch 분할 firstInstance, 이어서 Compute 필드 감사), Agent 5b(OpUndef 사용처 감사, 함수 상수 증거 조사, constexpr 샘플러, MSAA 내장 변수).

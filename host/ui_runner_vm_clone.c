@@ -56,6 +56,7 @@
 #include "g7_lat.h"
 #include "g7_diag.h"
 #include "g7_nvram.h"
+#include "g7_serial.h"
 #include "g7_bootenv.h"
 #include "pvg_lite.h"
 #include "runner_vm_core.h"
@@ -293,7 +294,10 @@ static void status_line(const char *tag) {
 /* integ7b T9: the same picture at its own size, as a file for the app (the hex line of frame_line stays a low-resolution diagnostic; the app's preview does not use it). Short line, no pixels.
    D45: also called by the automatic publisher (frame_auto_look below, --frame-file-auto-ms). */
 static double g_boot_t0;   /* the runner's own start: the zero of every t_ms in the screen timeline */
+static G7Serial g_ser; static int g_ser_on;
+static double g7serial_clock(void *c);
 static uint64_t boot_ms(void) { double d = now() - g_boot_t0; return d < 0 ? 0 : (uint64_t)(d * 1000.0); }
+static double g7serial_clock(void *c) { (void)c; return (double)boot_ms() / 1000.0; }
 static void publish_frame_file(uint8_t *buf, uint32_t w, uint32_t h, uint64_t seen) {
     if (g_frame_dir[0]) {
         /* its own line (the FRAMEFILE answer line is parsed exactly by the app and stays as it was): when this picture was published, counted from the runner's start, and a hash of the guest pixels (taken before any host overlay) */
@@ -803,6 +807,13 @@ int main(int argc, char **argv) {
         return 1;
     }
     hv_vm_machine()->stats_interval = 10;   /* engine's own periodic "stats" lines (stderr: WFI idle %, how long the CPU thread ran, blocks chained, retranslation, JIT use); hv_vm_create clears it, so it is set here, before the vCPUs start */
+    /* guest serial console -> "g7-serial:" lines with the run clock (host/g7_serial.h; read-only toward the guest, it only formats what the guest transmits; G7_SERIAL_LOG=0 keeps the old raw output) */
+    {
+        const char *sl = getenv("G7_SERIAL_LOG");
+        HvVmapple *sb = hv_vm_board();
+        if (sb && sb->uart && !(sl && sl[0] == '0')) { g7serial_init(&g_ser, stdout, g7serial_clock, NULL); sb->uart->output = g7serial_byte; sb->uart->output_opaque = &g_ser; g_ser_on = 1; }
+        printf("g7-serial: guest serial console log %s (G7_SERIAL_LOG=0 turns it off); the guest prints on it only if the boot-args ask for it (e.g. serial=3)\n", g_ser_on ? "ON" : "OFF");
+    }
     HvVmapple *bd = hv_vm_board();
     int usb_present = bd && bd->vusb ? 1 : 0;
     printf("ui_runner_vm_clone: machine created in %.0f ms; usb device port present: %d (want %d for usb mode %ld)\n", (now() - t0) * 1e3, usb_present, cfg.usb_on_normal_boot, usb_mode);
@@ -1002,6 +1013,7 @@ int main(int argc, char **argv) {
     frame_capture_final();   /* the picture of the last moment, before the machine is stopped */
     if (g_inj_on) hv_inject_release_all_wait(&g_inj, HV_INJECT_RELEASE_WAIT_MS);   /* bounded (<= 200 ms) wait for the UP reports to reach the guest; abandoned and counted otherwise. */ /* keys / button the injector still holds (Tap/Hold experiment) are let go before the machine stops */
     if (!atomic_load(&g_exited)) hv_vm_stop();
+    if (g_ser_on) g7serial_finish(&g_ser);
     double ts = now();
     while (!atomic_load(&g_exited) && (now() - ts) * 1000 < (double)stop_wait_ms) usleep(2000);
     int confirmed = atomic_load(&g_exited);

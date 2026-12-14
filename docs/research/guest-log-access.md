@@ -19,7 +19,7 @@ Labels: **[SOURCE]** read in code or doc in this repo and checkable there; **[LO
    So Setup Assistant has never been reached in a log. For this stage the guest root is the BaseSystem ramdisk (`-rootdmg-ramdisk root-dmg=...arm64eBaseSystem.dmg`, ledger 212/287) and its
    launchd/WindowServer/Installer logs live in RAM or on a ramdisk, **not on the clone's disk image**. (That the Recovery root is RAM-backed is [INFER]; the cmdline shows a root DMG, not what is writable.)
 2. **The 23:27 run (`cmdline_len=0`) is a normal-boot run, the diagnostic clone default is also a normal boot.** The boot dialog's "normal" choice *removes* `boot-command`,
-   `recovery-boot-mode`, `iboot-failure-reason` from the clone before start (`G7RecoveryExp.clear`, CLEAR_NAMES; restore-to-first-boot-path.md lines 10, `G7ExecActivity.applyBootChoice`).
+   `recovery-boot-mode`, `iboot-failure-reason` from the clone before start (`G7RecoveryExp.clear`, CLEAR_NAMES; restore-to-first-boot-path.md lines 10, the launcher activity).
    A diagnostic clone started "normal" therefore does **not** reproduce the Recovery-installer stage, if the source clone's NVRAM carries the Recovery variables (see 2.4). It reproduces whatever
    the installed system / `boot-volume` selects. Which stage the next run must observe has to be decided first (section 4, step 0). `boot-args` is deliberately not in CLEAR_NAMES
    (restore-to-first-boot-path.md line 10), so V1 survives both the "normal" and the "Recovery" choice, and the Recovery choice (`applyToClone(...,3)`) only sets two other names: V1 + Recovery on one

@@ -427,6 +427,9 @@ public class G7ExecActivity extends Activity {
           Button toDetail = new Button(this); toDetail.setAllCaps(false); toDetail.setText("설정·상세 로그 화면으로"); toDetail.setOnClickListener(v -> { runScreenWanted = false; updateRunScreen(); }); runScreen.addView(toDetail);
           frame.addView(runScreen, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)); }
         frame.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        // the clone-boot button is a fixed bar under the scrolling settings (same Button object and click handler, only its place changed): it never scrolls out of view
+        if (cbtn.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) cbtn.getParent()).removeView(cbtn);
+        frame.addView(cbtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         frame.addView(buildInputDock(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));   // fixed at the bottom: never scrolls away
         dockView = (LinearLayout) frame.getChildAt(frame.getChildCount() - 1);
         updateDock();   // hidden unless a clone boot is running
@@ -2775,7 +2778,7 @@ public class G7ExecActivity extends Activity {
         boolean live = r != null && !r.finished();
         boolean okDone = r != null && r.finished() && r.exitCode() == 0 && "done".equals(G7Storage.stateOf(new File(privDir, "g7_state.txt")));
         boolean show = runScreenWanted && r != null && r.progress.started();
-        runScreen.setVisibility(show ? View.VISIBLE : View.GONE); svMain.setVisibility(show ? View.GONE : View.VISIBLE);
+        runScreen.setVisibility(show ? View.VISIBLE : View.GONE); svMain.setVisibility(show ? View.GONE : View.VISIBLE); cbtn.setVisibility(show ? View.GONE : View.VISIBLE);   // the fixed boot button belongs to the settings screen, not to the restore progress screen
         if (!show) return;
         java.util.List<String> lines = r.progress.stageLines(okDone, false);
         StringBuilder b = new StringBuilder();

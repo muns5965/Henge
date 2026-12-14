@@ -82,6 +82,21 @@ public class G7DiagCloneTest {
             G7DiagClone.Outcome o6 = G7DiagClone.make(s6, copier(t6, false, false), APPLY);
             check("same boot-args already there: ok, not rewritten", o6.ok && o6.lines.toString().contains("다시 쓰지 않았습니다"));
 
+
+            // 8. a DIFFERENT boot-args already in the source NVRAM: the copy keeps it, nothing is written, the flow says so, the source is unchanged
+            {
+                Path t8 = Files.createDirectories(root.resolve("t8"));
+                byte[] q5 = G7BootEnvCompareTest.part(5, new String[][] {{"fixture-common-var", "c1"}}, new String[][] {{"auto-boot", "true"}, {"boot-args", "debug=0x144"}}, true, false);
+                byte[] q6 = G7BootEnvCompareTest.part(6, new String[][] {{"fixture-common-var", "c1"}}, new String[][] {{"auto-boot", "true"}, {"boot-args", "debug=0x144"}}, true, false);
+                byte[] auxA = G7BootEnvCompareTest.aux(q5, q6);
+                File s8 = mkSource(t8, "clone-001", auxA, null); String f8 = G7DiagClone.fingerprint(s8);
+                check("fixture: source carries boot-args=debug=0x144", "debug=0x144".equals(G7DiagClone.bootArgsOf(s8)));
+                G7DiagClone.Outcome o8 = G7DiagClone.make(s8, copier(t8, false, false), APPLY);
+                check("different existing boot-args: refused, reason says not overwritten", !o8.ok && o8.message.contains("덮어쓰지 않았습니다"));
+                check("the copy still has the ORIGINAL boot-args (nothing written)", o8.dir != null && "debug=0x144".equals(G7DiagClone.bootArgsOf(o8.dir)));
+                check("source unchanged after the refusal", f8.equals(G7DiagClone.fingerprint(s8)));
+            }
+
             // 7. fingerprint tripwires
             String base = G7DiagClone.fingerprint(s6);
             try (RandomAccessFile r = new RandomAccessFile(new File(s6, "macos_aux.img"), "rw")) { r.seek(100); r.write(0x5a); }

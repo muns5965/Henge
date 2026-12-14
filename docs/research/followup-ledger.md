@@ -3928,3 +3928,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 원장 542의 "관찰 단계는 Recovery 설치기이며 Setup Assistant가 아님"은 단정이 아니라 한 에이전트의 판단이다. 상충하는 기존 기록이 있다: (a) 이 원장의 이전 항목은 한 실행에서 "Setup Assistant '시작' 화면(다국어 문구+버튼)"이 그려졌다고 적었고, 516에서는 swap 485에 "hello", 이후 중국어 인사말이 그려진 것으로 적혀 있다(플래너 분석, 원본 파일은 개발 측에 없음). (b) 510의 "라이선스 계약을 사용할 수 없음" 화면은 단일 사진이며 어느 실행인지 연결되지 않았다. 두 화면이 같은 실행·같은 단계인지 근거가 없다.
 - 따라서 현재 분류: 어느 단계(Recovery 설치기 / 복원 후 Setup Assistant)에서 막히는지 **미확정**. "hello"가 Setup Assistant인지 Recovery 쪽 화면인지도 이 저장소 자료로는 확정할 수 없다(기기 확인 필요).
 - 판별에 필요한 것(기기 실행): 부팅 변수와 `g7-boot-fb` 단계 cmdline(`-rootdmg-ramdisk` 유무), `g7-serial` 요약, 사진/프레임이 어느 실행의 것인지 대응, 설치기 첫 재부팅 여부(458: 미증명). 진단 복제본은 일반 부팅 선택 시 Recovery 변수를 지우므로, 단계를 고른 뒤 사용해야 한다. clone-001과 원본 NVRAM은 변경하지 않는다.
+
+## 544 — 외부 참고 프로젝트(Snapintosh/air2ir3, hao, ASOFTWARE 계열) 접수와 처리 방침
+- 접수한 플래너 조사 두 건의 내용은 모두 플래너가 README·문서 수준에서 본 것이며, 이 개발 측은 아직 소스·빌드·실행으로 확인하지 않았다.
+- 개발 측에서 직접 확인한 것(한 번, 저장된 사본): air2ir3 저장소는 LICENSE가 MIT이고 자체 소스는 MIT, Mesa MIT, LLVM Apache-2.0(LLVM 예외), GPL/LGPL/AGPL 언급 없음. 실제 Metal과의 비교 도구(예: tools/exec.py, vtools/reflcmp.py, mtlrefl.swift, tests/fcrand.py)는 **macOS가 필요**하다고 적혀 있어 이 작업 환경(Linux)에서는 실행할 수 없다.
+- 확인하지 못한 것: NativeMetal, NativeAdreno, asoft-hosted issue #1 페이지는 가져오기 서비스 한도(RATE_LIMIT)로 읽지 못했다(사이트 문제가 아니라 가져오기 서비스 한도). Droid-VM/mesa, AdrenoPM4, OneiOS, hao의 라이선스도 미확인.
+- 처리 방침(기존 제약 유지): Reims-vGPU(LGPL), apple-silicon-anyos(GPL), Hamachi(GPL), iDroid, Simbox 코드는 읽지도 복사하지도 않는다. 이번에 지정된 ASOFTWARE 계열(reims-vgpu, metal2vulkan 포함)과 Snapintosh의 GPL 구성요소(compat/adreno-ib-tables.h, QEMU SPTM 패치)도 같은 방식으로 **문서·이슈·라이선스 파일·시험 방법론만** 본다. 파일별 라이선스가 MIT로 확인되어도 lagfx의 클린룸 방침상 소스 직접 참조·재사용은 사용자 승인 전에는 하지 않는다. 이 방침의 변경은 사용자의 결정 사항이다.
+- 동시 실행 한도 2개가 Agent 1·5 작업으로 차 있어 외부 조사 에이전트는 아직 시작하지 않았다.

@@ -3935,3 +3935,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 확인하지 못한 것: NativeMetal, NativeAdreno, asoft-hosted issue #1 페이지는 가져오기 서비스 한도(RATE_LIMIT)로 읽지 못했다(사이트 문제가 아니라 가져오기 서비스 한도). Droid-VM/mesa, AdrenoPM4, OneiOS, hao의 라이선스도 미확인.
 - 처리 방침(기존 제약 유지): Reims-vGPU(LGPL), apple-silicon-anyos(GPL), Hamachi(GPL), iDroid, Simbox 코드는 읽지도 복사하지도 않는다. 이번에 지정된 ASOFTWARE 계열(reims-vgpu, metal2vulkan 포함)과 Snapintosh의 GPL 구성요소(compat/adreno-ib-tables.h, QEMU SPTM 패치)도 같은 방식으로 **문서·이슈·라이선스 파일·시험 방법론만** 본다. 파일별 라이선스가 MIT로 확인되어도 lagfx의 클린룸 방침상 소스 직접 참조·재사용은 사용자 승인 전에는 하지 않는다. 이 방침의 변경은 사용자의 결정 사항이다.
 - 동시 실행 한도 2개가 Agent 1·5 작업으로 차 있어 외부 조사 에이전트는 아직 시작하지 않았다.
+
+## 545 — 외부 소스 열람 방침 변경, Adreno -13 분석(Agent 5), Java 화면 변환 경로
+- 사용자 결정(이번 세션에 붙여 넣은 검토에 대한 "검토 및 진행"): 파일별로 허용적 라이선스(MIT/BSD/Apache-2.0/LLVM 예외)가 확인된 외부 소스는 열람·분석 가능. 코드 재사용은 별도 판단(저장소·파일·커밋·라이선스·수정 내용 기록 필요). GPL/LGPL/AGPL·라이선스 미확인은 문서·이슈·공개 규격만. Reims-vGPU, apple-silicon-anyos, Hamachi, iDroid, Simbox는 계속 제한. 이 개발 측은 아직 외부 코드를 가져오지 않았고 가져오기 전에 사용자에게 먼저 방향을 제시한다.
+- Agent 5(lagfx 3cd3586 diag g7-pipe-spvfeat, ceefd0b 문서 docs/adreno730-pipeline-13-analysis.md): Y700 22:22 실행 기준 -13은 두 부류. S(소형): VS 636d180b(읽지 않는 Location 입력 2개)를 쓰는 8개 파이프라인이 전부 실패, 해당 입력 제거 시 빌드 성공(기존 변형 4, 원장 250/297, M22). U(Uber FS A2Xghfc 특수화 모듈): 루프 없는 20개 통과, 48 KB·루프 14·호출 6의 3개 실패(크기·루프·호출·포인터 접근이 완전히 겹쳐 있어 원인 분리 불가). spirv-val 통과, 선언된 capability는 모두 장치 기능 있음, 정적 위반 없음. lavapipe에서 3개 모두 빌드 성공(상태가 유효하다는 뜻일 뿐 드라이버 결함 주장 아님). 기기 실패 번들·23:27 로그·통과 모듈 SPIR-V는 저장소에 없음. 기기 질문 6개는 문서 7절.
+- Java 화면 경로(읽기 전용): 러너가 쓰는 g7_frame.bin은 BGRA8888이며 Java 쪽 변환 단계에서도 알파를 255로 강제한 ARGB 정수로 Bitmap에 setPixels한다(G7FrameFile 주석, band 콜백). 즉 알파 255 강제는 호스트 변환과 Java 읽기 양쪽에 있다. 이 경로는 복제본 화면 표시/프레임 파일 읽기 경로이며 실제 안드로이드 화면 합성 전체인지는 확인하지 않았다.

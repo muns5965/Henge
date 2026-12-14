@@ -3911,3 +3911,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - lagfx e17bd10 병합: 정점 레이아웃 step function/rate 반영(호스트 재현 결함 수정, 지원 불가 조합은 명시적 거부), Blit/Copy 필드 감사·시험, 최종 합성 덤프 swap(op 0x08) 연결 시험 a–h, NaN 최초 발생 추적(LAGFX_ARM64_NAN_ATTR, 관찰 전용). 호스트 전체 시험 Ok 386 / Expected Fail 32 / Fail 0.
 - 한계: 실제 게스트의 step function 값은 INFER, 캡처·재생에는 step 필드가 아직 없음, NaN 추적은 실기기 결과 없음.
 - 앱: 시작 대화상자에 두 옵션(최종 합성 draw 덤프, NaN 최초 발생 추적) 추가, 모두 기본 꺼짐·기억 안 함. Java 시험 1547 PASS.
+
+## 541 — Display·Surface 감사 결과와 UI 2단계 병합
+- lagfx e5ac23c: Display·Surface 필드 감사(문서)와 비기본 기하(pitch, 첫 오프셋, 페이지 경계, crop, A/B, 해상도 변경, half→8bit) 시험 추가. 제품 코드 변경 없음, 재현된 결함 없음. Y700 축소·흰 사각형·검은 화면·검은 L 모서리는 설명되지 않음(작은 lavapipe 크기에서만 배제). op 8은 mapping id만 사용, type-11 설명 크기는 무시(Metal 동작은 추정). 같은 항목에서 화면 크기만 바뀌면 이전 이미지가 유지되어 되쓰기가 거부됨(관찰만, 결함으로 단정하지 않음). 호스트 전체 Ok 389 / Fail 0.
+- Henge UI 2단계(전체 화면 대화상자, 컴팩트 복제본 행, 개발자 설정 접힘, 하단 고정 시작 버튼, 프리셋 동일성 시험). Android SDK로 컴파일·화면 확인은 하지 못함(CI에서 처음 컴파일됨). 기기 확인 필요.
+- 다음 후보: type-11 설명 크기/사용, op 8 원시 워드 로깅, LAGFX_ARM64_MAPPED_WRITEBACK=swap 기기 실행.

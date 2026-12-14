@@ -3916,3 +3916,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - lagfx e5ac23c: Display·Surface 필드 감사(문서)와 비기본 기하(pitch, 첫 오프셋, 페이지 경계, crop, A/B, 해상도 변경, half→8bit) 시험 추가. 제품 코드 변경 없음, 재현된 결함 없음. Y700 축소·흰 사각형·검은 화면·검은 L 모서리는 설명되지 않음(작은 lavapipe 크기에서만 배제). op 8은 mapping id만 사용, type-11 설명 크기는 무시(Metal 동작은 추정). 같은 항목에서 화면 크기만 바뀌면 이전 이미지가 유지되어 되쓰기가 거부됨(관찰만, 결함으로 단정하지 않음). 호스트 전체 Ok 389 / Fail 0.
 - Henge UI 2단계(전체 화면 대화상자, 컴팩트 복제본 행, 개발자 설정 접힘, 하단 고정 시작 버튼, 프리셋 동일성 시험). Android SDK로 컴파일·화면 확인은 하지 못함(CI에서 처음 컴파일됨). 기기 확인 필요.
 - 다음 후보: type-11 설명 크기/사용, op 8 원시 워드 로깅, LAGFX_ARM64_MAPPED_WRITEBACK=swap 기기 실행.
+
+## 542 — Surface 크기 변경 후속, FP16 화면 변환, 게스트 로그 경로
+- UI 2단계 CI(run 49304397603) 실패 원인: Maven Central 429(Too Many Requests), 컴파일 오류 아님. 재시도.
+- Surface 크기 변경: 같은 ref·항목·payload로 다른 크기 표면을 쓰면 호스트에서 이전 이미지가 유지되고 write-back 거부(mapped_unsupported)를 재현. 새 ref·forget(0x25)·task drop이면 정상 복구, 이미지뷰·프레임버퍼 캐시 무효화는 정상. 실제 게스트가 그렇게 하는지는 저장소 근거 없음(INFER) → 제품 수정 없음. 필요 시 수정안은 docs/field-audit-display-resize-2026-12.md. g7-mapdesc / g7-op8-word 제한 로그 추가(동작 불변).
+- Henge FP16→8비트(모드 0, Android): v≤0·NaN→0, v≥1(429.5·+Inf 포함)→255, 알파는 항상 255. 429.5 단독 채널은 해당 채널 255(흰색은 3채널 모두일 때), 전 채널 NaN은 불투명 검정. Java 쪽 변환은 읽지 않음. 시험 tests/test_half_semantics.c.
+- 게스트 로그 경로 문서 docs/research/guest-log-access.md: 시험 단계는 Setup Assistant가 아니라 Recovery 설치기. 진단 복제본은 'normal' 선택 시 Recovery 단계를 유지하지 않음. 모두 기기 확인 필요.
+- lagfx 호스트 전체 Ok 391 / Fail 0.

@@ -146,6 +146,8 @@ javac -encoding UTF-8 -d "$O9" $X/G7StartRefusal.java tests/java/G7StartRefusalT
 jrun -cp "$O9" dev.muns.hengeprobe.G7StartRefusalTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7RunServicePolicy.java tests/java/G7RunServicePolicyTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (runservicepolicy)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7RunServicePolicyTest || R10=1
+# the boot-settings presets: every option value each preset sets equals the snapshot taken before the UI step 2 changes (the preset block of the launcher source on stand-in widgets; no Android SDK)
+bash tests/g7-presets/run.sh "$W/presets" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] || R10=1
 # the PASS/ALL PASS lines of a test can be printed although a check failed: a FAIL line anywhere is a failure
 NF=$(grep -c '^FAIL' "$LOG"); [ "$NF" = 0 ] || echo "g7-exec-launcher-test: $NF FAIL line(s) in $LOG"
 mkdir -p "$OUT" 2>/dev/null; cp "$LOG" "$OUT/test-output.log" 2>/dev/null

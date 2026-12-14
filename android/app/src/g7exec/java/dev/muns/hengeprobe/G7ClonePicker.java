@@ -14,8 +14,8 @@ import java.util.List;
 
 /**
  * One clone pick list for every place that asks for a clone (base for a COW clone, clone boot, Recovery boot).
- * A row shows only name, made date, really allocated size and restore state; the long history text (earlier boots, partitions)
- * is folded behind "자세히". The chosen row has a radio mark and a thick border, and the chosen name is written under the list.
+ * A row shows only name, last-run state and really allocated size (G7CloneHistory.compactLine); made date, restore state, warnings and the long history text
+ * (earlier boots, partitions) are folded behind "자세히". The chosen row has a radio mark and a thick border, and the chosen name is written under the list.
  * Nothing here starts anything: the dialog's own button does. The brief-line text is G7CloneHistory.briefLine (no Android classes, host-tested).
  */
 final class G7ClonePicker {
@@ -23,8 +23,8 @@ final class G7ClonePicker {
 
     /** What a row says; built from files by of(), or directly by tests through shortLine(). */
     static final class Row {
-        final File dir; final String name, brief, detail;
-        Row(File dir, String name, String brief, String detail) { this.dir = dir; this.name = name; this.brief = brief; this.detail = detail; }
+        final File dir; final String name, compact, brief, detail;
+        Row(File dir, String name, String compact, String brief, String detail) { this.dir = dir; this.name = name; this.compact = compact; this.brief = brief; this.detail = detail; }
     }
 
     static Row of(File filesDir, File priv, File dir) {
@@ -43,7 +43,8 @@ final class G7ClonePicker {
         String warn = "";
         try { warn = G7StartRefusal.bootNote(cow, cow ? null : G7Storage.cowDependents(new File(priv, "clones"), name)); } catch (RuntimeException e) { warn = ""; }
         if (!warn.isEmpty()) brief = brief + "\n" + warn;
-        return new Row(dir, name, brief, G7CloneHistory.label(filesDir, priv, dir));
+        String compact = G7CloneHistory.compactLine(G7CloneHistory.bootsOf(filesDir, name), allocated, !warn.isEmpty());
+        return new Row(dir, name, compact, brief, G7CloneHistory.label(filesDir, priv, dir));
     }
 
     static List<Row> rowsOf(File filesDir, File priv, List<File> dirs) {
@@ -78,8 +79,8 @@ final class G7ClonePicker {
             final int idx = i; final Row row = rows.get(i);
             LinearLayout card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL); card.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.setMargins(0, (int) (4 * d), 0, (int) (4 * d)); card.setLayoutParams(lp);
-            RadioButton rb = new RadioButton(c); rb.setText(row.name + "\n" + row.brief); rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); rb.setClickable(false); card.addView(rb);
-            final TextView det = new TextView(c); det.setText(row.detail); det.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); det.setVisibility(View.GONE); det.setPadding((int) (32 * d), 0, 0, 0);
+            RadioButton rb = new RadioButton(c); rb.setText(row.name + "\n" + row.compact); rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); rb.setClickable(false); card.addView(rb);
+            final TextView det = new TextView(c); det.setText(row.brief + "\n\n" + row.detail); det.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); det.setVisibility(View.GONE); det.setPadding((int) (32 * d), 0, 0, 0);
             final TextView more = new TextView(c); more.setText("자세히 ▾"); more.setTextColor(GREEN); more.setPadding((int) (32 * d), (int) (4 * d), 0, (int) (4 * d));
             more.setOnClickListener(v -> { boolean open = det.getVisibility() == View.VISIBLE; det.setVisibility(open ? View.GONE : View.VISIBLE); more.setText(open ? "자세히 ▾" : "접기 ▴"); });
             card.addView(more); card.addView(det);

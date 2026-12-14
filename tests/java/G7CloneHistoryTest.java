@@ -32,6 +32,11 @@ public class G7CloneHistoryTest {
         check("brief line: restore state, real size and made time on one line, no log text", bf1.startsWith("복제 당시 원본: 복원 완료 · 실제 ") && bf1.endsWith("11-29 20:15 생성") && !bf1.contains("\n") && !bf1.contains("부팅 로그"));
         check("brief line: unknown parts are said as unknown, never hidden or shown as 0", bf2.contains("복원 출처 미확인") && bf2.contains("측정 불가") && bf2.contains("생성 시각 모름"));
         check("brief line: COW names its base; an unfinished restore is named", bf3.startsWith("COW · 기준 clone-004") && bf4.startsWith("복제 당시 원본: 복원 미완료"));
+        { G7CloneHistory.Boots none = new G7CloneHistory.Boots(), ran = new G7CloneHistory.Boots(); ran.runs = 2; ran.lastMs = 1_700_000_000_000L; ran.lastStop = "timeout";
+          String c0 = G7CloneHistory.compactLine(none, 19_649_000_000L, false), c1 = G7CloneHistory.compactLine(ran, -1, true), c2 = G7CloneHistory.compactLine(null, 0, false);
+          check("compact row: no boot log says so, plus the real size, on one line", c0.startsWith("부팅 기록 없음 · 실제 ") && !c0.contains("\n") && !c0.contains("측정 불가"));
+          check("compact row: last boot time and stop kind, unknown size and a warning are all said", c1.contains("마지막 부팅 ") && c1.contains("종료 timeout") && c1.contains("측정 불가") && c1.contains("주의 있음"));
+          check("compact row: nothing about origin or restore (that is in the detail); a missing Boots does not fail", !c0.contains("복원") && !c1.contains("복원") && c2.startsWith("부팅 기록 없음")); }
         String mm = G7CloneHistory.originText(o3, "done", "done");
         check("origin text: two source_state records that differ are both shown and flagged", mm.contains("서로 다름") && mm.contains("clone_origins.txt in_progress") && mm.contains("clone_state.txt done") && !G7CloneHistory.originText(o3, "in_progress", "done").contains("서로 다름"));
         check("recovery wording is about the log, not about the machine", G7CloneHistory.summary(G7CloneHistory.bootsOf(files.toFile(), "clone-001")).contains("복구 모드 문구 미관측") && !G7CloneHistory.summary(G7CloneHistory.bootsOf(files.toFile(), "clone-001")).contains("복구 모드 아님") && G7CloneHistory.summary(G7CloneHistory.bootsOf(files.toFile(), "clone-006")).contains("복구 모드 문구 관측"));

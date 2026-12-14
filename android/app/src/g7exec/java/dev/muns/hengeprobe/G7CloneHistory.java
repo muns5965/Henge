@@ -143,6 +143,16 @@ public final class G7CloneHistory {
         return sb.toString();
     }
 
+    /** Pure text of the compact row of a pick list: the last-run state and the really allocated size, nothing else ("마지막 부팅 12-03 15:40 · 종료 timeout · 실제 18.3 GB"). Everything more is behind the row's detail. Unknown parts are said as unknown. */
+    static String compactLine(Boots b, long allocated, boolean hasWarning) {
+        StringBuilder sb = new StringBuilder();
+        if (b == null || b.runs == 0) sb.append("부팅 기록 없음");
+        else { sb.append("마지막 부팅 ").append(fmtDate(b.lastMs)); if (b.lastStop != null && !b.lastStop.equals("?")) sb.append(" · 종료 ").append(b.lastStop); }
+        sb.append(" · 실제 ").append(allocated >= 0 ? G7Storage.fmt(allocated) : "측정 불가");
+        if (hasWarning) sb.append(" · 주의 있음(자세히)");
+        return sb.toString();
+    }
+
     /** A marker is a few lines of text. Callers also pass EVERY file of a COW clone folder (disk images of many GiB), so anything that is not a small regular file is "unknown" and never read:
      *  reading it whole ran the app out of memory ("Required array size too large") when the clone list was opened. */
     static final long MARKER_MAX = 64 * 1024;

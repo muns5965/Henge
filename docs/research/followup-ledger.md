@@ -3967,3 +3967,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 함수 상수: 기기 내보내기 68개와 디스크 96개 모듈의 llvm.global_ctors는 비어 있고 함수 상수 문자열 없음 → 평가기 불필요(근거 기준). A2Xghfc는 상수 버퍼로 구성됨. constexpr 샘플러: 모든 실제 샘플러 워드가 compare 필드 8, bit 56–62=0 → 변경 없음. MSAA: air.point_coord 처리됨, front_facing·sample_id·sample_mask는 철자 근거가 air2ir3뿐이고 게스트 모듈에는 없음 → 변경 없음.
 - air2ir3 코드는 한 줄도 가져오지 않음(읽기만; 파일별 SPDX MIT 확인, BINDING-ABI.md는 최상위 MIT LICENSE에 포함).
 - 예상 실패 32개(docs/expected-fail-classification.md): 변이 시험 31 + 알려진 차이 1(legacy 강제 시 gl_PrimitiveID 분할 재시작). 의심: gep lavapipe MUTATION 3은 SIGSEGV로 종료(충돌로 통과 가능), 변이 행 일부는 실패 사유 미기록, 문서 일부 낡음. Skip 6개는 입력 부재(5) + llc spirv64 없음(1).
+
+## 550 (2026-12-15) 플래너 검토 수용 및 후속 배정
+- 수용: lagfx 259fe90, 호스트 406 Ok / 32 Expected Fail / 0 Fail, AIR fast/precise 수정, fdim 정정, 예상 실패 분류, 신규 APK 보류(현 기기 시험 APK는 0.2+b90edc2 유지).
+- 상태 분류 정정: FB-fetch 분할 Draw 거부는 **임시 안전조치**이며 결함 수정 완료가 아니다. 이후 모든 보고는 정상 구현 / 임시 안전조치 / 진단 완료 / 미구현 네 상태로 구분한다. 40/40 시험 통과는 거부 정책이 기대와 일치한다는 뜻일 뿐 렌더링이 구현됐다는 뜻이 아니다.
+- OpUndef 엄격 모드는 기본값으로 바꾸지 않는다(선택 기능 유지). air.get_read_sampler는 의미·부수 효과 확인 전에는 무동작 처리하지 않는다. LAGFX_LOG_UNLOWERED 유지.
+- 배정: Agent 1 = 분할 경로의 논리적 BaseInstance/BaseVertex 분리·step rate 요소 선택 정상 구현 조사 및 캡처·재생 base instance/vertex 바인딩. Agent 5b = atan2, mix, dot, acosh, asinh, atanh, front_facing, sample_id, get_read_sampler 의미, constexpr 샘플러 비기본값 시험, air2ir3 조건부 재사용. Agent 7(변이 시험이 충돌·타임아웃으로 통과하지 않도록 구조 개선, PrimitiveId 오래된 문서 정정, skip 6개 입력·도구 의존성 명시)은 빈 슬롯에 배정(동시 2개 한도).
+- 기기 결과: 0.2+b90edc2 로그 대기 중. 새 APK는 검증된 제품 변경이 쌓이면 통합 빌드.

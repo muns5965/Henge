@@ -4052,3 +4052,7 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 진단 완료(회귀 판정): 인사말 획 stride 결함은 회귀 아님. 하한 규칙은 c2bf452(07-20)부터, d9d15cd(11-29) 이전엔 파이프 미빌드로 draw 없음. 옛 트리 63efbd1에서 같은 시험이 수정 전과 동일하게 실패(stride 32, 1296 px 오류). 12/13 23:27의 정상 인사말 프레임(swap 479~502)은 획 파이프 첫 빌드(추정 swap ~507, 추론) 이전이고 swap 512/515에는 같은 줄무늬. 정상 프레임을 그린 파이프는 미확정.
 - 진단 완료(포맷 541): descriptor 512x512, fourcc 422f, alloc 524288, mtl_format 541, plane 바이트 캡처 없음; RGB8_422_2P 이름과 plane 배치(Y@0, CbCr@262144)는 ASSUMED. VTMTS 커널은 raw 샘플(r=Cr,g=Y,b=Cb)을 가정(AIR 추론)하나 opt-in 541 경로(LAGFX_422F_RGB541=1)는 RGB로 변환해 올려 이중 변환(검정 소스→(0,135,0)). 샘플러: clamp-to-edge면 검정 유지, clamp-to-zero/border면 녹색. 원시 값 materialise 실험은 미구현(보류). 541 기본값은 그대로 OFF.
 - 미구현: 실제 기기 캡처(VTMTS 상수 버퍼, 샘플러 상태, 소스 plane, mapping 2 전후 바이트), 좌상단 960x540의 호스트 디스플레이 정보 연관 조사.
+
+## 561 (2026-12-15) 통합 APK 0.2+a072e42 (CI 49491362670, 앞선 3회는 Maven 429로 실패)
+- versionName 0.2+a072e42, versionCode 30090682, app-g7start.apk sha256 d6f572967377fc87dc27d8d23884ab4a84df32210f7eb5d9a6c3a69e972699ed, 서명 인증서 sha256 eb9cad5e…1fec(기존과 동일, 덮어쓰기 설치 가능), 아티팩트 henge-g7-lagfx-test-apk id 16855214889 (https://github.com/muns5965/Henge/actions/runs/49491362670/artifacts/16855214889). Henge a072e42b / lagfx 7f343e56. 공개 Release 아님.
+- 포함: 획 stride 수정, VTMTS compute 캡처·실행 SPIR-V 저장·VTMTS 커널 스킵(기본 꺼짐), skip_tex 사유 카운터, g7-pipe-vbind 로그, 새 앱 체크박스 2개. 기기 미검증.

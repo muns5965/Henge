@@ -10,8 +10,8 @@
 # No compiled artifact is committed anywhere; nothing here builds or changes the app. The five stock shaders (other licence header) are never compiled. See docs/research/air-compile-compare-ci.md.
 #
 # INPUTS
-#   lagfx_sha     the libapplegfx-vulkan commit to test; it must contain tests/metal-ref-airref.h (the tier-R harness). The default below is a PLACEHOLDER that the person who dispatches this sets
-#                 before the first run; a value that is not 40 hex digits fails the run early with a message.
+#   lagfx_sha     the libapplegfx-vulkan commit to test; it must contain tests/metal-ref-airref.h (the tier-R harness). The default below is the pinned libapplegfx-vulkan
+#                 commit 4fb5764 (research/fix-strip-restart); a value that is not 40 hex digits, or the all-zero placeholder, fails the run early with a message.
 #   lagfx_repo    git URL of that repository.
 #   macos_runner  runner label of the macOS job; default xcode-27, the label tested by build-reftest-ipa.yml. If that label is not available to this repository, dispatch with
 #                 macos_runner=macos-latest (a GitHub-hosted runner): the Metal compiler of its Xcode is then the one recorded in tool-versions.txt; a hosted runner may lack the Metal toolchain
@@ -25,7 +25,7 @@ on:
       lagfx_sha:
         description: "libapplegfx-vulkan commit (40 hex) containing tests/metal-ref-airref.h"
         required: true
-        default: "0000000000000000000000000000000000000000"
+        default: "4fb5764bbe5c83f3f3b256f5e3c7aa4819f2be06"
       lagfx_repo:
         description: "libapplegfx-vulkan git URL"
         required: true
@@ -48,7 +48,7 @@ on:
 
 env:
   # a push has no inputs: these are the defaults of the inputs above (keep in step)
-  DEFAULT_LAGFX_SHA: "0000000000000000000000000000000000000000"
+  DEFAULT_LAGFX_SHA: "4fb5764bbe5c83f3f3b256f5e3c7aa4819f2be06"
   DEFAULT_LAGFX_REPO: "https://github.com/muns5965/libapplegfx-vulkan"
 
 jobs:

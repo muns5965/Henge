@@ -703,6 +703,111 @@ func rt_s3_plan(_ cases: UnsafeMutablePointer<Int>, _ bytes: UnsafeMutablePointe
     cases.pointee = nc; bytes.pointee = nb + nc * 650
 }
 
+// ============================ priority batch P1-P6 (C: Core/rt_s3.c, declared in Core/rt_s3.h lines 93-104) ============================
+private let RT_S3P_YCC_N_ = 45      // RT_S3P_YCC_N
+private let RT_S3P_SMP_N_ = 8       // RT_S3P_SMP_N
+/// C: s3p_u8. NaN gives 0; the value is clamped to 0...255 and rounded half up.
+private func s3pU8(_ v0: Double) -> UInt8 {
+    if v0.isNaN { return 0 }
+    let v = v0 < 0 ? 0 : (v0 > 255 ? 255 : v0)
+    return UInt8(floor(v + 0.5))
+}
+/// C: s3p_bt601. BT.601 full range, input (Y, Cb, Cr), output RGBA8 with alpha 255.
+private func s3pBT601(_ i: UnsafePointer<UInt8>, _ o: UnsafeMutablePointer<UInt8>) {
+    let y = Double(i[0]), cb = Double(i[1]) - 128.0, cr = Double(i[2]) - 128.0
+    o[0] = s3pU8(y + 1.402 * cr)
+    o[1] = s3pU8(y - 0.344136 * cb - 0.714136 * cr)
+    o[2] = s3pU8(y + 1.772 * cb)
+    o[3] = 255
+}
+/// C: le32 (little-endian store, static helper of rt_s3.c)
+private func s3pLE32(_ p: UnsafeMutablePointer<UInt8>, _ v: UInt32) {
+    p[0] = UInt8(truncatingIfNeeded: v)
+    p[1] = UInt8(truncatingIfNeeded: v >> 8)
+    p[2] = UInt8(truncatingIfNeeded: v >> 16)
+    p[3] = UInt8(truncatingIfNeeded: v >> 24)
+}
+/// C: rt_s3p_ycc_points. 45 x (Y, Cb, Cr); Y outermost, then Cb, then Cr.
+func rt_s3p_ycc_points(_ o: UnsafeMutablePointer<UInt8>) {
+    let Y: [UInt8] = [0, 16, 128, 235, 255], C: [UInt8] = [0, 128, 255]
+    var k = 0
+    for y in Y { for cb in C { for cr in C {
+        o[k * 3] = y; o[k * 3 + 1] = cb; o[k * 3 + 2] = cr
+        k += 1
+    } } }
+}
+/// C: rt_s3p_ycc_expect. single = one conversion; dbl = the single output converted again.
+func rt_s3p_ycc_expect(_ ycc: UnsafePointer<UInt8>, _ single: UnsafeMutablePointer<UInt8>, _ dbl: UnsafeMutablePointer<UInt8>) {
+    for i in 0..<RT_S3P_YCC_N_ {
+        s3pBT601(ycc + i * 3, single + i * 4)
+        s3pBT601(single + i * 4, dbl + i * 4)
+    }
+}
+/// C: rt_s3p_r32_texels. P1 r32Uint texels: each UInt32 packs two 16-bit values, low 0x3C00 + k and high 0x3800 + k (k = 0...15).
+func rt_s3p_r32_texels(_ v: UnsafeMutablePointer<UInt32>) {
+    for k in 0..<16 {
+        let u = UInt32(k)
+        v[k] = (0x3C00 &+ u) | ((0x3800 &+ u) << 16)
+    }
+}
+/// C: rt_s3p_sample_points. 8 x (u, v) normalised; point 0 inside, 1..7 outside the 4x4 texture.
+func rt_s3p_sample_points(_ uv: UnsafeMutablePointer<Float>) {
+    let P: [Float] = [0.5, 0.5, -0.5, 0.5, -0.1, 0.5, 1.25, 0.5, 0.5, -0.25, 0.5, 1.5, 1.5, 1.5, -2.0, -2.0]
+    for i in 0..<(RT_S3P_SMP_N_ * 2) { uv[i] = P[i] }
+}
+/// C: rt_s3p_uniform_texel. P5 uniform rgba8 source.
+func rt_s3p_uniform_texel(_ px: UnsafeMutablePointer<UInt8>) {
+    px[0] = 64; px[1] = 128; px[2] = 192; px[3] = 255
+}
+/// C: rt_s3p_sample_expect. addr 0 clampToEdge, 1 clampToZero, 2 border transparentBlack, 3 border opaqueWhite; 8 x RGBA float.
+func rt_s3p_sample_expect(_ addr: Int32, _ out: UnsafeMutablePointer<Float>) {
+    var t = [UInt8](repeating: 0, count: 4)
+    rt_s3p_uniform_texel(&t)
+    for i in 0..<RT_S3P_SMP_N_ {
+        let inside = i == 0   // only point 0 lies inside [0,1]^2
+        for c in 0..<4 {
+            var v = Float(t[c]) / 255.0
+            if !inside && addr == 1 { v = 0 }
+            if !inside && addr == 2 { v = 0 }
+            if !inside && addr == 3 { v = 1 }
+            out[i * 4 + c] = v
+        }
+    }
+}
+/// C: rt_s3p_boundary. P4 8x8 RGBA32Uint, 1024 bytes. phase 1 writes (x, y, id, 0x00C0FFEE) in the 5x5 region; everything else is the sentinel.
+func rt_s3p_boundary(_ phase: Int32, _ o: UnsafeMutablePointer<UInt8>) {
+    for y in 0..<8 { for x in 0..<8 {
+        let p = o + (y * 8 + x) * 16
+        let id = UInt32(y * 8 + x)
+        if phase == 1 && x < 5 && y < 5 {
+            s3pLE32(p, UInt32(x)); s3pLE32(p + 4, UInt32(y)); s3pLE32(p + 8, id); s3pLE32(p + 12, 0x00C0FFEE)
+        } else {
+            s3pLE32(p, 0xA5A50000 | id); s3pLE32(p + 4, 0xA5A5A5A5); s3pLE32(p + 8, 0x5A5A0000 | id); s3pLE32(p + 12, 0x0F0F0F0F)
+        }
+    } }
+}
+/// C: rt_s3p_mask8. P6 text-mask-like coverage.
+func rt_s3p_mask8(_ m: UnsafeMutablePointer<UInt8>) {
+    let M: [UInt8] = [0, 32, 64, 96, 128, 160, 192, 255]
+    for i in 0..<8 { m[i] = M[i] }
+}
+/// C: rt_s3p_blend_expect. 8 pixels RGBA8. mode 0 premultiplied ONE / ONE_MINUS_SRC_ALPHA; mode 1 straight colour, ONE / ONE_MINUS_SRC_ALPHA; mode 2 straight colour, SRC_ALPHA / ONE_MINUS_SRC_ALPHA.
+func rt_s3p_blend_expect(_ mode: Int32, _ o: UnsafeMutablePointer<UInt8>) {
+    let BG: [Double] = [20, 40, 220], COL: [Double] = [200, 100, 50]
+    var m8 = [UInt8](repeating: 0, count: 8)
+    rt_s3p_mask8(&m8)
+    for x in 0..<8 {
+        let a = Double(m8[x]) / 255.0
+        for c in 0..<3 {
+            let d = BG[c] / 255.0, s = COL[c] / 255.0
+            let r = mode == 1 ? s + d * (1.0 - a) : s * a + d * (1.0 - a)
+            o[x * 4 + c] = s3pU8(r * 255.0)
+        }
+        // alpha: modes 0 and 1 give a + (1 - a) = 1; mode 2 gives a * a + (1 - a)
+        o[x * 4 + 3] = mode == 2 ? s3pU8((a * a + (1.0 - a)) * 255.0) : 255
+    }
+}
+
 // ============================ ZIP writer (entries STORED) ============================
 private let crcTable: [UInt32] = (0..<256).map { (n: Int) -> UInt32 in
     var c = UInt32(n)

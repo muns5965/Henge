@@ -1,6 +1,6 @@
 #!/bin/bash
 # Host test of tools/make-reftest-swiftpm.sh: the package is PURE SWIFT (no .c/.h file, no C target, no import of a C module, no linked library), every expected file exists, every Swift file
-# is byte-identical to its ios/RefTest/App original (so the 265 case ids, inputs and result format come from the same code as the IPA), the shaders are the 5 s3_* ones, the 5 stock
+# is byte-identical to its ios/RefTest/App original (so the 265 case ids, inputs and result format come from the same code as the IPA), the shaders are the 6 s3_* ones, the 5 stock
 # shaders and the stage 1 / stage 2 C-only parts are absent, and the Swift port carries every C function that the Swift code calls.
 # Usage: ios/RefTest/tests/test_swiftpm_gen.sh <work dir>
 set -eu
@@ -28,8 +28,8 @@ done
 [ "$(cd "$P/Sources/AppModule" && find . -name '*.swift' | wc -l)" -eq "$n" ] || bad "package has swift files that ios/RefTest/App has not"
 # shaders
 sh=0; for f in $(cd "$S/App/Shaders" && ls s3_*); do cmp -s "$S/App/Shaders/$f" "$P/Sources/AppModule/Resources/$f" || bad "shader $f differs"; sh=$((sh+1)); done
-[ "$sh" -eq 5 ] || bad "expected 5 s3_ shader sources, found $sh"
-[ "$(ls "$P/Sources/AppModule/Resources" | wc -l)" -eq 5 ] || bad "package resources must be exactly the 5 s3_ shaders"
+[ "$sh" -eq 6 ] || bad "expected 6 s3_ shader sources, found $sh"
+[ "$(ls "$P/Sources/AppModule/Resources" | wc -l)" -eq 6 ] || bad "package resources must be exactly the 6 s3_ shaders"
 for k in clear color_fill blit composite_over cursor; do [ ! -e "$P/Sources/AppModule/Resources/$k.metal.txt" ] || bad "stock shader $k must not be in the package"; done
 # every rt_* function / type the Swift code calls (outside the stage 1/2 files compiled out) has a Swift definition in the port
 used=$(cd "$S/App" && cat Stage3/*.swift RunSession.swift HengeRefTestApp.swift SmokeTest.swift MetalCheck.swift ResourceURL.swift | grep -o '\brt_[a-z0-9_]*(' | tr -d '(' | sort -u)

@@ -4006,3 +4006,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - NaN 단계 구분(Agent 5b): LAGFX_ARM64_NAN_ATTR=1 LAGFX_ARM64_NAN_ATTR_DRAWS=1(_DRAWS_MAX 1..8)로 draw 전/후 NaN 상태(created/from_input/carried/cleared) 기록(기본 OFF, OFF 불변, NaN 제거 없음). 호스트 비용은 작으나 기기 비용(1920x1080 RGBA16F 복사 16.6 MB/단계) 미측정.
 - Adreno -13 클래스 S: 31개 VS 대조에서 읽지 않는 입력 2개 9/9 실패, 1개 3/3 통과, state에는 있고 선언이 없는 속성은 빌드됨(통제 변수 아님). pipeline-repro --vsx 23행(한 번에 한 요인) 호스트 전부 BUILT; Y700 실행 필요. 클래스 U: spec-rt 모듈 6.5-14 KB 20/20 빌드, 약 48 KB 3/3 실패(루프 14·호출 6·ptr chain 27 등 모두 같은 방향이라 요인 분리 불가).
 - 핀: LAGFX_SHA=f08a3fee45502df798e88da68180d6f5633409e5.
+
+## 555 (2026-12-15) 30초 공백 분석(Agent 1) + 진단 옵션 3종 앱 연결 + 통합 APK 재빌드 (lagfx a1fac7a)
+- 호스트 전체(Agent 1 브랜치, lavapipe): Ok 418 / Expected Fail 32 / Fail 0 / Skipped 6(병합 트리와 동일). 기기 검증 없음. 이전 CI 49450950725(0.2+1f479d6, lagfx f08a3fe)는 gapwatch·앱 옵션 미포함이라 시험 대상에서 제외.
+- 공백 5번째 실행(158991803)도 같은 패턴. 공백 직전 호스트에서 본 순서: ch2 0x25 제거 burst, ch3 0x22 unmap, 처음으로 ch3 0x20 drop-task-cache(slot=2), 1.12–1.30 s 뒤 ch3 0x38(slot 4, task 2, 새 root), 1 ms 뒤 ch2 0x44(같은 목록), 이후 침묵. 공백 길이 30197/30201/30245/30247/30277 ms, 마지막 swap은 공백 끝 31.4–31.6 s 전.
+- 호스트 코드: 첫 정의와 재정의는 같은 코드이고 root_page_pfn만 쓰며 응답·인터럽트·hold 없음; 이후 lookup에서 root_changed로 객체 재생성, 구 root의 write-back은 거부(root_wb_refused). 공백 중 호스트는 모든 채널 rp==wp, 보류·held 0, 모든 stamp 완료.
+- 가설(증거 기준): 호스트 쪽 hang/완료 누락/차단/실패 draw 직전 트리거는 반증됨(H1,H3,H4,H5). 게스트 내부 watchdog·고정 30 s 타이머는 미검증(H7 가정하지 않음). 게스트가 비-GPU 작업 중(H6: 유휴 0%, exc 약 8.5k/s, irq 약 1.1k/s, 디스크 읽기 증가)은 지지됨, 무슨 작업인지 미확인. 새 주소공간(프로세스 재시작류, H2)은 간접 지지. 재정의만으로 공백이 생기는지는 모름(12/8 오래된 실행은 task 4·7을 재정의해도 20 s 이상 공백 없음).
+- 새 진단 LAGFX_GAPWATCH=1(기본 OFF, 관찰 전용, OFF 불변 시험 통과): 채널별 rp/wp/stamp 셀, 마지막 MMIO 시각, 재정의 전/후 변경 목록. 앱 옵션 3종 추가(기본 꺼짐, 기억 안 함): "NaN 최초 발생 추적"(기존), "draw별 NaN 상태"(LAGFX_ARM64_NAN_ATTR_DRAWS, NaN 추적 필요), "30초 공백 관찰"(LAGFX_GAPWATCH). Java 시험 1560 PASS.
+- 핀: LAGFX_SHA=a1fac7af6bf53e16b0e06477dead285d6d6d09c5.

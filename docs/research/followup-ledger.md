@@ -4062,3 +4062,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - lagfx 6477b77 (19855df did not build with the NDK clang: missing math.h; fixed): tests/p1-r32uint-half-lavapipe(손으로 쓴 AIR → 실제 번역기 → lavapipe, 원시 비트 출력, 판정 없음), tools/gpu-compat gpucompat 케이스 p1_r32uint_half(같은 SPIR-V를 기기 드라이버에서 실행). 손으로 쓴 AIR이며 Apple 출력이 아님.
 - 호스트(lavapipe) 결과: r = 32비트 텍셀 전체를 float 비트로 그대로(0x38003c00+k…), g=b=0, a = 정수 1 비트. Apple과 5/5 지점 모두 다름. 번역기 SPIR-V는 이미지 샘플 타입을 float으로 선언하고 샘플 후 half로 변환·복귀한다(R32_UINT 이미지를 float 샘플러로 읽는 것은 Vulkan에서 미정의). 이것은 lavapipe 값이며 Adreno 값이 아니다.
 - 미검증: Adreno(S26) 기기 값. 원인 판단과 제품 수정은 기기 값 확인 후. 이 APK는 lagfx 핀만 6477b77로 올렸다(기존 진단 4단계 기능 그대로).
+
+## 563 (2026-12-16) S26 P1 실측(Adreno 840) + 541/디스크립터 감사 + 수정 후보 구현 (lagfx db1cc31)
+- P1 Adreno 840(S26, 드라이버 089d643e2a, 1회): r 원시 비트 0x38004000 + k·0x10000(float 비트를 half로 한 번 왕복), g=b=a=0, Apple 5점 일치 0/5. lavapipe는 r=32비트 전체를 float로(0/5), a=정수 1 비트. 원인 후보(미확정): R32_UINT 이미지에 float sampled 타입(Vulkan 무효 조합).
+- 진단 완료(감사, docs/unreflected-gpu-items-audit.md): lagfx가 디스크립터를 256바이트만 받아 plane 1(0x100)이 도착하지 않음(로그 desc_bytes 256). Henge 훅은 이미 0x400을 안전하게 복사. 541(`ms_plane_for(541)==0`)은 객체 자체를 만들지 않음. 560의 "원시 materialise 미구현(보류)"는 기본값 보류는 정당했으나 실험 구현 보류는 근거 없음(구현 누락).
+- 정상 구현(호스트): 0x400 전체 수신 + 디스크립터 plane 필드(0x80+i·0x80, offset +8, size +0x18, w +0x20, h +0x28, row +0x30, bpe +0x38) 기반 422f 배치(필드가 일관될 때만, 아니면 기존 가정) + 로그 g7-422f-planes; 원시 (Cr,Y,Cb) 541 객체(LAGFX_422F_RGB541=raw, 기본 OFF); P1 후보(LAGFX_SAMPLE_UINT_HALF=1, 기본 OFF: uint 이미지 타입 + 채널별 UnpackHalf2x16; lavapipe 16/16 texel = Apple 관측 규칙, 5/5 점 일치, A=5.96e-8). 호스트 전체 Ok 428 / EF 32 / Fail 0 / Skip 6.
+- 미검증: 실제 게스트 plane 필드의 일관성, Apple 541 샘플링 의미, 초록 L 제거 여부(기기 시험 필요), raw 541 → 실제 VTMTS 커널 종단 호스트 시험. 제품 결함 해결(기기 확인) 0건. APK 미제작, 핀 변경 없음(6477b77 유지).

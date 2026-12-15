@@ -24,7 +24,7 @@ struct ContentView: View {
     ]
     #endif
     @State private var smokeText = "아직 실행하지 않음"
-    @State private var log = "범위: USB 시험은 libusb 대체 계층 + virtio 링(실제 코드) + 시험용 게스트 드라이버입니다. usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않습니다. Metal 시험은 일반 셰이더와 고정 MSL 목록을 실행하며, 가져온 번들의 AIR는 metallib 형태일 때만 실행합니다.\n"
+    @State private var log = "범위: USB 시험은 libusb 대체 계층 + virtio 링(실제 코드) + 시험용 게스트 드라이버입니다. usbmuxd 패킷 계층과 macOS 게스트 드라이버는 포함하지 않습니다. Metal 시험은 일반 셰이더와 고정 MSL 목록을 실행하며, 가져온 번들의 AIR는 metallib 형태일 때만 실행합니다.\n" + S3Trace.lastRunNote()
     @State private var running = false
     #if !REFTEST_NO_STAGE2
     @State private var imported: FailureImport? = nil
@@ -54,7 +54,11 @@ struct ContentView: View {
                 Section("Android GPU 실패 번들 (2단계)") {
                     Button("번들 ZIP 가져오기 (g7_aircap_*.zip)") { showPicker = true }.disabled(running)
                     if let imp = imported { Text("\(imp.sourceName): 번들 \(imp.bundles.count)개, segdump \(imp.segdumpCount)개").font(.caption) }
+                    #if REFTEST_NO_STOCK
+                    Button("Metal로 실행 (번들만; 고정 셰이더 목록은 이 패키지에 없음)") { runStage2() }.disabled(running)
+                    #else
                     Button("Metal로 실행 (고정 셰이더 목록 + 번들)") { runStage2() }.disabled(running)
+                    #endif
                     if let u = zipURL { ShareLink(item: u) { Label("결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
                 }
                 #else
@@ -62,6 +66,7 @@ struct ContentView: View {
                 #endif
                 Section("Metal 3단계 (Apple GPU 참조값 수집)") {
                     Button("3단계 실행 (블렌드·샘플링·로드/스토어·커버리지·프레임버퍼 페치)") { runStage3() }.disabled(running)
+                    Button("P2 크기 다른 view 단독 시험 (앱이 멈출 수 있음)") { runProbe() }.disabled(running)
                     if let u = zip3URL { ShareLink(item: u) { Label("3단계 결과 ZIP 내보내기", systemImage: "square.and.arrow.up.on.square") } }
                 }
                 Section("결과") {
@@ -139,6 +144,16 @@ struct ContentView: View {
         }
     }
     #endif
+
+    func runProbe() {
+        running = true
+        append("\n=== P2 단독 시험 · \(Date().formatted(date: .omitted, time: .standard))\n")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = S3Priority.probeDiffSizeViews()
+            append(r)
+            DispatchQueue.main.async { running = false }
+        }
+    }
 
     func runStage3() {
         running = true

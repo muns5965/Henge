@@ -6,7 +6,8 @@
 #   - PURE SWIFT: Swift Playgrounds refuses C targets ("C-based target not supported", seen on an iPad). Core/*.c is NOT in the package; App/RTCoreSwift.swift (compiled only with
 #     REFTEST_SWIFTPM) is a Swift port of the functions the Swift code calls. The IPA keeps the C code through Bridge.h. All App/*.swift files are copied byte for byte (no import line).
 #   - stage 1 (USB stream tests) is left out (REFTEST_NO_USB): it is C with the Henge tree's include paths
-#   - stage 2 (bundle import, stock catalog) is left out (REFTEST_NO_STAGE2 / REFTEST_NO_STOCK): ZIP reading and PNG writing are C-only, and the five stock shaders are on licence hold
+#   - stage 2 (bundle import, results ZIP, PNG, pixel statistics) IS in the package: the ZIP reader, state parser, blob classifier, PNG writer and pixel statistics of Core/rt_bundle.c are ported to Swift in
+#     App/RTCoreSwift.swift (Compression framework for deflated entries, STORED-block PNG). The stock catalog (the five stock shaders, licence review pending) is NOT: REFTEST_NO_STOCK skips it.
 #   - shader sources App/Shaders/s3_*.metal.txt become package resources (looked up by App/ResourceURL.swift)
 #   - the results ZIP of stage 3 is written with stored (uncompressed) entries in the package
 # Stage 3 (265 cases) is the same Swift files as in the IPA; its expected values come from the Swift port, checked against the C code by tests/run_equiv.sh.
@@ -20,7 +21,7 @@ rm -rf "$P"; mkdir -p "$P/Sources/AppModule/Resources"
   mkdir -p "$P/Sources/AppModule/$(dirname "$f")"
   cp "$SRC/App/$f" "$P/Sources/AppModule/$f"
 done
-# only the s3_* shaders (MIT headers); the five stock catalog shaders are NOT copied (licence review pending), stage 2 stock run is skipped (REFTEST_NO_STOCK)
+# only the s3_* shaders (MIT headers); the five stock catalog shaders are NOT copied (licence review pending), the stock run is skipped (REFTEST_NO_STOCK); the bundle import of stage 2 runs
 cp "$SRC"/App/Shaders/s3_*.metal.txt "$P/Sources/AppModule/Resources/"
 PLIST_ARG=""
 if [ "${REFTEST_SPM_INFOPLIST:-0}" = 1 ]; then
@@ -77,8 +78,7 @@ let package = Package(
             swiftSettings: [
                 .define("REFTEST_SWIFTPM"),
                 .define("REFTEST_NO_USB"),
-                .define("REFTEST_NO_STOCK"),
-                .define("REFTEST_NO_STAGE2")
+                .define("REFTEST_NO_STOCK")
             ]
         )
     ]

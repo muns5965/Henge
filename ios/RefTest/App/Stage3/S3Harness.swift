@@ -7,6 +7,31 @@ import UIKit
 /// class numbers shared with Core/rt_s3.h (documented 0, observed-hardware 1, undefined 2)
 let S3Doc = 0, S3Obs = 1, S3Und = 2
 
+/// Step trace for finding a native crash: each harness step is appended and synced to henge-stage3-trace.txt (Documents) before it runs.
+/// runAll moves the previous run's trace to henge-stage3-trace-prev.txt; the app shows the last lines of the file it finds at launch.
+enum S3Trace {
+    static var cur: URL? { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("henge-stage3-trace.txt") }
+    static var prev: URL? { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appendingPathComponent("henge-stage3-trace-prev.txt") }
+    static func rotate() {
+        guard let c = cur, let p = prev, FileManager.default.fileExists(atPath: c.path) else { return }
+        try? FileManager.default.removeItem(at: p)
+        try? FileManager.default.moveItem(at: c, to: p)
+    }
+    static func add(_ s: String) {
+        guard let c = cur else { return }
+        let line = Data((s + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: c) {
+            _ = try? h.seekToEnd(); try? h.write(contentsOf: line); try? h.synchronize(); try? h.close()
+        } else { try? line.write(to: c) }
+    }
+    static func lastRunNote() -> String {
+        guard let c = cur, let d = try? String(contentsOf: c, encoding: .utf8) else { return "" }
+        let lines = d.split(separator: "\n").suffix(25)
+        return "[이전 실행 trace, 마지막 \(lines.count)줄]\n" + lines.joined(separator: "\n") + "\n"
+    }
+}
+func s3trace(_ s: String) { print("[s3trace] " + s); S3Trace.add(s) }
+
 func s3pad2(_ i: Int) -> String { return i < 10 ? "0\(i)" : "\(i)" }
 
 struct S3Att { var tex: MTLTexture; var load: MTLLoadAction; var store: MTLStoreAction; var clear: MTLClearColor }
@@ -78,6 +103,7 @@ final class S3Env {
     }
 
     func library(_ res: String, macros: [String: Int] = [:]) -> MTLLibrary? {
+        s3trace("library \(res) start")
         let macroText = macros.keys.sorted().map { "\($0)=\(macros[$0] ?? 0)" }.joined(separator: ",")
         let key = res + "|" + macroText
         if let l = libs[key] { return l }
@@ -91,6 +117,7 @@ final class S3Env {
         if !macros.isEmpty { var d: [String: NSObject] = [:]; for (k, v) in macros { d[k] = NSNumber(value: v) }; o.preprocessorMacros = d }
         do {
             let lib = try dev.makeLibrary(source: src, options: o)
+            s3trace("library \(res) compiled")
             libs[key] = lib; _ = rt_s3_man_add_compile(man, res, sha(src), opts, 1, ""); log("COMPILE \(res) [\(macroText)]: ok")
             return lib
         } catch {
@@ -103,6 +130,7 @@ final class S3Env {
     func makeTex(_ pf: MTLPixelFormat, _ w: Int, _ h: Int, usage: MTLTextureUsage = [.renderTarget, .shaderRead]) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pf, width: w, height: h, mipmapped: false)
         d.usage = usage; d.storageMode = .shared
+        s3trace("makeTex \(pf.rawValue) \(w)x\(h)")
         return dev.makeTexture(descriptor: d)
     }
     func readback(_ t: MTLTexture, bpp: Int) -> [UInt8] {
@@ -179,6 +207,7 @@ final class S3Env {
 
     /// Progress file in the app's Documents folder (visible in the Files app): lets the user see how far a run got if the app is killed.
     func flushProgress(_ stage: String) {
+        s3trace("done: \(stage)")
         guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let text = "stage 3 progress, last finished group: \(stage)\n" + logText
         try? text.write(to: dir.appendingPathComponent("henge-stage3-progress.txt"), atomically: true, encoding: .utf8)
@@ -227,7 +256,9 @@ enum S3Zip {
 enum S3Harness {
     /// Runs every stage 3 test in the priority order of the plan; each group is guarded by its own capability checks and records `skipped: <reason>` instead of failing.
     static func runAll() -> (log: String, files: [RunFile]) {
+        S3Trace.rotate(); s3trace("runAll start")
         guard let e = S3Env() else { return ("stage 3: no Metal device\n", []) }
+        s3trace("S3Env ready")
         e.log("device \(e.dev.name), \(UIDevice.current.systemName) \(UIDevice.current.systemVersion), MSL 3.0 requested, fastMathEnabled=false")
         S3Blend.run(e); e.flushProgress("T1 blend + T2b ring")
         S3LoadStore.runClear(e); e.flushProgress("T4 clear matrix")

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Host test of tools/make-reftest-swiftpm.sh: the package is PURE SWIFT (no .c/.h file, no C target, no import of a C module, no linked library), every expected file exists, every Swift file
 # is byte-identical to its ios/RefTest/App original (so the 265 case ids, inputs and result format come from the same code as the IPA), the shaders are the 6 s3_* ones, the 5 stock
-# shaders and the stage 1 / stage 2 C-only parts are absent, and the Swift port carries every C function that the Swift code calls.
+# shaders and the stage 1 (USB) C part are absent, stage 2 (bundle import, PNG, pixel statistics) is compiled in, and the Swift port carries every C function that the Swift code calls.
 # Usage: ios/RefTest/tests/test_swiftpm_gen.sh <work dir>
 set -eu
 cd "$(dirname "$0")/../../.."
@@ -17,7 +17,8 @@ grep -rq 'RefTestC' "$P" && bad "something still names RefTestC"
 grep -q 'linkedLibrary\|linkedFramework\|publicHeadersPath\|cSettings\|cxxSettings\|unsafeFlags' "$P/Package.swift" && bad "Package.swift names linker/C settings"
 [ "$(grep -c '\.executableTarget(' "$P/Package.swift")" -eq 1 ] || bad "Package.swift must have exactly one executableTarget"
 grep -q '^ *\.target(\|\.systemLibrary(\|\.binaryTarget(\|\.plugin(' "$P/Package.swift" && bad "Package.swift has a second target kind"
-for d in REFTEST_SWIFTPM REFTEST_NO_USB REFTEST_NO_STOCK REFTEST_NO_STAGE2; do grep -q "\.define(\"$d\")" "$P/Package.swift" || bad "Package.swift does not define $d"; done
+for d in REFTEST_SWIFTPM REFTEST_NO_USB REFTEST_NO_STOCK; do grep -q "\.define(\"$d\")" "$P/Package.swift" || bad "Package.swift does not define $d"; done
+grep -q '\.define("REFTEST_NO_STAGE2")' "$P/Package.swift" && bad "Package.swift must not define REFTEST_NO_STAGE2 (stage 2 bundle import is in the package)"
 n=0
 for f in $(cd "$S/App" && find . -name '*.swift' | sort); do
   [ -f "$P/Sources/AppModule/$f" ] || { bad "missing swift $f"; continue; }
@@ -32,8 +33,9 @@ sh=0; for f in $(cd "$S/App/Shaders" && ls s3_*); do cmp -s "$S/App/Shaders/$f" 
 [ "$(ls "$P/Sources/AppModule/Resources" | wc -l)" -eq 6 ] || bad "package resources must be exactly the 6 s3_ shaders"
 for k in clear color_fill blit composite_over cursor; do [ ! -e "$P/Sources/AppModule/Resources/$k.metal.txt" ] || bad "stock shader $k must not be in the package"; done
 # every rt_* function / type the Swift code calls (outside the stage 1/2 files compiled out) has a Swift definition in the port
-used=$(cd "$S/App" && cat Stage3/*.swift RunSession.swift HengeRefTestApp.swift SmokeTest.swift MetalCheck.swift ResourceURL.swift | grep -o '\brt_[a-z0-9_]*(' | tr -d '(' | sort -u)
-for fn in $used; do grep -q "func $fn(" "$S/App/RTCoreSwift.swift" || bad "the Swift code calls $fn but RTCoreSwift.swift does not define it"; done
+used=$(cd "$S/App" && cat Stage3/*.swift RunSession.swift HengeRefTestApp.swift SmokeTest.swift MetalCheck.swift ResourceURL.swift FailureImport.swift StockRun.swift | grep -o '\brt_[a-z0-9_]*(' | tr -d '(' | sort -u)
+for fn in $used; do grep -q "func $fn(\|struct $fn\b" "$S/App/RTCoreSwift.swift" || bad "the Swift code calls $fn but RTCoreSwift.swift does not define it"; done
+for c in RT_PART_VS_BC RT_PART_FS_BC RT_PART_VS_SPV RT_PART_FS_SPV; do grep -q "let .*$c = rt_part" "$S/App/RTCoreSwift.swift" || bad "StockRun.swift uses $c but RTCoreSwift.swift does not define it"; done
 echo "calls covered by the port: $(echo $used | wc -w)"
 # the IPA still gets every C function from the bridging header
 grep -q 'rt_s3.h' "$S/App/Bridge.h" || bad "Bridge.h lost rt_s3.h"

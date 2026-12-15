@@ -4,6 +4,7 @@
 // Differences by design: the ZIP entries written by rt_zipw_add_deflated are STORED (method 0, not deflated); no deflate dependency. Integer wrap that the C code relies on is written with &+ &* here.
 #if REFTEST_SWIFTPM
 import Foundation
+import Compression
 
 let RT_S3_DOCUMENTED_: Int32 = 0, RT_S3_OBSERVED_: Int32 = 1, RT_S3_UNDEFINED_: Int32 = 2
 let RT_S3_RING_N_ = 24, RT_S3_RING_T_ = 32, RT_S3_SMP_POINTS_ = 20
@@ -851,5 +852,271 @@ func rt_zipw_finish(_ p: OpaquePointer, _ out: UnsafeMutablePointer<UnsafeMutabl
     all.withUnsafeBytes { m.copyMemory(from: $0.baseAddress!, byteCount: all.count) }
     out.pointee = m.assumingMemoryBound(to: UInt8.self); on.pointee = all.count
     rt_zipw_free(p); return 0
+}
+// ============================ Stage 2: bundle import, PNG, pixel statistics (Swift port of the rest of Core/rt_bundle.c) ============================
+// Same names, argument order and semantics as the C functions, so FailureImport.swift / StockRun.swift / RunSession.swift are the same files as in the IPA. Not compiled or run where it was written.
+// Differences by design: deflated ZIP entries are read with Apple's Compression framework (COMPRESSION_ZLIB = raw DEFLATE, which is what ZIP entries hold); the PNG is written with STORED
+// deflate blocks (pixel content identical to the C encoder, file larger, no compression dependency). The five stock shaders are NOT part of this package (REFTEST_NO_STOCK).
+struct rt_blob_kind: Equatable { var rawValue: UInt32; init(rawValue: UInt32) { self.rawValue = rawValue } }
+let RT_BLOB_NONE = rt_blob_kind(rawValue: 0), RT_BLOB_EMPTY = rt_blob_kind(rawValue: 1), RT_BLOB_METALLIB = rt_blob_kind(rawValue: 2), RT_BLOB_BITCODE = rt_blob_kind(rawValue: 3)
+let RT_BLOB_BITCODE_WRAPPER = rt_blob_kind(rawValue: 4), RT_BLOB_SPIRV = rt_blob_kind(rawValue: 5), RT_BLOB_OTHER = rt_blob_kind(rawValue: 6)
+struct rt_part: Equatable { var rawValue: UInt32; init(rawValue: UInt32) { self.rawValue = rawValue } }
+let RT_PART_STATE = rt_part(rawValue: 0), RT_PART_VS_SPV = rt_part(rawValue: 1), RT_PART_FS_SPV = rt_part(rawValue: 2), RT_PART_VS_BC = rt_part(rawValue: 3)
+let RT_PART_FS_BC = rt_part(rawValue: 4), RT_PART_EXEC = rt_part(rawValue: 5)
+
+private struct RTZEnt { var name: String; var method: UInt32; var crc: UInt32; var csize: UInt32; var usize: UInt32; var off: UInt32 }
+private struct RTBun { var dir = ""; var part = [Int](repeating: -1, count: 6); var f = [String](repeating: "", count: 10); var ndesc = 0 }
+private final class RTImp { var d = [UInt8](); var e = [RTZEnt](); var b = [RTBun](); var nseg = 0; var runId = "" }
+private let rtKeys = ["result", "translator", "origin", "vs_entry", "fs_entry", "vs_fn", "fs_fn", "vs_hash", "fs_hash", "dev_name"]
+private let rtPartNames = ["state", "vs.spv", "fs.spv", "vs.bc", "fs.bc", "exec-failure.txt"]
+private func impOf(_ p: OpaquePointer) -> RTImp { return Unmanaged<RTImp>.fromOpaque(UnsafeRawPointer(p)).takeUnretainedValue() }
+private func rd16(_ d: [UInt8], _ o: Int) -> UInt32 { return UInt32(d[o]) | (UInt32(d[o + 1]) << 8) }
+private func rd32(_ d: [UInt8], _ o: Int) -> UInt32 { return UInt32(d[o]) | (UInt32(d[o + 1]) << 8) | (UInt32(d[o + 2]) << 16) | (UInt32(d[o + 3]) << 24) }
+private func rtSetErr(_ err: UnsafeMutablePointer<CChar>?, _ cap: Int, _ m: String) {
+    guard let err = err, cap > 0 else { return }
+    let u = Array(m.utf8.prefix(cap - 1))
+    for (i, c) in u.enumerated() { err[i] = CChar(bitPattern: c) }
+    err[u.count] = 0
+}
+private func rtClassify(_ b: [UInt8]) -> rt_blob_kind {
+    if b.isEmpty { return RT_BLOB_EMPTY }
+    if b.count >= 4 {
+        if b[0] == 0x4D && b[1] == 0x54 && b[2] == 0x4C && b[3] == 0x42 { return RT_BLOB_METALLIB }                 // "MTLB"
+        if b[0] == 0x42 && b[1] == 0x43 && b[2] == 0xC0 && b[3] == 0xDE { return RT_BLOB_BITCODE }                  // 'B' 'C' 0xC0 0xDE
+        if rd32(b, 0) == 0x0B17C0DE { return RT_BLOB_BITCODE_WRAPPER }
+        if rd32(b, 0) == 0x07230203 || (b[0] == 0x07 && b[1] == 0x23 && b[2] == 0x02 && b[3] == 0x03) { return RT_BLOB_SPIRV }
+    }
+    return RT_BLOB_OTHER
+}
+func rt_blob_kind_name(_ k: rt_blob_kind) -> UnsafePointer<CChar> {
+    let n = ["none", "empty", "metallib", "air-bitcode", "air-bitcode-wrapper", "spirv", "other"]
+    return rtIntern(Int(k.rawValue) < n.count ? n[Int(k.rawValue)] : "?")
+}
+private func rtSafeName(_ s: String) -> Bool { return !s.isEmpty && !s.hasPrefix("/") && !s.contains("..") && !s.contains("\\") }
+
+/// One entry's bytes: stored or deflated, size and CRC checked. nil + a reason in err.
+private func rtInflate(_ z: RTImp, _ e: RTZEnt, _ err: UnsafeMutablePointer<CChar>?, _ cap: Int) -> [UInt8]? {
+    let n = z.d.count
+    if e.usize > 67108864 { rtSetErr(err, cap, "entry too large"); return nil }
+    let off = Int(e.off)
+    if off + 30 > n || rd32(z.d, off) != 0x04034b50 { rtSetErr(err, cap, "bad local header"); return nil }
+    let ds = off + 30 + Int(rd16(z.d, off + 26)) + Int(rd16(z.d, off + 28))
+    let cs = Int(e.csize), us = Int(e.usize)
+    if ds > n || cs > n - ds { rtSetErr(err, cap, "entry data outside the file"); return nil }
+    var out = [UInt8](repeating: 0, count: us)
+    if e.method == 0 {
+        if cs != us { rtSetErr(err, cap, "stored size mismatch"); return nil }
+        if us > 0 { out = Array(z.d[ds..<(ds + us)]) }
+    } else if e.method == 8 {
+        if us > 0 {
+            if cs == 0 { rtSetErr(err, cap, "inflate failed or size mismatch"); return nil }
+            let got: Int = out.withUnsafeMutableBufferPointer { dst in
+                z.d.withUnsafeBufferPointer { src in
+                    compression_decode_buffer(dst.baseAddress!, us, src.baseAddress! + ds, cs, nil, COMPRESSION_ZLIB)
+                }
+            }
+            if got != us { rtSetErr(err, cap, "inflate failed or size mismatch"); return nil }
+        }
+    } else { rtSetErr(err, cap, "unsupported compression method"); return nil }
+    if rtCrc32(out) != e.crc { rtSetErr(err, cap, "CRC mismatch"); return nil }
+    return out
+}
+private func rtFind(_ z: RTImp, _ want: String) -> Int { for i in 0..<z.e.count where z.e[i].name == want { return i }; return -1 }
+private func rtValue(_ t: [UInt8], _ s: Int, _ len: Int) -> String { let vl = min(len, 159); return vl > 0 ? String(decoding: t[s..<(s + vl)], as: UTF8.self) : "" }
+private func rtParseState(_ t: [UInt8], _ b: inout RTBun) {
+    var i = 0; let n = t.count
+    while i < n {
+        var j = i
+        while j < n && t[j] != 10 { j += 1 }
+        let l = j - i
+        if l > 0 && t[i] != 35 {   // not a '#' comment
+            var sp = -1; var k = i
+            while k < i + l { if t[k] == 32 { sp = k; break }; k += 1 }
+            let kl = sp >= 0 ? sp - i : l
+            let key = String(decoding: t[i..<(i + kl)], as: UTF8.self)
+            if kl > 5 && key.hasPrefix("desc.") { b.ndesc += 1 }
+            else if kl == 8 && key == "dev.name" && sp >= 0 { b.f[9] = rtValue(t, sp + 1, l - kl - 1) }
+            else if let ki = rtKeys[0..<9].firstIndex(of: key) { b.f[ki] = sp >= 0 ? rtValue(t, sp + 1, l - kl - 1) : "" }
+        }
+        i = j + (j < n ? 1 : 0)
+    }
+}
+
+func rt_import_open(_ zip: UnsafePointer<UInt8>?, _ n: Int, _ err: UnsafeMutablePointer<CChar>?, _ cap: Int) -> OpaquePointer? {
+    guard let zip = zip, n >= 22 else { rtSetErr(err, cap, "not a ZIP (too small)"); return nil }
+    let z = RTImp()
+    z.d = Array(UnsafeBufferPointer(start: zip, count: n))
+    var eo = n - 22; let lim = n > 22 + 65535 ? n - 22 - 65535 : 0; var found = false
+    while true {
+        if rd32(z.d, eo) == 0x06054b50 { found = true; break }
+        if eo == lim { break }
+        eo -= 1
+    }
+    if !found { rtSetErr(err, cap, "not a ZIP (no end-of-central-directory record)"); return nil }
+    let cnt = Int(rd16(z.d, eo + 10)), cdsz = Int(rd32(z.d, eo + 12)), cdoff = Int(rd32(z.d, eo + 16))
+    if cnt == 0xFFFF || cdoff == 0xFFFFFFFF { rtSetErr(err, cap, "ZIP64 is not supported"); return nil }
+    if cnt > 20000 || cdoff + cdsz > n { rtSetErr(err, cap, "bad central directory"); return nil }
+    var p = cdoff
+    for _ in 0..<cnt {
+        if p + 46 > n || rd32(z.d, p) != 0x02014b50 { rtSetErr(err, cap, "bad central directory entry"); return nil }
+        let fl = rd16(z.d, p + 8), nl = Int(rd16(z.d, p + 28)), xl = Int(rd16(z.d, p + 30)), cl = Int(rd16(z.d, p + 32))
+        if p + 46 + nl + xl + cl > n { rtSetErr(err, cap, "bad central directory entry"); return nil }
+        if (fl & 1) != 0 { rtSetErr(err, cap, "encrypted ZIP is not supported"); return nil }
+        let name = String(decoding: z.d[(p + 46)..<(p + 46 + nl)], as: UTF8.self)
+        let lastByte: UInt8 = nl > 0 ? z.d[p + 46 + nl - 1] : 0
+        if nl > 0 && lastByte != 47 && rtSafeName(name) {   // directories and unsafe names are ignored
+            z.e.append(RTZEnt(name: name, method: rd16(z.d, p + 10), crc: rd32(z.d, p + 16), csize: rd32(z.d, p + 20), usize: rd32(z.d, p + 24), off: rd32(z.d, p + 42)))
+        }
+        p += 46 + nl + xl + cl
+    }
+    // bundles = every directory prefix that holds a "state" file next to at least one shader part
+    for i in 0..<z.e.count {
+        let nm = z.e[i].name
+        var base = nm; var dirStr = ""
+        if let slash = nm.lastIndex(of: "/") { base = String(nm[nm.index(after: slash)...]); dirStr = String(nm[...slash]) }
+        if base.hasPrefix("segdump_") { z.nseg += 1 }
+        if nm == "export-info.txt" || nm.hasSuffix("/export-info.txt") {
+            if z.runId.isEmpty && z.e[i].usize < 65536, let t = rtInflate(z, z.e[i], nil, 0) {
+                for ln in t.split(separator: 10, omittingEmptySubsequences: false) where ln.count > 7 && ln.starts(with: Array("run_id=".utf8)) {
+                    z.runId = String(decoding: ln.dropFirst(7).prefix(63), as: UTF8.self); break
+                }
+            }
+        }
+        if base != "state" { continue }
+        if dirStr.utf8.count >= 256 || z.b.count >= 64 { continue }
+        var b = RTBun(); b.dir = dirStr
+        for k in 0..<6 { b.part[k] = rtFind(z, dirStr + rtPartNames[k]) }
+        if b.part[1] < 0 && b.part[3] < 0 && b.part[2] < 0 && b.part[4] < 0 { continue }   // not a bundle: a stray file called state
+        if z.e[i].usize <= 64 * 1024 + 4096, let t = rtInflate(z, z.e[i], nil, 0) { rtParseState(t, &b) }
+        z.b.append(b)
+    }
+    return OpaquePointer(Unmanaged.passRetained(z).toOpaque())
+}
+func rt_import_close(_ p: OpaquePointer?) { if let p = p { Unmanaged<RTImp>.fromOpaque(UnsafeRawPointer(p)).release() } }
+func rt_import_bundle_count(_ p: OpaquePointer?) -> Int32 { guard let p = p else { return 0 }; return Int32(impOf(p).b.count) }
+func rt_import_bundle_dir(_ p: OpaquePointer?, _ b: Int32) -> UnsafePointer<CChar> {
+    guard let p = p, b >= 0, Int(b) < impOf(p).b.count else { return rtIntern("") }
+    return rtIntern(impOf(p).b[Int(b)].dir)
+}
+func rt_import_bundle_field(_ p: OpaquePointer?, _ b: Int32, _ key: String) -> UnsafePointer<CChar> {
+    guard let p = p, b >= 0, Int(b) < impOf(p).b.count, let ki = rtKeys.firstIndex(of: key) else { return rtIntern("") }
+    return rtIntern(impOf(p).b[Int(b)].f[ki])
+}
+func rt_import_bundle_desc_count(_ p: OpaquePointer?, _ b: Int32) -> Int32 { guard let p = p, b >= 0, Int(b) < impOf(p).b.count else { return 0 }; return Int32(impOf(p).b[Int(b)].ndesc) }
+func rt_import_segdump_count(_ p: OpaquePointer?) -> Int32 { guard let p = p else { return 0 }; return Int32(impOf(p).nseg) }
+func rt_import_entry_count(_ p: OpaquePointer?) -> Int32 { guard let p = p else { return 0 }; return Int32(impOf(p).e.count) }
+/// 0 ok (bytes malloc'd, the caller frees), -1 part missing, -2 read / inflate error (err filled).
+func rt_import_part(_ p: OpaquePointer?, _ b: Int32, _ part: rt_part, _ out: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>, _ n: UnsafeMutablePointer<Int>, _ err: UnsafeMutablePointer<CChar>?, _ cap: Int) -> Int32 {
+    guard let p = p, b >= 0, Int(b) < impOf(p).b.count, part.rawValue < 6, impOf(p).b[Int(b)].part[Int(part.rawValue)] >= 0 else { return -1 }
+    let z = impOf(p)
+    guard let bytes = rtInflate(z, z.e[z.b[Int(b)].part[Int(part.rawValue)]], err, cap) else { return -2 }
+    guard let m = malloc(bytes.isEmpty ? 1 : bytes.count) else { rtSetErr(err, cap, "out of memory"); return -2 }
+    if !bytes.isEmpty { bytes.withUnsafeBytes { m.copyMemory(from: $0.baseAddress!, byteCount: bytes.count) } }
+    out.pointee = m.assumingMemoryBound(to: UInt8.self); n.pointee = bytes.count
+    return 0
+}
+func rt_import_part_kind(_ p: OpaquePointer?, _ b: Int32, _ part: rt_part) -> rt_blob_kind {
+    guard let p = p, b >= 0, Int(b) < impOf(p).b.count, part.rawValue < 6, impOf(p).b[Int(b)].part[Int(part.rawValue)] >= 0 else { return RT_BLOB_NONE }
+    let z = impOf(p); let e = z.e[z.b[Int(b)].part[Int(part.rawValue)]]
+    if e.usize == 0 { return RT_BLOB_EMPTY }
+    guard let t = rtInflate(z, e, nil, 0) else { return RT_BLOB_OTHER }
+    return rtClassify(t)
+}
+private func rtJsonStr(_ s: String) -> String {
+    var o = "\""
+    for u in s.unicodeScalars {
+        switch u.value {
+        case 0x22: o += "\\\""
+        case 0x5C: o += "\\\\"
+        case 0x0A: o += "\\n"
+        case 0x0D: o += "\\r"
+        case 0x09: o += "\\t"
+        case 0..<0x20: o += String(format: "\\u%04x", u.value)
+        default: o.unicodeScalars.append(u)
+        }
+    }
+    return o + "\""
+}
+/// JSON of what was imported (malloc'd, NUL-terminated; the caller frees): entry counts, run id, per bundle the fields and the kind and size of every part.
+func rt_import_summary_json(_ p: OpaquePointer?) -> UnsafeMutablePointer<CChar>? {
+    guard let p = p else { return nil }
+    let z = impOf(p)
+    var s = "{\"zip_entries\":" + String(z.e.count) + ",\"segdump_files\":" + String(z.nseg) + ",\"run_id\":" + rtJsonStr(z.runId) + ",\"bundles\":["
+    for i in 0..<z.b.count {
+        let b = z.b[i]
+        s += (i > 0 ? "," : "") + "{\"dir\":" + rtJsonStr(b.dir)
+        for k in 0..<10 { s += ",\"" + rtKeys[k] + "\":" + rtJsonStr(b.f[k]) }
+        s += ",\"desc_lines\":" + String(b.ndesc) + ",\"parts\":{"
+        for k in 0..<6 {
+            let ix = b.part[k]
+            s += (k > 0 ? "," : "") + "\"" + rtPartNames[k] + "\":"
+            if ix < 0 { s += "null" } else {
+                let kn = String(cString: rt_blob_kind_name(rt_import_part_kind(p, Int32(i), rt_part(rawValue: UInt32(k)))))
+                s += "{\"bytes\":" + String(z.e[ix].usize) + ",\"kind\":\"" + kn + "\"}"
+            }
+        }
+        s += "}}"
+    }
+    s += "]}"
+    return strdup(s)
+}
+
+// ---- PNG (8-bit RGBA, filter 0, STORED deflate blocks) and pixel statistics ----
+private func be32(_ a: inout [UInt8], _ v: UInt32) { a.append(UInt8(truncatingIfNeeded: v >> 24)); a.append(UInt8(truncatingIfNeeded: v >> 16)); a.append(UInt8(truncatingIfNeeded: v >> 8)); a.append(UInt8(truncatingIfNeeded: v)) }
+private func pngChunk(_ o: inout [UInt8], _ type: String, _ d: [UInt8]) {
+    be32(&o, UInt32(d.count))
+    let td = Array(type.utf8) + d
+    o.append(contentsOf: td)
+    be32(&o, rtCrc32(td))
+}
+func rt_png_encode(_ px: UnsafePointer<UInt8>?, _ w: UInt32, _ h: UInt32, _ stride: Int, _ bgra: Int32, _ out: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>, _ on: UnsafeMutablePointer<Int>) -> Int32 {
+    guard let px = px, w > 0, h > 0, w <= 16384, h <= 16384, stride >= Int(w) * 4 else { return -1 }
+    let W = Int(w), H = Int(h), rowBytes = 1 + W * 4
+    var raw = [UInt8](repeating: 0, count: H * rowBytes)
+    for y in 0..<H {
+        let d = y * rowBytes, s = y * stride
+        for x in 0..<W {
+            let a = s + x * 4, o = d + 1 + x * 4
+            raw[o] = px[a + (bgra != 0 ? 2 : 0)]; raw[o + 1] = px[a + 1]; raw[o + 2] = px[a + (bgra != 0 ? 0 : 2)]; raw[o + 3] = px[a + 3]
+        }
+    }
+    var z: [UInt8] = [0x78, 0x01]   // zlib header, no compression
+    var pos = 0
+    repeat {
+        let len = min(65535, raw.count - pos)
+        z.append(pos + len >= raw.count ? 1 : 0)
+        z.append(UInt8(len & 0xFF)); z.append(UInt8((len >> 8) & 0xFF)); z.append(UInt8(~len & 0xFF)); z.append(UInt8((~len >> 8) & 0xFF))
+        z.append(contentsOf: raw[pos..<(pos + len)])
+        pos += len
+    } while pos < raw.count
+    var a1: UInt32 = 1, a2: UInt32 = 0
+    for v in raw { a1 = (a1 + UInt32(v)) % 65521; a2 = (a2 + a1) % 65521 }
+    be32(&z, (a2 << 16) | a1)
+    var o: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    var ih = [UInt8](); be32(&ih, w); be32(&ih, h); ih.append(contentsOf: [8, 6, 0, 0, 0])
+    pngChunk(&o, "IHDR", ih); pngChunk(&o, "IDAT", z); pngChunk(&o, "IEND", [])
+    guard let m = malloc(o.count) else { return -1 }
+    o.withUnsafeBytes { m.copyMemory(from: $0.baseAddress!, byteCount: o.count) }
+    out.pointee = m.assumingMemoryBound(to: UInt8.self); on.pointee = o.count
+    return 0
+}
+struct rt_pixel_stats_t { var nonzero_px: UInt64 = 0; var fnv1a: UInt64 = 0; var first: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0); var center: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0) }
+private func rtFirst4(_ px: UnsafePointer<UInt8>, _ p: Int, _ b: Int) -> (UInt8, UInt8, UInt8, UInt8) {
+    return (b > 0 ? px[p] : 0, b > 1 ? px[p + 1] : 0, b > 2 ? px[p + 2] : 0, b > 3 ? px[p + 3] : 0)
+}
+func rt_pixel_stats(_ px: UnsafePointer<UInt8>?, _ w: UInt32, _ h: UInt32, _ stride: Int, _ bpp: UInt32, _ s: UnsafeMutablePointer<rt_pixel_stats_t>) {
+    var st = rt_pixel_stats_t(); st.fnv1a = 1469598103934665603
+    guard let px = px else { s.pointee = st; return }
+    let W = Int(w), H = Int(h), B = Int(bpp)
+    for y in 0..<H {
+        for x in 0..<W {
+            let p = y * stride + x * B; var nz = false
+            for k in 0..<B { let v = px[p + k]; st.fnv1a = (st.fnv1a ^ UInt64(v)) &* 1099511628211; if v != 0 { nz = true } }
+            if nz { st.nonzero_px += 1 }
+            if x == 0 && y == 0 { st.first = rtFirst4(px, p, B) }
+            if x == W / 2 && y == H / 2 { st.center = rtFirst4(px, p, B) }
+        }
+    }
+    s.pointee = st
 }
 #endif

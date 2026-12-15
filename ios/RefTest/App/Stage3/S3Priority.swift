@@ -12,16 +12,19 @@ enum S3Priority {
 
     /// One compute dispatch; returns the error text, or nil when the command buffer completed.
     static func dispatch(_ e: S3Env, _ ps: MTLComputePipelineState, grid: MTLSize, group: MTLSize, bind: (MTLComputeCommandEncoder) -> Void) -> String? {
+        s3trace("dispatch grid \(grid.width)x\(grid.height)x\(grid.depth) group \(group.width)x\(group.height)x\(group.depth)")
         guard let cb = e.queue.makeCommandBuffer(), let enc = cb.makeComputeCommandEncoder() else { return "no command buffer or compute encoder" }
         enc.setComputePipelineState(ps)
         bind(enc)
         enc.dispatchThreads(grid, threadsPerThreadgroup: group)
         enc.endEncoding(); cb.commit(); cb.waitUntilCompleted()
+        s3trace("dispatch waited, status \(cb.status.rawValue)")
         if cb.status != .completed { return "command buffer status \(cb.status.rawValue): \(cb.error?.localizedDescription ?? "")" }
         return nil
     }
 
     static func pipeline(_ e: S3Env, _ lib: MTLLibrary, _ name: String) -> (MTLComputePipelineState?, String) {
+        s3trace("pipeline \(name) start")
         guard let fn = lib.makeFunction(name: name) else { return (nil, "function \(name) not found in the library") }
         do { return (try e.dev.makeComputePipelineState(function: fn), "") } catch { return (nil, "\(error)") }
     }
@@ -59,7 +62,8 @@ enum S3Priority {
             }
             return
         }
-        p1(e, lib); p2(e, lib); p3(e, lib); p4(e, lib); p5(e, lib); p6(e, lib)
+        s3trace("P1 start"); p1(e, lib); s3trace("P2 start"); p2(e, lib); s3trace("P3 start"); p3(e, lib)
+        s3trace("P4 start"); p4(e, lib); s3trace("P5 start"); p5(e, lib); s3trace("P6 start"); p6(e, lib); s3trace("priority done")
     }
 
     // MARK: P1 R32Uint texture read as half
@@ -116,10 +120,32 @@ enum S3Priority {
                  note: "same size (16 bytes per pixel): written as rgba32Uint, read as rgba32Float; expected = the bytes written (identity)")
         viewCase(e, pw, vb, id: "r32uint-to-bgra8", basePF: .r32Uint, baseBpp: 4, viewPF: .bgra8Unorm, viewBpp: 4, expected: xBytes,
                  note: "same size (4 bytes per pixel): written as r32Uint (.x), read as bgra8Unorm; expected = .x bytes written")
-        viewCase(e, pw, vb, id: "rgba32uint-to-rgba16float", basePF: .rgba32Uint, baseBpp: 16, viewPF: .rgba16Float, viewBpp: 8, expected: [],
-                 note: "different size (16 vs 8 bytes per pixel): no expected value; a nil view is the observed refusal")
-        viewCase(e, pw, vb, id: "rgba32uint-to-bgra8", basePF: .rgba32Uint, baseBpp: 16, viewPF: .bgra8Unorm, viewBpp: 4, expected: [],
-                 note: "different size (16 vs 4 bytes per pixel): no expected value; a nil view is the observed refusal")
+        // Not run: on the A17 Pro run the app terminated inside makeTextureView for the 16-to-8 byte case (trace v2, last line before the stop).
+        // Recorded as skipped so the other cases are not lost; this is not a measured value. Re-enable only with a fresh trace that shows the call returns.
+        e.skip("p2view", "rgba32uint-to-rgba16float", S3Obs, "not run: a different-size makeTextureView (16 to 8 bytes per pixel) terminated the app on the A17 Pro run (trace v2); no value measured")
+        e.skip("p2view", "rgba32uint-to-bgra8", S3Obs, "not run: a different-size makeTextureView (16 to 4 bytes per pixel) skipped with the same cause as the 16-to-8 case; no value measured")
+    }
+
+    /// Isolated probe for the two different-size view cases that ended the app. Nothing else runs. Every step is traced to the console and the trace file BEFORE the call that may stop the app,
+    /// so the last trace line names the call. A returned nil or a normal return is recorded as such; this measures nothing about pixel contents.
+    static func probeDiffSizeViews() -> String {
+        S3Trace.rotate(); s3trace("probe start")
+        guard let e = S3Env() else { return "probe: no Metal device\n" }
+        var out = "probe: device \(e.dev.name)\n"
+        let cases: [(MTLPixelFormat, Int, MTLPixelFormat, Int, String)] = [
+            (.rgba32Uint, 16, .rgba16Float, 8, "rgba32uint-to-rgba16float"),
+            (.rgba32Uint, 16, .bgra8Unorm, 4, "rgba32uint-to-bgra8"),
+            (.r32Uint, 4, .rgba8Unorm, 4, "control-r32uint-to-rgba8unorm-same-size")]   // control: same size, must return
+        for (bpf, bb, vpf, vb, id) in cases {
+            s3trace("probe \(id): create base")
+            guard let base = texture(e, bpf, 4, 4, [UInt8](repeating: 0, count: 16 * bb), usage: [.shaderRead, .shaderWrite, .pixelFormatView]) else { out += "\(id): base texture could not be created\n"; continue }
+            s3trace("probe \(id): makeTextureView(\(vpf.rawValue)) on \(bpf.rawValue), \(bb) to \(vb) bytes per pixel: CALL")
+            let v = base.makeTextureView(pixelFormat: vpf)
+            s3trace("probe \(id): RETURNED \(v == nil ? "nil" : "a texture")")
+            out += "\(id): makeTextureView returned \(v == nil ? "nil" : "a texture") (\(bb) to \(vb) bytes per pixel)\n"
+        }
+        s3trace("probe done")
+        return out
     }
 
     static func viewCase(_ e: S3Env, _ pw: MTLComputePipelineState, _ vb: MTLBuffer, id: String, basePF: MTLPixelFormat, baseBpp: Int, viewPF: MTLPixelFormat, viewBpp: Int,
@@ -127,6 +153,7 @@ enum S3Priority {
         guard let base = texture(e, basePF, 4, 4, [UInt8](repeating: 0, count: 16 * baseBpp), usage: [.shaderRead, .shaderWrite, .pixelFormatView]) else {
             e.skip("p2view", id, S3Obs, "base texture \(basePF) could not be created"); return
         }
+        s3trace("makeTextureView \(viewPF.rawValue) on \(basePF.rawValue) start")
         guard let vw = base.makeTextureView(pixelFormat: viewPF) else {
             e.skip("p2view", id, S3Obs, "observed: makeTextureView(\(viewPF)) returned nil for a \(basePF) base (bytes per pixel \(baseBpp) and \(viewBpp)); no readback taken"); return
         }

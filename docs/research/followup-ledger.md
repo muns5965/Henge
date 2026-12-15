@@ -4027,3 +4027,12 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - -13: 파이프라인 27(및 67) uber FS(278 KB, VS는 입력 없음) 실패, matrix M0..M23 중 BUILT=[M11a,M16]. SSA 변형도 실패. spec-rt 모듈(6~12 KB, 67은 48 KB 포함)로 복구(임시 안전조치). 클래스 U가 Adreno 840에서도 재현됨(이전엔 730).
 - 획 그림 추정 경로(추정): 라인 토폴로지(topo=1) 파이프 83/110(vs 43d3b13b fs 4cd952bb, VS 입력 2개·stride 16)가 666x704 RT에 pass 258에서 n=345/105 draw(29.5~34.3 s); 이어 파이프 135/91/93/94·60 합성. 깨짐을 만든 draw는 미특정(GPU 덤프 OFF). spec-rt 파이프(27/67)가 이 화면에 쓰였는지도 미확인.
 - 상태: 정상 구현 0건 신규, 진단 완료=단계 화면 확인·라인 경로 후보, 미구현=깨짐 원인.
+
+## 558 (2026-12-15) S26 13:19 실제 이미지·Render Replay 분석 결과 병합 (lagfx d173390)
+- 옵션 4종(NaN 추적·draw별 NaN·최종 합성 덤프·gapwatch)이 로그에 없던 이유: 실행 시 체크되지 않음(앱은 켠 경우에만 g7-gpu-options에 ON 문구를 남기며 이번 줄에 없음). 환경 변수 전달 누락 아님.
+- **정상 구현(호스트 검증만, 기기 미검증)**: 인사말 획 파이프(PSO 105/103/81/214, vs 68a71aaf fs 74b67082, LINE_LIST, Float2@0+Half4@8)의 Vulkan 정점 바인딩 stride가 32(올바름 16)였음. 원인: vin_build의 stride 하한이 reflect된 성분 합(2×float4=32)이라 디코드된 16이 거부됨. 수정: 하한=min(속성이 실제 차지하는 바이트, reflect 합); 실제 범위보다 작은 stride는 여전히 거부. 커밋 86691a8(병합 348b16e). 회귀 시험 stroke-line-stride-lavapipe(수정 전 1296/1296 픽셀 오류, 후 0), vertex-fetch-offset-pairing-unit·arm64-vertex-desc-real-unit 확장. 병합 트리 전체 시험 Ok 419/EF 32/Fail 0/Skip 6.
+- 퇴행 여부: 이 결함은 d9d15cd(11/29)가 해당 파이프라인을 빌드 가능하게 만든 뒤 드러남. 그 전에는 같은 draw 1,980개가 건너뛰어짐(그려지지 않음). 즉 '정상이던 획이 망가진' 퇴행이 아니라 '안 그려지던 것이 잘못 그려짐'. 과거 정상 표시 구간이 있었다면 그 원인은 별도 확인 필요(미확정).
+- 진단 완료: 좌상단 960×540은 게스트 지오메트리(pass 50, 1920×1080 Clear, viewport/scissor 전체, quad 위치 0..960×0..540, VS 행렬 ty 변화). 호스트 scissor/viewport/loadOp 경로는 정상(기존 시험 cursor-afterimage-unit S3). 게스트가 화면을 960×540 논리로 본 이유는 미확인(호스트가 준 값 때문인지 불명, 강제하지 않음).
+- 진단 완료: 녹색 L 최초 출처 = pass 14(pipe 63 uber, 입력 mapping 2 3840×2160 BGRA8, 캡처 skip으로 스냅샷 없음). 바 크기 56/128 = 3584×2048 영역 밖 여백의 절반. mapping 2는 VTMTS compute(RGBA32Uint 뷰 4:1 바이트 매핑, 임시 안전조치·INFER)가 씀. 색의 정당성(게스트 의도 vs 호스트 입력/VTMTS 결함)은 미결정. 새 RGBA32Uint 뷰가 원인인지 여부도 미결정(이전 Y700 검은 L과 형태 유사).
+- 호스트 replay: pass 42 디바이스와 0 픽셀 차이, pass 49+ post blob 없음(128 MiB 한도 pass 48 소진). 다음 캡처 제안: LAGFX_ARM64_DUMP_DATA_DRAWS=27, MAX_EXEC=134217728(mapping 2와 task 3 exec #31 plane 4장).
+- 핀: LAGFX_SHA=d173390540eb4c5cd31e69cd7b3719de74db1c7b. 에이전트 worktree 정리 완료.

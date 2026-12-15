@@ -89,6 +89,20 @@ int rt_s3_cov_expect(int idx, uint8_t *bitmap256, int *tie_px);                 
 /* ---- T5: framebuffer fetch order (8x8 R32Uint, 64 overlapping triangles, v = v*3 + tag) ---- */
 void rt_s3_fbf_expect(int with_c1, uint32_t *out64);                                 /* with_c1: the multiple-target variant adds 7 per step */
 
+
+/* ---- priority batch P1-P6 (docs/metal-stage3-priority.md). Expected values are CLAIMS from the stated equations, never measurements. ---- */
+#define RT_S3P_YCC_N 45
+void rt_s3p_ycc_points(uint8_t *ycc);                                                /* 45 x (Y, Cb, Cr) bytes: Y {0,16,128,235,255} x Cb {0,128,255} x Cr {0,128,255} */
+void rt_s3p_ycc_expect(const uint8_t *ycc, uint8_t *single, uint8_t *dbl);           /* BT.601 full range, 45 x RGBA8 each; single = one conversion, dbl = the single output converted again */
+void rt_s3p_r32_texels(uint32_t v[16]);                                              /* P1 r32Uint texels (also the control read) */
+#define RT_S3P_SMP_N 8
+void rt_s3p_sample_points(float *uv);                                                /* 8 x (u, v) normalised; point 0 inside, 1..7 outside the 4x4 texture */
+void rt_s3p_uniform_texel(uint8_t px[4]);                                            /* P5 uniform rgba8 source: (64, 128, 192, 255) */
+void rt_s3p_sample_expect(int addr, float *out);                                     /* addr 0 clampToEdge, 1 clampToZero, 2 border transparentBlack, 3 border opaqueWhite; 8 x RGBA float */
+void rt_s3p_boundary(int phase, uint8_t *out);                                       /* P4 8x8 RGBA32Uint, 1024 bytes: phase 0 sentinel start state, phase 1 expected after a 5x5 dispatch */
+void rt_s3p_mask8(uint8_t m[8]);                                                     /* P6 text-mask-like coverage: 0, 32, 64, 96, 128, 160, 192, 255 */
+void rt_s3p_blend_expect(int mode, uint8_t *out);                                    /* P6, 8 pixels RGBA8. mode 0: premultiplied source, ONE / ONE_MINUS_SRC_ALPHA (rgb c*a + d*(1-a), alpha 1); mode 1: straight colour with ONE / ONE_MINUS_SRC_ALPHA (rgb c + d*(1-a)); mode 2: straight colour, SRC_ALPHA / ONE_MINUS_SRC_ALPHA (rgb as mode 0, alpha a*a + (1-a)) */
+
 /* ---- size budget ---- */
 void rt_s3_plan(size_t *cases, size_t *bytes);                                       /* planned case count and raw + ZIP overhead bytes */
 #endif

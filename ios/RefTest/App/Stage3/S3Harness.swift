@@ -235,6 +235,7 @@ enum S3Harness {
         S3LoadStore.runLoadStore(e); e.flushProgress("T4 load/store")
         S3Coverage.run(e); e.flushProgress("T2a coverage")
         S3FbFetch.run(e); e.flushProgress("T5 framebuffer fetch")
+        S3Priority.run(e); e.flushProgress("priority P1-P6")
         let files = e.finish()
         return (e.logText + "stage 3: match \(e.nMatch), mismatch \(e.nMismatch), recorded only \(e.nNone), skipped \(e.nSkipped), refused \(e.nRefused)\n", files)
     }

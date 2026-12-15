@@ -466,6 +466,63 @@ int rt_s3_cov_expect(int i, uint8_t *bm, int *tie_px) {
 /* ============================ T5 fb fetch ============================ */
 void rt_s3_fbf_expect(int c1, uint32_t *o) { uint32_t v = 1; for (int i = 0; i < 64; i++) v = v * 3u + (uint32_t)(i + 1) + (c1 ? 7u : 0u); for (int k = 0; k < 64; k++) o[k] = v; }
 
+
+/* ============================ priority batch P1-P6 ============================ */
+static uint8_t s3p_u8(double v) { if (v != v) return 0; v = v < 0 ? 0 : v > 255 ? 255 : v; return (uint8_t)floor(v + 0.5); }
+static void s3p_bt601(const uint8_t *in, uint8_t *out) {
+    double y = in[0], cb = in[1] - 128.0, cr = in[2] - 128.0;
+    out[0] = s3p_u8(y + 1.402 * cr); out[1] = s3p_u8(y - 0.344136 * cb - 0.714136 * cr); out[2] = s3p_u8(y + 1.772 * cb); out[3] = 255;
+}
+void rt_s3p_ycc_points(uint8_t *o) {
+    static const uint8_t Y[5] = { 0, 16, 128, 235, 255 }, C[3] = { 0, 128, 255 };
+    int k = 0; for (int a = 0; a < 5; a++) for (int b = 0; b < 3; b++) for (int c = 0; c < 3; c++) { o[k * 3] = Y[a]; o[k * 3 + 1] = C[b]; o[k * 3 + 2] = C[c]; k++; }
+}
+void rt_s3p_ycc_expect(const uint8_t *ycc, uint8_t *single, uint8_t *dbl) {
+    for (int i = 0; i < RT_S3P_YCC_N; i++) { s3p_bt601(ycc + i * 3, single + i * 4); s3p_bt601(single + i * 4, dbl + i * 4); }
+}
+void rt_s3p_r32_texels(uint32_t v[16]) { for (int k = 0; k < 16; k++) v[k] = (0x3C00u + (uint32_t)k) | ((0x3800u + (uint32_t)k) << 16); }
+void rt_s3p_sample_points(float *uv) {
+    static const float P[RT_S3P_SMP_N * 2] = { 0.5f, 0.5f, -0.5f, 0.5f, -0.1f, 0.5f, 1.25f, 0.5f, 0.5f, -0.25f, 0.5f, 1.5f, 1.5f, 1.5f, -2.0f, -2.0f };
+    memcpy(uv, P, sizeof P);
+}
+void rt_s3p_uniform_texel(uint8_t px[4]) { px[0] = 64; px[1] = 128; px[2] = 192; px[3] = 255; }
+void rt_s3p_sample_expect(int addr, float *o) {
+    uint8_t t[4]; rt_s3p_uniform_texel(t);
+    for (int i = 0; i < RT_S3P_SMP_N; i++) {
+        int inside = i == 0;   /* only point 0 lies inside [0,1]^2 */
+        for (int c = 0; c < 4; c++) {
+            float v = (float)t[c] / 255.0f;
+            if (!inside && addr == 1) v = 0.0f;
+            if (!inside && (addr == 2)) v = 0.0f;
+            if (!inside && (addr == 3)) v = 1.0f;
+            o[i * 4 + c] = v;
+        }
+    }
+}
+static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+void rt_s3p_boundary(int phase, uint8_t *o) {
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+        uint8_t *p = o + (y * 8 + x) * 16; uint32_t id = (uint32_t)(y * 8 + x);
+        if (phase == 1 && x < 5 && y < 5) { le32(p, (uint32_t)x); le32(p + 4, (uint32_t)y); le32(p + 8, id); le32(p + 12, 0x00C0FFEEu); }
+        else { le32(p, 0xA5A50000u | id); le32(p + 4, 0xA5A5A5A5u); le32(p + 8, 0x5A5A0000u | id); le32(p + 12, 0x0F0F0F0Fu); }
+    }
+}
+void rt_s3p_mask8(uint8_t m[8]) { static const uint8_t M[8] = { 0, 32, 64, 96, 128, 160, 192, 255 }; memcpy(m, M, 8); }
+void rt_s3p_blend_expect(int mode, uint8_t *o) {
+    static const uint8_t BG[3] = { 20, 40, 220 }, COL[3] = { 200, 100, 50 };
+    uint8_t m8[8]; rt_s3p_mask8(m8);
+    for (int x = 0; x < 8; x++) {
+        double a = m8[x] / 255.0;
+        for (int c = 0; c < 3; c++) {
+            double d = BG[c] / 255.0, s = COL[c] / 255.0;
+            double r = mode == 1 ? s + d * (1.0 - a) : s * a + d * (1.0 - a);
+            o[x * 4 + c] = s3p_u8(r * 255.0);
+        }
+        /* alpha: mode 0 and 1 use factor ONE for the source alpha: a + 1 * (1 - a) = 1; mode 2 uses SOURCE_ALPHA for it: a * a + 1 * (1 - a) */
+        o[x * 4 + 3] = mode == 2 ? s3p_u8((a * a + (1.0 - a)) * 255.0) : 255;
+    }
+}
+
 /* ============================ budget ============================ */
 void rt_s3_plan(size_t *cases, size_t *bytes) {
     size_t nc = 0, nb = 0;
@@ -476,5 +533,6 @@ void rt_s3_plan(size_t *cases, size_t *bytes) {
     nc += 10 + 40 + 5 + 22; nb += 10 * 80 + 40 * 240 + 5 * 80 + 22 * 80;
     nc += COVN; nb += COVN * 256;
     nc += 6; nb += 6 * 256 + 512;
+    nc += 2 + 2 + 2 + 1 + 5 + 3; nb += 2 * 80 + 2 * 180 + 2 * 180 + 1024 + 5 * 128 + 3 * 256;   /* priority batch P1-P6 (P2 skips are counted as cases) */
     *cases = nc; *bytes = nb + nc * 650;   /* raw (uncompressed) bytes: case data + manifest JSON (about 550 B per case) + hashes.txt line (about 110 B); the ZIP entries are deflated */
 }

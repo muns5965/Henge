@@ -228,9 +228,38 @@ static void t_bundle(const char *dir) {
     char *j2 = rt_s3_man_json(m2); check("manifest JSON: undefined case has expected_sha256 null and not-compared", j2 && strstr(j2, "\"id\":\"d\"") && strstr(strstr(j2, "\"id\":\"d\""), "\"expected_sha256\":null")); free(j2); rt_s3_man_free(m2);
 }
 
+static void t_priority(void) {
+    /* P3: BT.601 full range. Hand-checked: (0,0,0) -> (0,135,0) (G = 135.46), (0,128,128) -> (0,0,0); double conversion of (0,135,0) -> (0,89,12) */
+    uint8_t ycc[RT_S3P_YCC_N * 3], s[RT_S3P_YCC_N * 4], d[RT_S3P_YCC_N * 4];
+    rt_s3p_ycc_points(ycc); rt_s3p_ycc_expect(ycc, s, d);
+    check("P3 ycc (0,0,0) -> (0,135,0)", ycc[0] == 0 && ycc[1] == 0 && ycc[2] == 0 && s[0] == 0 && s[1] == 135 && s[2] == 0 && s[3] == 255);
+    int hit = 0; for (int i = 0; i < RT_S3P_YCC_N; i++) if (ycc[i * 3] == 0 && ycc[i * 3 + 1] == 128 && ycc[i * 3 + 2] == 128) { hit = 1; check("P3 ycc (0,128,128) -> (0,0,0)", s[i * 4] == 0 && s[i * 4 + 1] == 0 && s[i * 4 + 2] == 0); }
+    check("P3 grid contains (0,128,128)", hit);
+    check("P3 double conversion of (0,135,0) -> (0,89,12)", d[1] == 89 && d[2] == 12 && d[0] == 0 && d[3] == 255);
+    uint32_t v[16]; rt_s3p_r32_texels(v);
+    check("P1 r32 texels: texel 0 = 0x38003C00, texel 15 = 0x380F3C0F", v[0] == 0x38003C00u && v[15] == 0x380F3C0Fu);
+    /* P4: start state sentinel everywhere; after 5x5 dispatch only the 25 texels change, the rest keep the sentinel */
+    uint8_t b0[1024], b1[1024]; rt_s3p_boundary(0, b0); rt_s3p_boundary(1, b1);
+    int same = 1; for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) if (x >= 5 || y >= 5) { if (memcmp(b0 + (y * 8 + x) * 16, b1 + (y * 8 + x) * 16, 16)) same = 0; }
+    check("P4 texels outside 5x5 keep the sentinel after the dispatch", same);
+    check("P4 texel (4,4) written: x=4 y=4 id=36 C0FFEE", b1[(4 * 8 + 4) * 16] == 4 && b1[(4 * 8 + 4) * 16 + 8] == 36 && b1[(4 * 8 + 4) * 16 + 12] == 0xEE);
+    /* P5: edge texel value on a uniform source; clampToZero and transparent border give 0, opaque white gives 1 */
+    float f[RT_S3P_SMP_N * 4]; rt_s3p_sample_expect(0, f);
+    check("P5 clamp-to-edge of uniform source = texel everywhere", fabsf(f[7 * 4 + 2] - 192.0f / 255.0f) < 1e-6f && fabsf(f[7 * 4] - 64.0f / 255.0f) < 1e-6f);
+    rt_s3p_sample_expect(1, f); check("P5 clamp-to-zero: outside 0, inside texel", f[4] == 0 && f[7 * 4 + 3] == 0 && fabsf(f[0] - 64.0f / 255.0f) < 1e-6f);
+    rt_s3p_sample_expect(3, f); check("P5 border opaqueWhite outside = 1", f[4] == 1 && f[7 * 4 + 1] == 1);
+    /* P6: mask 0 -> background, mask 255 -> colour (straight equation); wrong pairing at mask 0 gives colour + background */
+    uint8_t px[32]; rt_s3p_blend_expect(0, px);
+    check("P6 alpha 0 keeps background (20,40,220,255)", px[0] == 20 && px[1] == 40 && px[2] == 220 && px[3] == 255);
+    check("P6 alpha 1 gives colour (200,100,50)", px[7 * 4] == 200 && px[7 * 4 + 1] == 100 && px[7 * 4 + 2] == 50);
+    check("P6 mask 128 straight-over: R = 200*128/255 + 20*127/255 -> 110", px[4 * 4] == 110);
+    rt_s3p_blend_expect(1, px); check("P6 wrong pairing at alpha 0 gives colour+background (220,140,255)", px[0] == 220 && px[1] == 140 && px[2] == 255);
+    rt_s3p_blend_expect(2, px); check("P6 straight SRC_ALPHA alpha at mask 128: 128*128/255 + (1-128/255) -> 191, rgb as mode 0", px[4 * 4 + 3] == 191 && px[4 * 4] == 110 && px[0 + 3] == 255);
+}
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : ".";
-    t_sha(dir); t_f16(dir); t_cmp(); t_blend(); t_ring(); t_clear(); t_ls(); t_sample(); t_cov(dir); t_fbf(dir); t_bundle(dir);
+    t_sha(dir); t_f16(dir); t_cmp(); t_blend(); t_ring(); t_clear(); t_ls(); t_sample(); t_cov(dir); t_fbf(dir); t_bundle(dir); t_priority();
     printf("%s: %d checks, %d failed\n", failed ? "FAILED" : "ALL PASS", total, failed);
     return failed ? 1 : 0;
 }

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Henge Reference Test stage 3, priority batch P1-P6 (docs/metal-stage3-priority.md). Written fresh from the public MSL description. NOT compiled where written (CI compiles it).
+#include <metal_stdlib>
+using namespace metal;
+
+// P1: the texture is declared half but is bound to an r32Uint texture (the mismatch is the observation).
+kernel void s3p_half_sample(texture2d<half> t [[texture(0)]], sampler s [[sampler(0)]], constant float2 *pts [[buffer(0)]],
+                            device float4 *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+    out[i] = float4(t.sample(s, pts[i], level(0)));
+}
+
+// P1 control: the same r32Uint texels read as uint.
+kernel void s3p_uint_read(texture2d<uint, access::read> t [[texture(0)]], device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    out[i] = t.read(uint2(i % 4u, i / 4u)).x;
+}
+
+// P2: writes a uint4 per texel through the native-format texture (r32Uint keeps only .x).
+kernel void s3p_write_u4(texture2d<uint, access::write> t [[texture(0)]], constant uint4 *v [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    t.write(v[g.y * 4u + g.x], g);
+}
+
+// P3: one BT.601 full-range conversion per texel; the input texel holds (Y, Cb, Cr) in r, g, b.
+kernel void s3p_ycc(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], uint i [[thread_position_in_grid]]) {
+    float4 p = src.read(uint2(i, 0u)) * 255.0f;
+    float y = p.r, cb = p.g - 128.0f, cr = p.b - 128.0f;
+    float3 rgb = float3(y + 1.402f * cr, y - 0.344136f * cb - 0.714136f * cr, y + 1.772f * cb);
+    dst.write(float4(clamp(rgb, 0.0f, 255.0f) / 255.0f, 1.0f), uint2(i, 0u));
+}
+
+// P4: writes the thread's own texel through an rgba32Uint view.
+kernel void s3p_write_bound(texture2d<uint, access::write> t [[texture(0)]], uint2 g [[thread_position_in_grid]]) {
+    t.write(uint4(g.x, g.y, g.y * 8u + g.x, 0x00C0FFEEu), g);
+}
+
+// P5: sample() of a uniform source at out-of-range normalised coordinates.
+kernel void s3p_sample_uniform(texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant float2 *pts [[buffer(0)]],
+                               device float4 *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+    out[i] = t.sample(s, pts[i], level(0));
+}
+
+// P6: full-target triangle; the fragment outputs one text-mask coverage per pixel column (mask[x]) with the colour.
+vertex float4 s3p_fsvs(uint vid [[vertex_id]]) {
+    return float4(float(vid & 1u) * 4.0f - 1.0f, float(vid >> 1u) * 4.0f - 1.0f, 0.0f, 1.0f);
+}
+
+fragment float4 s3p_frag_straight(float4 pos [[position]], constant float *mask [[buffer(0)]], constant float4 &col [[buffer(1)]]) {
+    float a = mask[uint(pos.x)];
+    return float4(col.rgb, a);
+}
+
+fragment float4 s3p_frag_premul(float4 pos [[position]], constant float *mask [[buffer(0)]], constant float4 &col [[buffer(1)]]) {
+    float a = mask[uint(pos.x)];
+    return float4(col.rgb * a, a);
+}

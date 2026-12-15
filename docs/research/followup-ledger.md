@@ -4059,6 +4059,6 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 
 ## 562 (2026-12-15) P1 동일 입력 시험(R32Uint → texture2d<half>) 준비: lavapipe 호스트 + 기기용 gpucompat 케이스
 - Apple A17 Pro 실측(61c3f257, 관측값이며 Metal 규격 보증 아님): r = 텍셀 하위 16비트를 half로 재해석(0x3c00+k), g=b=0, a = half 0x0001. 같은 입력으로 lagfx 번역 경로를 측정하는 시험을 추가했다. 기대값을 Vulkan/CPU 모델로 정하지 않았고 제품 코드는 바꾸지 않았다.
-- lagfx 19855df: tests/p1-r32uint-half-lavapipe(손으로 쓴 AIR → 실제 번역기 → lavapipe, 원시 비트 출력, 판정 없음), tools/gpu-compat gpucompat 케이스 p1_r32uint_half(같은 SPIR-V를 기기 드라이버에서 실행). 손으로 쓴 AIR이며 Apple 출력이 아님.
+- lagfx 6477b77 (19855df did not build with the NDK clang: missing math.h; fixed): tests/p1-r32uint-half-lavapipe(손으로 쓴 AIR → 실제 번역기 → lavapipe, 원시 비트 출력, 판정 없음), tools/gpu-compat gpucompat 케이스 p1_r32uint_half(같은 SPIR-V를 기기 드라이버에서 실행). 손으로 쓴 AIR이며 Apple 출력이 아님.
 - 호스트(lavapipe) 결과: r = 32비트 텍셀 전체를 float 비트로 그대로(0x38003c00+k…), g=b=0, a = 정수 1 비트. Apple과 5/5 지점 모두 다름. 번역기 SPIR-V는 이미지 샘플 타입을 float으로 선언하고 샘플 후 half로 변환·복귀한다(R32_UINT 이미지를 float 샘플러로 읽는 것은 Vulkan에서 미정의). 이것은 lavapipe 값이며 Adreno 값이 아니다.
-- 미검증: Adreno(S26) 기기 값. 원인 판단과 제품 수정은 기기 값 확인 후. 이 APK는 lagfx 핀만 19855df로 올렸다(기존 진단 4단계 기능 그대로).
+- 미검증: Adreno(S26) 기기 값. 원인 판단과 제품 수정은 기기 값 확인 후. 이 APK는 lagfx 핀만 6477b77로 올렸다(기존 진단 4단계 기능 그대로).

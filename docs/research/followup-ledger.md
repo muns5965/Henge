@@ -4014,3 +4014,8 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 가설(증거 기준): 호스트 쪽 hang/완료 누락/차단/실패 draw 직전 트리거는 반증됨(H1,H3,H4,H5). 게스트 내부 watchdog·고정 30 s 타이머는 미검증(H7 가정하지 않음). 게스트가 비-GPU 작업 중(H6: 유휴 0%, exc 약 8.5k/s, irq 약 1.1k/s, 디스크 읽기 증가)은 지지됨, 무슨 작업인지 미확인. 새 주소공간(프로세스 재시작류, H2)은 간접 지지. 재정의만으로 공백이 생기는지는 모름(12/8 오래된 실행은 task 4·7을 재정의해도 20 s 이상 공백 없음).
 - 새 진단 LAGFX_GAPWATCH=1(기본 OFF, 관찰 전용, OFF 불변 시험 통과): 채널별 rp/wp/stamp 셀, 마지막 MMIO 시각, 재정의 전/후 변경 목록. 앱 옵션 3종 추가(기본 꺼짐, 기억 안 함): "NaN 최초 발생 추적"(기존), "draw별 NaN 상태"(LAGFX_ARM64_NAN_ATTR_DRAWS, NaN 추적 필요), "30초 공백 관찰"(LAGFX_GAPWATCH). Java 시험 1560 PASS.
 - 핀: LAGFX_SHA=a1fac7af6bf53e16b0e06477dead285d6d6d09c5.
+
+## 556 (2026-12-15) 통합 APK 재빌드 (Maven 429 재시도)
+- CI 49452802717은 Maven Central HTTP 429(인프라)로 실패 → 같은 입력으로 재실행한 49454266041 성공. 코드 변경 없음.
+- 결과: versionName 0.2+a1c24a5, versionCode 30078602, app-g7start.apk sha256 95bd3c43b94ba876201526d395b2a5912e5b96cb75ff10f5223ff7c1a3395daf, 서명 인증서 sha256 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec(기존과 동일, 덮어쓰기 설치 가능), 아티팩트 henge-g7-lagfx-test-apk id 16839378549 (https://github.com/muns5965/Henge/actions/runs/49454266041/artifacts/16839378549). Henge a1c24a5c / lagfx a1fac7af.
+- 공개 Release 아님. 포함: 호스트 전용 검증 완료분(fetch-split push constant, AIR 수학, RGBA32Uint 뷰, draw별 NaN, vsx, gapwatch). 기기 검증은 아직 없음.

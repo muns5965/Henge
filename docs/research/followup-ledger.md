@@ -4019,3 +4019,11 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - CI 49452802717은 Maven Central HTTP 429(인프라)로 실패 → 같은 입력으로 재실행한 49454266041 성공. 코드 변경 없음.
 - 결과: versionName 0.2+a1c24a5, versionCode 30078602, app-g7start.apk sha256 95bd3c43b94ba876201526d395b2a5912e5b96cb75ff10f5223ff7c1a3395daf, 서명 인증서 sha256 eb9cad5ef0acd5789690b84a31ed8320623a655b9590cda143642901f0141fec(기존과 동일, 덮어쓰기 설치 가능), 아티팩트 henge-g7-lagfx-test-apk id 16839378549 (https://github.com/muns5965/Henge/actions/runs/49454266041/artifacts/16839378549). Henge a1c24a5c / lagfx a1fac7af.
 - 공개 Release 아님. 포함: 호스트 전용 검증 완료분(fetch-split push constant, AIR 수학, RGBA32Uint 뷰, draw별 NaN, vsx, gapwatch). 기기 검증은 아직 없음.
+
+## 557 (2026-12-15) S26 Ultra 13:13 실행(APK 0.2+a1c24a5) 1차 분석 — 로그만, 기기 화면 2장 포함
+- 실행: run 20261215-131312-792, clone-005, Adreno 840(Vulkan 1.4.295), 73 s에 requested-quit. 옵션: draw_diag ON, 파이프라인 matrix ON, air_capture ON, GPU 데이터 덤프 OFF, NaN 추적·draw별 NaN·30초 공백 관찰 모두 미사용(g7-nan-step 0줄, g7-gapwatch 0줄).
+- 화면 근거(사용자 사진 2장, 47 s/59 s): "Get Started" → "開始設定" 순환 화면과 흰 획 그림. 47 s는 획이 깨끗, 59 s는 가로·사선 줄무늬가 낀 큰 흰 도형. 사진 기준 판단이며 로그만으로는 단계 미확정.
+- 로그: draws=15167 전부 ok, draws_skipped=0, no_pipeline=0, swaps=370, submit_failed=0, gap=0(g7-gap-final), vtx_step 거부 0, mapview binds=55 refused 0.
+- -13: 파이프라인 27(및 67) uber FS(278 KB, VS는 입력 없음) 실패, matrix M0..M23 중 BUILT=[M11a,M16]. SSA 변형도 실패. spec-rt 모듈(6~12 KB, 67은 48 KB 포함)로 복구(임시 안전조치). 클래스 U가 Adreno 840에서도 재현됨(이전엔 730).
+- 획 그림 추정 경로(추정): 라인 토폴로지(topo=1) 파이프 83/110(vs 43d3b13b fs 4cd952bb, VS 입력 2개·stride 16)가 666x704 RT에 pass 258에서 n=345/105 draw(29.5~34.3 s); 이어 파이프 135/91/93/94·60 합성. 깨짐을 만든 draw는 미특정(GPU 덤프 OFF). spec-rt 파이프(27/67)가 이 화면에 쓰였는지도 미확인.
+- 상태: 정상 구현 0건 신규, 진단 완료=단계 화면 확인·라인 경로 후보, 미구현=깨짐 원인.

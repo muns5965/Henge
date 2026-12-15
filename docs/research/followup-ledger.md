@@ -4045,3 +4045,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 정상 구현(진단): skip_tex 13개 사유별 카운터 g7-gpu-compute-skip / skip-first(처음 24건). 정상 구현: 마진 보존 시험(4:1 뷰 copy-in/out). 미구현: mapping 2의 실제 바이트, 컴퓨트 인자(상수 버퍼 0/1, inSmp0 샘플러, 소스 plane) 캡처.
 - 검은 L vs 초록 L: 상관만 확인. 초록 L = 새 빌드+Adreno 840+compute 실행(mapview). 이전 Y700 빌드(compute 0, RGBA32Uint 뷰 ae04891 이전)에는 L 없음. 기기·빌드가 완전히 겹쳐 회귀 커밋로 분류 불가. 12/13 23:27(hello·중국어 정상)은 Y700 compute 0 빌드.
 - 호스트 시험 개수 증가를 화면 정상화의 근거로 쓰지 않음.
+
+## 560 (2026-12-15) VTMTS 캡처 확장·커널 스킵·포맷 541 독립 시험·회귀 판정 병합 (lagfx 7f343e5)
+- 병합: Agent 1 a1k-vtmts-cap(ae61c86: LAGFX_ARM64_DUMP_COMPUTE=vtmts|all|<substr> + _MAX/_ROWS/_BUF_*, LAGFX_ARM64_DUMP_EXEC_SPV=1, cap_draw fs_run, LAGFX_ARM64_COMPUTE_SKIP_KERNEL=<substr>; index.txt version=1 유지·추가 레코드 cap_ccfg/cdisp/cbuf/ctex/csnap/csamp/ccap_sum; 로그 g7-gpu-compute-mode / -skip-kernel / g7-ccap; 문서 docs/vtmts-capture-extension.md), Agent 5b a5k-stride-541(61795a0), 내 진단 g7-pipe-vbind(Vulkan 바인딩 stride와 descriptor stride, 불일치 MISMATCH 표시; 관찰 전용). 전체 시험 Ok 422 / EF 32 / Fail 0 / Skip 6. 핀 LAGFX_SHA=7f343e560238605033bee7f058a84d1bad3a8b21.
+- 앱: 새 체크박스 2개(기본 꺼짐, 기억 안 함) "VTMTS compute 캡처"(LAGFX_ARM64_DUMP_COMPUTE=vtmts + DUMP_EXEC_SPV=1), "VTMTS 커널만 끄기"(LAGFX_ARM64_COMPUTE_SKIP_KERNEL=VTMTS). 기존 "Compute 실행" 체크박스가 전체 Compute ON/OFF. Java 시험 1560 PASS·preset identity ALL PASS·check-no-test-flags OK.
+- 진단 완료(회귀 판정): 인사말 획 stride 결함은 회귀 아님. 하한 규칙은 c2bf452(07-20)부터, d9d15cd(11-29) 이전엔 파이프 미빌드로 draw 없음. 옛 트리 63efbd1에서 같은 시험이 수정 전과 동일하게 실패(stride 32, 1296 px 오류). 12/13 23:27의 정상 인사말 프레임(swap 479~502)은 획 파이프 첫 빌드(추정 swap ~507, 추론) 이전이고 swap 512/515에는 같은 줄무늬. 정상 프레임을 그린 파이프는 미확정.
+- 진단 완료(포맷 541): descriptor 512x512, fourcc 422f, alloc 524288, mtl_format 541, plane 바이트 캡처 없음; RGB8_422_2P 이름과 plane 배치(Y@0, CbCr@262144)는 ASSUMED. VTMTS 커널은 raw 샘플(r=Cr,g=Y,b=Cb)을 가정(AIR 추론)하나 opt-in 541 경로(LAGFX_422F_RGB541=1)는 RGB로 변환해 올려 이중 변환(검정 소스→(0,135,0)). 샘플러: clamp-to-edge면 검정 유지, clamp-to-zero/border면 녹색. 원시 값 materialise 실험은 미구현(보류). 541 기본값은 그대로 OFF.
+- 미구현: 실제 기기 캡처(VTMTS 상수 버퍼, 샘플러 상태, 소스 plane, mapping 2 전후 바이트), 좌상단 960x540의 호스트 디스플레이 정보 연관 조사.

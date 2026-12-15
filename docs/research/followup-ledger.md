@@ -4036,3 +4036,12 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 진단 완료: 녹색 L 최초 출처 = pass 14(pipe 63 uber, 입력 mapping 2 3840×2160 BGRA8, 캡처 skip으로 스냅샷 없음). 바 크기 56/128 = 3584×2048 영역 밖 여백의 절반. mapping 2는 VTMTS compute(RGBA32Uint 뷰 4:1 바이트 매핑, 임시 안전조치·INFER)가 씀. 색의 정당성(게스트 의도 vs 호스트 입력/VTMTS 결함)은 미결정. 새 RGBA32Uint 뷰가 원인인지 여부도 미결정(이전 Y700 검은 L과 형태 유사).
 - 호스트 replay: pass 42 디바이스와 0 픽셀 차이, pass 49+ post blob 없음(128 MiB 한도 pass 48 소진). 다음 캡처 제안: LAGFX_ARM64_DUMP_DATA_DRAWS=27, MAX_EXEC=134217728(mapping 2와 task 3 exec #31 plane 4장).
 - 핀: LAGFX_SHA=d173390540eb4c5cd31e69cd7b3719de74db1c7b. 에이전트 worktree 정리 완료.
+
+## 559 (2026-12-15) 녹색 L 분석: pass 14 draw 27 재현 + VTMTS 마진/skip_tex (lagfx 86b98ab)
+- 병합: Agent 1 a1j-vtmts(skip_tex 사유별 카운터 관찰 전용 + arm64-compute-vtmts-margin-unit + 문서), Agent 5b a5j-pass14(replay 도구 주입 옵션 RR_INJECT 등 + 문서). 병합 트리 전체 시험 Ok 420 / EF 32 / Fail 0 / Skip 6. 핀 LAGFX_SHA=86b98ab398ecf8d70d6a04bb3408cbc1ef207250. 새 APK는 만들지 않음(원인 미확정, 카운터만 추가). 현재 시험 APK는 0.2+78c4c81(Henge 78c4c81f / lagfx d173390, CI 49467470484, versionCode 30085209, sha256 6334f395…4151, 서명 eb9cad5e…1fec).
+- 진단 완료(호스트 검증): 녹색 L은 pass 14 draw 27(uber A2Xghfc)이 입력 mapping 2를 올바르게 평가한 결과. 원본 FS 278,444 B = 런타임 특수화 48,044 B(id 03332713c22bd9ae 재생성 일치) = n09, 픽셀 동일(5개 입력). 장치 이미지는 입력 마진 텍셀 (B,G,R,A)=(0,135,0,255)로 비트 단위 재현(231,424 px, (1900,540)=(-0.11901855,0.5517578,-0.04162598,1)). 입력 0 마진은 녹색을 만들지 못함(Agent 1의 '0 마진' 가설 반박). 단, 입력은 장치 출력에서 역산한 것(출력이 그 입력으로 설명된다는 의미).
+- 진단 완료(AIR 읽음, 미실행): 마진 텍셀 = VTMTSComputeFunction이 소스 샘플 (0,0,0)에 BT.601 full-range YCbCr→RGB를 적용한 값(G=0.529→135). 커널은 extents 안에서만 store, backgroundColor store 없음(이전 문서 서술 정정: 인자는 half 텍스처 1·uint write 텍스처 1·sampler 2·버퍼 4). 즉 L 띠는 커널이 소스 샘플 0으로 쓴 텍셀. 샘플이 0인 이유(샘플러 border/clamp 모드, 소스 내용)는 미결정.
+- 진단 완료: compute skip_tex 160/204(한 가지 원인): 소스가 '422f' 2-plane 표면 위 Metal fmt 541(RGB8_422_2P) 텍스처이고 LAGFX_422F_RGB541 기본 off라 prepare_sampled 실패. 근거: skip_tex = table_binds = mapped_unsupported/2가 4개 시점에서 성립(추론, 디스패치별 관측 아님). mapping 2 쓰는 task 3 exec #15~#29 8건(소스 541) skip, #31(소스 mapping 9 512x512 BGRA)만 실행. 미구현: 541 소스 텍스처(의미 ASSUMED).
+- 정상 구현(진단): skip_tex 13개 사유별 카운터 g7-gpu-compute-skip / skip-first(처음 24건). 정상 구현: 마진 보존 시험(4:1 뷰 copy-in/out). 미구현: mapping 2의 실제 바이트, 컴퓨트 인자(상수 버퍼 0/1, inSmp0 샘플러, 소스 plane) 캡처.
+- 검은 L vs 초록 L: 상관만 확인. 초록 L = 새 빌드+Adreno 840+compute 실행(mapview). 이전 Y700 빌드(compute 0, RGBA32Uint 뷰 ae04891 이전)에는 L 없음. 기기·빌드가 완전히 겹쳐 회귀 커밋로 분류 불가. 12/13 23:27(hello·중국어 정상)은 Y700 compute 0 빌드.
+- 호스트 시험 개수 증가를 화면 정상화의 근거로 쓰지 않음.

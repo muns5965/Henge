@@ -4133,3 +4133,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Henge ba64cd51: 체크박스(541 모드·VBL과 독립), LAGFX_SHA 91e22aa. 스텁 모드 자바 컴파일 확인, 안드로이드 컴파일은 CI. Actions run 49717417810 (publish_start=false, 공개 릴리스 없음).
 - metal2vulkan 독립 비교: 승인 받았으나 이 세션에서 저장소 clone을 자동 승인 시스템이 차단. 우회하지 않음. 관리대장 28행 유지(미실행).
 - 미완: 실제 해상도 타일 6종, T6 특수값(NaN/Inf를 커널 후속 연산에 투입한 결과 일부는 위 표), 실제 28+12+11, 기기 시험.
+
+## 573. metal2vulkan 독립 CLI 비교 (SPIR-V 수준만, 제한 승인 범위)
+- 승인 후 clone 성공(이전 차단은 승인 전). 커밋 44bce65f9cdfee14d434065ddfd622a77eeaf33d, 사유: 기본 브랜치 최신. 고정 nightly는 설치 불가(호스트 미허용)라 stable 1.97 + `--ignore-rust-version`으로 격리 빌드(3분). 영향은 미확인.
+- VTMTSComputeFunction 변환 PASS, spirv-val PASS. 핵심 연산(float 샘플 → half → (1,2,0) → 3×dot → PackUnorm4x8 → uint 저장 이미지 쓰기)은 lagfx와 동일. 다른 점: 읽기 뒤 포맷 의존 보정(런타임 조건), 쓰기 전 포맷 비트폭 마스크.
+- 실행·Apple 비교 없음. 코드 복사·링크·APK 포함 없음. 구현 소스는 읽지 않음. 제품 변경 없음.
+- 문서: lagfx docs/metal2vulkan-vtmts-comparison.md.

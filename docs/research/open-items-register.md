@@ -24,7 +24,7 @@ Method of this first pass: keyword scan of every `##` section of the ledger (`le
 | 12 | Depth/stencil mip / array / plane | 537, 538 | - | UNSUPPORTED by decision | 근거 있는 보류 | needs a guest that uses them | none | - |
 | 13 | Depth bias slope non-zero | 538 | - | not verified | 근거 있는 보류 | no Apple oracle | none | - |
 | 14 | Odd firstInstance / divisor combinations | 553 | - | partly implemented, partly refused | 부분 반영 | release: guest evidence | partial | host |
-| 15 | Restore service not started -> warn and continue | (G7ExecActivity) | - | policy open | 결정 대기 | user decision | none | - |
+| 15 | Restore service not started -> warn and continue | (app launcher source) | - | policy open | 결정 대기 | user decision | none | - |
 | 16 | FP16 rounding Metal vs Vulkan | (older) | - | stopped for technical limits | 근거 있는 보류 | no direction | none | - |
 
 Rows 15, 16 and the rows after 16 come from the planner's list and ledger scan, not re-read this pass.

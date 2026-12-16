@@ -4165,3 +4165,5 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 정수 뷰 실패 시 조용한 BGRA8 UNORM 복귀 제거(lagfx 후속 커밋): 뷰를 못 만들면 바인딩 거부(skip_tex 계수 + 로그 한 줄). 호스트 시험 phase C 통과. 현재 기기용 APK(96d15cfc, lagfx 9f3e2c3)에는 포함되지 않음.
 - 간헐 assert 재현: arm64-mapped-unit.c:1095, CPU 부하에서 25회 중 3회. 등록부 33행. 정수 sample / 혼합 모듈은 34행, 픽셀 종단 시험은 35행.
 - 하지 않은 것: VTMTSScaleAndOffset 분석, 픽셀 종단 시험, metal2vulkan 실행 비교, A/B/C 조사.
+
+578. (lagfx fe962cf, 호스트) 시험 보강: 대조군이 검증 계층 켜짐 시 VUID-vkCmdDispatch-format-07753 발생을 모든 메시지에서 반드시 확인(0건이면 실패), vkCreateImageView 실패 직접 주입 시험(phase D) 추가, 거부 시험에서 skip_tex==1·디스패치 0 단언. 로그 보강: 진단 줄 `g7-gpu-fmt53:`에 uintview/rawhalf 상태, 뷰 생성 수, 뷰 생성 실패 수, 거부된 바인딩 수 출력; 뷰 생성 실패 시 VkResult 포함 경고. 전체 시험 431 통과/0 실패. 기기 미시험. 제품 APK는 이 커밋으로 빌드(발행 끔).

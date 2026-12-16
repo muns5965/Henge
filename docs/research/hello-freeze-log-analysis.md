@@ -1,86 +1,78 @@
-# Hello freeze: what the S26 run 20261216-165306-273 logs show (host side), 2026-12-16
+# Hello freeze and the black screen after it: S26 run 20261216-165306-273 (rewritten 2026-12-17)
 
-Source: g7_cboot / g7_lagfx logs and g7_perf.csv of the run (APK ba64cd51 / lagfx 91e22aa, clone-005, 541 RAW, VBL OFF, uptime 591 s, stopped by the user). Everything below is read from those files; nothing was re-run. No fix is proposed or applied here.
+Replaces the 2026-12-16 version (ledger 587/588), whose counters and time axis were wrong (see "Corrections"). Sources, all read directly: g7_cboot / g7_lagfx logs, g7_perf.csv, the saved PNGs and index.txt of the run (APK ba64cd51 / lagfx 91e22aa, clone-005, 541 RAW, gpu_exec ON, VBL experiment OFF, display events OFF), `devices/pvg_lite.c`. Labels: [log] read in a log, [png] measured on a saved PNG, [src] read in source, [open] not established. Nothing here changes product behaviour.
 
-## Facts
+## 0. Two time axes (do not mix)
 
-| What | Value | Where |
+VM time = ms since VM start (lagfx `+ms`, cboot `t=+Ns`). PVG time = ms since the first PVG frame (PNG names `p...`, `t30s`, `t60s`). Offset in this run: VM = PVG + 26.63 s (`chg_05`: v87215 / p60586). The PNG `t60s` is PVG 60 s = VM ~86.6 s, NOT VM 60 s.
+
+## 1. Counters that must not be confused (final values, [log])
+
+| Counter | Meaning | Value |
 |---|---|---|
-| GPU activity over time | gpu doorbell calls per 10 s: ~43 (10 s), 105 (20 s), 5,091 (30 s), 4,022 (40 s), 6,493 (50 s), 5,544 (60 s), then 0 from 70 s; later bursts of only 33 (90 s), 35 (110 s), 20 (200 s), 8 (380 s) | g7_perf.csv `lk_gpu_doorbell_n_d` |
-| GPU drain / fence wait | drains 1,260-1,900 per 10 s in 30-60 s, 0 from 70 s; fence wait 2.3 s per 10 s in 30-50 s, 0 after 70 s | `gpu_drain_n_d`, `gpu_fence_wait_ns_d` |
-| Display swaps | op_swap 326 at the last checkpoint before ~60 s, 328 afterwards and unchanged to the end; display_submits=330 | `g7-gpu-display`, `g7-gpu` |
-| Guest CPU after the stop | still running: vCPU blocks 10-100k per 10 s from 100 s on, WFI wake-ups 5,000-25,000 per 10 s (timer-like idle loop) | `vcpu_blocks_dispatched_d`, `vcpu_wfi_count_d` |
-| Host GPU side at the end | all four channels rp == wp, pending=0; pipe_inflight=0, res_pending=0, cq_pending=0, submit_pending=0, submit_failed=0, cq_hard_timeouts=0, vk_wait_timeouts=0, gpu_faulted=0; irq_raised=6,289 = compute_commands 6,281 + root_commands 8 (every command got an interrupt) | `g7-ring-state final`, `g7-gpu-run`, `g7-gpu-sync`, `g7-gpu` |
-| Last GPU command | last_command_age_ms=218,873 at t=591 s, i.e. about t=372 s (consistent with the small burst near 380 s) | `g7-gpu` |
-| Published frames | host re-publishes ~10 frames/s from the SAME swap after the stop (frames_from_pvg_surface 100 per 10 s, new swaps only 140 in total) | `frames_published_d`, display-policy final line |
-| Display doorbell | db_reads 5,012 at 326 swaps, 5,027 at the end; db_nonzero=0, db_bit0..3=0, sig_total=0 (VBL experiment OFF: no display events were ever delivered to the guest in this run) | `g7-gpu-display` |
-| Input | tablet events delivered 17 (xhci-tablet), keyboard key_events 0; virtio mouse delivered 0 | final input lines |
+| gpu_drain / cq_ok | commands drained / completed on the compute path | 6,281 |
+| render execs (`g7-gpu-run` execs/submits) | render submissions | 1,677 |
+| compute dispatches (VTMTS kernels) | dispatched kernel launches | 204 (constant; checkpoints 4/89/131/182/204 all before 60 s... see ledger 580-583) |
+| op_swap | guest swap requests (op 8) | 328 |
+| handed_to_shell | frames handed to the shell (swaps + 2) | 330 |
 
-## Reading (bounded; corrected after review)
+Cumulative values by 10 s bucket ([log], `g7-gpu`, `g7-gpu-run`, `g7-gpu-display`): at 60 s cq_ok 6,256 / execs 1,671 / op_swap 324 / handed 326; at 90 s 6,264 / 1,674 / 326 / 328; at 110 s 6,274 / 1,677 / 328 / 330; final 6,281 / 1,677 / 328 / 330. After 60 s: +25 cq_ok drain units (NOT compute dispatches), +6 render execs (1,677-1,671), +4 swaps (324 -> 328). Compute dispatches did not increase.
 
-1. From about 60-70 s the GPU work submitted by the guest drops sharply (it does not stop completely: see the time table below). vCPU execution and interrupt handling continue, but the GPU work needed to update the screen has all but stopped. Whether this is a normal idle state inside the guest or a specific wait/deadlock is NOT established. (An earlier wording "returned to a normal idle state" was too strong and is withdrawn: vCPU activity and WFI wake-ups also occur with a stuck system service, a stuck WindowServer or Setup Assistant process, a display-event wait, a GPU-completion wait, a timer-only loop, or an input wait.)
-2. Host side: no pending commands, no timeout or fault, empty rings at the end. This makes a stuck HOST Vulkan queue unlikely; it does not show that the guest consumed every completion.
-3. The IRQ count (irq_raised 6,289 = commands 6,281 + root 8) supports only the first steps of the completion chain (host processed the command, an interrupt was raised). The later steps are NOT shown by any counter read: guest received the interrupt, guest read the completion status, the waiting task resumed. A guest still waiting for a particular completion condition remains possible.
-4. `g7-lat` input latency (39-112 ms, publish interval 100 ms) does not show guest responsiveness (see above).
-5. GPU doorbell bursts after 70 s were not matched to input times (input timestamps are not in the files read).
+## 2. Timeline in VM time
 
-### Time table of the last activity (10 s granularity, cumulative counters of the `g7-gpu` lines; the four "last" events are different things)
-
-| Event | Counter | Last change seen at |
+| VM time | Event | Source |
 |---|---|---|
-| root commands | 8 | constant from the first sample |
-| compute commands | 6,256 at 60 s, 6,264 at 90 s, 6,274 at 110 s, 6,279 at 200 s, 6,281 at 380 s | trickle of 25 commands between 60 s and ~380 s |
-| render execs (exec43_45) | 1,671 at 60 s, 1,674 at 90 s, 1,677 at 110 s | last at <=110 s |
-| display submits | 326 at 60 s, 328 at 90 s, 330 at 110 s | last at <=110 s |
-| display swap (op_swap) | 326 -> 328 | last at <=90 s (from the display-policy / gpu-display lines; exact time not logged) |
-| last GPU command of any kind | last_command_age_ms=218,873 at t=591 s | ~372 s (consistent with the 380 s sample) |
-| last guest frame that changed the picture | not logged | the host republished the same swap afterwards |
+| 26.6 s | first PVG frame | [png] names |
+| 33.0 s | swap 3, mapping 11: full-size colour frame | [png] chg_00 |
+| 33.7 s | swap 4, mapping 12: picture only in the top-left 960x540 quarter (490,016 non-black px, bbox (0,0)-(959,539)) | [png] chg_01 |
+| 45.6 s | swap 99, mapping 11: still the top-left quarter (497,472 px) | [png] chg_02 |
+| 55.1 s | swap 307, mapping 11: full 1920x1080 (1,821,004 px) | [png] chg_03 |
+| 56.1 s | swap 323, mapping 11: Hello screen, cursive "h", green right/bottom edge, "Get Started" button bottom centre (about (960,980)) | [png] chg_04, viewed |
+| 55.687 s -> 85.885 s | GUEST SILENCE: no command for 30,197 ms (prev ch2 op 0x44 n=5, next ch1 op 0x43 n=1672); swaps so far 324, last mapping 12; capture armed but 0 passes taken | [log] `g7-gap` |
+| ~70-80 s bucket | 6 absolute pointer moves toward (1649,992) ... (1555,1029); feedback "confirmed" but guest_pointer=10,10 in every line; the last move is logged `move_done_MISMATCH` (target 1555,1029, guest pointer 10,10) | [log] cboot INJECT lines; times are 10 s buckets only |
+| 85.885 s | guest resumes: ch1 op 0x43, pass 1 (ref 9) load_action CLEAR (0,0,0,0), 1920x1080, 2 colour attachments, one draw prim 3 with viewport/scissor never set by the guest (full target by default); pass 2 (ref 10) dont-care; passes 3/4 load | [log] `g7-gap-pass/draw` |
+| 85.954 / 85.960 s | swap #325 and #326, mapping 1, 1920x1080 RGBA16Float, "first for this (mapping,size,format)"; the display was at mapping 12 before | [log] `g7-gap-swap`, `g7-pvg-swap` |
+| 87.215 s | frame of swap 326, mapping 1: 2,073,524 of 2,073,600 px black, 76 non-black px in the box (1554,1027)-(1564,1043), 17 colours (cursor-sized, at the last move target (1555,1029)) | [png] chg_05 |
+| ~100-110 s bucket | click at (1559,571): guest_pointer 1559,571, error 0,0, feedback confirmed (button down and after up) | [log] cboot |
+| 104.250 / 104.301 s | swap #327 mapping 2 (first use), swap #328 mapping 1 | [log] |
+| 591.6 s (PVG 565) | last PNG: entirely black (1 colour) | [png] `last_t565s` |
+| final | xhci-tablet events=17 delivered=17 pending=0 xfer_events=17 guest_consumed=yes | [log] |
 
-So 25 compute commands, 3 render execs and 4 display submits occurred AFTER 60 s: the guest did not stop completely. What they were (command kinds) and whether user input preceded them is not in the files read; this is the first thing the observation log below must record.
+Findings:
+1. The 30.2 s guest silence (55.7 -> 85.9 s) is the "Hello freeze". The Hello screen (swap 323) was static during it. After it the guest's FIRST frames (swaps 325/326) are a CLEAR to (0,0,0,0) plus a full-target draw plus a cursor-sized image = a black frame with a cursor, on a mapping (1) that had not been displayed before. [log]+[png]
+2. The guest did not "keep showing Hello": the display changed to black at swap 326 (85.96 s) and was black from then on (swap 328 at 104.3 s, last PNG black).
+3. The earlier statement "the guest stops submitting from ~60 s" was a mis-reading of VM/PVG time and of counters; the silence starts at 55.7 s and ends at 85.9 s; after the gap the guest renders again (6 render execs, 4 swaps) but only black frames are evidenced.
+4. The gap ends AFTER the pointer moves (70-80 s bucket) and the next swaps (#327/#328 at 104.25 s) fall in the same 10 s bucket as the click. Order against input is only bucket-accurate (cboot lines carry no ms); causality [open]. The pointer moves did show up as a cursor at (1555,1029) in the frame at 87.2 s, so the guest processed pointer input by then [png]. The "guest_pointer=10,10" in the move lines is the feedback at send time.
+5. The click was at (1559,571) (right-middle). The "Get Started" button is bottom centre. This run never clicked it; whether Hello would proceed on a click on the button is [open]. The click also came after the screen had gone black.
+6. The same pattern exists in other runs: ~30 s guest silence followed by a clear + full-target black quad + 17x23 pointer image. Y700 run 20261213-095021-273 (lagfx docs/black-frame-after-gap-2026-12.md: swaps #31/#32, 76 non-black px, language list state); run 20261213-232711-557 has `g7-gap n=1 gap_ms=30245` (prev op 0x44 n=5, next op 0x43) and then 517 swaps / "hello complete at swap 485" per ledger 516, plus a second gap of 96.9 s; run 20261212-090856-294 has a 60.3 s gap (language window earlier). Gaps of 30.2 s / 30.2 s / ~30 s in three runs suggest a fixed guest-side timeout, but its meaning (idle dim/sleep, screen lock, animation timer, display wait) is [open]. Candidate causes to keep open: guest idle/screen dim or sleep (the black quad + cursor is what a fade-to-black or wake would draw), a display-surface switch (new mapping 1), a composition problem. None is decided.
 
-## VBL OFF vs VBL ON on the same APK (runs found in the uploaded logs)
+## 3. Display-event (VBL) findings, corrected
 
-Both runs: Henge ba64cd51, lagfx 91e22aa, clone-005, 541 RAW, gpu_exec ON; the other options were not diffed line by line (only the VBL line differs in the parts compared).
+- `guest_cause_reads=0` vs `reads[1014]=6,552` ([src]): `c_isr_reads` is incremented only in the built-in GPU read path (`pvg_lite.c` ~1752). With lagfx the read goes through `hv_pvg_lagfx_read` and is recorded only by `vbl_diag_read` (~1819-1820). The two counters count different paths; `guest_cause_reads=0` does NOT show that the guest did not read the cause register.
+- `reads[1014]=6,552` is the diagnostic summary at +115,445 ms (ticks 6,542), not a whole-run total. The final lagfx display line of the VBL ON run has db_reads=36,055, db_nonzero=36,044, db_bit0=36,044, sig_total=36,047 (different counter, different path, whole run).
+- `page100_still_set_at_102c=6,523` (state when the guest reads +102c) and `ticks_event_bit_still_set=0` (state at the next tick) both hold: the bit is still set at the acknowledge read and cleared before the next tick. My earlier reading "bit3 stays set / is not released" is withdrawn. Which code clears it between the +102c read and the next tick is [open].
+- VBL OFF (165306-273) vs ON (170930-696), same APK; g7-gpu-options / g7-engine-diag compared: Henge ba64cd51, lagfx 91e22aa, gpu_exec ON, JIT 256, draw_diag ON, 541 RAW, pipeline_matrix ON identical; display_events OFF vs ON (reviewer's comparison; I had compared only the VBL line). cq_ok: 4 vs 4 at 10 s, 88 vs 6 at 20 s, so the first divergence is in 10-20 s (my earlier "identical first 10 s" is true for cq_ok but the guest MMIO read rate already differed: 19 vs 1,193). ON ends with cq_ok 9, no render execs, 0 swaps. The VBL ON stall (10-20 s) and the Hello-time silence (55.7 s) are different phenomena; no common cause is established.
+- No bit forcing, no default change.
 
-| | VBL OFF: 20261216-165306-273 | VBL ON: 20261216-170930-696 |
-|---|---|---|
-| display events | OFF, no ticks | ON, 60 Hz ticks (36,000 sent, all bit3; bit0 0), enable word 0 -> 0xc at +51.9 ms |
-| commands in the first 10 s | root 8, compute 4, irq 12 | root 8, compute 4, irq 12 (identical) |
-| guest MMIO reads in the first 10 s | 19 | 1,193 (about 2 per tick) |
-| compute commands at 20 / 30 / 60 s | 88 / 1,756 / 6,256 | 6 / 6 / 9 |
-| total at the end | compute 6,281, render execs 1,677, swaps 328 | compute 10, render 0, swaps 0, display submits 2, unknown_commands=1 at the very end |
-| +1014 (cause) reads | 5,020 in 115 s, all 0 | 6,552 in 115 s, nonzero 6,542 (one per tick) |
-| +1018 reads nonzero | 4,658 | 10 |
-| after the guest's +102c read | page+0x100 still set 4,194 (nothing ever set it: ticks 0) | page+0x100 still set 6,523 of 6,542, cleared only 19 times |
-| guest_cause_reads | - | 0 (the counter reports 0 while the diag shows +1014 reads: different counters, not reconciled) |
-| picture | Hello reached (reviewer) | rendering never started (reviewer) |
+## 4. Corrections to the earlier version of this document
 
-Reading: the divergence starts inside the first seconds: the two runs are identical up to 4 compute commands, then with VBL ON the guest handles one display interrupt per tick and its GPU command stream stalls at 9-10 commands, whereas OFF continues to ~6,280. That VBL ON is worse is established for these two runs only; why is not (the ISR path after the +102c acknowledge leaves page+0x100 set in 99.7% of ticks, which may or may not be the guest's expectation; not established). Nothing here supports forcing bit 2 or changing bit-3 semantics.
-
-## Language-reaching runs (searched in the uploaded logs)
-
-The only cboot log in the uploads that matches a ledger note of the Language window appearing is 20261212-090856-294 (Henge 78683540 / lagfx 6742522; ledger: Language window top-left at ~45 s, centre at ~47 s per a user photo; log: 127 s, 32 swaps, 613 compute commands). Option differences to the Hello-freeze run: rgb541 OFF vs RAW, draw_diag OFF vs ON, render_replay OFF vs ON, pipeline_matrix absent vs ON, air_capture ON vs absent, and a different Henge/lagfx build. Other long runs (024144-876: 7,394 swaps in 590 s; 024528-602: 1,966 swaps) and 232711-557 ("hello complete at swap 485", ledger 516, planner-analysed) are also in the uploads/ledger but were not compared in this pass. A like-for-like first-divergence analysis between a Language-reaching run and the Hello-freeze run is therefore still OPEN: the two differ in too many options and builds to attribute a cause (RAW 541 is the largest GPU-path difference).
-
-## What would separate the candidates (not done)
-
-- Guest-side evidence of the wait: a guest kernel/WindowServer trace is not available; the minimum is a log line for the last guest command types/tags before the stop and for display-related MMIO register reads/writes in the last seconds before 60 s (db reads keep happening up to the stop, which suggests the guest polls the display doorbell register per frame).
-- A capture of the display doorbell register values the guest sees during the last frames (read-only observation; no injection).
-- Comparison with the VBL ON run on the same metrics (doorbell/drain timeline, op_swap, db_bit) to see where it differs (that run's logs are not in this workspace).
-- Whether the last swapped surface content is what the guest expects (the intermediate texture, green L).
-
-## Observation log design (proposal; nothing implemented, no APK)
-
-Principles (from review): record from the existing MMIO/command handling paths only; no extra register reads (an added read can change guest state); keep only the most recent window (ring buffer, e.g. last 60 s or last N events) plus a small always-on summary, to avoid the performance cost of a full trace; one shared monotonic time base (ms since VM start).
-
-| Stream | Fields |
+| Earlier statement | Correct |
 |---|---|
-| GPU command | time, channel, sequence, command kind/tag, size |
-| GPU completion | time, channel, sequence/fence value, status written, irq raised yes/no |
-| Display | swap request (time, surface), cause-register state when written/read by the existing path, enable-word writes, tick sent, +102c acknowledges |
-| Interrupt | pend, guest IAR/EOIR (GIC counters already exist), source line |
-| Input | event delivered to the guest buffer (time, kind), guest consumption (xhci transfer-event / ERDP write as already counted) |
-| vCPU | WFI enter/leave counts per second, exception/IRQ type counters per second |
-| Screen | frame number, whether pixels changed vs previous published frame |
-| Marker | every state change of the "last event" table above (last swap / compute / render / management command / doorbell), so the freeze point is read from the log directly |
+| "6,281 compute commands" | cq_ok/gpu_drain 6,281; compute dispatches 204 |
+| display submits 326/328/330 | those are handed_to_shell; op_swap 324/326/328 |
+| 3 render execs after 60 s | 6 |
+| last swap at <=90 s | #327/#328 at 104.25/104.30 s |
+| "GPU submission drops from 60-70 s", "guest returned to idle" | 30.2 s silence 55.7-85.9 s, then black frames; "idle" was not shown |
+| t60s = VM 60 s | PVG 60 s = VM ~86.6 s |
+| input not in logs | present: moves, click (above) |
+| guest_cause_reads=0 unexplained | counts a different path |
+| "bit3 not released" | cleared between +102c read and next tick |
+| VBL runs "identical first 10 s" | cq_ok identical at 10 s; MMIO reads already 19 vs 1,193; divergence 10-20 s |
 
-Open design questions: where the guest-side "wait" can be observed without guest software (probably only as "doorbell/ring activity stopped at T, last command kind K, last interrupt delivered at T'"); how much of the existing g7-ring-state / vbl-diag already covers the display and completion rows (several columns above already exist as counters and only need timestamps).
+## 5. Still open
+
+mapping 12 -> 1 at swaps 325/326: is mapping 1's content the guest's own black frame (clear + full-target quad + cursor, as in the Y700 black-frame analysis) or a surface Henge presents wrongly? In this run the capture window took 0 passes (dropped_no_dependency=754), so the pixels of those passes are not in the logs; the PNG shows only the result. Next evidence that exists: lagfx `g7-gpu-image` readback lines for the swaps (if the swap-range capture selector fix is in this APK) and a capture of swaps 324-328 (docs/black-frame-after-gap-2026-12.md section 10: `LAGFX_ARM64_DUMP_DATA=1 LAGFX_ARM64_DUMP_DATA_SWAPS=...`). Whether the guest screen was blank on purpose, whether a click on Get Started would proceed, and why the 30.2 s silence occurs are [open]. Spin-offs: the quarter-size picture at swaps 4-99 (mapping 12/11, 960x540) before the full-size frame at swap 307 is the known top-left symptom; this run shows it lasts at least until 45.6 s.
+
+## 6. Observation log (design only; unchanged principles)
+
+Only from existing paths (no extra MMIO reads), ring buffer, one time base (VM ms), mark every change of "last swap / render / compute / management command / doorbell / input / interrupt". Existing instrumentation already gives the gap boundaries (`g7-gap`), the swap mappings (`g7-pvg-swap`), the gap-window passes (`g7-gap-pass/draw`) and the display doorbell counters; missing: ms timestamps on the cboot input lines, completion consumption by the guest, and the content of the post-gap passes.

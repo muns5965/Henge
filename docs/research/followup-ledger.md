@@ -4120,3 +4120,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - fmt 53 설명은 fmt 80과 바이트까지 동일하게 처리됨(호스트, lagfx). VTMTS 커널은 1개 함수, SpecId 0..2는 워크그룹 크기뿐(정정: 파이프라인 8개는 의미 있는 spec 차이가 아님). 소스는 float 샘플링(OpImageSampleExplicitLod), 출력은 uint 스토리지(PackUnorm4x8, 4픽셀/텍셀). 매 단계 YCbCr→RGB 수식을 적용한다.
 - T6 정정: "2단계가 거의 0을 본다"는 표현 철회. G 전체에서 0 근처는 G<4뿐, 양수 120·음수 120·Inf 2·NaN 6(256 중). 실제 S26 1단계 바이트 분포는 미측정.
 - 미완: T1/T2 직접 시험, fmt 53 per-binding 구현, 타일 6종 일반 경계 시험(실제 28+12+11 재현과 구분해 기록), 제품 APK 통합(VBL OFF/ON 포함).
+
+## 571. 검토 반영: T2 직접 시험, 일반 경계 시험, metal2vulkan 비교 복원 (호스트만)
+- T2: 매핑 123 뷰의 UINT 이미지 원시 비트(스크래치)가 표면 바이트와 16행 전부 일치, 텍셀 4워드 동일, 워드 = A<<24|R<<16|G<<8|B. 호스트 한정, Apple 일치 미확인. lagfx 테스트 접근자 `lagfx_a64_res_mapped_scratch_for_test` 추가(읽기 전용).
+- 경계: 시험이 만든 확장(extents) 6종에서 기록 픽셀 수·위치 정확, 뷰 밖 오염 0. 게스트의 28+12+11 구조 재현이 아님. 실제 6개 해상도 매트릭스는 미실행.
+- 복원: metal2vulkan 이중 비교를 관리대장 28행으로 복원(미실행). 차단 사유는 외부 소스 열람 거부(ledger 2295), GPL/LGPL, clean-room 규칙. 시작하려면 사용자가 가져올 것·빌드할 것·실행 범위를 명시해 승인해야 한다.
+- 미완: fmt 53 per-binding 구현(float sampled type이므로 UINT 뷰 교체만으로 확정하지 않음), 제품 APK 통합.

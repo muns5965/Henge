@@ -4159,3 +4159,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - Henge 96d15cfc: 체크박스 `fmt 53 정수 뷰`, LAGFX_SHA 9f3e2c3. Actions run 49756555904 성공(릴리스 없음). 기기 미실행.
 - 로그 추가는 새로 만들지 않았다: 디스패치 좌표·상수 버퍼·바인딩·전후 표면 바이트는 기존 옵션 `LAGFX_ARM64_DUMP_COMPUTE=vtmts`(앱의 "VTMTS compute 캡처")가 기록한다(이번 두 실행에서는 꺼져 있었다).
 - 기본(체크 없음)은 수정된 모듈이 BGRA8 UNORM 뷰를 정수 이미지 타입으로 읽는 조합이라 호스트 대조군이 검증 메시지 1건을 냈다. 기본값 변경 없음.
+
+## 577. 검토 후속 (APK 새로 만들지 않음)
+- 호스트 대조군 메시지 확보: VUID-vkCmdDispatch-format-07753 ("requires UINT component type, but bound descriptor format is VK_FORMAT_B8G8R8A8_UNORM"). 시험이 이제 이 VUID를 단언한다.
+- 정수 뷰 실패 시 조용한 BGRA8 UNORM 복귀 제거(lagfx 후속 커밋): 뷰를 못 만들면 바인딩 거부(skip_tex 계수 + 로그 한 줄). 호스트 시험 phase C 통과. 현재 기기용 APK(96d15cfc, lagfx 9f3e2c3)에는 포함되지 않음.
+- 간헐 assert 재현: arm64-mapped-unit.c:1095, CPU 부하에서 25회 중 3회. 등록부 33행. 정수 sample / 혼합 모듈은 34행, 픽셀 종단 시험은 35행.
+- 하지 않은 것: VTMTSScaleAndOffset 분석, 픽셀 종단 시험, metal2vulkan 실행 비교, A/B/C 조사.

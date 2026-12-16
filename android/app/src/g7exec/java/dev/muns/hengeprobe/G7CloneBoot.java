@@ -292,6 +292,7 @@ public final class G7CloneBoot {
     public static final String[] VBL_EXP_CHOICES = {"0", "tick_none", "bit3_once", "swap_no_or2", "bit3_on_enable"};
     static boolean validVblExp(String v) { for (String c : VBL_EXP_CHOICES) if (c.equals(v)) return true; return false; }
     static volatile String vblExp = "0";
+    static volatile boolean fmt53RawHalf = false;   // LAGFX_FMT53_RAWHALF=1 (default OFF): Metal-53 (R32Uint) description of a BGRA8 mapped surface sampled as the low 16 bits read as a half (A17 Pro P1 measurement); independent of the 541 mode and of the VBL experiment
     static volatile boolean displayEvents = false;   // HV_PVG_DISPLAY_EVENTS: VBL + display cause bit (experiment)
     static volatile File gpuDumpDir = null;
     static volatile File airCaptureBase = null;   // LAGFX_AIR_CAPTURE_DIR parent: rejected-AIR + pipeline-failure bundles only (not the full dump), on whenever GPU execution is on
@@ -344,6 +345,7 @@ public final class G7CloneBoot {
         if (gpuExec && renderPath == 2) env.put("LAGFX_VK_FORCE_LEGACY_RENDERPASS", "1");
         note.append("render_path=" + (!gpuExec ? "n/a (GPU off)" : renderPath == 1 ? "DYNAMIC kept (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0)" : renderPath == 2 ? "LEGACY forced (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1)" : "AUTO (library default: Legacy only without local read)") + "; ");
         env.remove("LAGFX_422F_RGB541");
+        if (fmt53RawHalf && gpuExec) { env.put("LAGFX_FMT53_RAWHALF", "1"); note.append("fmt53_rawhalf=ON (LAGFX_FMT53_RAWHALF=1, experiment); "); }
         if (rgb541Mode == 1 && gpuExec) env.put("LAGFX_422F_RGB541", "raw");
         else if (rgb541Mode == 2 && gpuExec) env.put("LAGFX_422F_RGB541", "1");
         note.append("rgb541=" + (gpuExec ? (rgb541Mode == 1 ? "RAW (LAGFX_422F_RGB541=raw; diagnostic-APK default)" : rgb541Mode == 2 ? "RGB (LAGFX_422F_RGB541=1; double conversion possible)" : "OFF") : "OFF (no GPU exec)") + "; ");

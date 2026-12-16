@@ -4167,3 +4167,5 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 하지 않은 것: VTMTSScaleAndOffset 분석, 픽셀 종단 시험, metal2vulkan 실행 비교, A/B/C 조사.
 
 578. (lagfx fe962cf, 호스트) 시험 보강: 대조군이 검증 계층 켜짐 시 VUID-vkCmdDispatch-format-07753 발생을 모든 메시지에서 반드시 확인(0건이면 실패), vkCreateImageView 실패 직접 주입 시험(phase D) 추가, 거부 시험에서 skip_tex==1·디스패치 0 단언. 로그 보강: 진단 줄 `g7-gpu-fmt53:`에 uintview/rawhalf 상태, 뷰 생성 수, 뷰 생성 실패 수, 거부된 바인딩 수 출력; 뷰 생성 실패 시 VkResult 포함 경고. 전체 시험 431 통과/0 실패. 기기 미시험. 제품 APK는 이 커밋으로 빌드(발행 끔).
+
+579. (lagfx c75f5c4, 호스트) 정수 소비자 커널(lib c77834ba) 상수 버퍼 레이아웃 분석: B0 오프셋(dst.offset @8/12)·affine m0..m5 @32, B1 추출 범위 float4 @16(양끝 포함), 스레드당 소스 4워드·목적지 2행, 4워드→RGBA 순서. 픽셀 종단 시험 3종(항등+오프셋+범위, x-step 2, 축 교환) 1024워드 모두 CPU 모델과 일치. 한계: 모델은 우리 번역 결과를 읽어 만든 것이며 Apple 기준·실제 게스트 캡처와 비교하지 않음. APK 49762063504(lagfx fe962cf, 3개 잡 성공)는 이 시험 추가와 무관(시험만 변경).

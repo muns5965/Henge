@@ -83,4 +83,5 @@ Product reflection is split in four (an item can be in one and not the next):
 Omissions found (confirmed in source): **1** (d3e3659 in the Apple path). Relevant-but-unconfirmed (present upstream, absent here, need not apply): fc586676 (xHCI slot id), x420/420f, ddef6e56, guest plane number selection (row 2: no evidence in the capture it matters). Counted separately; not added to the confirmed number. Retracted: VBLANK (it existed), first-visible-pixel (applied for the compact layout), C1 ref chain (not valid).
 
 Not done: item-level classification of the ledger (385 sections hold numbered items inside them: e.g. the section at line 2450 contains items 297-338; the next scan unit must be the numbered item / technical task, not the `##` heading); rows 11-16 source checks; upstream commits marked 미평가.
-| 36 | 28+12+11 디스패치 가설(512 타일 분할 ↔ 초록 L 하단·우측 띠) | 581 | lagfx docs 13.2 | 가설만. 커널별 디스패치(160/44), 11개 정수 디스패치의 실제 B0/B1, 모서리 제외 여부는 기기 컴퓨트 캡처 필요. 초록 L 위치: id=78은 상단·우측, 실제 화면 PNG(검토자 측정)는 하단·우측 — 구분. |
+| 36 | 28+12+11 디스패치 가설(512 타일 분할 ↔ 초록 L 하단·우측 띠) | 581 | lagfx docs 13.2 | 가설만. 커널별 디스패치(160/44), 11개 정수 디스패치의 실제 B0/B1, 모서리 제외 여부는 기기 컴퓨트 캡처 필요. 초록 L 위치: id=78은 상단·우측, 실제 화면 PNG(검토자 측정)는 하단·우측 — 구분. | 갱신(582): 누적 로그 5개 시점의 디스패치·그룹 수가 정수 해를 가짐(16그룹 16개·8그룹 28개)·총 5600그룹 일치 — 단 하나의 타일 가정에서 파생(독립 증거 아님), 커널별 분류는 캡처 필요.
+

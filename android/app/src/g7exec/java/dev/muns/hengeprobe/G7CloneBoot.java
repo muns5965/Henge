@@ -202,7 +202,9 @@ public final class G7CloneBoot {
     static volatile boolean oldDispatch = false;   // LAGFX_DISPATCH_ACYCLIC=0: old state-machine shader lowering for comparison; default OFF, never remembered
     static final String[] RENDER_PATH_LABELS = {"자동 (기본: Local Read가 없는 GPU만 Legacy)", "Dynamic 유지 (자동 Legacy 끔)", "Legacy 강제"};
     static volatile boolean autoLegacyExp = false;   // legacy name, unused: the library default is automatic now   // LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=1 (experiment: VkRenderPass backend when the device has dynamic rendering but no local read; default OFF, never remembered)
-    static volatile boolean rgb541Exp = false;   // LAGFX_422F_RGB541=1 (experiment: convert '422f' surfaces requested as Metal format 541 to RGB; assumed semantics, no write-back; default OFF, never remembered)
+    static final String[] RGB541_LABELS = {"끔 (OFF: 541 면은 이전처럼 지원 안 함으로 거절)", "원본 그대로 raw (진단 APK 기본: 게스트 변환 커널이 받는 값 그대로 올림)", "RGB 변환 (=1: CPU 변환, 게스트 커널이 다시 변환하면 이중 변환)"};
+    static final int RGB541_RAW = 1;
+    static volatile int rgb541Mode = RGB541_RAW;   // 0 OFF, 1 RAW (default in this DIAGNOSTIC APK only; the library default stays OFF), 2 RGB; never remembered
     static volatile boolean computeExp = false;   // computeExp: LAGFX_ARM64_COMPUTE=1 (experiment: run the guest's compute segments; several wire layouts are ASSUMED in the library, default OFF, never remembered; only with GPU exec)
     static volatile boolean pipeChanHold = false;   // pipeChanHold: LAGFX_PIPE_CHAN_HOLD=1 (only with pipeAsync: a channel that waits for its own pipeline compile holds only itself; other channels' execs keep running. Default OFF, never remembered; host-tested with a fake slow compile only, NOT verified on a device)
     static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
@@ -342,8 +344,9 @@ public final class G7CloneBoot {
         if (gpuExec && renderPath == 2) env.put("LAGFX_VK_FORCE_LEGACY_RENDERPASS", "1");
         note.append("render_path=" + (!gpuExec ? "n/a (GPU off)" : renderPath == 1 ? "DYNAMIC kept (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0)" : renderPath == 2 ? "LEGACY forced (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1)" : "AUTO (library default: Legacy only without local read)") + "; ");
         env.remove("LAGFX_422F_RGB541");
-        if (rgb541Exp && gpuExec) env.put("LAGFX_422F_RGB541", "1");
-        note.append("rgb541=" + (rgb541Exp && gpuExec ? "ON (LAGFX_422F_RGB541=1; experiment)" : "OFF") + "; ");
+        if (rgb541Mode == 1 && gpuExec) env.put("LAGFX_422F_RGB541", "raw");
+        else if (rgb541Mode == 2 && gpuExec) env.put("LAGFX_422F_RGB541", "1");
+        note.append("rgb541=" + (gpuExec ? (rgb541Mode == 1 ? "RAW (LAGFX_422F_RGB541=raw; diagnostic-APK default)" : rgb541Mode == 2 ? "RGB (LAGFX_422F_RGB541=1; double conversion possible)" : "OFF") : "OFF (no GPU exec)") + "; ");
         note.append("compute=" + (computeExp && gpuExec ? "ON (LAGFX_ARM64_COMPUTE=1 + LAGFX_ARM64_COMPUTE_TEX=1; experiment: some compute record layouts are assumed, not verified on a device)" : computeExp ? "OFF (requested, but GPU exec is OFF: compute needs it)" : "OFF (unset)") + "; ");
         env.remove("LAGFX_DISPATCH_ACYCLIC"); if (oldDispatch) env.put("LAGFX_DISPATCH_ACYCLIC", "0");
         note.append("shader_lowering=" + (oldDispatch ? "OLD state machine (LAGFX_DISPATCH_ACYCLIC=0)" : "default (acyclic functions as structured branches)") + "; ");

@@ -4139,3 +4139,10 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - VTMTSComputeFunction 변환 PASS, spirv-val PASS. 핵심 연산(float 샘플 → half → (1,2,0) → 3×dot → PackUnorm4x8 → uint 저장 이미지 쓰기)은 lagfx와 동일. 다른 점: 읽기 뒤 포맷 의존 보정(런타임 조건), 쓰기 전 포맷 비트폭 마스크.
 - 실행·Apple 비교 없음. 코드 복사·링크·APK 포함 없음. 구현 소스는 읽지 않음. 제품 변경 없음.
 - 문서: lagfx docs/metal2vulkan-vtmts-comparison.md.
+
+## 574. 새 S26 실행(20261216-165306-273) 검토: VTMTS 이름의 커널이 둘, fmt 53 소비자는 다른 커널
+- 조건: clone-005, 541 RAW, VBL 끔, fmt 53 토글 끔(옵션 줄에 없음). 계수는 이전 clone-005 실행과 같다(dispatches 204, p541_created 160, skip_tex 0, mapview 204/204, refused 0). 화면 결과는 이 메시지에 없어 확인하지 못했다.
+- 파이프라인 8개 모두 local 32,32,1. lib 001f7eb4(7개, YCbCr→RGB, float 샘플)와 lib c77834ba(1개, 정수 read `src0IntTex`→`dstIntTexComb0`)가 같은 함수 이름을 쓴다. fmt 53(512×512) → fmt 123(3840×2160)은 후자다.
+- 후자를 현재 번역기로 다시 번역하면 spirv-val 실패(float4를 uint 구조체 멤버에 넣음). 원인: translate_function.c의 air.read_texture_2d 처리가 정수 변형도 float 이미지 + OpImageFetch %v4float로 내보냄. 수정 안 함(승인 대기).
+- 이번 APK의 한계: 디스패치 좌표, 1단계 바이트 분포는 기록하지 않았다(rtfields 표는 24조합에서 가득 참, 누락 256건). 이전 보고의 "다음 APK에서 얻는다"는 이번 APK에 해당하지 않는다.
+- 이전 host 시험의 fmt 53 모델(YCbCr 커널에 53 입력)은 실제 소비자와 다르다.

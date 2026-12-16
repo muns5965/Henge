@@ -7,7 +7,7 @@ src = sys.argv[1] if len(sys.argv) > 1 else 'docs/research/followup-ledger.md'
 out = sys.argv[2] if len(sys.argv) > 2 else 'docs/research/ledger-item-index.md'
 L = open(src, encoding='utf-8').read().split('\n')
 head = re.compile(r'^## (.*)')
-item = re.compile(r'^\s{0,3}(?:\*\*)?(\d{1,3})[.)]\s')
+item = re.compile(r'^\s{0,3}(?:[-*]\s+)?(?:\*\*)?(L?\d{1,3})[.)]\s')
 units = []   # (line, kind, id, title, text)
 cur = None; sec = ''
 for i, l in enumerate(L, 1):
@@ -26,7 +26,8 @@ for i, l in enumerate(L, 1):
 if cur: units.append(cur)
 pat = {'미구현': r'미구현|not implemented|unimplemented', '미연결': r'미연결|not wired|no caller|호출자 0|0 callers', '보류': r'보류|deferred|on hold|held back',
        '결정 필요': r'결정 필요|미결정|undecided|decision needed|결정 대기', '후속': r'후속 (검토|과제|확인)|follow-?up item|TODO|next step', '임시 안전조치': r'임시 안전조치|temporary safeguard',
-       '미확인': r'미확인|unverified|not verified'}
+       '미확인': r'미확인|unverified|not verified',
+       '미착수·미해결·미지원·미평가·미대조': r'미착수|미해결|미지원|미평가|미대조|미검증|미시험'}
 rows = []
 for ln, kind, uid, title, body in units:
     t = '\n'.join(body); hit = [k for k, p in pat.items() if re.search(p, t, re.I)]

@@ -4102,3 +4102,9 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 - 도구: tools/ledger-items.py(`##` 섹션 + 번호 항목 단위, 표준 라이브러리만) → docs/research/ledger-item-index.md. 번호 항목 194 + 섹션 385; 표지어 포함 항목 88, 섹션 199. 아직 후보 목록이며 항목별 분류(열림/해결)는 미완.
 - 로그 전용 코드(lagfx, APK 미포함): g7-pass-rtfields(렌더 패스 설명자의 render_target 크기·배열 길이 vs 실제 붙은 attachment, 최대 24종), g7-gpu-compute-pipe-local에 특수화 값 목록과 해시(spec_values_hash), 한도 64. 배리어: arm64-completion-unit에 ‘포기 후 생산자 도착’ 단계 추가(소비자 재실행 없음·hold 없음·스탬프 정상). 소비자가 포기 후 실제로 읽는 픽셀은 아직 시험하지 않음.
 - 집계(관리대장 C절): Apple 소스 반영 1 / Android 소스 신규 0 / APK 포함 0 / 기기 해결 0. 확정 누락 1, 철회 3(VBLANK, 첫 보이는 픽셀, C1 사슬).
+
+## 568. 검토 반영: VBL 실기 비교 계획, rtfields 식별자, 스캐너 (구현·호스트만, 기기 미확인)
+- VBL OFF/ON 비교는 451·445·461에 이미 계획돼 있었으나 실행 단계로 이어지지 않았다(관리대장 21행). 승인 범위: 기존 체크박스만, 기본값 변경·이벤트 강제 주입·별도 APK 없음. 순서: RAW+VBL OFF → 동일 조건 VBL ON(세부 실험값 0). ON에서 좋아져도 tick과 swap cause 중 무엇이 원인인지는 구분되지 않는다.
+- lagfx b2cccc7: g7-pass-rtfields에 task/pass/swap/colour0 ref·mapping 추가, 24종 표가 가득 차면 누락 수를 기록(로그 전용). 전체 스위트 Ok 430 / Fail 0.
+- 배리어: 명령 순서·stamp는 시험됨, 소비자 데이터 정합성은 미검증(관리대장 22행).
+- ledger-items.py: L<n> 형식과 미착수·미해결·미지원·미평가·미대조 표지어 추가. 항목 198, 섹션 386.

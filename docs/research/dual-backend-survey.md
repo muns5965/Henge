@@ -2,17 +2,27 @@
 
 Status: SURVEY ONLY, nothing implemented in the product. Basis: lagfx fork at a8a6fe0 (branch fix-strip-restart), Henge at the commit that carries this file. Facts are marked **[read]** (read in the named file) or **[inferred]** (not verified). metal2vulkan was read only as allowed (README/API docs/RESOURCE-ID docs, generated SPIR-V and meta JSON of its standalone CLI).
 
-## Modes surveyed
+## Two separate axes (corrected 2026-12-16 after review)
 
-| Mode | Meaning |
+Implementation scope (what is replaced) and APK execution mode (what the user selects) are different things and are tracked separately.
+
+| Implementation scope | Replaced part |
 |---|---|
-| A | lagfx translator + lagfx resource binding (today) |
-| B | metal2vulkan translator + its calling convention for the kernels it handles, selectable per kernel/pipeline |
-| C | comparison run: both on the same dispatch, output words compared, one of them used for the display |
+| A | shader translator only |
+| B | translator + resource binding |
+| C | whole Metal execution runtime (metal2vulkan-runtime) |
+
+| APK execution mode | Meaning |
+|---|---|
+| existing | lagfx |
+| alternative | metal2vulkan |
+| comparison | run both, compare outputs |
+
+Sections 1-4 below mostly describe scope B and the three execution modes on top of it. Scope A (translator only) is the seam in section 1 (resolver). **Scope C (whole runtime) is NOT surveyed yet**: its change set (command-stream decoding, resource/heap model, synchronisation, render path ownership) must still be read from the public runtime docs and our own lagfx/Henge files; listed as an open item, no estimate given.
 
 ## 0. Blocking facts before any design
 
-1. **Policy/licence**: metal2vulkan is GPL-2.0-or-later OR LGPL-3.0-or-later; the standing approval only covers an isolated CLI build, same-AIR conversion tests, SPIR-V analysis, Vulkan result comparison. Linking it, copying/porting its code, or putting it in the product APK is NOT allowed. Therefore B and C in the PRODUCT are blocked by policy until the owner decides otherwise; what is possible now is the offline comparison (done for the integer kernel: `docs/metal2vulkan-vtmts-comparison.md`, harness `tools/m2v-exec`).
+1. **Policy/licence**: metal2vulkan is GPL-2.0-or-later OR LGPL-3.0-or-later; the standing approval only covers an isolated CLI build, same-AIR conversion tests, SPIR-V analysis, Vulkan result comparison. Linking it, copying/porting its code, or putting it in the product APK is NOT allowed. Therefore product use (direct link / inclusion in the APK) is OUTSIDE the current approval scope and is on hold until the owner decides; it has NOT been shown to be technically or licence-wise impossible (component licences, distribution terms, Android build and compatibility would be reviewed separately if the owner decides to integrate); what is possible now is the offline comparison (done for the integer kernel: `docs/metal2vulkan-vtmts-comparison.md`, harness `tools/m2v-exec`).
 2. **Build**: it is a Rust workspace pinned to a nightly toolchain that this workspace cannot install; only a deviating stable build was done **[read]** (comparison doc). An Android aarch64 build was not attempted.
 3. **Device features**: its modules need bufferDeviceAddress, shaderInt64, runtimeDescriptorArray with partially bound arrays, sampled/storage image array dynamic indexing (plus shaderInt8 for the lagfx module's dead member) **[read]** (harness); whether Adreno 730/840 drivers (system and Turnip) expose them is **not checked** (the lagfx exec already logs caps; a query is needed).
 

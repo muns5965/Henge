@@ -26,8 +26,12 @@ Method of this first pass: keyword scan of every `##` section of the ledger (`le
 | 14 | Odd firstInstance / divisor combinations | 553 | - | partly implemented, partly refused | 부분 반영 | release: guest evidence | partial | host |
 | 15 | Restore service not started -> warn and continue | (app launcher source) | - | policy open | 결정 대기 | user decision | none | - |
 | 16 | FP16 rounding Metal vs Vulkan | (older) | - | stopped for technical limits | 근거 있는 보류 | no direction | none | - |
+| 17 | Guest display-event mask vs delivered events (P0 data) | 337, 2727, 445-450 | upstream 0fa98dbb | S26 run 1797375777161 (cboot, read this pass): guest writes enable word 0xc (bit2|bit3) at +45.6 ms; display_events=OFF, ticks 0, +0x1014 read 6265 times, never non-zero; GPU channels idle (pend=0), execs 3021 -> 3022 over the last 10 s, tablet reports 185 delivered and consumed (xfer_events=185), keyboard 0 events (key_events=0). No cboot log I hold has display_events=ON: the OFF/ON comparison asked for in ledger 445/461 has never been run on a device. | 결정 불필요 / 기기 시험 대기 | one existing opt-in checkbox run (no code change, not forced): see report. Whether the Language-stage stop is a missing display event is NOT established | none | log read only |
+| 18 | S23 test metallib = S26 real metallib | 564 | - | verified this pass: sha256 of `dump/lib_001f7eb4d1e963ee.bin` (S26 export 20261216-080257-161) and `tests/fixtures/real_vtmts_compute_s23.metallib` are both 9947f67d8b7fb8a91dc982d3dad4100b03630399a9a73089b9798012cf94c8b2 (14180 bytes); the 8 VTMTS function records of the dump index reference the same library hash | 정상 (확인 완료) | arguments, specialisation values, constant buffers, samplers and bindings per dispatch are still NOT shown identical | - | file hash |
+| 19 | Guest plane number in the existing capture | 564 | 332f548 | verified this pass from `dump/index.txt` (50 mapped records, first128 = 20-byte record header + description; plane u16 at description +0x20 for v1): all 50 are plane 0 (BGRA/80 x30, 422f/541 x8, BGRA/123 x8, RGhA/115 x4). No R8/RG8 plane record exists in this capture. Row 2 stays open but is not a candidate cause of the S26 green L | 근거 있는 보류 (row 2) | - | - | capture read |
+| 20 | tex_ref chain reading (C1) | 564 | - | RETRACTED: `res_history.txt` shows a ref slot is a recycled pool (the same ref is a 16 KiB buffer at one exec, a 3840x2160 texture at the next, recreated with new gen); only compute WRITES are recorded (12 `compute_w`), not compute reads. So "ref 12->10->7->6->13" does not show data flowing from stage to stage. The kernel identity (same library) stands; the chain does not | 진단 완료 (정정) | needs reads per dispatch with gen + mapping (new `g7-gpu-compute-kernel` / `pipe-local` carry hashes and spec values; per-dispatch read mappings still not logged) | lagfx 2e2e7d0 + later (NOT in APK) | - |
 
-Rows 15, 16 and the rows after 16 come from the planner's list and ledger scan, not re-read this pass.
+Rows 11-16 come from the planner's list and ledger scan, not re-read this pass.
 
 ## B. Upstream (Leviidev/Henge) after the fork point 17e9ed9: 173 commits
 
@@ -42,7 +46,7 @@ Counts by files touched: iOS app 60, engine/GPU/boot/devices 46, other 46, docs/
 | d3e3659 | full-byte hash | ported 7b944d13 | 정상 반영 |
 | 1f0c0c60, 73a9315a (macOS 14 compact descriptors, x420/420f video surfaces) | compact descriptors present (`old_driver`); `x420`/`420f` fourcc handling: no match in lagfx src | 미구현 for 'x420'/'420f' in lagfx (macOS 15 guests use '422f'; whether this guest ever sends them is unknown) | 근거 없음/미확인 |
 | 623d9f11 (macOS 13 driver: command 0x37 replay, texture type 3) | not present | macOS 13 only; target guest is macOS 15 | 근거 있는 보류 (not our guest) |
-| 0fa98dbb (HV_PVG_VBLANK refresh events, off by default) | absent | user rule: no VBL force-enable or injection | 결정 대기 (it is opt-in upstream; adoption needs an explicit decision) |
+| 0fa98dbb (HV_PVG_VBLANK refresh events, off by default) | CORRECTED (round 2): present in equivalent form. devices/pvg_lite.c `display_events_tick` delivers bit0/bit3 (`en & 9u`), +0x100 atomic OR, IRQ, gated by `display_events_on()`, default OFF; host tests and a source comparison exist (ledger 337, 2727). Round 1 searched for the env name only. | 정상 구현 (opt-in, default OFF); forced/default-on injection stays forbidden |
 | f512e8d9 SCTLR ITD/SED, 8bde8134 + cf0b231c CNTVOFF | present | - | 정상 반영 |
 | fc586676 (xHCI slot id outside 1-8 -> Slot Not Enabled) | absent (no match) | safety fix; not yet read for whether an Android path hits it | 원본 수정 누락 (미평가) |
 | ddef6e56 (switch-flush check 1 in 128) | absent (no match) | performance only | 미평가 |
@@ -51,7 +55,16 @@ Counts by files touched: iOS app 60, engine/GPU/boot/devices 46, other 46, docs/
 
 ## C. Counts (this pass; planner rule: do not count documents)
 
-- Omissions found this pass: **3** confirmed in source (d3e3659 absent in the Apple path; plane number not used for selection; fc586676 / x420-420f not in this tree - the last two are "present upstream, absent here", relevance unevaluated).
-- Product-applied: **1** (d3e3659 port, Apple path only, 7b944d13; not in any APK).
-- Device-resolved: **0**.
-- Not done: full classification of the 204 marker sections, per-row source checks for rows 11-16, upstream commits marked 미평가.
+Product reflection is split in four (an item can be in one and not the next):
+
+| Measure | This pass |
+|---|---|
+| Apple host source applied | 1 (d3e3659, Henge 7b944d13) |
+| Android product source applied (new) | 0 |
+| Android APK containing it | 0 (lagfx logs added after APK c75b813c are source-only) |
+| Independent host regression test | 1 (test_pvg_hash gcc/Linux; the same hash coverage on the lagfx side: guest-hash-coverage-unit) |
+| Resolved on the device | 0 |
+
+Omissions found (confirmed in source): **1** (d3e3659 in the Apple path). Relevant-but-unconfirmed (present upstream, absent here, need not apply): fc586676 (xHCI slot id), x420/420f, ddef6e56, guest plane number selection (row 2: no evidence in the capture it matters). Counted separately; not added to the confirmed number. Retracted: VBLANK (it existed), first-visible-pixel (applied for the compact layout), C1 ref chain (not valid).
+
+Not done: item-level classification of the ledger (385 sections hold numbered items inside them: e.g. the section at line 2450 contains items 297-338; the next scan unit must be the numbered item / technical task, not the `##` heading); rows 11-16 source checks; upstream commits marked 미평가.

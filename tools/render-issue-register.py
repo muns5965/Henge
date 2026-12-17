@@ -22,8 +22,8 @@ for l in open(p, encoding='utf-8').read().split('\n'):
     if re.match(r'\| *\d+ \|', l):
         c = [x.strip() for x in l.strip('|').split('|')]
         lid = 'OIR-%s' % c[0]; ov = d.get('legacy', {}).get(lid, {}); leg.append({'id': lid, 'title': c[1], 'raw': c[5] if len(c) > 5 else '', 'state': ov.get('state', '미판정'), 'into': ov.get('into', ''), 'note': ov.get('note', '')})
-uleg = [l for l in leg if not l['into'] or l['state'] != '미판정']
-cnt = collections.Counter(i['state'] for i in iss); lcnt = collections.Counter(l['state'] for l in leg if not l['into'] or l['state'] != '미판정')
+uleg = [l for l in leg if not l['into']]   # a legacy row linked to a curated item is that item (no double count; fixed after review dc5cc036)
+cnt = collections.Counter(i['state'] for i in iss); lcnt = collections.Counter(l['state'] for l in uleg)
 out = ['# 미결 사항 관리대장 (issue register)', '',
  '이 파일은 `tools/render-issue-register.py`가 `docs/research/issues.json`(원본)과 `open-items-register.md`(기존 행, OIR-n으로 가져옴)에서 만든다. **직접 고치지 말고 issues.json을 고친 뒤 다시 만든다.** `followup-ledger.md`는 작업 이력으로 유지한다.',
  '', '규칙: 문서 작성만으로 완료 처리하지 않는다. 구현·호스트·CI·APK·기기 검증을 따로 적는다. 현재 상태는 항상 최신으로 갱신하고, 지난 해결 시도는 각 항목의 이력에 남긴다. 작업 시작 전 이 장부를 읽고, 끝날 때 갱신한다. 담당: 에이전트를 실행하고 있지 않으므로 모두 총괄(단일).', '',

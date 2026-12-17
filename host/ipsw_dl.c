@@ -40,8 +40,23 @@ typedef struct {
     unsigned attempts, retries;        /* requests started, reconnects (atomic) */
     uint64_t wire;                     /* body bytes received this run, all requests (atomic) */
     const char *sha_state;             /* "not_run", "match" or "mismatch" */
+    const char *mode_name;             /* g7-ipsw-start mode= when it is not full / stop_after:N ("import") */
     long long t_start;
+    /* INSTR-002 measurements. They only count and time; nothing here changes what the program does. */
+    struct {   /* D1: every request of the run (atomic: the workers add), summed per request from HvCurlLast; the ms are thread time summed over connections, not wall time */
+        unsigned long long req, ok, failed, stopped, conns, redirect_hops, dns_ms, tcp_ms, tls_ms, ttfb_ms, redirect_ms, body_ms, req_ms, body_bytes, recv_calls, poll_calls, bio_calls, rbuf_reqs;
+        char tls_version[12], tls_cipher[56];   /* of the last request that had a TLS handshake (under errmu) */
+    } agg;
+    /* D2: the coordinator thread only (hash_range, commit, the wait loop of parallel_run) */
+    uint64_t hash_ns, hash_bytes, pread_ns, pread_bytes, commits, fsync_part_ns, meta_ns, idle_ns, max_lag;
+    uint64_t pre_hash_ns, pre_hash_bytes;   /* the re-read of the committed prefix before the transfer starts (a resume), kept apart from the counters above */
+    /* D3: write()/pwrite() of the body in the callbacks (atomic) */
+    uint64_t pwrite_ns, pwrite_n, pwrite_bytes, max_cb_bytes;
+    /* D4: CPU of the worker threads, microseconds, added when each worker ends (atomic), by worker id */
+    uint64_t wcpu_user_us[DL_MAX_PARALLEL], wcpu_sys_us[DL_MAX_PARALLEL];
 } Dl;
+#define ADD(p, v) ((void)__atomic_add_fetch(&(p), (uint64_t)(v), __ATOMIC_RELAXED))
+static void atomic_max(uint64_t *p, uint64_t v) { uint64_t o = __atomic_load_n(p, __ATOMIC_RELAXED); while (v > o && !__atomic_compare_exchange_n(p, &o, v, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {} }
 
 static long long now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000000000LL + t.tv_nsec; }
 static void lg(const Dl *d, const char *fmt, ...) {
@@ -257,9 +272,15 @@ static int meta_read(Dl *d, uint64_t *committed, char *etag, size_t etagcap, cha
     return 0;
 }
 
-static int commit(Dl *d) {   /* data first, then the metadata */
-    if (fsync(d->fd) != 0) { d->io_op = "fsync_part"; d->io_errno = errno; d->meta_broken = 1; return -1; }
-    if (meta_write(d) != 0) { d->meta_broken = 1; return -1; }
+static int commit(Dl *d) {   /* data first, then the metadata (main thread only) */
+    long long t0 = now_ns();
+    int fr = fsync(d->fd);
+    long long t1 = now_ns();
+    d->commits++; d->fsync_part_ns += (uint64_t)(t1 - t0);
+    if (fr != 0) { d->io_op = "fsync_part"; d->io_errno = errno; d->meta_broken = 1; return -1; }
+    int mr = meta_write(d);
+    d->meta_ns += (uint64_t)(now_ns() - t1);
+    if (mr != 0) { d->meta_broken = 1; return -1; }
     return 0;
 }
 
@@ -268,10 +289,15 @@ static int hash_range(Dl *d, int fd, uint64_t from, uint64_t n, int quiet) {   /
     uint64_t off = from, last = from;
     while (off < n) {
         size_t want = n - off > sizeof buf ? sizeof buf : (size_t)(n - off);
+        long long t0 = now_ns();
         ssize_t r = pread(fd, buf, want, (off_t)off);
+        long long t1 = now_ns();
+        d->pread_ns += (uint64_t)(t1 - t0);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return -1;
+        d->pread_bytes += (uint64_t)r;
         mbedtls_sha256_update(&d->sha, buf, (size_t)r);
+        d->hash_ns += (uint64_t)(now_ns() - t1); d->hash_bytes += (uint64_t)r;
         off += (uint64_t)r;
         if (!quiet && off - last >= (512ULL << 20)) { lg(d, "re-reading %llu of %llu bytes", LLU(off), LLU(n)); last = off; }
     }
@@ -295,7 +321,14 @@ static uint64_t chunk_get_got(Chunk *ck) { return __atomic_load_n(&ck->got, __AT
 static void log_speed(Dl *d, long long t, uint64_t bytes, unsigned conns, unsigned allowed) {
     if (d->last_sp_ns && t > d->last_sp_ns) {
         uint64_t db = bytes >= d->last_sp_bytes ? bytes - d->last_sp_bytes : 0;
-        lg(d, "SPEED %llu conns=%u allowed=%u", LLU(db * 1000000000ULL / (uint64_t)(t - d->last_sp_ns)), conns, allowed);
+        /* the first three fields are the old line (the app parses them); the rest (INSTR-002) are CUMULATIVE since the start of the run, "key=value", in the units of their names:
+           hash_ns/hash_bytes sha256 update time and bytes (coordinator), pread_ns/pread_bytes reading the file back for it, commits/fsync_part_ns/meta_ns the commit() calls (fsync of .part, metadata write),
+           idle_ms the coordinator's sleeping when nothing new was contiguous, max_lag the most bytes that were contiguous on disk but not yet hashed when a drain began,
+           pwrite_ns/pwrite_n/pwrite_bytes time and count of the body writes of all threads (summed thread time), max_cb the largest write-callback size */
+        lg(d, "SPEED %llu conns=%u allowed=%u hash_ns=%llu hash_bytes=%llu pread_ns=%llu pread_bytes=%llu commits=%llu fsync_part_ns=%llu meta_ns=%llu idle_ms=%llu max_lag=%llu pwrite_ns=%llu pwrite_n=%llu pwrite_bytes=%llu max_cb=%llu",
+           LLU(db * 1000000000ULL / (uint64_t)(t - d->last_sp_ns)), conns, allowed,
+           LLU(d->hash_ns), LLU(d->hash_bytes), LLU(d->pread_ns), LLU(d->pread_bytes), LLU(d->commits), LLU(d->fsync_part_ns), LLU(d->meta_ns), LLU(d->idle_ns / 1000000), LLU(d->max_lag),
+           LLU(__atomic_load_n(&d->pwrite_ns, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->pwrite_n, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->pwrite_bytes, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->max_cb_bytes, __ATOMIC_RELAXED)));
     }
     d->last_sp_ns = t; d->last_sp_bytes = bytes;
 }
@@ -384,11 +417,13 @@ static size_t chunk_body(Rq *r, char *p, size_t tot) {   /* parallel segment: st
     Dl *d = r->d; Chunk *ck = r->ck;
     if (r->probe) { r->body_got += tot; return tot; }   /* one byte, only the headers mattered */
     size_t off = 0;
+    long long t0 = now_ns();
     while (off < tot) {
         ssize_t w = pwrite(d->fd, p + off, tot - off, (off_t)(r->start + r->body_got + off));
         if (w < 0) { if (errno == EINTR) continue; r->io_error = 1; r->io_errno = errno; r->io_op = "pwrite_part"; return 0; }
         off += (size_t)w;
     }
+    ADD(d->pwrite_ns, now_ns() - t0); ADD(d->pwrite_n, 1); ADD(d->pwrite_bytes, tot);
     r->body_got += tot;
     chunk_set_got(ck, r->start + r->body_got);
     return tot;
@@ -396,6 +431,7 @@ static size_t chunk_body(Rq *r, char *p, size_t tot) {   /* parallel segment: st
 static size_t body_cb(char *p, size_t s, size_t n, void *ud) {
     Rq *r = ud; Dl *d = r->d; size_t tot = s * n;
     r->wire += tot; __atomic_add_fetch(&d->wire, tot, __ATOMIC_RELAXED);
+    atomic_max(&d->max_cb_bytes, tot);
     if (r->rx) __atomic_add_fetch(r->rx, tot, __ATOMIC_RELAXED);
     if (!r->headers_done) finish_headers(r);
     if (r->refused) return 0;      /* nothing of a refused reply is written */
@@ -406,12 +442,16 @@ static size_t body_cb(char *p, size_t s, size_t n, void *ud) {
     size_t take = tot;
     if (d->c->stop_after) { uint64_t room = d->c->stop_after > d->committed ? d->c->stop_after - d->committed : 0; if (take > room) take = (size_t)room; }
     size_t off = 0;
+    long long t0 = now_ns();
     while (off < take) {
         ssize_t w = write(d->fd, p + off, take - off);
         if (w < 0) { if (errno == EINTR) continue; r->io_error = 1; r->io_errno = errno; r->io_op = "write_part"; return 0; }
         off += (size_t)w;
     }
+    long long t1 = now_ns();
+    ADD(d->pwrite_ns, t1 - t0); ADD(d->pwrite_n, 1); ADD(d->pwrite_bytes, take);
     mbedtls_sha256_update(&d->sha, (const unsigned char *)p, take);
+    d->hash_ns += (uint64_t)(now_ns() - t1); d->hash_bytes += take;   /* the single stream hashes inside the callback, on the transfer thread */
     d->committed += take; r->body_got += take;
     if (d->c->stop_after && d->committed >= d->c->stop_after && d->committed < d->c->expect_size) { r->paused = 1; return 0; }
     if (d->committed - d->durable >= d->commit_every) { if (commit(d) != 0) { r->io_error = 1; r->io_errno = d->io_errno; r->io_op = d->io_op; return 0; } }
@@ -514,15 +554,26 @@ static int perform(Dl *d, Rq *r, CURLcode *crc, char *errbuf) {
     long long t_req = now_ns();
     *crc = curl_easy_perform(h);
     HvCurlLast L; hv_curl_last(&L);   /* this thread, this request: how far the connection got */
+    long long req_ns = now_ns() - t_req;
     curl_slist_free_all(hd); curl_easy_cleanup(h);
+    ADD(d->agg.req, 1);   /* D1: every request, the first probe and the redirect hops included */
+    if (*crc == CURLE_OK) ADD(d->agg.ok, 1); else ADD(d->agg.failed, 1);
+    if (r->cancelled || r->paused || r->refused || r->io_error) ADD(d->agg.stopped, 1);
+    ADD(d->agg.conns, L.conns); ADD(d->agg.redirect_hops, L.redirect_hops);
+    ADD(d->agg.dns_ms, L.dns_ms_sum); ADD(d->agg.tcp_ms, L.tcp_ms_sum); ADD(d->agg.tls_ms, L.tls_ms_sum); ADD(d->agg.ttfb_ms, L.ttfb_ms_sum);
+    ADD(d->agg.redirect_ms, L.redirect_ms); ADD(d->agg.body_ms, L.body_ms); ADD(d->agg.req_ms, req_ns / 1000000);
+    ADD(d->agg.body_bytes, r->body_got); ADD(d->agg.recv_calls, L.recv_calls); ADD(d->agg.poll_calls, L.poll_calls); ADD(d->agg.bio_calls, L.bio_calls); ADD(d->agg.rbuf_reqs, L.recv_buffer ? 1 : 0);
+    if (L.tls_version[0]) { pthread_mutex_lock(&d->errmu); snprintf(d->agg.tls_version, sizeof d->agg.tls_version, "%s", L.tls_version); snprintf(d->agg.tls_cipher, sizeof d->agg.tls_cipher, "%s", L.tls_cipher); pthread_mutex_unlock(&d->errmu); }
     if (!r->refused && *crc == CURLE_OK && !r->headers_done) finish_headers(r);
 
     /* g7-ipsw log: one line per request (all of the first few, then only the ones that went wrong), and one error line per failed request */
     int failed = r->refused || r->io_error || (*crc != CURLE_OK && !r->cancelled && !r->paused);
     if (att <= 6 || failed) {
         const char *em = !r->status ? "no_reply" : !had_etag ? (r->r_etag[0] ? "new" : r->weak ? "weak" : "none") : !r->r_etag[0] ? "missing" : strcmp(r->r_etag, d->etag) ? "no" : "yes";
-        ev(d, "http", "attempt=%u tag=%s status=%d range_start=%llu range_end=%llu if_range=%s etag_match=%s redirects=%d curl_code=%d body_bytes=%llu ms=%lld dns_ms=%d tcp_ms=%d tls_ms=%d",
-           att, r->tag[0] ? r->tag : "-", r->status, LLU(r->start), LLU(r->end), had_etag ? "sent" : "no", em, r->hops > 0 ? r->hops - 1 : 0, (int)*crc, LLU(r->body_got), (now_ns() - t_req) / 1000000LL, L.dns_ms, L.tcp_ms, L.tls_ms);
+        ev(d, "http", "attempt=%u tag=%s status=%d range_start=%llu range_end=%llu if_range=%s etag_match=%s redirects=%d curl_code=%d body_bytes=%llu ms=%lld dns_ms=%d tcp_ms=%d tls_ms=%d"
+           " tls=%s cipher=%s conns=%d ttfb_ms=%d redirect_ms=%d body_ms=%d recv_calls=%d poll_calls=%d bio_calls=%d recv_buffer=%d",
+           att, r->tag[0] ? r->tag : "-", r->status, LLU(r->start), LLU(r->end), had_etag ? "sent" : "no", em, r->hops > 0 ? r->hops - 1 : 0, (int)*crc, LLU(r->body_got), req_ns / 1000000LL, L.dns_ms, L.tcp_ms, L.tls_ms,
+           L.tls_version[0] ? L.tls_version : "-", L.tls_cipher[0] ? L.tls_cipher : "-", L.conns, L.ttfb_ms_sum, L.redirect_ms, L.body_ms, L.recv_calls, L.poll_calls, L.bio_calls, L.recv_buffer);
     }
     if (failed) {
         int https = !strncasecmp(c->url, "https://", 8);
@@ -667,6 +718,13 @@ static void *worker(void *arg) {
     }
     pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
+#ifdef RUSAGE_THREAD
+    { struct rusage ru; if (getrusage(RUSAGE_THREAD, &ru) == 0) {   /* D4: this worker's own CPU, user and system, before it ends */
+        unsigned k = wa->id % DL_MAX_PARALLEL;
+        ADD(d->wcpu_user_us[k], (uint64_t)ru.ru_utime.tv_sec * 1000000 + (uint64_t)ru.ru_utime.tv_usec);
+        ADD(d->wcpu_sys_us[k], (uint64_t)ru.ru_stime.tv_sec * 1000000 + (uint64_t)ru.ru_stime.tv_usec);
+    } }
+#endif
     return NULL;
 }
 
@@ -679,6 +737,7 @@ static uint64_t prefix_end(Pool *p, uint64_t target) {
 static int drain(Pool *p, uint64_t target, int force) {
     Dl *d = p->d;
     pthread_mutex_lock(&p->mu); uint64_t pre = prefix_end(p, target); pthread_mutex_unlock(&p->mu);
+    if (pre > d->committed && pre - d->committed > d->max_lag) d->max_lag = pre - d->committed;   /* D2: contiguous on disk, not yet hashed */
     if (pre > d->committed) {
         if (hash_range(d, d->fd, d->committed, pre, 1) != 0) return -1;
         d->committed = pre;
@@ -750,7 +809,7 @@ static int parallel_run(Dl *d, char *msg, size_t cap) {
                 lg(d, "PROGRESS %llu %llu", LLU(base + got), LLU(c->expect_size));
                 log_speed(d, t, got, run, al);
             }
-            if (d->committed == before) usleep(10000);
+            if (d->committed == before) { long long ti = now_ns(); usleep(10000); d->idle_ns += (uint64_t)(now_ns() - ti); }
         }
     }
     for (unsigned i = 0; i < started; i++) pthread_join(th[i], NULL);   /* an unfinished workers' requests end at the next callback (stop flag) */
@@ -788,7 +847,7 @@ static void emit_start(Dl *d) {
 #else
     const char *abi = "other";
 #endif
-    char mode[40]; if (c->stop_after) snprintf(mode, sizeof mode, "stop_after:%llu", LLU(c->stop_after)); else snprintf(mode, sizeof mode, "full");
+    char mode[40]; if (d->mode_name) snprintf(mode, sizeof mode, "%s", d->mode_name); else if (c->stop_after) snprintf(mode, sizeof mode, "stop_after:%llu", LLU(c->stop_after)); else snprintf(mode, sizeof mode, "full");
     ev(d, "start", "v=1 ts_ms=%lld pid=%d build_id=%s abi=%s tls=mbedtls-%s url=%s size=%llu mode=%s parallel=%u connect_timeout_s=%ld max_retries=%u max_total=%u ctx=\"%s\"",
        (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, (int)getpid(), bid, abi, MBEDTLS_VERSION_STRING, url, LLU(c->expect_size), mode, c->parallel ? c->parallel : 1,
        c->connect_timeout_s, c->max_retries, c->max_total, ctx);
@@ -882,6 +941,8 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
     /* 5. read the committed prefix again so the final SHA-256 covers everything */
     mbedtls_sha256_starts(&d->sha, 0);
     if (committed) { lg(d, "re-reading %llu committed bytes", LLU(committed)); if (hash_prefix(d, d->fd, committed) != 0) { fail_at(d, "state", "read_back", errno, 0, "the .part file cannot be read back"); setmsg(msg, cap, "the .part file cannot be read back: not resuming automatically"); rc = DL_STATE; goto out; } }
+    d->pre_hash_ns = d->hash_ns + d->pread_ns; d->pre_hash_bytes = d->hash_bytes;   /* D2: what the re-read above cost; the transfer's own numbers start from zero */
+    d->hash_ns = d->hash_bytes = d->pread_ns = d->pread_bytes = 0;
     if (committed == c->expect_size) { rc = finalize(d, msg, cap); goto out; }
 
     /* 6. the transfer, with bounded reconnects */
@@ -922,8 +983,35 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
 out:
     {   /* cost of this run: wall time and the CPU this process used (for choosing the number of connections) */
         struct rusage ru; memset(&ru, 0, sizeof ru); getrusage(RUSAGE_SELF, &ru);
-        lg(d, "TIME wall=%lld user=%lld sys=%lld (ms) parallel=%u", (now_ns() - t_start) / 1000000LL,
-           (long long)ru.ru_utime.tv_sec * 1000 + ru.ru_utime.tv_usec / 1000, (long long)ru.ru_stime.tv_sec * 1000 + ru.ru_stime.tv_usec / 1000, c->parallel ? c->parallel : 1);
+        long long ut = (long long)ru.ru_utime.tv_sec * 1000 + ru.ru_utime.tv_usec / 1000, st2 = (long long)ru.ru_stime.tv_sec * 1000 + ru.ru_stime.tv_usec / 1000;
+        /* D4 (INSTR-002): appended after the old fields. coord_* = the calling thread (in the parallel path the coordinator: hash, commit, wait loop; in the single stream also the transfer and TLS),
+           workers_* = the sum of the worker threads' own CPU (TLS decrypt, copy, pwrite), w_cpu_ms = one entry per worker id (user+sys). *_per_gib use the body bytes received in THIS run
+           (wire); "?" under 64 MiB. The whole-process user/sys also hold anything else this process did (the re-read of a resumed prefix, the final file check). */
+        long long cu = 0, cs = 0;
+#ifdef RUSAGE_THREAD
+        { struct rusage tr; if (getrusage(RUSAGE_THREAD, &tr) == 0) { cu = (long long)tr.ru_utime.tv_sec * 1000 + tr.ru_utime.tv_usec / 1000; cs = (long long)tr.ru_stime.tv_sec * 1000 + tr.ru_stime.tv_usec / 1000; } }
+#endif
+        unsigned long long wu = 0, ws = 0; char wl[200] = ""; size_t wo = 0; unsigned nw = c->parallel > 1 ? c->parallel : 0;
+        for (unsigned i = 0; i < DL_MAX_PARALLEL; i++) {
+            unsigned long long u = __atomic_load_n(&d->wcpu_user_us[i], __ATOMIC_RELAXED), v = __atomic_load_n(&d->wcpu_sys_us[i], __ATOMIC_RELAXED);
+            wu += u; ws += v;
+            if ((i < nw || u || v) && wo + 24 < sizeof wl) wo += (size_t)snprintf(wl + wo, sizeof wl - wo, "%s%llu", wo ? "," : "", (u + v) / 1000);
+        }
+        uint64_t wire = __atomic_load_n(&d->wire, __ATOMIC_RELAXED);
+        char pg[96] = "gib=? user_ms_per_gib=? sys_ms_per_gib=? cpu_ms_per_gib=?";
+        if (wire >= (64ULL << 20)) { double g = (double)wire / (double)(1ULL << 30); snprintf(pg, sizeof pg, "gib=%.3f user_ms_per_gib=%.0f sys_ms_per_gib=%.0f cpu_ms_per_gib=%.0f", g, (double)ut / g, (double)st2 / g, (double)(ut + st2) / g); }
+        lg(d, "TIME wall=%lld user=%lld sys=%lld (ms) parallel=%u coord_user=%lld coord_sys=%lld workers_user=%llu workers_sys=%llu w_cpu_ms=%s %s", (now_ns() - t_start) / 1000000LL,
+           ut, st2, c->parallel ? c->parallel : 1, cu, cs, wu / 1000, ws / 1000, wl[0] ? wl : "-", pg);
+        /* D1: one line for the whole run. Counts are exact; the *_ms are summed over requests (thread time, so with N connections they can exceed the wall time). */
+        unsigned long long tw = (unsigned long long)__atomic_load_n(&d->pwrite_ns, __ATOMIC_RELAXED);
+        ev(d, "agg", "requests=%llu ok=%llu failed=%llu stopped=%llu conns=%llu redirect_hops=%llu dns_ms=%llu tcp_ms=%llu tls_ms=%llu ttfb_ms=%llu redirect_ms=%llu body_ms=%llu req_ms=%llu body_bytes=%llu"
+           " recv_calls=%llu poll_calls=%llu bio_calls=%llu recv_buffer_reqs=%llu tls=%s cipher=%s hash_ns=%llu hash_bytes=%llu pread_ns=%llu pread_bytes=%llu pre_hash_ns=%llu pre_hash_bytes=%llu commits=%llu fsync_part_ns=%llu"
+           " meta_ns=%llu idle_ms=%llu max_lag=%llu pwrite_ns=%llu pwrite_n=%llu pwrite_bytes=%llu max_cb=%llu",
+           LLU(d->agg.req), LLU(d->agg.ok), LLU(d->agg.failed), LLU(d->agg.stopped), LLU(d->agg.conns), LLU(d->agg.redirect_hops), LLU(d->agg.dns_ms), LLU(d->agg.tcp_ms), LLU(d->agg.tls_ms), LLU(d->agg.ttfb_ms),
+           LLU(d->agg.redirect_ms), LLU(d->agg.body_ms), LLU(d->agg.req_ms), LLU(d->agg.body_bytes), LLU(d->agg.recv_calls), LLU(d->agg.poll_calls), LLU(d->agg.bio_calls), LLU(d->agg.rbuf_reqs),
+           d->agg.tls_version[0] ? d->agg.tls_version : "-", d->agg.tls_cipher[0] ? d->agg.tls_cipher : "-",
+           LLU(d->hash_ns), LLU(d->hash_bytes), LLU(d->pread_ns), LLU(d->pread_bytes), LLU(d->pre_hash_ns), LLU(d->pre_hash_bytes), LLU(d->commits), LLU(d->fsync_part_ns), LLU(d->meta_ns), LLU(d->idle_ns / 1000000), LLU(d->max_lag),
+           tw, LLU(__atomic_load_n(&d->pwrite_n, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->pwrite_bytes, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->max_cb_bytes, __ATOMIC_RELAXED)));
     }
     emit_end(d, rc, msg);
     mbedtls_sha256_free(&d->sha);
@@ -958,4 +1046,117 @@ int ipsw_dl_delete_partial(const DlCfg *c, char *msg, size_t cap) {
     cleanup(d);
     setmsg(msg, cap, "partial download removed (part %s, metadata %s); a finished file is never removed here", a == 0 ? "deleted" : "absent", b == 0 ? "deleted" : "absent");
     return 0;
+}
+
+/* ---- DL-002: install an IPSW that already exists on this device ----
+   The copy goes to NAME.import in the same folder (never to NAME.part, so a resumable download is untouched), the SHA-256 is computed from the very bytes that are written, the size
+   is checked before and after, and only a file with the expected size AND SHA-256 is renamed to its final name (atomic: an existing NAME is either still the old file or already the new
+   one; the new one is by then verified, so a good file is only ever replaced by an equally good one). Everything else - open failure, wrong size, short or long source, read or write
+   error (no space), SHA-256 mismatch, cancel - removes NAME.import and changes nothing else: not the final file, not NAME.part, not NAME.meta. Takes the same lock as the downloader. */
+int ipsw_dl_import(const DlCfg *c, const char *src_path, int src_fd, char *msg, size_t cap) {
+    Dl dl, *d = &dl; int rc = DL_INTERRUPTED;
+    long long t_start = now_ns();
+    if (msg && cap) msg[0] = 0;
+    rc = init_paths(d, c, msg, cap);
+    d->t_start = t_start; d->sha_state = "not_run"; d->mode_name = "import"; pthread_mutex_init(&d->errmu, NULL);
+    emit_start(d);
+    if (rc) { fail_at(d, "args", "-", 0, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
+    if (src_fd < 0 && (!src_path || !src_path[0])) { setmsg(msg, cap, "no source file given"); fail_at(d, "args", "-", 0, 0, "no source file given"); rc = DL_REFUSED; emit_end(d, rc, msg); return rc; }
+    if ((rc = lock_dir(d, msg, cap))) { fail_at(d, "lock", "flock", errno, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
+    mbedtls_sha256_init(&d->sha);
+    char tmp[PATHCAP]; int sfd = -1, own_src = 0, tfd = -1, tmp_made = 0; unsigned char *buf = NULL; uint64_t done = 0; const char *skind = src_fd >= 0 ? "fd" : "path";
+    int final_existed = 0;
+    struct stat st, sst, fst;
+    if (snprintf(tmp, sizeof tmp, "%s/%s.import", c->dir, c->name) >= (int)sizeof tmp) { setmsg(msg, cap, "path too long"); rc = DL_REFUSED; goto out; }
+
+    /* the source: opened here (a path may be a /proc/<pid>/fd/<n> link the app made for a document it was handed) or an open descriptor of the caller's, which stays the caller's */
+    if (src_fd >= 0) sfd = src_fd;
+    else { sfd = open(src_path, O_RDONLY | O_CLOEXEC); own_src = 1; }
+    if (sfd < 0) { fail_at(d, "import_open", "open_source", errno, 0, "cannot open the source file"); setmsg(msg, cap, "cannot open the source file (%s)", strerror(errno)); rc = DL_REFUSED; goto out; }
+    if (fstat(sfd, &sst) != 0) { fail_at(d, "import_open", "fstat_source", errno, 0, "cannot stat the source file"); setmsg(msg, cap, "cannot stat the source file (%s)", strerror(errno)); rc = DL_REFUSED; goto out; }
+    if (!S_ISREG(sst.st_mode)) { fail_at(d, "import_open", "-", 0, 0, "the source is not a regular file"); setmsg(msg, cap, "the source is not a regular file"); rc = DL_REFUSED; goto out; }
+    if ((uint64_t)sst.st_size != c->expect_size) {
+        fail_at(d, "import_size", "-", 0, 0, "the source has %llu bytes, expected %llu", LLU(sst.st_size), LLU(c->expect_size));
+        setmsg(msg, cap, "the source file has %llu bytes, not the expected %llu: not the right file, nothing was copied", LLU(sst.st_size), LLU(c->expect_size)); rc = DL_REFUSED; goto out;
+    }
+    final_existed = stat(d->fin, &fst) == 0;
+    if (final_existed && fst.st_dev == sst.st_dev && fst.st_ino == sst.st_ino) { fail_at(d, "import_open", "-", 0, 0, "the source is the installed file itself"); setmsg(msg, cap, "the source is the installed file itself: nothing to do"); rc = DL_REFUSED; goto out; }
+    if (stat(d->part, &st) == 0 && st.st_dev == sst.st_dev && st.st_ino == sst.st_ino) { fail_at(d, "import_open", "-", 0, 0, "the source is the partial download"); setmsg(msg, cap, "the source is the partial download file: not importing it"); rc = DL_REFUSED; goto out; }
+    if (final_existed && !S_ISREG(fst.st_mode)) { fail_at(d, "state", "stat_final", 0, 0, "the final name is not a regular file"); setmsg(msg, cap, "something that is not a file is in the place of the IPSW: not touching it"); rc = DL_STATE; goto out; }
+    {   /* room for a whole second copy (the old file stays until the new one is verified); the caller may only lower the figure */
+        struct statvfs sv;
+        if (statvfs(c->dir, &sv) != 0) { fail_at(d, "storage", "statvfs", errno, 0, "cannot read the free space"); setmsg(msg, cap, "cannot read the free space (%s)", strerror(errno)); rc = DL_REFUSED; goto out; }
+        uint64_t avail = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize, need = c->expect_size + d->reserve;
+        if (c->avail_cap && c->avail_cap < avail) avail = c->avail_cap;
+        ev(d, "storage", "required=%llu remaining=%llu reserve=%llu available=%llu avail_cap=%llu part_bytes=-1 committed=0", LLU(need), LLU(c->expect_size), LLU(d->reserve), LLU(avail), LLU(c->avail_cap));
+        if (need > avail) {
+            fail_at(d, "storage", "-", ENOSPC, 0, "not enough free space: %llu bytes needed, %llu available", LLU(need), LLU(avail));
+            setmsg(msg, cap, "not enough free space for a copy: %llu MiB needed (the whole file plus a reserve), %llu MiB free; nothing was changed", LLU(need >> 20), LLU(avail >> 20)); rc = DL_REFUSED; goto out;
+        }
+    }
+    tfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);   /* a NAME.import left by a crashed import is ours: the lock is held, nothing else uses it */
+    if (tfd < 0) { fail_at(d, "disk_write", "create_import", errno, 0, "cannot create the temporary copy"); setmsg(msg, cap, "cannot create the temporary copy (%s)", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+    tmp_made = 1;
+    buf = malloc(1u << 20);
+    if (!buf) { setmsg(msg, cap, "out of memory"); rc = DL_INTERRUPTED; goto out; }
+    mbedtls_sha256_starts(&d->sha, 0);
+    lg(d, "IMPORT %s %llu bytes from the %s source, copying to %s.import while hashing", c->name, LLU(c->expect_size), skind, c->name);
+    {
+        long long last = now_ns();
+#ifdef HV_DL_ALLOW_HTTP_TEST
+        const char *slow = getenv("HV_DL_TEST_IMPORT_SLEEP_US"); long slow_us = slow ? atol(slow) : 0;   /* tests only (not in the shipped build): lets a cancel arrive mid-copy */
+#endif
+        while (done < c->expect_size) {
+            if (c->cancel && *c->cancel) { fail_at(d, "cancel", "-", 0, 0, "stopped on request"); setmsg(msg, cap, "stopped on request at %llu of %llu bytes; the temporary copy was removed, nothing else was changed", LLU(done), LLU(c->expect_size)); rc = DL_CANCELLED; goto out; }
+            size_t want = c->expect_size - done > (1u << 20) ? (1u << 20) : (size_t)(c->expect_size - done);
+            ssize_t r = read(sfd, buf, want);
+            if (r < 0) { if (errno == EINTR) continue; fail_at(d, "import_read", "read_source", errno, 0, "reading the source failed at %llu", LLU(done)); setmsg(msg, cap, "reading the source file failed at %llu bytes (%s); nothing was installed", LLU(done), strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+            if (r == 0) { fail_at(d, "import_size", "-", 0, 0, "the source ended at %llu of %llu bytes", LLU(done), LLU(c->expect_size)); setmsg(msg, cap, "the source file ended at %llu of %llu bytes (it changed while it was copied?); nothing was installed", LLU(done), LLU(c->expect_size)); rc = DL_REFUSED; goto out; }
+            mbedtls_sha256_update(&d->sha, buf, (size_t)r);
+            size_t off = 0;
+            while (off < (size_t)r) {
+                ssize_t w = write(tfd, buf + off, (size_t)r - off);
+                if (w < 0) { if (errno == EINTR) continue; fail_at(d, "disk_write", "write_import", errno, 0, "writing the temporary copy failed at %llu", LLU(done)); setmsg(msg, cap, "writing the copy failed at %llu bytes (%s); nothing was installed", LLU(done), strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+                off += (size_t)w;
+            }
+            done += (uint64_t)r;
+#ifdef HV_DL_ALLOW_HTTP_TEST
+            if (slow_us > 0) usleep((useconds_t)slow_us);
+#endif
+            long long t = now_ns();
+            if (t - last >= 1000000000LL) { last = t; lg(d, "PROGRESS %llu %llu", LLU(done), LLU(c->expect_size)); }
+        }
+        lg(d, "PROGRESS %llu %llu", LLU(done), LLU(c->expect_size));
+    }
+    { ssize_t x; do x = read(sfd, buf, 1); while (x < 0 && errno == EINTR);   /* more after the expected end: not the file we want */
+      if (x > 0) { fail_at(d, "import_size", "-", 0, 0, "the source is longer than %llu bytes", LLU(c->expect_size)); setmsg(msg, cap, "the source file is longer than the expected %llu bytes (it changed while it was copied?); nothing was installed", LLU(c->expect_size)); rc = DL_REFUSED; goto out; } }
+    if (fsync(tfd) != 0) { fail_at(d, "disk_write", "fsync_import", errno, 0, "fsync of the copy failed"); setmsg(msg, cap, "fsync of the copy failed (%s); nothing was installed", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+    {
+        unsigned char dg[32]; char hex[65];
+        mbedtls_sha256_finish(&d->sha, dg); to_hex(dg, hex);
+        lg(d, "SHA256 computed %s", hex); lg(d, "SHA256 expected %s", c->expect_sha256);
+        d->sha_state = strcasecmp(hex, c->expect_sha256) ? "mismatch" : "match";
+        if (strcasecmp(hex, c->expect_sha256)) {
+            fail_at(d, "sha256", "-", 0, 0, "the copy is complete but its SHA-256 differs: computed %s expected %s", hex, c->expect_sha256);
+            setmsg(msg, cap, "the file has the right size but its SHA-256 differs from the expected value: NOT installed, the copy was removed%s (this is not the IPSW this app needs, or it is damaged)", final_existed ? ", the existing file was not touched" : "");
+            rc = DL_HASH_MISMATCH; goto out;
+        }
+    }
+    if (close(tfd) != 0) { tfd = -1; fail_at(d, "disk_write", "close_import", errno, 0, "close of the copy failed"); setmsg(msg, cap, "closing the copy failed (%s); nothing was installed", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+    tfd = -1;
+    if (rename(tmp, d->fin) != 0) { fail_at(d, "disk_write", "rename_final", errno, 0, "cannot move the verified copy to its final name"); setmsg(msg, cap, "cannot move the verified copy to its final name (%s); the existing file, if any, was not touched", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+    tmp_made = 0;
+    fsync_dir(c->dir);
+    setmsg(msg, cap, "imported: %llu bytes copied, SHA-256 verified, installed as %s%s", LLU(c->expect_size), c->name, final_existed ? " (the earlier file was replaced by this verified copy)" : "");
+    rc = DL_DONE;
+out:
+    if (tfd >= 0) close(tfd);
+    if (tmp_made) unlink(tmp);   /* every failure, refusal and cancel: the temporary copy goes, nothing else is touched */
+    if (own_src && sfd >= 0) close(sfd);
+    free(buf);
+    ev(d, "import", "src=%s size=%llu copied=%llu installed=%s replaced=%s sha256=%s ms=%lld exit=%d", skind, LLU(c->expect_size), LLU(done), rc == DL_DONE ? "yes" : "no", rc == DL_DONE && final_existed ? "yes" : "no", d->sha_state, (now_ns() - t_start) / 1000000LL, rc);
+    emit_end(d, rc, msg);
+    mbedtls_sha256_free(&d->sha);
+    cleanup(d);
+    return rc;
 }

@@ -4,6 +4,11 @@
    Why it exists: the 900 s boot log could not tell a slow engine from a guest that is waiting. This adds what that log lacked, from procfs only:
      g7-diag: t=<s>s vm pswpin=<n>(+<d>) pswpout=<n>(+<d>) pgmajfault=<n>(+<d>) psi_some_avg10=<x> psi_some_us=<n>(+<d>) psi_full_avg10=<x> psi_full_us=<n>(+<d>) swaps=<dev>:<used>/<size>MiB,...
      g7-diag-thr: t=<s>s <tid>:<name> cpu_ms=<n>(+<d>) maj=<n>(+<d>) min=<n>(+<d>) | ...
+     g7-diag-top: t=<s>s delayacct=<0|1|?> top=<k>/<threads> <tid>:<name> maj=<n>(+<d>) ut_ms=<n>(+<d>) st_ms=<n>(+<d>) blkio_ms=<n>(+<d>) | ...   (INSTR-002 / P4)
+   g7-diag-top is the same threads on the same 10 s tick, the six with the most major faults in this window (ties: more block-I/O wait, then more CPU), with user and system CPU apart and
+   delayacct_blkio_ticks (field 42 of /proc/<pid>/task/<tid>/stat: the time the thread waited for block I/O, in clock ticks, shown in ms), so the wait of a vCPU thread for a swapped-in or
+   file page can be put on the same time axis as its major faults. blkio_ms is "?" when the kernel line has no field 42. A kernel with task delay accounting built in but switched off
+   reports 0 for every thread: delayacct=0 (from /proc/sys/kernel/task_delayacct, kernels 5.14 and later; ? when that file does not exist, which does not prove accounting is on) marks that case.
    vm and psi are SYSTEM-WIDE (the whole phone); the per-thread part is this process only, so a vCPU thread's faults and CPU time are separate from the phone's.
    (+d) is the change since the previous line; the first line prints +?. A value that cannot be read (SELinux, an old kernel, a missing key) is printed as "?", never as 0.
    Numbers and short fixed words only: no path (a swap device is its base name, e.g. zram0). It reports; it changes nothing. */
@@ -18,7 +23,9 @@
 #include <unistd.h>
 
 #define HV_G7D_UNKNOWN UINT64_MAX
-#define HV_G7D_MAX_THREADS 24
+#define HV_G7D_MAX_THREADS 64   /* threads looked at; g7-diag-thr still prints only the first 24 (its line length), g7-diag-top ranks all of them */
+#define HV_G7D_THR_LINE_MAX 24
+#define HV_G7D_TOPN 6
 
 /* "<key> <digits>" at the start of a line (/proc/vmstat); HV_G7D_UNKNOWN when absent. */
 static inline uint64_t hv_g7d_vmstat_field(const char *text, const char *key) {
@@ -69,9 +76,10 @@ static inline int hv_g7d_psi(const char *text, const char *kind, char *avg10, si
 
 /* One /proc/self/task/<tid>/stat: "<tid> (<comm>) <state> <ppid> ... ". comm may contain spaces and ')' so the LAST ')' ends it.
    After it: state(3) ppid(4) pgrp(5) session(6) tty(7) tpgid(8) flags(9) minflt(10) cminflt(11) majflt(12) cmajflt(13) utime(14) stime(15). Times are clock ticks. */
-typedef struct { uint64_t tid, minflt, majflt, utime, stime; char comm[20]; } HvG7DThr;
+typedef struct { uint64_t tid, minflt, majflt, utime, stime, blkio_ticks; char comm[20]; } HvG7DThr;   /* blkio_ticks = field 42, HV_G7D_UNKNOWN when the line is shorter */
 static inline int hv_g7d_parse_thread_stat(const char *text, HvG7DThr *t) {
     memset(t, 0, sizeof *t);
+    t->blkio_ticks = HV_G7D_UNKNOWN;
     if (!text) return -1;
     char *e; unsigned long long tid = strtoull(text, &e, 10);
     if (e == text) return -1;
@@ -91,6 +99,12 @@ static inline int hv_g7d_parse_thread_stat(const char *text, HvG7DThr *t) {
         idx++;
     }
     t->minflt = f[7]; t->majflt = f[9]; t->utime = f[11]; t->stime = f[12];
+    for (int k = 16; k <= 42; k++) {   /* fields 16..41 are skipped, field 42 is delayacct_blkio_ticks; a shorter line leaves it unknown (the fields above are still good) */
+        while (*q == ' ') q++;
+        if (!*q || *q == '\n') break;
+        const char *tok = q; while (*q && *q != ' ' && *q != '\n') q++;
+        if (k == 42) { char *ee; unsigned long long v = strtoull(tok, &ee, 10); if (ee != tok) t->blkio_ticks = v; }
+    }
     return 0;
 }
 
@@ -136,7 +150,7 @@ static inline int hv_g7d_delta(char *out, size_t cap, uint64_t cur, uint64_t pre
     return snprintf(out, cap, "%llu(+%llu)", (unsigned long long)cur, (unsigned long long)(cur - prev));
 }
 
-typedef struct { uint64_t tid, cpu_ms, maj, min; } HvG7DThrPrev;
+typedef struct { uint64_t tid, cpu_ms, maj, min, ut_ms, st_ms, blkio_ms; } HvG7DThrPrev;
 typedef struct {
     uint64_t pswpin, pswpout, pgmajfault, some_us, full_us;
     HvG7DThrPrev thr[HV_G7D_MAX_THREADS];
@@ -148,8 +162,41 @@ static inline void hv_g7d_prev_init(HvG7DPrev *pv) {
     pv->pswpin = pv->pswpout = pv->pgmajfault = pv->some_us = pv->full_us = HV_G7D_UNKNOWN;
 }
 
-/* Builds the two lines (each ends in '\n'; the second is empty when no thread could be read) and remembers this sample as the next one's "previous". The caller writes them. */
-static inline void hv_g7d_sample_lines(HvG7DPrev *pv, uint64_t t_s, char *l1, size_t c1, char *l2, size_t c2) {
+/* One thread of the top list: current values and what the previous sample had (HV_G7D_UNKNOWN = none). */
+typedef struct { char comm[20]; uint64_t tid, maj, ut_ms, st_ms, blkio_ms, pmaj, put, pst, pblk; } HvG7DTop;
+/* Ranking: more major faults in this window first (the cumulative count when there was no previous sample), then more block-I/O wait, then more user+system CPU. 1 when a ranks before b. */
+static inline int hv_g7d_top_before(const HvG7DTop *a, const HvG7DTop *b) {
+    uint64_t am = a->pmaj != HV_G7D_UNKNOWN && a->maj >= a->pmaj ? a->maj - a->pmaj : a->maj, bm = b->pmaj != HV_G7D_UNKNOWN && b->maj >= b->pmaj ? b->maj - b->pmaj : b->maj;
+    if (am != bm) return am > bm;
+    uint64_t ab = a->blkio_ms == HV_G7D_UNKNOWN ? 0 : (a->pblk != HV_G7D_UNKNOWN && a->blkio_ms >= a->pblk ? a->blkio_ms - a->pblk : a->blkio_ms);
+    uint64_t bb = b->blkio_ms == HV_G7D_UNKNOWN ? 0 : (b->pblk != HV_G7D_UNKNOWN && b->blkio_ms >= b->pblk ? b->blkio_ms - b->pblk : b->blkio_ms);
+    if (ab != bb) return ab > bb;
+    uint64_t ac = a->ut_ms + a->st_ms - (a->put != HV_G7D_UNKNOWN && a->pst != HV_G7D_UNKNOWN && a->ut_ms + a->st_ms >= a->put + a->pst ? a->put + a->pst : 0);
+    uint64_t bc = b->ut_ms + b->st_ms - (b->put != HV_G7D_UNKNOWN && b->pst != HV_G7D_UNKNOWN && b->ut_ms + b->st_ms >= b->put + b->pst ? b->put + b->pst : 0);
+    return ac > bc;
+}
+/* The g7-diag-top line from the threads read in one pass (n entries); fills l3 (ends in '\n'). */
+static inline void hv_g7d_top_line(const HvG7DTop *th, int n, uint64_t t_s, const char *delayacct, char *l3, size_t c3) {
+    int idx[HV_G7D_TOPN], k = 0;
+    for (int i = 0; i < n; i++) {   /* insertion into a list of at most HV_G7D_TOPN */
+        int at = k;
+        while (at > 0 && hv_g7d_top_before(&th[i], &th[idx[at - 1]])) at--;
+        if (at >= HV_G7D_TOPN) continue;
+        int last = k < HV_G7D_TOPN ? k : HV_G7D_TOPN - 1;
+        for (int j = last; j > at; j--) idx[j] = idx[j - 1];
+        idx[at] = i; if (k < HV_G7D_TOPN) k++;
+    }
+    size_t off = (size_t)snprintf(l3, c3, "g7-diag-top: t=%llus delayacct=%s top=%d/%d", (unsigned long long)t_s, delayacct, k, n);
+    for (int j = 0; j < k && off < c3; j++) {
+        const HvG7DTop *t = &th[idx[j]]; char a[48], b[48], c[48], d[48];
+        hv_g7d_delta(a, sizeof a, t->maj, t->pmaj); hv_g7d_delta(b, sizeof b, t->ut_ms, t->put); hv_g7d_delta(c, sizeof c, t->st_ms, t->pst); hv_g7d_delta(d, sizeof d, t->blkio_ms, t->pblk);
+        off += (size_t)snprintf(l3 + off, c3 - off, " %s%llu:%s maj=%s ut_ms=%s st_ms=%s blkio_ms=%s", j ? "| " : "", (unsigned long long)t->tid, t->comm, a, b, c, d);
+    }
+    if (off + 2 > c3) { if (c3 >= 2) { l3[c3 - 2] = '\n'; l3[c3 - 1] = 0; } } else { l3[off] = '\n'; l3[off + 1] = 0; }
+}
+
+/* Builds the lines (each ends in '\n'; the second is empty when no thread could be read; l3 may be NULL) and remembers this sample as the next one's "previous". The caller writes them. */
+static inline void hv_g7d_sample_all(HvG7DPrev *pv, uint64_t t_s, char *l1, size_t c1, char *l2, size_t c2, char *l3, size_t c3) {
     char vm[16384], psi[512], sw[2048];
     int have_vm = hv_g7d_read("/proc/vmstat", vm, sizeof vm) >= 0;
     int have_psi = hv_g7d_read("/proc/pressure/memory", psi, sizeof psi) >= 0;
@@ -166,29 +213,41 @@ static inline void hv_g7d_sample_lines(HvG7DPrev *pv, uint64_t t_s, char *l1, si
     snprintf(l1, c1, "g7-diag: t=%llus vm pswpin=%s pswpout=%s pgmajfault=%s psi_some_avg10=%s psi_some_us=%s psi_full_avg10=%s psi_full_us=%s swaps=%s\n", (unsigned long long)t_s, a, b, c, sa, d, fa, e, swd);
     pv->pswpin = pin; pv->pswpout = pout; pv->pgmajfault = pmaj; pv->some_us = su; pv->full_us = fu;
 
-    l2[0] = 0;
+    l2[0] = 0; if (l3 && c3) l3[0] = 0;
     DIR *dir = opendir("/proc/self/task");
-    if (!dir) { snprintf(l2, c2, "g7-diag-thr: t=%llus ?\n", (unsigned long long)t_s); return; }
+    if (!dir) { snprintf(l2, c2, "g7-diag-thr: t=%llus ?\n", (unsigned long long)t_s); if (l3 && c3) snprintf(l3, c3, "g7-diag-top: t=%llus ?\n", (unsigned long long)t_s); return; }
     long hz = sysconf(_SC_CLK_TCK); if (hz <= 0) hz = 100;
     size_t off = (size_t)snprintf(l2, c2, "g7-diag-thr: t=%llus", (unsigned long long)t_s);
-    HvG7DThrPrev now[HV_G7D_MAX_THREADS]; int nn = 0;
+    HvG7DThrPrev now[HV_G7D_MAX_THREADS]; HvG7DTop top[HV_G7D_MAX_THREADS]; int nn = 0;
     struct dirent *de;
     while ((de = readdir(dir)) && nn < HV_G7D_MAX_THREADS) {
         if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
-        char path[64], tx[600]; snprintf(path, sizeof path, "/proc/self/task/%.20s/stat", de->d_name);
+        char path[64], tx[1024]; snprintf(path, sizeof path, "/proc/self/task/%.20s/stat", de->d_name);
         HvG7DThr t;
         if (hv_g7d_read(path, tx, sizeof tx) < 0 || hv_g7d_parse_thread_stat(tx, &t) != 0) continue;
-        uint64_t cpu_ms = (t.utime + t.stime) * 1000ull / (uint64_t)hz;
-        uint64_t pc = HV_G7D_UNKNOWN, pm = HV_G7D_UNKNOWN, pn = HV_G7D_UNKNOWN;
-        for (int i = 0; i < pv->nthr; i++) if (pv->thr[i].tid == t.tid) { pc = pv->thr[i].cpu_ms; pm = pv->thr[i].maj; pn = pv->thr[i].min; }
-        char x[48], y[48], z[48];
-        hv_g7d_delta(x, sizeof x, cpu_ms, pc); hv_g7d_delta(y, sizeof y, t.majflt, pm); hv_g7d_delta(z, sizeof z, t.minflt, pn);
-        if (off < c2) off += (size_t)snprintf(l2 + off, c2 - off, " %s%llu:%s cpu_ms=%s maj=%s min=%s", nn ? "| " : "", (unsigned long long)t.tid, t.comm, x, y, z);
-        now[nn].tid = t.tid; now[nn].cpu_ms = cpu_ms; now[nn].maj = t.majflt; now[nn].min = t.minflt; nn++;
+        uint64_t ut_ms = t.utime * 1000ull / (uint64_t)hz, st_ms = t.stime * 1000ull / (uint64_t)hz, cpu_ms = (t.utime + t.stime) * 1000ull / (uint64_t)hz;
+        uint64_t blk_ms = t.blkio_ticks == HV_G7D_UNKNOWN ? HV_G7D_UNKNOWN : t.blkio_ticks * 1000ull / (uint64_t)hz;
+        uint64_t pc = HV_G7D_UNKNOWN, pm = HV_G7D_UNKNOWN, pn = HV_G7D_UNKNOWN, pu = HV_G7D_UNKNOWN, ps = HV_G7D_UNKNOWN, pb = HV_G7D_UNKNOWN;
+        for (int i = 0; i < pv->nthr; i++) if (pv->thr[i].tid == t.tid) { pc = pv->thr[i].cpu_ms; pm = pv->thr[i].maj; pn = pv->thr[i].min; pu = pv->thr[i].ut_ms; ps = pv->thr[i].st_ms; pb = pv->thr[i].blkio_ms; }
+        if (nn < HV_G7D_THR_LINE_MAX) {
+            char x[48], y[48], z[48];
+            hv_g7d_delta(x, sizeof x, cpu_ms, pc); hv_g7d_delta(y, sizeof y, t.majflt, pm); hv_g7d_delta(z, sizeof z, t.minflt, pn);
+            if (off < c2) off += (size_t)snprintf(l2 + off, c2 - off, " %s%llu:%s cpu_ms=%s maj=%s min=%s", nn ? "| " : "", (unsigned long long)t.tid, t.comm, x, y, z);
+        }
+        now[nn].tid = t.tid; now[nn].cpu_ms = cpu_ms; now[nn].maj = t.majflt; now[nn].min = t.minflt; now[nn].ut_ms = ut_ms; now[nn].st_ms = st_ms; now[nn].blkio_ms = blk_ms;
+        snprintf(top[nn].comm, sizeof top[nn].comm, "%s", t.comm);
+        top[nn].tid = t.tid; top[nn].maj = t.majflt; top[nn].ut_ms = ut_ms; top[nn].st_ms = st_ms; top[nn].blkio_ms = blk_ms; top[nn].pmaj = pm; top[nn].put = pu; top[nn].pst = ps; top[nn].pblk = pb;
+        nn++;
     }
     closedir(dir);
     if (off + 2 > c2) { l2[c2 - 2] = '\n'; l2[c2 - 1] = 0; } else { l2[off] = '\n'; l2[off + 1] = 0; }
+    if (l3 && c3) {
+        char da[40] = "?"; if (hv_g7d_read("/proc/sys/kernel/task_delayacct", da, sizeof da) >= 0) { da[strcspn(da, "\r\n ")] = 0; if (!da[0] || (da[0] != '0' && da[0] != '1') || da[1]) { da[0] = '?'; da[1] = 0; } } else { da[0] = '?'; da[1] = 0; }
+        hv_g7d_top_line(top, nn, t_s, da, l3, c3);
+    }
     for (int i = 0; i < nn; i++) pv->thr[i] = now[i];
     pv->nthr = nn;
 }
+/* The old entry point: the same first two lines. */
+static inline void hv_g7d_sample_lines(HvG7DPrev *pv, uint64_t t_s, char *l1, size_t c1, char *l2, size_t c2) { hv_g7d_sample_all(pv, t_s, l1, c1, l2, c2, NULL, 0); }
 #endif

@@ -30,6 +30,11 @@
      connection that dies before delivering a byte) lowers the number of connections by one per such failure (never below 1); it is not raised again in that run and
      such a failure does not count as a failure in a row. Everything else (200, wrong range, ETag change, 4xx, disk error) ends the run as in the single stream.
      The log has "SPEED bytes_per_second conns=n allowed=m" once a second (also in the single stream) and "TIME wall=.. user=.. sys=.. (ms)" at the end.
+     INSTR-002 appended fields (measurement only, the old prefix of both lines is unchanged): SPEED also carries cumulative hash_ns/hash_bytes/pread_ns/pread_bytes/commits/fsync_part_ns/meta_ns/
+     idle_ms/max_lag/pwrite_ns/pwrite_n/pwrite_bytes/max_cb (see log_speed in ipsw_dl.c); TIME also carries coord_user/coord_sys/workers_user/workers_sys/w_cpu_ms and gib/user_ms_per_gib/...;
+     "g7-ipsw-agg:" is one line per run with the sums over every request; "g7-ipsw-http:" also has tls/cipher/conns/ttfb_ms/redirect_ms/body_ms/recv_calls/poll_calls/bio_calls/recv_buffer.
+   - import (DL-002, ipsw_dl_import): an IPSW already on the device is copied to NAME.import with its SHA-256 computed from the bytes written, and installed by rename only when size and
+     SHA-256 match; see the function's comment below.
    - cancel: *cancel != 0 ends the transfer (or a reconnect wait) at once; the state is flushed first; exit 8. */
 #ifndef HV_IPSW_DL_H
 #define HV_IPSW_DL_H
@@ -76,4 +81,10 @@ void dl_cfg_default(DlCfg *c);
 int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap);        /* DL_* ; msg = the reason */
 int ipsw_dl_status(const DlCfg *c, FILE *out);                 /* prints the state, no network; DL_* style code */
 int ipsw_dl_delete_partial(const DlCfg *c, char *msg, size_t cap);   /* removes .part and .meta (never the final file); refuses while locked */
+/* DL-002: install an IPSW that is already on this device (no network). Copies src_path (or the open descriptor src_fd, when >= 0; the caller keeps it) to NAME.import in `dir` while
+   computing its SHA-256, checks the size before and after, and renames it to NAME only when size AND SHA-256 equal the expected values (c->expect_size / c->expect_sha256; c->url is not used
+   but must be set). An existing NAME (a good IPSW) is replaced only by such a verified file, atomically; after ANY failure, refusal or cancel (*c->cancel) NAME.import is removed and nothing
+   else changes: not NAME, not NAME.part, not NAME.meta. Same lock as the downloader. Returns DL_DONE, DL_REFUSED (bad arguments, unreadable / wrong-size / not-a-file source, no room,
+   locked), DL_STATE (something that is not a file in NAME's place), DL_INTERRUPTED (read or write error), DL_HASH_MISMATCH, DL_CANCELLED. Log lines as the downloader, mode=import. */
+int ipsw_dl_import(const DlCfg *c, const char *src_path, int src_fd, char *msg, size_t cap);
 #endif

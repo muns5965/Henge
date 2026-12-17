@@ -145,8 +145,8 @@ static void *watch_main(void *arg) {
         hv_g7w_step(&st, &s, line, sizeof line);
         { ssize_t r = write(2, line, strlen(line)); (void)r; }   /* one write: no stdio lock */
         /* the memory line (host/g7_mem.h): two procfs reads, which do not wait on storage, so it comes before the disk probe and is not lost behind it */
-        { HvG7Mem mem; hv_g7m_sample(&mem); hv_g7m_line(line, sizeof line, s.t_s, &mem);
-          ssize_t rm = write(2, line, strlen(line)); (void)rm; }
+        { HvG7Mem mem; hv_g7m_sample(&mem); char mline[HV_G7M_LINE_MAX]; hv_g7m_line(mline, sizeof mline, s.t_s, &mem);   /* its own buffer: the line grew with INSTR-002 (line[400] would cut it) */
+          ssize_t rm = write(2, mline, strlen(mline)); (void)rm; }
         nsample++;
     if (nsample == 1 || nsample % 10 == 0) { char pl[100]; hv_g7m_pss_line(pl, sizeof pl, s.t_s, hv_g7m_pss_kb()); ssize_t rp2 = write(2, pl, strlen(pl)); (void)rp2; }   /* the PSS file is slower to read: first sample and every ten minutes */
     /* the disk probe comes AFTER the lines above: stat/statvfs may block on stuck storage, and then only this thread waits */

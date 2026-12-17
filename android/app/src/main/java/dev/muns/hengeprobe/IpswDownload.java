@@ -55,6 +55,18 @@ final class IpswDownload {
         return exec(cmd, l, true);
     }
 
+    /** DL-002: installs an IPSW that is already on the device, no network. The program copies src to its own temporary file in the IPSW folder while computing the SHA-256 and renames it to the
+     *  final name only when size and SHA-256 are the expected ones (an existing good file stays until then; a failed or cancelled import removes its temporary copy and changes nothing else).
+     *  src is a path the program (a separate process of the same app) can open: a file in the app's own folders, or "/proc/<this process id>/fd/<n>" of a document this process holds open
+     *  (see docs/research/dl002-saf-import-patch.md). Blocking; call from a worker thread. Same result codes as run() (0 done, 2 refused, 3 state, 5 interrupted, 6 hash mismatch, 8 stopped). */
+    Result importFrom(String src, Listener l) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(exe.getAbsolutePath());
+        cmd.add("--dir"); cmd.add(dir.getAbsolutePath());
+        cmd.add("--import-from"); cmd.add(src);
+        return exec(cmd, l, true);
+    }
+
     Result status() {
         List<String> cmd = new ArrayList<>();
         cmd.add(exe.getAbsolutePath()); cmd.add("--status"); cmd.add("--dir"); cmd.add(dir.getAbsolutePath());
@@ -92,7 +104,7 @@ final class IpswDownload {
         try {
             dir.mkdirs();
             if (cancellable && logDir != null) {
-                log = IpswRunLog.open(logDir, System.currentTimeMillis(), logCtx, "mode=" + (cmd.contains("--full") ? "full" : "stop_after") + " parallel=" + parallel + " program=" + exe.getName());
+                log = IpswRunLog.open(logDir, System.currentTimeMillis(), logCtx, "mode=" + (cmd.contains("--import-from") ? "import" : cmd.contains("--full") ? "full" : "stop_after") + " parallel=" + parallel + " program=" + exe.getName());
                 r.log = log == null ? null : log.file();
             }
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir).redirectErrorStream(true);

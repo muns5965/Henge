@@ -914,6 +914,17 @@ int main(int argc, char **argv) {
         fflush(stdout);
     }
     HvG7DPrev diag_prev; hv_g7d_prev_init(&diag_prev);
+    double next_fine = 0; uint64_t fine_prev_maj = HV_G7M_UNKNOWN;   /* INSTR-002 / P1: g7-mem-1s lines, once a second for the first 30 s of the loop */
+    {   /* INSTR-002 / P2: tell the per-mapping memory line which address ranges are guest RAM and the JIT cache (labels only; nothing is read from them) */
+        HvMachine *rm = hv_vm_machine();
+        hv_g7m_roles_clear();
+        if (rm && rm->main_ram && rm->main_ram->host) hv_g7m_role_add(rm->main_ram->host, rm->main_ram->size, "guest_ram");
+        if (rm && rm->jit.base) {
+            uint64_t jb = (uint64_t)rm->jit.capacity * sizeof(uint32_t);
+            if (rm->jit.rw_diff) { hv_g7m_role_add(rm->jit.base, jb, "jit_rx"); hv_g7m_role_add((const char *)rm->jit.base + rm->jit.rw_diff, jb, "jit_rw"); }
+            else hv_g7m_role_add(rm->jit.base, jb, "jit_rwx");
+        }
+    }
     char inl[256]; size_t ll = 0; long ignored = 0;
     for (;;) {
         if (atomic_load(&g_sig)) { why_stop = "signal"; stop_kind = "signal"; break; }
@@ -981,11 +992,16 @@ int main(int argc, char **argv) {
         black_watch_look();
         if (g_fc_on) frame_capture_look();
         hv_shm_heartbeat(g_shm);
+        if (t - tstart < 30.0 && t >= next_fine) {   /* P1: finer memory timeline while the guest RAM is first touched; two procfs reads and one getrusage per second, for 30 s */
+            struct rusage fru; uint64_t fmaj = getrusage(RUSAGE_SELF, &fru) == 0 ? (uint64_t)fru.ru_majflt : HV_G7M_UNKNOWN;
+            HvG7Mem fm1; hv_g7m_sample(&fm1); char fl[HV_G7M_FINE_MAX]; hv_g7m_fine_line(fl, sizeof fl, (uint64_t)(t - tstart), &fm1, fmaj, fine_prev_maj); fputs(fl, stdout); fflush(stdout);
+            fine_prev_maj = fmaj; next_fine = t + 1.0;
+        }
         if (t >= next_mem) {   /* one memory line every 10 s (read-only procfs), the slower PSS on the first and every 10th */
             HvG7Mem m; hv_g7m_sample(&m); char ml[HV_G7M_LINE_MAX]; hv_g7m_line(ml, sizeof ml, (uint64_t)(t - tstart), &m); fputs(ml, stdout);
             if (nmem % 3 == 2) { static char mm[1400]; if (hv_g7m_maps_sample(mm, sizeof mm, (uint64_t)(t - tstart))) fputs(mm, stdout); }   /* read-only: where the process's memory sits, per mapping (guest RAM / JIT / shared / GPU), every 30 s */
             if (nmem == 0 || nmem % 10 == 9) { char pl[100]; hv_g7m_pss_line(pl, sizeof pl, (uint64_t)(t - tstart), hv_g7m_pss_kb()); fputs(pl, stdout); }
-            char d1[900], d2[1800]; hv_g7d_sample_lines(&diag_prev, (uint64_t)(t - tstart), d1, sizeof d1, d2, sizeof d2); fputs(d1, stdout); fputs(d2, stdout);   /* read-only: vmstat, PSI, swaps, one line per thread */
+            char d1[900], d2[1800], d3[1400]; hv_g7d_sample_all(&diag_prev, (uint64_t)(t - tstart), d1, sizeof d1, d2, sizeof d2, d3, sizeof d3); fputs(d1, stdout); fputs(d2, stdout); fputs(d3, stdout);   /* read-only: vmstat, PSI, swaps, one line per thread, and (P4) the six threads with the most major faults with user/system CPU and block-I/O wait apart */
             {   /* INSTR-001, read-only (core/idlediag.h): what each guest vCPU is waiting for in WFI (g7-wfi), where it runs (g7-pc-hist), guest virtual time vs host time (g7-vtime); every line carries mono_ms */
                 static char il[HV_IDL_LINE_MAX]; int nc = hv_vm_machine()->ncpus; uint64_t ts_ = (uint64_t)(t - tstart), mn_ = hv_idl_mono_ns();
                 size_t iln = hv_idl_wfi_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);

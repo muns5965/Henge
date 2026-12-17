@@ -59,7 +59,7 @@ on:
 env:
   NDK_VERSION: r27c
   LAGFX_REPO: https://github.com/muns5965/libapplegfx-vulkan
-  LAGFX_SHA: fe962cf0ee096d037c393f3e5e3c8b50de1e5eaf
+  LAGFX_SHA: 17ae725958b103dab00abf1d1b5ba7490838a838
   ADRENOTOOLS_REPO: https://github.com/bylaws/libadrenotools
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
@@ -286,7 +286,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           G7_HENGE_SHA: ${{ github.sha }}
-          G7_LAGFX_SHA: fe962cf0ee096d037c393f3e5e3c8b50de1e5eaf
+          G7_LAGFX_SHA: 17ae725958b103dab00abf1d1b5ba7490838a838
           G7_RUN_ID: ${{ github.run_id }}
         run: |
           export G7_BUILD_TIME="$(date -u +'%Y-%m-%d %H:%M')"

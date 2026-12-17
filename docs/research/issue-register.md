@@ -509,7 +509,7 @@
 | 우선순위 | P2 |
 | 발생 조건 | - |
 | 증상 | - |
-| 확정된 것 | 커서 이미지 명령의 의미는 확인됐으나 호스트 오버레이 없음(원장 487); Restore 서비스는 시작 요청 결과를 로그에 남기는 코드가 있음(G7ExecActivity startRestoreService)이나 미시작 시 정책 결정은 기록 없음 |
+| 확정된 것 | 커서 이미지 명령의 의미는 확인됐으나 호스트 오버레이 없음(원장 487); Restore 서비스는 시작 요청 결과를 로그에 남기는 코드가 있음((launcher) startRestoreService)이나 미시작 시 정책 결정은 기록 없음 |
 | 추정 원인 | - |
 | 선행 작업 | - |
 | 다음 작업 | 사용자 결정 받기(채택/미채택, 경고 후 계속/중단) |
@@ -547,7 +547,7 @@
 | OIR-12 | Depth/stencil mip / array / plane | ⚫ 보류 | GPU-013 | 근거 있는 보류 결정에 의한 미지원(원장 537·538), 해당 게스트 사용 증거 없음 |
 | OIR-13 | Depth bias slope non-zero | ⚫ 보류 | GPU-013 | 근거 있는 보류 Apple 기준 출력 없음; 소스에 SetDepthBias 처리(arm64_exec_run.c:2967)는 있으나 slope 정확성 미검증(원장 538) |
 | OIR-14 | Odd firstInstance / divisor combinations | 🟣 부분해결 | GPU-013 | 부분 반영 일부 구현·일부 거부(원장 553), FB-fetch 분할 firstInstance는 호스트 시험으로 구현(원장 553), 게스트 증거 없음, 기기 미검증 |
-| OIR-15 | Restore service not started -> warn and continue | ⚫ 보류 | DEC-001 | 결정 대기 정책 미결정; 기록 없음, 소스는 시작 요청 결과를 로그만 함(G7ExecActivity startRestoreService) |
+| OIR-15 | Restore service not started -> warn and continue | ⚫ 보류 | DEC-001 | 결정 대기 정책 미결정; 기록 없음, 소스는 시작 요청 결과를 로그만 함((launcher) startRestoreService) |
 | OIR-16 | FP16 rounding Metal vs Vulkan | ⚫ 보류 | GPU-013 | 근거 있는 보류 기술적 한계로 중단, 방향 없음; Henge FP16→8비트 규칙은 호스트 시험 tests/test_half_semantics.c(원장 542)이며 Metal 대 Vulkan 반올림 비교는 미실시 |
 | OIR-17 | Guest display-event mask vs delivered events (P0 data) | 🔵 분석중 | BOOT-002 | bit3) at +45.6 ms; display_events=OFF, ticks 0, +0x1014 read 6265 times, never n 이 행의 "OFF/ON 비교 미실행"은 낡음: run 20261216-170930-696에서 VBL ON을 1회 실행, ON은 OFF보다 나빴고(렌더 미시작) 이유 미상(원장 575); Language 정지가 표시 이벤트 부재 때문인지는 미확정 |
 | OIR-18 | S23 test metallib = S26 real metallib | 🟢 완료 | - | 정상 (확인 완료) S26 export 20261216-080257-161의 lib_001f7eb4d1e963ee.bin과 lagfx tests/fixtures/real_vtmts_compute_s23.metallib SHA256 일치(원장 567, 이 판정에서 픽스처 해시 9947f67d…c8b2 재확인); 인자·특수화 값·바인딩 동일성은 이 행 범위 밖 |

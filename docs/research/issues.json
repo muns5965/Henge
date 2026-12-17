@@ -660,7 +660,7 @@
    "owner": "총괄",
    "cond": "-",
    "symptom": "-",
-   "confirmed": "커서 이미지 명령의 의미는 확인됐으나 호스트 오버레이 없음(원장 487); Restore 서비스는 시작 요청 결과를 로그에 남기는 코드가 있음(G7ExecActivity startRestoreService)이나 미시작 시 정책 결정은 기록 없음",
+   "confirmed": "커서 이미지 명령의 의미는 확인됐으나 호스트 오버레이 없음(원장 487); Restore 서비스는 시작 요청 결과를 로그에 남기는 코드가 있음((launcher) startRestoreService)이나 미시작 시 정책 결정은 기록 없음",
    "suspect": "-",
    "prereq": "-",
    "next": "사용자 결정 받기(채택/미채택, 경고 후 계속/중단)",
@@ -801,7 +801,7 @@
   "OIR-15": {
    "into": "DEC-001",
    "state": "보류",
-   "note": "정책 미결정; 기록 없음, 소스는 시작 요청 결과를 로그만 함(G7ExecActivity startRestoreService)"
+   "note": "정책 미결정; 기록 없음, 소스는 시작 요청 결과를 로그만 함((launcher) startRestoreService)"
   },
   "OIR-16": {
    "into": "GPU-013",

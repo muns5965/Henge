@@ -23,9 +23,28 @@ typedef struct {
     int dns_ms, tcp_ms, tls_ms;   /* milliseconds spent in name lookup, TCP connect (all addresses tried) and the TLS handshake of the LAST connection attempt (0 = step not reached) */
     int addrs_v4, addrs_v6;       /* addresses the lookup returned, by family */
     unsigned verify_flags;  /* mbedtls certificate verify flags of a failed handshake (0x8 = issuer not trusted, 0x4 = name mismatch, 0x1 = expired; 0xFFFFFFFF = not checked) */
+    /* INSTR-002 (measurement only, appended; nothing above changed). The dns/tcp/tls_ms above describe the LAST connection attempt; these cover EVERY connection and hop of the request. */
+    int conns;              /* connection attempts (a name lookup was started), redirect hops included */
+    int redirect_hops;      /* hops that ended in a redirect that was followed */
+    int dns_ms_sum, tcp_ms_sum, tls_ms_sum;   /* summed over every connection attempt of the request */
+    int ttfb_ms_sum;        /* request fully written -> first byte of the status line, summed over hops */
+    int redirect_ms;        /* wall time of the hops that ended in a followed redirect (connect, request, headers) */
+    int body_ms;            /* last hop: end of the headers -> end of the body (0 when there was none) */
+    int recv_calls;         /* recv() system calls on this thread during the request (the read-ahead buffer, when on, makes this smaller than bio_calls) */
+    int poll_calls;         /* poll() system calls on this thread during the request (connect, send and receive waits) */
+    int bio_calls;          /* times the TLS/plain layer asked for bytes (bio_recv calls); recv_calls/bio_calls shows what the read-ahead saved */
+    int recv_buffer;        /* 1 when the read-ahead buffer was on for this request */
+    char tls_version[12];   /* of the last completed handshake, e.g. "TLSv1.3"; empty = none or plain http */
+    char tls_cipher[56];    /* e.g. "TLS1-3-AES-256-GCM-SHA384" (mbedtls name) */
 } HvCurlLast;
 
 void hv_curl_last(HvCurlLast *out);
+/* Read-ahead buffer for receiving (INSTR-002 / DL-001 step "bio_recv buffer"). 1 = on: bytes are read from the socket in pieces of up to 32 KiB and handed to the TLS layer from there,
+   and poll() is called only when the socket has nothing to read (recv returned EAGAIN), instead of poll()+recv() for every 5-byte record header and every record body. Timeouts,
+   deadline, cancel flag and progress callbacks are checked exactly as before (before every read, buffered or not). Default OFF; the environment variable HV_CURL_RECVBUF=1 turns it on
+   for the process when this function was never called. Applies to connections opened after the call. */
+void hv_curl_set_recv_buffer(int on);
+int hv_curl_recv_buffer(void);
 /* Thread-local cap on the DECODED response body (after chunked framing is removed; this client does no content decompression). 0 = none (the default). Header
    bytes have their own fixed cap. An over-long body ends the request with CURLE_FILESIZE_EXCEEDED before the bytes reach the write callback. */
 /* Returns the cap that was set before (0 = none), so a caller can put it back. */

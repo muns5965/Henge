@@ -10,9 +10,10 @@ DL_LIB_FLAGS=-DHV_DL_ALLOW_HTTP_TEST DL_TOOL_FLAGS=-DHV_DL_TEST CURLTOOL_LIBS="-
 python3 tests/test_ipsw_dl_log.py "$O/ipsw_dl" "$O/work"
 if command -v javac > /dev/null 2>&1; then
   J=android/app/src/main/java/dev/muns/hengeprobe; S=tests/java/android-stub/android; mkdir -p "$O/java"
-  javac -encoding UTF-8 -d "$O/java" $J/IpswRunLog.java $J/IpswDownload.java $S/os/Build.java $S/system/Os.java $S/system/OsConstants.java tests/java/IpswRunLogTest.java tests/java/IpswDownloadLogTest.java
+  javac -encoding UTF-8 -d "$O/java" $J/IpswRunLog.java $J/IpswDownload.java $S/os/Build.java $S/system/Os.java $S/system/OsConstants.java tests/java/IpswRunLogTest.java tests/java/IpswDownloadLogTest.java tests/java/IpswImportTest.java
   java -cp "$O/java" dev.muns.hengeprobe.IpswRunLogTest
   java -cp "$O/java" dev.muns.hengeprobe.IpswDownloadLogTest
+  java -cp "$O/java" dev.muns.hengeprobe.IpswImportTest
 else
   echo "note: javac not found; the app-side log tests were not run"
 fi

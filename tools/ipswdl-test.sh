@@ -11,3 +11,4 @@ $CC -O2 -Wall -std=gnu11 -Ihost -c tests/ipsw_dl_tool.c -o "$O/ship/ipsw_dl_tool
 $CC -o "$O/ipsw_dl_ship" "$O/ship/ipsw_dl_tool.o" "$O/ship/ipsw_dl.o" "$O/curl_mbedtls.o" $O/obj/*.o -lpthread
 echo "linked  $O/ipsw_dl (test) and $O/ipsw_dl_ship"
 python3 tests/test_ipsw_dl.py "$O/ipsw_dl" "$O/ipsw_dl_ship" "$O/work"
+python3 tests/test_ipsw_import.py "$O/ipsw_dl" "$O/ipsw_dl_ship" "$O/work-import"

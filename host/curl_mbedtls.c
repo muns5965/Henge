@@ -13,7 +13,8 @@
      one certificate (third_party/apple_ca, SHA-256 checked at build and again at run time) is added to the system store for connections to exactly that
      host name. Every other host, including after a redirect, gets the system store only. Chain and host name are verified as for any host.
    Synchronous like curl_easy_perform; the body is streamed to the write callback. Not implemented: proxies, cookies, HTTP/2,
-   compressed transfer, keep-alive (every request is "Connection: close"). */
+   compressed transfer, keep-alive (every request is "Connection: close").
+   Receive read-ahead (hv_curl_set_recv_buffer / $HV_CURL_RECVBUF=1, default OFF): fewer poll()/recv() calls, same timeout / cancel / deadline behaviour (curl_last.h). */
 #include <errno.h>
 #include <limits.h>
 #include <fcntl.h>
@@ -93,6 +94,16 @@ int (*hv_curl_connect_guard)(const char *host, const struct sockaddr *a, socklen
 static __thread HvCurlLast g_last;
 static __thread long long g_body_cap;
 void hv_curl_last(HvCurlLast *out) { *out = g_last; }
+
+/* Receive read-ahead buffer (see curl_last.h). -1 = not decided yet: the first connection reads $HV_CURL_RECVBUF ("1" = on). Default OFF. */
+static int g_recvbuf_knob = -1;
+void hv_curl_set_recv_buffer(int on) { __atomic_store_n(&g_recvbuf_knob, on ? 1 : 0, __ATOMIC_RELAXED); }
+int hv_curl_recv_buffer(void) {
+    int v = __atomic_load_n(&g_recvbuf_knob, __ATOMIC_RELAXED);
+    if (v < 0) { const char *e = getenv("HV_CURL_RECVBUF"); v = e && e[0] == '1' ? 1 : 0; __atomic_store_n(&g_recvbuf_knob, v, __ATOMIC_RELAXED); }
+    return v;
+}
+#define RB_CAP 32768
 long long hv_curl_set_body_cap(long long bytes) { long long old = g_body_cap; g_body_cap = bytes > 0 ? bytes : 0; return old; }
 
 void hv_curl_deny_network(int on) { __atomic_store_n(&g_deny, on ? 1 : 0, __ATOMIC_SEQ_CST); }
@@ -133,6 +144,7 @@ static int wait_fd(Easy *e, int fd, short ev, long limit_ms) {
             if (rem < slice) slice = rem < 1 ? 1 : (long)rem;
         }
         struct pollfd p = {fd, ev, 0};
+        g_last.poll_calls++;
         int r = poll(&p, 1, (int)slice);
         if (r > 0) return 1;
         if (r < 0 && errno != EINTR) return -1;
@@ -213,6 +225,8 @@ typedef struct {
     mbedtls_x509_crt plus; /* system CAs + the extra anchor of this host, when it has one */
     int has_plus;
     Easy *owner;        /* whose transfer this is: its deadline, cancel flag and progress callbacks apply to every wait on the socket */
+    unsigned char *rb;  /* read-ahead buffer (RB_CAP bytes) when hv_curl_recv_buffer() was on at connect time, else NULL */
+    size_t rb_pos, rb_len;
     char err[CURL_ERROR_SIZE];
 } Conn; /* fd must stay the first member: the TLS layer is handed the Conn, the plain path the same pointer */
 
@@ -230,12 +244,40 @@ static int bio_send(void *ctx, const unsigned char *b, size_t n) {
 
 static int bio_recv(void *ctx, unsigned char *b, size_t n) {
     Conn *c = ctx;
+    g_last.bio_calls++;
+    if (!c->rb) {   /* the original path: wait for the socket, then recv */
+        for (;;) {
+            int w = wait_fd(c->owner, c->fd, POLLIN, IO_TIMEOUT_S * 1000L); /* idle limit; the whole-transfer deadline is checked inside */
+            if (w <= 0) { errno = w == 0 ? ETIMEDOUT : ECANCELED; return -0x004C; }
+            g_last.recv_calls++;
+            ssize_t r = recv(c->fd, b, n, 0);
+            if (r >= 0) return (int)r;
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            return -0x004C;
+        }
+    }
+    /* Read-ahead path. Same observable behaviour: the stop check (deadline, cancel, process-wide flag) runs before EVERY read, buffered or not (it is what wait_fd does first);
+       the idle limit and the progress ticks are those of wait_fd, which is now called only when recv() found nothing to read (EAGAIN) instead of before every recv(). */
     for (;;) {
-        int w = wait_fd(c->owner, c->fd, POLLIN, IO_TIMEOUT_S * 1000L); /* idle limit; the whole-transfer deadline is checked inside */
-        if (w <= 0) { errno = w == 0 ? ETIMEDOUT : ECANCELED; return -0x004C; }
-        ssize_t r = recv(c->fd, b, n, 0);
-        if (r >= 0) return (int)r;
-        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        if (stop_check(c->owner)) { errno = ECANCELED; return -0x004C; }
+        if (c->rb_pos < c->rb_len) {
+            size_t k = c->rb_len - c->rb_pos;
+            if (k > n) k = n;
+            memcpy(b, c->rb + c->rb_pos, k);
+            c->rb_pos += k;
+            return (int)k;
+        }
+        int direct = n >= RB_CAP;   /* a request this large goes straight into the caller's buffer */
+        g_last.recv_calls++;
+        ssize_t r = recv(c->fd, direct ? (void *)b : (void *)c->rb, direct ? n : RB_CAP, MSG_DONTWAIT);
+        if (r > 0 && !direct) { c->rb_pos = 0; c->rb_len = (size_t)r; continue; }
+        if (r >= 0) return (int)r;   /* 0: the peer closed */
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            int w = wait_fd(c->owner, c->fd, POLLIN, IO_TIMEOUT_S * 1000L);
+            if (w <= 0) { errno = w == 0 ? ETIMEDOUT : ECANCELED; return -0x004C; }
+            continue;
+        }
         return -0x004C;
     }
 }
@@ -272,6 +314,7 @@ static void conn_close(Conn *c) {
     }
     if (c->fd >= 0) close(c->fd);
     c->fd = -1;
+    free(c->rb), c->rb = NULL, c->rb_pos = c->rb_len = 0;
 }
 
 /* ---- per-host extra trust anchors ---- */
@@ -368,8 +411,10 @@ static CURLcode conn_open(Conn *c, Easy *e, int https, const char *host, const c
     if (stop_check(e)) return CURLE_ABORTED_BY_CALLBACK; /* the caller turns e->stop into the right code */
     /* getaddrinfo cannot be interrupted: a deadline or cancel that arrives during name resolution takes effect when it returns */
     long long t_dns = now_ns();
+    g_last.conns++;
     int gai = getaddrinfo(host, port, &hints, &res);
     g_last.dns_ms = (int)((now_ns() - t_dns) / 1000000LL);
+    g_last.dns_ms_sum += g_last.dns_ms;
     if (gai != 0 || !res) {
         g_last.gai_rc = gai ? gai : -1;
         snprintf(c->err, sizeof c->err, "could not resolve host %s", host);
@@ -407,6 +452,7 @@ static CURLcode conn_open(Conn *c, Easy *e, int https, const char *host, const c
     }
     freeaddrinfo(res);
     g_last.tcp_ms = (int)((now_ns() - t_tcp) / 1000000LL);
+    g_last.tcp_ms_sum += g_last.tcp_ms;
     if (fd < 0 && !stop_check(e) && ndenied > 0 && ndenied == naddr) {
         /* every address was refused by the policy: nothing was connected. CURLE_UNSUPPORTED_PROTOCOL is the one code libtatsu does not retry; g_last.policy_denied
            (cleared again by curl_easy_perform unless this is the final result) is what says it was the policy and not a real unsupported protocol. */
@@ -420,10 +466,12 @@ static CURLcode conn_open(Conn *c, Easy *e, int https, const char *host, const c
     }
     c->fd = fd;
     g_last.connected = 1;
+    if (hv_curl_recv_buffer()) c->rb = malloc(RB_CAP);   /* NULL on failure: that connection simply uses the original path */
+    g_last.recv_buffer = c->rb != NULL;
     if (!https) return CURLE_OK;
     if (!load_cas()) {
         snprintf(c->err, sizeof c->err, "no trusted CA certificates could be loaded; not connecting without checking the server");
-        close(fd), c->fd = -1;
+        conn_close(c);
         return CURLE_SSL_CACERT_BADFILE;
     }
     const mbedtls_x509_crt *roots = &ca_chain;
@@ -458,6 +506,7 @@ static CURLcode conn_open(Conn *c, Easy *e, int https, const char *host, const c
         while ((ret = mbedtls_ssl_handshake(&c->ssl)) == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {}
     }
     g_last.tls_ms = (int)((now_ns() - t_tls) / 1000000LL);
+    g_last.tls_ms_sum += g_last.tls_ms;
     if (ret != 0 && stop_check(e)) { conn_close(c); return CURLE_ABORTED_BY_CALLBACK; }
     if (ret != 0) {
         g_last.tls_rc = ret;
@@ -491,6 +540,8 @@ static CURLcode conn_open(Conn *c, Easy *e, int https, const char *host, const c
     }
     tls_done = 1;
     g_last.tls_done = 1;
+    snprintf(g_last.tls_version, sizeof g_last.tls_version, "%s", mbedtls_ssl_get_version(&c->ssl));
+    snprintf(g_last.tls_cipher, sizeof g_last.tls_cipher, "%s", mbedtls_ssl_get_ciphersuite(&c->ssl));
     tls_diag[0] = 0, chain_len = 0; /* verified: the chain dump is for failures only */
     return CURLE_OK;
 }
@@ -830,6 +881,8 @@ static int has_header(struct curl_slist *h, const char *name) {
 static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size_t loccap, int *redirect, long long *dl_total) {
     Conn c;
     *redirect = 0;
+    long long t_hop = now_ns(), t_sent = 0, t_body = 0;   /* INSTR-002: hop start, request written, headers done */
+    int got_first_line = 0;
     CURLcode rc = conn_open(&c, e, u->https, u->host, u->port);
     if (rc) { seterr(e, "%s", c.err); return rc; }
 
@@ -875,6 +928,7 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
     }
     free(req.p);
     g_last.request_sent = 1;
+    t_sent = now_ns();
 
     Rd *rd = calloc(1, sizeof *rd);
     Buf line = {0};
@@ -886,6 +940,7 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
     /* status line, skipping 1xx interim responses */
     for (;;) {
         int lr = rd_hline(&x, rd, &line);
+        if (!got_first_line && lr == 0) { got_first_line = 1; g_last.ttfb_ms_sum += (int)((now_ns() - t_sent) / 1000000LL); }
         if (lr == -3) { rc = CURLE_FILESIZE_EXCEEDED; seterr(e, "response headers from %s are too large", u->host); goto out; }
         if (lr) { rc = lr == -1 ? CURLE_GOT_NOTHING : (io_error_is_timeout() ? CURLE_OPERATION_TIMEDOUT : CURLE_RECV_ERROR); goto out; }
         if (strncmp(line.p, "HTTP/1.", 7) != 0) { rc = CURLE_RECV_ERROR; seterr(e, "not an HTTP response from %s", u->host); goto out; }
@@ -928,12 +983,15 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
         else if (!strcasecmp(line.p, "Location")) { free(loc); loc = strdup(v); }
     }
     if (e->header_cb) e->header_cb("\r\n", 1, 2, e->header_data);
+    t_body = now_ns();
 
     int is_redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     if (is_redirect && e->follow && loc) {
         if (resolve_location(u, loc, location, loccap)) { rc = CURLE_URL_MALFORMAT; free(loc); goto out; }
         *redirect = status;
         free(loc);
+        g_last.redirect_hops++;
+        g_last.redirect_ms += (int)((now_ns() - t_hop) / 1000000LL);
         goto out; /* body of the redirect is dropped; the connection closes */
     }
     free(loc);
@@ -947,6 +1005,7 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
     if (nobody) rc = CURLE_OK;
     else if (chunked) rc = body_chunked(&x, rd);
     else rc = body_sized(&x, rd, clen >= 0 ? clen : -1);
+    g_last.body_ms = (int)((now_ns() - t_body) / 1000000LL);
     *dl_total += x.dl;
     if (rc == CURLE_FILESIZE_EXCEEDED) seterr(e, "response body from %s is larger than the allowed %lld bytes", u->host, g_body_cap);
     else if (rc == CURLE_RECV_ERROR) seterr(e, "connection to %s lost during the transfer", u->host);

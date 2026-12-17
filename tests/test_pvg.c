@@ -534,6 +534,10 @@ static void cl_fn(void *ctx, int shown, int x, int y) { (void)ctx; cl_calls++; c
 static void s_cursor(void) {
     hv_pvg_lite_set_mode(1920, 1080);
     dev_new(1);
+    char cfb_path[64]; snprintf(cfb_path, sizeof cfb_path, "/tmp/test_pvg_cfb_%d.log", (int)getpid());
+    fflush(stderr);
+    int cfb_saved = dup(2), cfb_fd = open(cfb_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);   /* INSTR-001: the 'cursor-fb change' lines go to stderr; read them back below */
+    dup2(cfb_fd, 2); close(cfb_fd);
     HvPvgCursorStats st;
     hv_pvg_lite_cursor_stats(dev, &st);
     EXPECT(st.doorbells == 0 && !st.seen, "cursor: counters start at zero");
@@ -550,7 +554,7 @@ static void s_cursor(void) {
     ring_bell(4);
     uint8_t *d = hv_pvg_lite_display_page(dev);
     EXPECT(d != NULL, "cursor: page named (op 1, no GPU work)");
-    if (!d) return;
+    if (!d) { dup2(cfb_saved, 2); close(cfb_saved); unlink(cfb_path); return; }
     *(uint32_t *)(d + 0xe00) = 0xffffffffu;
     W(0x1220, 1);
     EXPECT(hv_pvg_lite_cursor(dev, &x, &y, &f) == 0, "cursor: 0xffffffff is 'no pointer'");
@@ -570,6 +574,20 @@ static void s_cursor(void) {
     W(0x1224, 1);
     hv_pvg_lite_cursor_stats(dev, &st);
     EXPECT(st.doorbells == 5, "cursor: only +0x1220 counts");
+    /* INSTR-001: the log-only 'cursor-fb change' lines. 20 more small moves, then a jump. The first 16 changes of the device are logged (2 so far + 14), the other 6 are only counted, the jump says how many it skipped. */
+    for (int i = 0; i < 20; i++) { *(uint32_t *)(d + 0xe00) = (uint32_t)(100 << 16 | (100 + i)); W(0x1220, 1); }
+    *(uint32_t *)(d + 0xe00) = (uint32_t)(100 << 16 | 1000); W(0x1220, 1);
+    W(0x1220, 1);
+    fflush(stderr);
+    dup2(cfb_saved, 2); close(cfb_saved);
+    { char all[16384] = {0}; FILE *cf = fopen(cfb_path, "r"); size_t got = cf ? fread(all, 1, sizeof all - 1, cf) : 0; if (cf) fclose(cf); unlink(cfb_path);
+      int nl = 0; for (const char *q = all; (q = strstr(q, "pvg-lite: cursor-fb change #")); q++) nl++;
+      const char *l1 = strstr(all, "cursor-fb change #1 "), *l2 = strstr(all, "cursor-fb change #2 "), *lj = strstr(all, "why=jump");
+      EXPECT(got > 0 && nl == 17, "cursor-fb: the first 16 changes + 1 jump line, a repeated word and the later small moves print nothing (%d lines)", nl);
+      EXPECT(l1 && strstr(l1, "why=first") && strstr(l1, "word=0xffffffff") && strstr(l1, "x=-1 y=-1"), "cursor-fb: first change = the no-pointer word");
+      EXPECT(l2 && strstr(l2, "x=1500 y=300 flag=1") && strstr(l2, "prev=0xffffffff"), "cursor-fb: second change = the position, with the previous word");
+      EXPECT(lj && strstr(lj, "skipped=6") && strstr(lj, "x=1000 y=100"), "cursor-fb: the jump line says how many changes were skipped");
+      EXPECT(strstr(all, "mono_ms=") && strstr(all, "vbl_t=none") && !strstr(all, "word=0xffffffff prev=0xffffffff since"), "cursor-fb: mono_ms present, vbl_t=none before any vbl-diag line"); }
 }
 
 static void s_display(void) {

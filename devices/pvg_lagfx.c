@@ -511,8 +511,23 @@ static void rd_note(LagfxWaitStat *r, uint64_t wait_ns) {
     if (wait_ns) { atomic_fetch_add_explicit(&r->waited, 1, memory_order_relaxed); atomic_fetch_add_explicit(&r->wait_ns, wait_ns, memory_order_relaxed); st_max(&r->wait_max_ns, wait_ns); }
 }
 
+/* INSTR-001 (DIAGNOSTIC ONLY, G7_DIAG_VMCLK=0 turns it off, default ON): one line at the first guest MMIO access to the library device, with the CLOCK_MONOTONIC ms of that moment. The library's own "+Nms" clock
+   (g7-gap, g7-gap-swap at=, diag cmd t=, g7-pvg-swap t=) is CLOCK_MONOTONIC minus the library's t0, which the library starts at its FIRST diagnostic observer (src/protocol/diag.c diag_init_clock): normally
+   this same first access, so "+0ms" is about this mono_ms. That reading is from the library source only and is NOT verified on a device; treat it as a bracket, not as exact. The other mono_ms lines of the runner
+   (g7-wfi, g7-pc-hist, g7-vtime, INJECT, pvg-lite cursor-fb) are on the same CLOCK_MONOTONIC.
+     g7-clock-anchor: first guest MMIO <read|write> +0x<off> to the lagfx device at mono_ms=<n> (CLOCK_MONOTONIC) ... */
+static void clk_anchor(const char *what, uint64_t off) {
+    static atomic_int done, on = -1;
+    if (atomic_load_explicit(&done, memory_order_relaxed)) return;
+    if (atomic_load_explicit(&on, memory_order_relaxed) < 0) { const char *e = getenv("G7_DIAG_VMCLK"); atomic_store_explicit(&on, !(e && e[0] == '0' && !e[1]), memory_order_relaxed); }
+    if (!atomic_load_explicit(&on, memory_order_relaxed) || atomic_exchange(&done, 1)) return;
+    fprintf(stderr, "g7-clock-anchor: first guest MMIO %s +0x%llx to the lagfx device at mono_ms=%llu (CLOCK_MONOTONIC; the library's +Nms clock starts at its own first observer, normally this access: +0ms is about this mono_ms; library-source reading, not verified on a device)\n",
+            what, (unsigned long long)off, (unsigned long long)(g_now() / 1000000ull));
+}
+
 uint64_t hv_pvg_lagfx_read(HvPvgLagfx *g, uint64_t off) {
     if (!g_enter(g)) return 0;
+    clk_anchor("read", off);
     if (off == 0x1014 && pvg_isr_lockfree()) {
         /* the ISR read: an atomic exchange-and-clear, so it must not queue behind a drain / fence wait that holds lagfx_mu (the guest vCPU would sit in its interrupt handler for the whole drain).
            It touches no state that lagfx_mu protects; a drain that signals display bits concurrently is ordered by the atomic itself (a bit is returned by this read or the next, never lost). */
@@ -539,6 +554,7 @@ void hv_pvg_lagfx_signal_display(HvPvgLagfx *g, uint32_t bits) {
 
 void hv_pvg_lagfx_write(HvPvgLagfx *g, uint64_t off, uint64_t value) {
     if (!g_enter(g)) return;
+    clk_anchor("write", off);
     uint64_t w = g_lock(g);
     lagfx_mmio_write(g->dev, off, (uint32_t)value);
     g_unlock(g);

@@ -611,6 +611,86 @@
    "apk": "-",
    "device": "-",
    "attempts": []
+  },
+  {
+   "id": "GPU-012",
+   "title": "422f 멀티플레인 원본 대조 잔여 (평면 번호 선택·평면별 동기·첫 보이는 픽셀·매핑 간 표면 공유)",
+   "state": "보류",
+   "pri": "P2",
+   "owner": "총괄",
+   "cond": "422f/541 표면 사용 시(S26 Hello 이후 합성)",
+   "symptom": "없음(증상 아님, 원본 Henge 커밋 332f548/64727ea/ce2b938과의 기능 차이)",
+   "confirmed": "기존 S26 캡처 50개 매핑 레코드의 평면 번호는 전부 0(원장 567); lagfx는 평면을 Metal 포맷으로만 고름(ms_plane_for, arm64_resources.c:966); macOS 14 압축 레이아웃의 첫 보이는 픽셀 보정은 pvg_lite.c hv_pvg_lite_desc_from_compact에 있음(원장 566); 평면별 CPU 쓰기 보존은 호스트 시험(arm64-mapped-unit, 원장 565)",
+   "suspect": "없음(구현 보류: 값이 임의가 되므로 기기 로그 전에는 구현하지 않기로 함, 원장 564·565)",
+   "prereq": "GPU-001",
+   "next": "기기 로그의 g7-mapdesc record plane index(0 아닌 값)와 g7-422f-planes 줄 확인(해당 줄은 lagfx 2e2e7d0 이후에만 있고 APK 포함 여부 미확인); 같은 게스트 페이지를 두 매핑 id로 쓰는 lagfx 쪽 확인(OIR-6)",
+   "done": "기기에서 평면 번호·macOS 15 필드 확인 후 구현 여부 결정",
+   "impl": "N",
+   "host": "Y",
+   "ci": "N",
+   "apk": "N",
+   "device": "N",
+   "attempts": []
+  },
+  {
+   "id": "GPU-013",
+   "title": "렌더 상태 근거 있는 보류 묶음 (render target 폭·높이·배열 길이, tile 0xa3 배열 인덱스, depth bias slope, depth/stencil mip·배열·plane, 홀수 firstInstance/divisor, FP16 반올림)",
+   "state": "보류",
+   "pri": "P2",
+   "owner": "총괄",
+   "cond": "해당 기능을 쓰는 게스트 렌더 패스",
+   "symptom": "없음(알려진 공백, Apple 기준 출력 없음)",
+   "confirmed": "rt_index_ignored 카운터는 있음(lagfx diag.c; 원장 534·537: S26 로그에서 0); g7-pass-rtfields 로그 전용 코드는 lagfx b2cccc7에 있으나 APK 미포함(원장 567); FB-fetch 분할 firstInstance 일부 구현(원장 553); depth/stencil mip·배열·plane은 결정으로 미지원(원장 537·538)",
+   "suspect": "없음",
+   "prereq": "없음",
+   "next": "기기 로그에서 해당 필드 비교 또는 카운터 비0 관측, 그 전에는 변경하지 않음",
+   "done": "g7-pass-rtfields를 다음 APK에 포함하는 안은 별도 승인 사항(로그 전용)",
+   "impl": "Y",
+   "host": "Y",
+   "ci": "N",
+   "apk": "N",
+   "device": "N",
+   "attempts": []
+  },
+  {
+   "id": "DEC-001",
+   "title": "사용자 결정 대기 (게스트 커서 이미지 명령 채택 여부, Restore 서비스 미시작 시 경고 후 계속 정책)",
+   "state": "보류",
+   "pri": "P2",
+   "owner": "총괄",
+   "cond": "-",
+   "symptom": "-",
+   "confirmed": "커서 이미지 명령의 의미는 확인됐으나 호스트 오버레이 없음(원장 487); Restore 서비스는 시작 요청 결과를 로그에 남기는 코드가 있음(G7ExecActivity startRestoreService)이나 미시작 시 정책 결정은 기록 없음",
+   "suspect": "-",
+   "prereq": "-",
+   "next": "사용자 결정 받기(채택/미채택, 경고 후 계속/중단)",
+   "done": "결정이 문서에 기록됨",
+   "impl": "N",
+   "host": "N",
+   "ci": "-",
+   "apk": "-",
+   "device": "-",
+   "attempts": []
+  },
+  {
+   "id": "DOC-001",
+   "title": "장부 스캐너: 한 번호 안 여러 작업 분리·후속 해결 연결 미완",
+   "state": "부분해결",
+   "pri": "P3",
+   "owner": "총괄",
+   "cond": "-",
+   "symptom": "-",
+   "confirmed": "tools/ledger-items.py에 L<n> 항목 형식과 표지어 추가됨, ledger-marker-index.md 존재(원장 566·567); 표지어 적중은 후보일 뿐 열린 항목 수가 아님",
+   "suspect": "-",
+   "prereq": "-",
+   "next": "번호 내 작업 분리와 후속 해결 연결(도구 또는 수동)",
+   "done": "후보 목록과 관리대장이 같은 항목으로 연결됨",
+   "impl": "Y",
+   "host": "N",
+   "ci": "-",
+   "apk": "-",
+   "device": "-",
+   "attempts": []
   }
  ],
  "legacy": {
@@ -663,6 +743,114 @@
   },
   "OIR-21": {
    "into": "BOOT-001"
+  },
+  "OIR-1": {
+   "into": "GPU-012",
+   "state": "부분해결",
+   "note": "부분 반영: 평면 레코드·541 raw·평면별 CPU 쓰기 보존은 호스트 시험(원장 564·565, surface-422f-planes-unit·arm64-mapped-unit), 541 전체 표면 경로 기기 미검증; APK c75b813c/lagfx 0ad3018 포함(원장 564)"
+  },
+  "OIR-2": {
+   "into": "GPU-012",
+   "state": "보류",
+   "note": "구현 보류, 해제 조건=기기에서 record plane index 비0 관측(원장 565); 기존 캡처 50개는 전부 평면 0(원장 567); ms_plane_for 아직 Metal 포맷만 사용(arm64_resources.c:966)"
+  },
+  "OIR-4": {
+   "into": "GPU-013",
+   "state": "보류",
+   "note": "소스에 +0x238/+0x240/+0x230 읽기 없음(원장 537·538); 로그 전용 비교 g7-pass-rtfields는 lagfx b2cccc7에 있으나 APK 미포함(원장 567)"
+  },
+  "OIR-5": {
+   "into": "GPU-013",
+   "state": "보류",
+   "note": "rt_index_ignored 카운터 존재(lagfx diag.c:693), S26 로그에서 0(원장 534·537); 비0 관측 시 재검토"
+  },
+  "OIR-6": {
+   "into": "GPU-012",
+   "state": "보류",
+   "note": "lagfx 쪽 매핑 간 공유 확인 미실시(mapped_shared 카운터만 있음, diag.c:382); Apple pvg_metal.m에는 ce2b938 없음(원장 564·566)"
+  },
+  "OIR-7": {
+   "into": "GPU-012",
+   "state": "부분해결",
+   "note": "macOS 14 압축 레이아웃은 devices/pvg_lite.c hv_pvg_lite_desc_from_compact에 적용(원장 566 정정); macOS 15 0x400 레이아웃 대응 필드는 미확인, g7-422f-planes 기기 줄 필요(원장 564)"
+  },
+  "OIR-10": {
+   "state": "검증대기",
+   "note": "Henge 7b944d13에 포트(원장 565·566), 호스트 test_pvg_hash 이 판정에서 재실행해 ok; Apple 코드는 이 환경에서 빌드 불가, 기기·CI 근거 없음; Android lagfx 경로는 전 바이트 해시(guest-hash-coverage-unit, 원장 565)라 해당 없음"
+  },
+  "OIR-11": {
+   "into": "DEC-001",
+   "state": "보류",
+   "note": "명령 의미 확인, 호스트 오버레이 없음, 채택 여부는 사용자 결정(원장 487, 369·379의 \"커서 이미지 출처\" 미착수)"
+  },
+  "OIR-12": {
+   "into": "GPU-013",
+   "state": "보류",
+   "note": "결정에 의한 미지원(원장 537·538), 해당 게스트 사용 증거 없음"
+  },
+  "OIR-13": {
+   "into": "GPU-013",
+   "state": "보류",
+   "note": "Apple 기준 출력 없음; 소스에 SetDepthBias 처리(arm64_exec_run.c:2967)는 있으나 slope 정확성 미검증(원장 538)"
+  },
+  "OIR-14": {
+   "into": "GPU-013",
+   "state": "부분해결",
+   "note": "일부 구현·일부 거부(원장 553), FB-fetch 분할 firstInstance는 호스트 시험으로 구현(원장 553), 게스트 증거 없음, 기기 미검증"
+  },
+  "OIR-15": {
+   "into": "DEC-001",
+   "state": "보류",
+   "note": "정책 미결정; 기록 없음, 소스는 시작 요청 결과를 로그만 함(G7ExecActivity startRestoreService)"
+  },
+  "OIR-16": {
+   "into": "GPU-013",
+   "state": "보류",
+   "note": "기술적 한계로 중단, 방향 없음; Henge FP16→8비트 규칙은 호스트 시험 tests/test_half_semantics.c(원장 542)이며 Metal 대 Vulkan 반올림 비교는 미실시"
+  },
+  "OIR-17": {
+   "into": "BOOT-002",
+   "state": "분석중",
+   "note": "이 행의 \"OFF/ON 비교 미실행\"은 낡음: run 20261216-170930-696에서 VBL ON을 1회 실행, ON은 OFF보다 나빴고(렌더 미시작) 이유 미상(원장 575); Language 정지가 표시 이벤트 부재 때문인지는 미확정"
+  },
+  "OIR-18": {
+   "state": "완료",
+   "note": "S26 export 20261216-080257-161의 lib_001f7eb4d1e963ee.bin과 lagfx tests/fixtures/real_vtmts_compute_s23.metallib SHA256 일치(원장 567, 이 판정에서 픽스처 해시 9947f67d…c8b2 재확인); 인자·특수화 값·바인딩 동일성은 이 행 범위 밖"
+  },
+  "OIR-19": {
+   "into": "GPU-012",
+   "state": "완료",
+   "note": "S26 export dump/index.txt 50개 매핑 레코드 전부 평면 0(원장 567, 기기 캡처 판독); 행 2는 열린 채 GPU-012에서 관리"
+  },
+  "OIR-20": {
+   "into": "GPU-003",
+   "state": "분석중",
+   "note": "해석 철회(원장 567): ref는 재사용 풀이라 단계 간 데이터 흐름 미입증, 커널 라이브러리 동일성은 유지; 디스패치별 읽기 매핑은 아직 로그에 없음"
+  },
+  "OIR-23": {
+   "into": "GPU-013",
+   "state": "검증대기",
+   "note": "lagfx b2cccc7 호스트 검증(전체 스위트 Ok 430/Fail 0, 원장 567), 로그 전용, APK 미포함"
+  },
+  "OIR-24": {
+   "into": "DOC-001",
+   "state": "부분해결",
+   "note": "도구 개선 완료(tools/ledger-items.py, ledger-marker-index.md 존재), 분류 미완(원장 566·567)"
+  },
+  "OIR-27": {
+   "into": "GPU-003",
+   "state": "보류",
+   "note": "리뷰어 보유 자료로 이 세션에 없음; 기존 자료로 답할 수 없을 때만 필요(원장 569), 새 기기 시험 없음"
+  },
+  "OIR-29": {
+   "into": "GPU-001",
+   "state": "검증대기",
+   "note": "lagfx tests/arm64-compute-vtmts-541-e2e-unit.c 호스트 검증만(원장 570), Apple 동등성 미상, 기기 없음"
+  },
+  "OIR-30": {
+   "into": "GPU-001",
+   "state": "부분해결",
+   "note": "16x16 texel 뷰 6개 extent는 호스트 통과, 게스트 실제 28+12+11 크기 행렬은 미실행(원장 570·581)"
   }
  }
 }

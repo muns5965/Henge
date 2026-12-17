@@ -8,18 +8,18 @@
 
 | 상태 | 정리된 항목(issues.json) | 기존 행 중 별도 항목으로 남는 것(OIR) | 합계(중복 제거) |
 |---|---|---|---|
-| ⚪ 미판정 | 0 | 22 | 22 |
+| ⚪ 미판정 | 0 | 0 | 0 |
 | 🔴 미착수 | 8 | 0 | 8 |
 | 🔵 분석중 | 9 | 0 | 9 |
 | 🟡 개발중 | 0 | 0 | 0 |
-| 🟠 검증대기 | 6 | 0 | 6 |
-| 🟣 부분해결 | 1 | 0 | 1 |
-| ⚫ 보류 | 2 | 0 | 2 |
-| 🟢 완료 | 0 | 0 | 0 |
+| 🟠 검증대기 | 6 | 1 | 7 |
+| 🟣 부분해결 | 2 | 0 | 2 |
+| ⚫ 보류 | 5 | 0 | 5 |
+| 🟢 완료 | 0 | 1 | 1 |
 | 🔄 재발 | 0 | 0 | 0 |
-| 합계 | 26 | 22 | 48 |
+| 합계 | 30 | 2 | 32 |
 
-기존 OIR 36행 중 14행은 정리된 항목에 대응(중복 제거), 22행은 아직 사람이 판정하지 않아 미판정으로 남는다.
+기존 OIR 36행 중 34행은 정리된 항목에 대응(중복 제거), 2행은 아직 사람이 판정하지 않아 미판정으로 남는다.
 
 기존 행은 문자열로 상태를 추정하지 않는다. 사람이 판정한 것만 상태를 가지고, 나머지는 미판정(⚪)이다.
 
@@ -48,10 +48,14 @@
 | INSTR-003 | 계측 오버헤드 측정 (활성화 전후, 집중 로그의 부팅 영향 분리) | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 계측 ON/OFF 동일 조건 비교 |
 | PERF-001 | 메모리 스왑 과다 (최대 RSS 2,798MiB, 스왑 2,199MiB, major fault 611,092) | 🔵 분석중 | P1 | 총괄 | - | - | - | - | N | 계측 P1~P5(meminfo 확장, 영역 role 표기, mincore/pagemap 상주 지도, 스레드별 majflt, onTrimMemory) → 게스트 RAM 크기·JIT release 비교(진단 캡처 OFF 기준); 스레드별 majflt와 블록 I/O 대기시간을 공통 시간축으로(INSTR-002) |
 | TEST-002 | 0x38 REDEFINE 시험: 두 개의 유효한 주소 공간에서 다른 커널 선택 | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 정상 객체 표·다른 라이브러리를 가진 두 번째 루트 구성 |
+| DEC-001 | 사용자 결정 대기 (게스트 커서 이미지 명령 채택 여부, Restore 서비스 미시작 시 경고 후 계속 정책) | ⚫ 보류 | P2 | 총괄 | N | N | - | - | - | 사용자 결정 받기(채택/미채택, 경고 후 계속/중단) |
+| GPU-012 | 422f 멀티플레인 원본 대조 잔여 (평면 번호 선택·평면별 동기·첫 보이는 픽셀·매핑 간 표면 공유) | ⚫ 보류 | P2 | 총괄 | N | Y | N | N | N | 기기 로그의 g7-mapdesc record plane index(0 아닌 값)와 g7-422f-planes 줄 확인(해당 줄은 lagfx 2e2e7d0 이후에만 있고 APK 포함 여부 미확인); 같은 게스트 페이지를 두 매핑 id로 쓰는 lagfx 쪽 확인(OIR-6) |
+| GPU-013 | 렌더 상태 근거 있는 보류 묶음 (render target 폭·높이·배열 길이, tile 0xa3 배열 인덱스, depth bias slope, depth/stencil mip·배열·plane, 홀수 firstInstance/divisor, FP16 반올림) | ⚫ 보류 | P2 | 총괄 | Y | Y | N | N | N | 기기 로그에서 해당 필드 비교 또는 카운터 비0 관측, 그 전에는 변경하지 않음 |
 | PERF-002 | JIT 캐시 256MB, 전체 초기화 6회 | 🔵 분석중 | P2 | 총괄 | - | - | - | - | N | jitRelease 설정(G7CloneBoot, 이미 있음)을 켠 실행 1회로 g7-jit-release와 RSS/스왑 변화 확인(P7), 256/384/512 비교 |
 | PERF-003 | GPU 전송량 약 15.94GB, wbd_saved=0 | 🔵 분석중 | P2 | 총괄 | - | - | - | - | N | 계측 P6(표면 수명·재생성 키), 풀링은 측정 후 판단(메모리 churn 감소 목적) |
 | TEST-001 | 간헐 assert tests/arm64-mapped-unit.c:1095 | 🔴 미착수 | P2 | 총괄 | - | - | - | - | - | A/B 비교 |
 | VERIF-001 | metal2vulkan 독립 비교(YCbCr/정수), 보류 중 제품 전환 | ⚫ 보류 | P2 | 총괄 | - | - | - | - | - | 승인 범위 내 비교 용도만 |
+| DOC-001 | 장부 스캐너: 한 번호 안 여러 작업 분리·후속 해결 연결 미완 | 🟣 부분해결 | P3 | 총괄 | Y | N | - | - | - | 번호 내 작업 분리와 후속 해결 연결(도구 또는 수동) |
 | PERF-004 | VM 상태 저장·빠른 재개 | ⚫ 보류 | P3 | 총괄 | - | - | - | - | - | 데스크톱 진입 안정화 후 |
 
 ## 항목별 상세
@@ -469,40 +473,96 @@
 | 다음 작업 | 계측 ON/OFF 동일 조건 비교 |
 | 완료 기준 | 오버헤드 수치 |
 
+### GPU-012 — 422f 멀티플레인 원본 대조 잔여 (평면 번호 선택·평면별 동기·첫 보이는 픽셀·매핑 간 표면 공유)
+
+| 항목 | 내용 |
+|---|---|
+| 진행 상태 | 보류 |
+| 우선순위 | P2 |
+| 발생 조건 | 422f/541 표면 사용 시(S26 Hello 이후 합성) |
+| 증상 | 없음(증상 아님, 원본 Henge 커밋 332f548/64727ea/ce2b938과의 기능 차이) |
+| 확정된 것 | 기존 S26 캡처 50개 매핑 레코드의 평면 번호는 전부 0(원장 567); lagfx는 평면을 Metal 포맷으로만 고름(ms_plane_for, arm64_resources.c:966); macOS 14 압축 레이아웃의 첫 보이는 픽셀 보정은 pvg_lite.c hv_pvg_lite_desc_from_compact에 있음(원장 566); 평면별 CPU 쓰기 보존은 호스트 시험(arm64-mapped-unit, 원장 565) |
+| 추정 원인 | 없음(구현 보류: 값이 임의가 되므로 기기 로그 전에는 구현하지 않기로 함, 원장 564·565) |
+| 선행 작업 | GPU-001 |
+| 다음 작업 | 기기 로그의 g7-mapdesc record plane index(0 아닌 값)와 g7-422f-planes 줄 확인(해당 줄은 lagfx 2e2e7d0 이후에만 있고 APK 포함 여부 미확인); 같은 게스트 페이지를 두 매핑 id로 쓰는 lagfx 쪽 확인(OIR-6) |
+| 완료 기준 | 기기에서 평면 번호·macOS 15 필드 확인 후 구현 여부 결정 |
+
+### GPU-013 — 렌더 상태 근거 있는 보류 묶음 (render target 폭·높이·배열 길이, tile 0xa3 배열 인덱스, depth bias slope, depth/stencil mip·배열·plane, 홀수 firstInstance/divisor, FP16 반올림)
+
+| 항목 | 내용 |
+|---|---|
+| 진행 상태 | 보류 |
+| 우선순위 | P2 |
+| 발생 조건 | 해당 기능을 쓰는 게스트 렌더 패스 |
+| 증상 | 없음(알려진 공백, Apple 기준 출력 없음) |
+| 확정된 것 | rt_index_ignored 카운터는 있음(lagfx diag.c; 원장 534·537: S26 로그에서 0); g7-pass-rtfields 로그 전용 코드는 lagfx b2cccc7에 있으나 APK 미포함(원장 567); FB-fetch 분할 firstInstance 일부 구현(원장 553); depth/stencil mip·배열·plane은 결정으로 미지원(원장 537·538) |
+| 추정 원인 | 없음 |
+| 선행 작업 | 없음 |
+| 다음 작업 | 기기 로그에서 해당 필드 비교 또는 카운터 비0 관측, 그 전에는 변경하지 않음 |
+| 완료 기준 | g7-pass-rtfields를 다음 APK에 포함하는 안은 별도 승인 사항(로그 전용) |
+
+### DEC-001 — 사용자 결정 대기 (게스트 커서 이미지 명령 채택 여부, Restore 서비스 미시작 시 경고 후 계속 정책)
+
+| 항목 | 내용 |
+|---|---|
+| 진행 상태 | 보류 |
+| 우선순위 | P2 |
+| 발생 조건 | - |
+| 증상 | - |
+| 확정된 것 | 커서 이미지 명령의 의미는 확인됐으나 호스트 오버레이 없음(원장 487); Restore 서비스는 시작 요청 결과를 로그에 남기는 코드가 있음(G7ExecActivity startRestoreService)이나 미시작 시 정책 결정은 기록 없음 |
+| 추정 원인 | - |
+| 선행 작업 | - |
+| 다음 작업 | 사용자 결정 받기(채택/미채택, 경고 후 계속/중단) |
+| 완료 기준 | 결정이 문서에 기록됨 |
+
+### DOC-001 — 장부 스캐너: 한 번호 안 여러 작업 분리·후속 해결 연결 미완
+
+| 항목 | 내용 |
+|---|---|
+| 진행 상태 | 부분해결 |
+| 우선순위 | P3 |
+| 발생 조건 | - |
+| 증상 | - |
+| 확정된 것 | tools/ledger-items.py에 L<n> 항목 형식과 표지어 추가됨, ledger-marker-index.md 존재(원장 566·567); 표지어 적중은 후보일 뿐 열린 항목 수가 아님 |
+| 추정 원인 | - |
+| 선행 작업 | - |
+| 다음 작업 | 번호 내 작업 분리와 후속 해결 연결(도구 또는 수동) |
+| 완료 기준 | 후보 목록과 관리대장이 같은 항목으로 연결됨 |
+
 ## 기존 행 (open-items-register.md 가져옴)
 
 | ID | 항목 | 현재 판정 | 대응 항목 | 원문 상태 / 비고 |
 |---|---|---|---|---|
-| OIR-1 | 422f plane structure + per-plane change tracking | ⚪ 미판정 | - | 부분 반영  |
-| OIR-2 | Guest-named plane number vs plane actually used | ⚪ 미판정 | - | 구현 후 미연결 (selection) / log added  |
+| OIR-1 | 422f plane structure + per-plane change tracking | 🟣 부분해결 | GPU-012 | 부분 반영 부분 반영: 평면 레코드·541 raw·평면별 CPU 쓰기 보존은 호스트 시험(원장 564·565, surface-422f-planes-unit·arm64-mapped-unit), 541 전체 표면 경로 기기 미검증; APK c75b813c/lagfx 0ad3018 포함(원장 564) |
+| OIR-2 | Guest-named plane number vs plane actually used | ⚫ 보류 | GPU-012 | 구현 후 미연결 (selection) / log added 구현 보류, 해제 조건=기기에서 record plane index 비0 관측(원장 565); 기존 캡처 50개는 전부 평면 0(원장 567); ms_plane_for 아직 Metal 포맷만 사용(arm64_resources.c:966) |
 | OIR-3 | Barrier wait given up, consumer reads unfinished data | ⚪ 미판정 | GPU-010 | 근거 없는 보류 (policy decision never recorded)  |
-| OIR-4 | Render-target width / height / array length (+0x238/+0x240/+0x230) ignored | ⚪ 미판정 | - | 근거 있는 보류 (no Apple oracle, host test cannot show correctness)  |
-| OIR-5 | Tile render 0xa3 render-target array index | ⚪ 미판정 | - | 근거 있는 보류  |
-| OIR-6 | Surface shared between mappings of the same guest memory | ⚪ 미판정 | - | 결정 대기 / 원본 수정 누락 (Apple path)  |
-| OIR-7 | First visible pixel of a plane | ⚪ 미판정 | - | 부분 반영  |
+| OIR-4 | Render-target width / height / array length (+0x238/+0x240/+0x230) ignored | ⚫ 보류 | GPU-013 | 근거 있는 보류 (no Apple oracle, host test cannot show correctness) 소스에 +0x238/+0x240/+0x230 읽기 없음(원장 537·538); 로그 전용 비교 g7-pass-rtfields는 lagfx b2cccc7에 있으나 APK 미포함(원장 567) |
+| OIR-5 | Tile render 0xa3 render-target array index | ⚫ 보류 | GPU-013 | 근거 있는 보류 rt_index_ignored 카운터 존재(lagfx diag.c:693), S26 로그에서 0(원장 534·537); 비0 관측 시 재검토 |
+| OIR-6 | Surface shared between mappings of the same guest memory | ⚫ 보류 | GPU-012 | 결정 대기 / 원본 수정 누락 (Apple path) lagfx 쪽 매핑 간 공유 확인 미실시(mapped_shared 카운터만 있음, diag.c:382); Apple pvg_metal.m에는 ce2b938 없음(원장 564·566) |
+| OIR-7 | First visible pixel of a plane | 🟣 부분해결 | GPU-012 | 부분 반영 macOS 14 압축 레이아웃은 devices/pvg_lite.c hv_pvg_lite_desc_from_compact에 적용(원장 566 정정); macOS 15 0x400 레이아웃 대응 필드는 미확인, g7-422f-planes 기기 줄 필요(원장 564) |
 | OIR-8 | 960x540 logical screen at the start | ⚪ 미판정 | DISP-001 | 미해결 (진단 완료 일부)  |
 | OIR-9 | YCbCr sample zero (green) | ⚪ 미판정 | GPU-001 | 부분 반영  |
-| OIR-10 | Apple host surface-change hash sampled 8 of 64 bytes | ⚪ 미판정 | - | 정상 반영 (Apple), Android n/a  |
-| OIR-11 | Guest cursor image command | ⚪ 미판정 | - | 결정 대기 (adopt or not)  |
-| OIR-12 | Depth/stencil mip / array / plane | ⚪ 미판정 | - | 근거 있는 보류  |
-| OIR-13 | Depth bias slope non-zero | ⚪ 미판정 | - | 근거 있는 보류  |
-| OIR-14 | Odd firstInstance / divisor combinations | ⚪ 미판정 | - | 부분 반영  |
-| OIR-15 | Restore service not started -> warn and continue | ⚪ 미판정 | - | 결정 대기  |
-| OIR-16 | FP16 rounding Metal vs Vulkan | ⚪ 미판정 | - | 근거 있는 보류  |
-| OIR-17 | Guest display-event mask vs delivered events (P0 data) | ⚪ 미판정 | - | bit3) at +45.6 ms; display_events=OFF, ticks 0, +0x1014 read 6265 times, never n  |
-| OIR-18 | S23 test metallib = S26 real metallib | ⚪ 미판정 | - | 정상 (확인 완료)  |
-| OIR-19 | Guest plane number in the existing capture | ⚪ 미판정 | - | 근거 있는 보류 (row 2)  |
-| OIR-20 | tex_ref chain reading (C1) | ⚪ 미판정 | - | 진단 완료 (정정)  |
+| OIR-10 | Apple host surface-change hash sampled 8 of 64 bytes | 🟠 검증대기 | - | 정상 반영 (Apple), Android n/a Henge 7b944d13에 포트(원장 565·566), 호스트 test_pvg_hash 이 판정에서 재실행해 ok; Apple 코드는 이 환경에서 빌드 불가, 기기·CI 근거 없음; Android lagfx 경로는 전 바이트 해시(guest-hash-coverage-unit, 원장 565)라 해당 없음 |
+| OIR-11 | Guest cursor image command | ⚫ 보류 | DEC-001 | 결정 대기 (adopt or not) 명령 의미 확인, 호스트 오버레이 없음, 채택 여부는 사용자 결정(원장 487, 369·379의 "커서 이미지 출처" 미착수) |
+| OIR-12 | Depth/stencil mip / array / plane | ⚫ 보류 | GPU-013 | 근거 있는 보류 결정에 의한 미지원(원장 537·538), 해당 게스트 사용 증거 없음 |
+| OIR-13 | Depth bias slope non-zero | ⚫ 보류 | GPU-013 | 근거 있는 보류 Apple 기준 출력 없음; 소스에 SetDepthBias 처리(arm64_exec_run.c:2967)는 있으나 slope 정확성 미검증(원장 538) |
+| OIR-14 | Odd firstInstance / divisor combinations | 🟣 부분해결 | GPU-013 | 부분 반영 일부 구현·일부 거부(원장 553), FB-fetch 분할 firstInstance는 호스트 시험으로 구현(원장 553), 게스트 증거 없음, 기기 미검증 |
+| OIR-15 | Restore service not started -> warn and continue | ⚫ 보류 | DEC-001 | 결정 대기 정책 미결정; 기록 없음, 소스는 시작 요청 결과를 로그만 함(G7ExecActivity startRestoreService) |
+| OIR-16 | FP16 rounding Metal vs Vulkan | ⚫ 보류 | GPU-013 | 근거 있는 보류 기술적 한계로 중단, 방향 없음; Henge FP16→8비트 규칙은 호스트 시험 tests/test_half_semantics.c(원장 542)이며 Metal 대 Vulkan 반올림 비교는 미실시 |
+| OIR-17 | Guest display-event mask vs delivered events (P0 data) | 🔵 분석중 | BOOT-002 | bit3) at +45.6 ms; display_events=OFF, ticks 0, +0x1014 read 6265 times, never n 이 행의 "OFF/ON 비교 미실행"은 낡음: run 20261216-170930-696에서 VBL ON을 1회 실행, ON은 OFF보다 나빴고(렌더 미시작) 이유 미상(원장 575); Language 정지가 표시 이벤트 부재 때문인지는 미확정 |
+| OIR-18 | S23 test metallib = S26 real metallib | 🟢 완료 | - | 정상 (확인 완료) S26 export 20261216-080257-161의 lib_001f7eb4d1e963ee.bin과 lagfx tests/fixtures/real_vtmts_compute_s23.metallib SHA256 일치(원장 567, 이 판정에서 픽스처 해시 9947f67d…c8b2 재확인); 인자·특수화 값·바인딩 동일성은 이 행 범위 밖 |
+| OIR-19 | Guest plane number in the existing capture | 🟢 완료 | GPU-012 | 근거 있는 보류 (row 2) S26 export dump/index.txt 50개 매핑 레코드 전부 평면 0(원장 567, 기기 캡처 판독); 행 2는 열린 채 GPU-012에서 관리 |
+| OIR-20 | tex_ref chain reading (C1) | 🔵 분석중 | GPU-003 | 진단 완료 (정정) 해석 철회(원장 567): ref는 재사용 풀이라 단계 간 데이터 흐름 미입증, 커널 라이브러리 동일성은 유지; 디스패치별 읽기 매핑은 아직 로그에 없음 |
 | OIR-21 | VBL OFF/ON comparison on device | ⚪ 미판정 | BOOT-001 | not run on device  |
 | OIR-22 | Barrier consumer data consistency | ⚪ 미판정 | GPU-010 | order verified / data UNVERIFIED  |
-| OIR-23 | g7-pass-rtfields identifiers | ⚪ 미판정 | - | host verified / not in APK  |
-| OIR-24 | Ledger scanner coverage | ⚪ 미판정 | - | tool improved / classification pending  |
+| OIR-23 | g7-pass-rtfields identifiers | 🟠 검증대기 | GPU-013 | host verified / not in APK lagfx b2cccc7 호스트 검증(전체 스위트 Ok 430/Fail 0, 원장 567), 로그 전용, APK 미포함 |
+| OIR-24 | Ledger scanner coverage | 🟣 부분해결 | DOC-001 | tool improved / classification pending 도구 개선 완료(tools/ledger-items.py, ledger-marker-index.md 존재), 분류 미완(원장 566·567) |
 | OIR-25 | Green L geometry | ⚪ 미판정 | GPU-001 | diagnosed (host)  |
 | OIR-26 | Second stage (fmt 53 R32Uint read as half) | ⚪ 미판정 | GPU-001 | open / not implemented  |
-| OIR-27 | New-run export (114334-293) | ⚪ 미판정 | - | missing input  |
+| OIR-27 | New-run export (114334-293) | ⚫ 보류 | GPU-003 | missing input 리뷰어 보유 자료로 이 세션에 없음; 기존 자료로 답할 수 없을 때만 필요(원장 569), 새 기기 시험 없음 |
 | OIR-28 | metal2vulkan A/B comparison (lagfx vs metal2vulkan vs Apple) | 🟣 부분해결 | VERIF-001 | not run / blocked on approval 정수 커널 독립 비교 완료 (검토 482bd8dc), 제품 전환은 보류 |
-| OIR-29 | T2 raw bits of the mapped 123 view | ⚪ 미판정 | - | R<<16  |
-| OIR-30 | General boundary extents (test-made) | ⚪ 미판정 | - | host verified (small) / matrix not run  |
+| OIR-29 | T2 raw bits of the mapped 123 view | 🟠 검증대기 | GPU-001 | R<<16 lagfx tests/arm64-compute-vtmts-541-e2e-unit.c 호스트 검증만(원장 570), Apple 동등성 미상, 기기 없음 |
+| OIR-30 | General boundary extents (test-made) | 🟣 부분해결 | GPU-001 | host verified (small) / matrix not run 16x16 texel 뷰 6개 extent는 호스트 통과, 게스트 실제 28+12+11 크기 행렬은 미실행(원장 570·581) |
 | OIR-31 | fmt 53 per-binding raw-half view | ⚪ 미판정 | GPU-001 | host verified / APK building / device not run  |
 | OIR-32 | air.read_texture_2d integer variant emitted as float fetch (fmt 53 consumer kernel) | 🟠 검증대기 | GPU-001 | open 구현·호스트 검증 완료, 기기 미검증 (검토 482bd8dc) |
 | OIR-33 | flaky assert tests/arm64-mapped-unit.c:1095 (hook 12 untracked fence) | 🔵 분석중 | TEST-001 | open 부하 조건 재현 완료 (검토 482bd8dc), 원인 판정 미완 |

@@ -30,3 +30,10 @@ Corrections to sections 4 and 6. [index] In the S26 capture, object ref 10 is th
 [log] lagfx 9c392e9 / next: the observation stamp now covers pipeline entry, descriptor bytes, function-ref entries AND function-ref payloads (a reused function ref changes only its payload: the 12-byte entry stayed equal in the test); `LAGFX_KCACHE_VERIFY_LIB=1` additionally hashes the library bytes. Stale hits log `g7-gpu-compute-kcache-stale` (first 8). The first stamp (entry words only) missed case B; fixed.
 
 **Fix design (not applied, awaiting approval, no default change):** on a hit whose stamp differs, re-resolve into the SAME slot (the 8 slots are not consumed): free the old spv, `drop_pipes(c, old kernel)` (the pipeline cache is keyed by kernel pointer, in-flight pipelines are recycled by the existing fence logic), resolve again, refresh the stamp. A task drop (0x20 / REDEFINE 0x38) should invalidate that task's slots the same way. Not done: any change to the 8-slot limit or the pipeline cache size; a kernel that fails to re-resolve is refused (not silently replaced by the old one). Needs: the new host test with EXPECT_FIX=1, the existing compute tests, and one device run to see `kcache-stale` counts and the executed kernels.
+
+
+## 8. Corrections from the boot/input analysis (agent A, 2026-12-17; ledger 595)
+
+- Section 1's "the guest pointer feedback was 4,4 during moves in the first lines read" is imprecise: the feedback was 4,4 only for the first ~0.5 s, tracked correctly (move_done error 0) from ~37 s to ~57 s, froze at 1451,520 at task-2 REDEFINE (58.457 s), reset to 4,4 at ~88.7 s and tracked again from ~91.3 s.
+- Hello -> black screen (58.457 s) happened BEFORE the first queued click (~71 s); the click cannot have caused it. Whether a click or an automatic step led to Language remains open; the Language window appeared ~92 s after the last input.
+- The Language window (0,0)-(799,599) is in the guest-drawn surface itself (1920x1080 surface, non-black pixels only in that box), not a host viewport crop.

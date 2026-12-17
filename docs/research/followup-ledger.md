@@ -4203,3 +4203,4 @@ Henge 6281969 / lagfx af51e3e, Adreno 730 시스템 드라이버, clone-002(orig
 
 596. (에이전트 B 보고 통합: 읽기 전용 분석, 제품 변경 없음; 핵심 소스 위치 DL_CHUNK_DEFAULT 32MiB, HV_JIT_RELEASE 기본 꺼짐은 직접 재확인) DL-001: 병렬 경로의 조각마다 새 연결, TLS 레코드당 recv/poll 2회, 소프트웨어 SHA-256·GHASH 가능성, commit/fsync 횟수는 소스·호스트 측정으로 확인; 기기 실측 없음 → 계측(D1~D6) 후 변경(bio_recv 버퍼 → keep-alive → 조각 크기 → ARMv8 SHA). DL-002: 가져오기 기능 없음, 방식 A(SAF 복사) 권장. PERF-001: 스왑되는 2GiB 영역은 게스트 RAM(vmapple.c:312)으로 확인, 125초 공백은 스왑으로 설명되지 않음(WFI 85~90%·GPU 정지·가용 메모리 충분). PERF-002: JIT flush는 공백의 원인 아님. PERF-003: 전송량 대부분은 3840x2160 표면 159회 재생성. 수치는 진단 옵션 ON 실행 기준. INSTR-002 등록. 코드 변경 없음.
 
+597. GPU-004 구현(lagfx ba2a79e): fmt 53 바인딩의 셰이더 수치 클래스와 뷰 타입이 다르면 거부+진단(f53_type_refused, g7-fmt53-type 로그 첫 8건), 강제 변환 없음. 호스트: 전체 스위트에서 intread 시험 대조군 1건만 영향(검증 오류 재현→거부로 기대값 갱신), 해당 시험 통과. 전체 스위트는 갱신 후 재실행 전(이전 433/1fail 중 1fail이 이 시험). 기기 미검증.

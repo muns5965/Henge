@@ -6,19 +6,22 @@
 
 ## 집계
 
-| 상태 | 정리된 항목(issues.json) | 기존 행(OIR, 자동 분류) |
-|---|---|---|
-| 🔴 미착수 | 13 | 15 |
-| 🔵 분석중 | 4 | 5 |
-| 🟡 개발중 | 0 | 0 |
-| 🟠 검증대기 | 2 | 3 |
-| 🟣 부분해결 | 0 | 4 |
-| ⚫ 보류 | 2 | 7 |
-| 🟢 완료 | 0 | 2 |
-| 🔄 재발 | 0 | 0 |
-| 합계 | 21 | 36 |
+| 상태 | 정리된 항목(issues.json) | 기존 행 중 별도 항목으로 남는 것(OIR) | 합계(중복 제거) |
+|---|---|---|---|
+| ⚪ 미판정 | 0 | 22 | 22 |
+| 🔴 미착수 | 14 | 0 | 14 |
+| 🔵 분석중 | 5 | 2 | 7 |
+| 🟡 개발중 | 0 | 0 | 0 |
+| 🟠 검증대기 | 2 | 1 | 3 |
+| 🟣 부분해결 | 0 | 1 | 1 |
+| ⚫ 보류 | 2 | 0 | 2 |
+| 🟢 완료 | 0 | 0 | 0 |
+| 🔄 재발 | 0 | 0 | 0 |
+| 합계 | 23 | 26 | 49 |
 
-기존 행의 상태는 원문 표현에서 자동 분류한 값이다(원문은 아래 표에 병기). 분류가 틀리면 해당 행을 issues.json의 정리된 항목으로 옮겨 고친다.
+기존 OIR 36행 중 14행은 정리된 항목에 대응(중복 제거), 22행은 아직 사람이 판정하지 않아 미판정으로 남는다.
+
+기존 행은 문자열로 상태를 추정하지 않는다. 사람이 판정한 것만 상태를 가지고, 나머지는 미판정(⚪)이다.
 
 ## 정리된 항목
 
@@ -27,11 +30,12 @@
 | BOOT-001 | 약 30초·95초 게스트 명령 공백 (task 2 REDEFINE 직후) | 🔵 분석중 | P0 | 총괄 | - | - | - | - | N | 스왑·major fault 시점 대조, 네트워크 ON/OFF, 진단 캡처 OFF 비교(강제 단축·주입 금지) |
 | BOOT-002 | Language 이후 초기 설정 진행·데스크톱 진입 | 🔴 미착수 | P0 | 총괄 | - | - | - | - | N | 진행을 막는 최초 조건 조사 |
 | DISP-001 | 좌상단 800×600(또는 960×540)만 표시 | 🔵 분석중 | P0 | 총괄 | - | - | - | - | N | - |
-| GPU-001 | 우측·하단 초록 L 테두리 | 🟠 검증대기 | P0 | 총괄 | Y | Y | N | N | N | GPU-003로 실제 디스패치 8·9 재현 후 수정 APK 1회 빌드, 기기 확인 |
+| GPU-001 | 우측·하단 초록 L 테두리 | 🔵 분석중 | P0 | 총괄 | Y | Y | N | N | N | GPU-003로 실제 디스패치 8·9 재현 후 수정 APK 1회 빌드, 기기 확인 |
 | GPU-002 | 컴퓨트 커널 캐시 정합성 (task, ref 재사용) | 🟠 검증대기 | P0 | 총괄 | Y | Y | N | N | N | in-flight 상태 교체 시험(GPU-009), 라이브러리 해시 비용(GPU-005), APK 1회 빌드 |
 | GPU-003 | S26 디스패치 8·9 ccap 재현 | 🔴 미착수 | P0 | 총괄 | N | N | - | - | - | YCbCr/정수 커널 출력 비교, 0xFF00FF00 소멸, 캐시 선택 전후, 연속 디스패치 배리어 |
 | GPU-004 | fmt 53 뷰 타입 ↔ 최종 셰이더 수치 타입 대조 | 🔴 미착수 | P0 | 총괄 | N | N | - | - | - | 541→float YCbCr, 53+uint→R32_UINT, 53+float→별도 검사, 불명→기록·거부(강제 금지) |
-| GPU-009 | 기록·in-flight 중 커널 교체 시 지연 해제 검증 | 🔴 미착수 | P0 | 총괄 | N | N | - | - | - | busy 상태에서 교체하는 시험 |
+| GPU-009 | 기록·in-flight 중 커널 교체 시 지연 해제 검증 | 🔴 미착수 | P0 | 총괄 | N | N | - | - | - | busy 상태에서 교체하는 시험, task drop 중 할당 실패(구현·호스트 시험 완료: dead 슬롯) |
+| GPU-011 | task drop 중 보류 목록 할당 실패 시 논리적 무효화 | 🟠 검증대기 | P0 | 총괄 | Y | Y | N | N | - | CI, APK |
 | INPUT-001 | 클릭 좌표 불일치 (게스트 포인터 4,4 고정) | 🔵 분석중 | P0 | 총괄 | - | - | - | - | N | DOWN/UP·게스트 처리 순서 추적 |
 | DL-001 | IPSW 다운로드: 요청마다 Connection: close | 🔵 분석중 | P1 | 총괄 | N | N | - | - | N | 단계별 시간 계측(수신/쓰기/SHA-256/fsync/TLS), 연결 재사용, 조각 크기·동기화 간격 비교 |
 | DL-002 | 기존 IPSW 파일 직접 가져오기 | 🔴 미착수 | P1 | 총괄 | N | N | - | - | N | 기존 기능 여부 조사, 무결성 검증·무복사 |
@@ -40,6 +44,7 @@
 | GPU-007 | 파이프라인 생성 실패 -13 (6건) | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 실패 파이프라인 식별 |
 | GPU-010 | 실제 3840×2160, 541→123→53→123 연쇄, 배리어 소비자 일관성 | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 독립 커널 비교 포함 |
 | PERF-001 | 메모리 스왑 과다 (최대 RSS 2,798MiB, 스왑 2,199MiB, major fault 611,092) | 🔴 미착수 | P1 | 총괄 | - | - | - | - | N | 할당 경로 확인, RAM 크기 비교 |
+| TEST-002 | 0x38 REDEFINE 시험: 두 개의 유효한 주소 공간에서 다른 커널 선택 | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 정상 객체 표·다른 라이브러리를 가진 두 번째 루트 구성 |
 | PERF-002 | JIT 캐시 256MB, 전체 초기화 6회 | 🔴 미착수 | P2 | 총괄 | - | - | - | - | N | 256/384/512MB 비교 |
 | PERF-003 | GPU 전송량 약 15.94GB, wbd_saved=0 | 🔴 미착수 | P2 | 총괄 | - | - | - | - | N | 중복 업로드/회수 조사 |
 | TEST-001 | 간헐 assert tests/arm64-mapped-unit.c:1095 | 🔴 미착수 | P2 | 총괄 | - | - | - | - | - | A/B 비교 |
@@ -52,7 +57,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 진행 상태 | 검증대기 |
+| 진행 상태 | 분석중 |
 | 우선순위 | P0 |
 | 발생 조건 | Hello 화면 우측 128열·하단 56행(S26) |
 | 증상 | 해당 영역이 초록(0xFF00FF00 계열) |
@@ -175,7 +180,7 @@
 | 확정된 것 | 설계상 flush는 res_busy가 아닐 때만 해제 |
 | 추정 원인 | - |
 | 선행 작업 | GPU-002 |
-| 다음 작업 | busy 상태에서 교체하는 시험 |
+| 다음 작업 | busy 상태에서 교체하는 시험, task drop 중 할당 실패(구현·호스트 시험 완료: dead 슬롯) |
 | 완료 기준 | 시험 통과, 검증 계층 오류 0 |
 
 ### GPU-010 — 실제 3840×2160, 541→123→53→123 연쇄, 배리어 소비자 일관성
@@ -366,43 +371,77 @@
 | 다음 작업 | A/B 비교 |
 | 완료 기준 | 원인 판정 |
 
+### GPU-011 — task drop 중 보류 목록 할당 실패 시 논리적 무효화
+
+| 항목 | 내용 |
+|---|---|
+| 진행 상태 | 검증대기 |
+| 우선순위 | P0 |
+| 발생 조건 | 0x20 중 메모리 부족 |
+| 증상 | - |
+| 확정된 것 | dead 슬롯: 모든 조회에서 즉시 제외, 파이프라인은 flush에서 해제 (호스트 시험 M) |
+| 추정 원인 | - |
+| 선행 작업 | - |
+| 다음 작업 | CI, APK |
+| 완료 기준 | 기기 영향 없음 확인 |
+
+해결 시도 이력
+
+| 차수 | 시도 | 결과 | 후속 판단 |
+|---|---|---|---|
+| 1 | dead 슬롯 도입 | 호스트 통과, ASan/LSan 0 | - |
+
+### TEST-002 — 0x38 REDEFINE 시험: 두 개의 유효한 주소 공간에서 다른 커널 선택
+
+| 항목 | 내용 |
+|---|---|
+| 진행 상태 | 미착수 |
+| 우선순위 | P1 |
+| 발생 조건 | - |
+| 증상 | - |
+| 확정된 것 | 현재 시험 J는 비매핑 루트로 '거부'만 확인 |
+| 추정 원인 | - |
+| 선행 작업 | - |
+| 다음 작업 | 정상 객체 표·다른 라이브러리를 가진 두 번째 루트 구성 |
+| 완료 기준 | 다른 루트에서 다른 커널 실행 확인 |
+
 ## 기존 행 (open-items-register.md 가져옴)
 
-| ID | 항목 | 자동 분류 | 원문 상태 |
-|---|---|---|---|
-| OIR-1 | 422f plane structure + per-plane change tracking | 🟣 부분해결 | 부분 반영 |
-| OIR-2 | Guest-named plane number vs plane actually used | 🔴 미착수 | 구현 후 미연결 (selection) / log added |
-| OIR-3 | Barrier wait given up, consumer reads unfinished data | ⚫ 보류 | 근거 없는 보류 (policy decision never recorded) |
-| OIR-4 | Render-target width / height / array length (+0x238/+0x240/+0x230) ignored | ⚫ 보류 | 근거 있는 보류 (no Apple oracle, host test cannot show correctness) |
-| OIR-5 | Tile render 0xa3 render-target array index | ⚫ 보류 | 근거 있는 보류 |
-| OIR-6 | Surface shared between mappings of the same guest memory | 🔵 분석중 | 결정 대기 / 원본 수정 누락 (Apple path) |
-| OIR-7 | First visible pixel of a plane | 🟣 부분해결 | 부분 반영 |
-| OIR-8 | 960x540 logical screen at the start | 🔵 분석중 | 미해결 (진단 완료 일부) |
-| OIR-9 | YCbCr sample zero (green) | 🟣 부분해결 | 부분 반영 |
-| OIR-10 | Apple host surface-change hash sampled 8 of 64 bytes | 🟢 완료 | 정상 반영 (Apple), Android n/a |
-| OIR-11 | Guest cursor image command | 🔵 분석중 | 결정 대기 (adopt or not) |
-| OIR-12 | Depth/stencil mip / array / plane | ⚫ 보류 | 근거 있는 보류 |
-| OIR-13 | Depth bias slope non-zero | ⚫ 보류 | 근거 있는 보류 |
-| OIR-14 | Odd firstInstance / divisor combinations | 🟣 부분해결 | 부분 반영 |
-| OIR-15 | Restore service not started -> warn and continue | 🔵 분석중 | 결정 대기 |
-| OIR-16 | FP16 rounding Metal vs Vulkan | ⚫ 보류 | 근거 있는 보류 |
-| OIR-17 | Guest display-event mask vs delivered events (P0 data) | 🔴 미착수 | bit3) at +45.6 ms; display_events=OFF, ticks 0, +0x1014 read 6265 times, never non-zero; G |
-| OIR-18 | S23 test metallib = S26 real metallib | 🟢 완료 | 정상 (확인 완료) |
-| OIR-19 | Guest plane number in the existing capture | ⚫ 보류 | 근거 있는 보류 (row 2) |
-| OIR-20 | tex_ref chain reading (C1) | 🔵 분석중 | 진단 완료 (정정) |
-| OIR-21 | VBL OFF/ON comparison on device | 🔴 미착수 | not run on device |
-| OIR-22 | Barrier consumer data consistency | 🔴 미착수 | order verified / data UNVERIFIED |
-| OIR-23 | g7-pass-rtfields identifiers | 🟠 검증대기 | host verified / not in APK |
-| OIR-24 | Ledger scanner coverage | 🔴 미착수 | tool improved / classification pending |
-| OIR-25 | Green L geometry | 🔴 미착수 | diagnosed (host) |
-| OIR-26 | Second stage (fmt 53 R32Uint read as half) | 🔴 미착수 | open / not implemented |
-| OIR-27 | New-run export (114334-293) | 🔴 미착수 | missing input |
-| OIR-28 | metal2vulkan A/B comparison (lagfx vs metal2vulkan vs Apple) | 🔴 미착수 | not run / blocked on approval |
-| OIR-29 | T2 raw bits of the mapped 123 view | 🔴 미착수 | R<<16 |
-| OIR-30 | General boundary extents (test-made) | 🟠 검증대기 | host verified (small) / matrix not run |
-| OIR-31 | fmt 53 per-binding raw-half view | 🟠 검증대기 | host verified / APK building / device not run |
-| OIR-32 | air.read_texture_2d integer variant emitted as float fetch (fmt 53 consumer kernel) | 🔴 미착수 | open |
-| OIR-33 | flaky assert tests/arm64-mapped-unit.c:1095 (hook 12 untracked fence) | 🔴 미착수 | open |
-| OIR-34 | integer sampled textures: mixed float/int modules and integer sample_texture_2d | 🔴 미착수 | open |
-| OIR-35 | VTMTSScaleAndOffset layout + pixel-level e2e for the integer consumer | 🔴 미착수 | not started |
-| OIR-36 | 28+12+11 디스패치 가설(512 타일 분할 ↔ 초록 L 하단·우측 띠) | 🔴 미착수 | 갱신(582): 누적 로그 5개 시점의 디스패치·그룹 수가 정수 해를 가짐(16그룹 16개·8그룹 28개)·총 5600그룹 일치 — 단 하나의 타일 가정에서 파생 |
+| ID | 항목 | 현재 판정 | 대응 항목 | 원문 상태 / 비고 |
+|---|---|---|---|---|
+| OIR-1 | 422f plane structure + per-plane change tracking | ⚪ 미판정 | - | 부분 반영  |
+| OIR-2 | Guest-named plane number vs plane actually used | ⚪ 미판정 | - | 구현 후 미연결 (selection) / log added  |
+| OIR-3 | Barrier wait given up, consumer reads unfinished data | ⚪ 미판정 | GPU-010 | 근거 없는 보류 (policy decision never recorded)  |
+| OIR-4 | Render-target width / height / array length (+0x238/+0x240/+0x230) ignored | ⚪ 미판정 | - | 근거 있는 보류 (no Apple oracle, host test cannot show correctness)  |
+| OIR-5 | Tile render 0xa3 render-target array index | ⚪ 미판정 | - | 근거 있는 보류  |
+| OIR-6 | Surface shared between mappings of the same guest memory | ⚪ 미판정 | - | 결정 대기 / 원본 수정 누락 (Apple path)  |
+| OIR-7 | First visible pixel of a plane | ⚪ 미판정 | - | 부분 반영  |
+| OIR-8 | 960x540 logical screen at the start | ⚪ 미판정 | DISP-001 | 미해결 (진단 완료 일부)  |
+| OIR-9 | YCbCr sample zero (green) | ⚪ 미판정 | GPU-001 | 부분 반영  |
+| OIR-10 | Apple host surface-change hash sampled 8 of 64 bytes | ⚪ 미판정 | - | 정상 반영 (Apple), Android n/a  |
+| OIR-11 | Guest cursor image command | ⚪ 미판정 | - | 결정 대기 (adopt or not)  |
+| OIR-12 | Depth/stencil mip / array / plane | ⚪ 미판정 | - | 근거 있는 보류  |
+| OIR-13 | Depth bias slope non-zero | ⚪ 미판정 | - | 근거 있는 보류  |
+| OIR-14 | Odd firstInstance / divisor combinations | ⚪ 미판정 | - | 부분 반영  |
+| OIR-15 | Restore service not started -> warn and continue | ⚪ 미판정 | - | 결정 대기  |
+| OIR-16 | FP16 rounding Metal vs Vulkan | ⚪ 미판정 | - | 근거 있는 보류  |
+| OIR-17 | Guest display-event mask vs delivered events (P0 data) | ⚪ 미판정 | - | bit3) at +45.6 ms; display_events=OFF, ticks 0, +0x1014 read 6265 times, never n  |
+| OIR-18 | S23 test metallib = S26 real metallib | ⚪ 미판정 | - | 정상 (확인 완료)  |
+| OIR-19 | Guest plane number in the existing capture | ⚪ 미판정 | - | 근거 있는 보류 (row 2)  |
+| OIR-20 | tex_ref chain reading (C1) | ⚪ 미판정 | - | 진단 완료 (정정)  |
+| OIR-21 | VBL OFF/ON comparison on device | ⚪ 미판정 | BOOT-001 | not run on device  |
+| OIR-22 | Barrier consumer data consistency | ⚪ 미판정 | GPU-010 | order verified / data UNVERIFIED  |
+| OIR-23 | g7-pass-rtfields identifiers | ⚪ 미판정 | - | host verified / not in APK  |
+| OIR-24 | Ledger scanner coverage | ⚪ 미판정 | - | tool improved / classification pending  |
+| OIR-25 | Green L geometry | ⚪ 미판정 | GPU-001 | diagnosed (host)  |
+| OIR-26 | Second stage (fmt 53 R32Uint read as half) | ⚪ 미판정 | GPU-001 | open / not implemented  |
+| OIR-27 | New-run export (114334-293) | ⚪ 미판정 | - | missing input  |
+| OIR-28 | metal2vulkan A/B comparison (lagfx vs metal2vulkan vs Apple) | 🟣 부분해결 | VERIF-001 | not run / blocked on approval 정수 커널 독립 비교 완료 (검토 482bd8dc), 제품 전환은 보류 |
+| OIR-29 | T2 raw bits of the mapped 123 view | ⚪ 미판정 | - | R<<16  |
+| OIR-30 | General boundary extents (test-made) | ⚪ 미판정 | - | host verified (small) / matrix not run  |
+| OIR-31 | fmt 53 per-binding raw-half view | ⚪ 미판정 | GPU-001 | host verified / APK building / device not run  |
+| OIR-32 | air.read_texture_2d integer variant emitted as float fetch (fmt 53 consumer kernel) | 🟠 검증대기 | GPU-001 | open 구현·호스트 검증 완료, 기기 미검증 (검토 482bd8dc) |
+| OIR-33 | flaky assert tests/arm64-mapped-unit.c:1095 (hook 12 untracked fence) | 🔵 분석중 | TEST-001 | open 부하 조건 재현 완료 (검토 482bd8dc), 원인 판정 미완 |
+| OIR-34 | integer sampled textures: mixed float/int modules and integer sample_texture_2d | ⚪ 미판정 | GPU-001 | open  |
+| OIR-35 | VTMTSScaleAndOffset layout + pixel-level e2e for the integer consumer | ⚪ 미판정 | GPU-010 | not started  |
+| OIR-36 | 28+12+11 디스패치 가설(512 타일 분할 ↔ 초록 L 하단·우측 띠) | 🔵 분석중 | GPU-003 | 갱신(582): 누적 로그 5개 시점의 디스패치·그룹 수가 정수 해를 가짐(16그룹 16개·8그룹 28개)·총 5600그룹 일치 — 단 하나의  실제 캡처 분석 진행 (검토 482bd8dc) |

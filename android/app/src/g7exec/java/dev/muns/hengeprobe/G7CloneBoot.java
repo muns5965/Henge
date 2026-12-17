@@ -141,6 +141,8 @@ public final class G7CloneBoot {
     static boolean isGpuLostLine(String t) { return t.contains("hengevm: lagfx: GPU device LOST"); }
     static boolean periodicLine(String t) {
         return isGpuLostLine(t) || t.startsWith("wd: ") || t.startsWith("wd-cpu:") || t.startsWith("g7-jit") || t.startsWith("g7-mem") || t.startsWith("g7-diag") || t.startsWith("g7-lock") || t.startsWith("stats")
+                // INSTR-001 (core/idlediag.h): what each vCPU waits for in WFI, where it runs, guest vs host time; every 10 s, about 1.7 KB (0.17 KB/s)
+                || t.startsWith("g7-wfi:") || t.startsWith("g7-pc-hist:") || t.startsWith("g7-vtime:")
                 // display state for black-screen analysis (about 0.3 KB/s together): frame hash, display-policy transitions/summary, display/swap counters, command-gap summary
                 || t.startsWith("ui_runner_vm_clone BLACKWATCH") || t.startsWith("ui_runner_vm_clone FRAME-STAMP") || t.startsWith("hengevm: display-policy:") || t.startsWith("ui_runner_vm_clone status display-policy:") || t.startsWith("ui_runner_vm_clone final display-policy:")
                 || t.startsWith("g7-gpu-display:") || t.startsWith("g7-gap-final:") || t.startsWith("g7-gap: ")

@@ -72,6 +72,7 @@ struct HvPvgLite {
     int root_pending, iosfc_pending;
     uint64_t cursor_db, cursor_changed, cursor_no_page, cursor_hidden, cursor_calls;   /* log-only counters of the +0x1220 doorbell (hv_pvg_lite_cursor_stats) */
     uint32_t cursor_last_word, cursor_last_flag; int cursor_seen;
+    uint64_t cfb_changes, cfb_last_change_ns, cfb_last_log_ns, cfb_skipped, cfb_lines;   /* INSTR-001, log-only: when the guest's pointer feedback word (+0xe00) changed, see cursor_fb_note */
     HvPvgCursorListener cursor_fn; void *cursor_ctx;
     uint64_t display_pa;
     uint64_t ev_bit[4];   /* [g7-vbl, research/g7-hjit2] bits delivered into the page's +0x100 by this device: bit0/bit3 by the tick, bit1 by a swap, bit2 by the mode-change flag (counters only) */
@@ -1390,6 +1391,43 @@ void hv_pvg_lite_cursor_stats(HvPvgLite *p, HvPvgCursorStats *o) {
     o->last_y = w == 0xffffffffu ? -1 : (int)(w >> 16);
 }
 
+/* INSTR-001 (DIAGNOSTIC ONLY, log only, G7_DIAG_CURSORFB=0 turns it off, default ON): WHEN the guest applied a pointer position. The guest's own feedback word at display page +0xe00
+   (y << 16 | x, 0xffffffff = no pointer) is what hv_vm_pointer / the injector's closed loop read; a change of it seen at the +0x1220 doorbell is the moment the guest took a new position.
+   Clock: CLOCK_MONOTONIC. mono_ms is the common key (the runner's INJECT / INPUT-POS lines carry the same mono_ms); vbl_t is the "t=+" clock of the vbl-diag lines (zero = the first vbl-diag
+   note), printed as "none" when no vbl-diag line has been written yet. Lines are bounded: the first 16 changes, every change after >= 1000 ms without one (resume), a no-pointer <-> pointer
+   change, a jump of >= 400 px in one doorbell (reset / teleport), and otherwise one line per 5 s that says how many changes were skipped; at most 400 lines per device.
+     hengevm: pvg-lite: cursor-fb change #<n> why=<first|resume|visibility|jump|periodic> word=0x<hex> x=<n> y=<n> flag=<n> prev=0x<hex> since_prev_change_ms=<n> skipped=<n> mono_ms=<n> vbl_t=<+S.Xms|none> */
+static int cursor_fb_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("G7_DIAG_CURSORFB"); v = !(e && e[0] == '0' && !e[1]); } return v; }
+static void cursor_fb_note(HvPvgLite *p, uint32_t word, uint32_t prev, int flag, int first) {
+    if (!cursor_fb_on()) return;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    uint64_t pc = __atomic_fetch_add(&p->cfb_changes, 1, __ATOMIC_RELAXED) + 1;
+    uint64_t last = __atomic_exchange_n(&p->cfb_last_change_ns, now, __ATOMIC_RELAXED);
+    uint64_t since_ms = last && now > last ? (now - last) / 1000000ull : 0;
+    const char *why = NULL;
+    if (pc <= 16 || first) why = "first";
+    else if (since_ms >= 1000) why = "resume";
+    else if ((word == 0xffffffffu) != (prev == 0xffffffffu)) why = "visibility";
+    else if (word != 0xffffffffu && prev != 0xffffffffu) {
+        int dx = (int)(word & 0xffff) - (int)(prev & 0xffff), dy = (int)(word >> 16) - (int)(prev >> 16);
+        if (dx < 0) dx = -dx;
+        if (dy < 0) dy = -dy;
+        if (dx >= 400 || dy >= 400) why = "jump";
+    }
+    uint64_t lastlog = __atomic_load_n(&p->cfb_last_log_ns, __ATOMIC_RELAXED);
+    if (!why && now - lastlog >= 5000000000ull) why = "periodic";
+    if (!why || __atomic_load_n(&p->cfb_lines, __ATOMIC_RELAXED) >= 400) { __atomic_fetch_add(&p->cfb_skipped, 1, __ATOMIC_RELAXED); return; }
+    uint64_t skipped = __atomic_exchange_n(&p->cfb_skipped, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&p->cfb_last_log_ns, now, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&p->cfb_lines, 1, __ATOMIC_RELAXED);
+    uint64_t e = __atomic_load_n(&p->vbl.epoch_ns, __ATOMIC_RELAXED);
+    char vt[48];
+    if (e && now >= e) snprintf(vt, sizeof vt, "+%llu.%llums", (unsigned long long)((now - e) / 1000000ull), (unsigned long long)(((now - e) / 100000ull) % 10ull)); else snprintf(vt, sizeof vt, "none");
+    fprintf(stderr, "hengevm: pvg-lite: cursor-fb change #%llu why=%s word=0x%x x=%d y=%d flag=%d prev=0x%x since_prev_change_ms=%llu skipped=%llu mono_ms=%llu vbl_t=%s\n", (unsigned long long)pc, why, (unsigned)word,
+            word == 0xffffffffu ? -1 : (int)(word & 0xffff), word == 0xffffffffu ? -1 : (int)(word >> 16), flag, (unsigned)prev, (unsigned long long)since_ms, (unsigned long long)skipped, (unsigned long long)(now / 1000000ull), vt);
+}
+
 /* The +0x1220 doorbell, for every backend (including none) and for the library's window. Counts, reads the page words, calls the listener. */
 static void cursor_doorbell(HvPvgLite *p) {
     __atomic_fetch_add(&p->cursor_db, 1, __ATOMIC_RELAXED);
@@ -1400,6 +1438,10 @@ static void cursor_doorbell(HvPvgLite *p) {
     uint32_t word = rc ? (uint32_t)y << 16 | (uint32_t)x : 0xffffffffu;
     if (!__atomic_load_n(&p->cursor_seen, __ATOMIC_RELAXED) || word != __atomic_load_n(&p->cursor_last_word, __ATOMIC_RELAXED) || (uint32_t)flag != __atomic_load_n(&p->cursor_last_flag, __ATOMIC_RELAXED))
         __atomic_fetch_add(&p->cursor_changed, 1, __ATOMIC_RELAXED);
+    {   /* INSTR-001 log only: a change of the WORD (not of the flag byte) is "the guest applied a position" */
+        int seen0 = __atomic_load_n(&p->cursor_seen, __ATOMIC_RELAXED); uint32_t prev0 = __atomic_load_n(&p->cursor_last_word, __ATOMIC_RELAXED);
+        if (!seen0 || word != prev0) cursor_fb_note(p, word, seen0 ? prev0 : 0xffffffffu, flag, !seen0);
+    }
     __atomic_store_n(&p->cursor_last_word, word, __ATOMIC_RELAXED);
     __atomic_store_n(&p->cursor_last_flag, (uint32_t)flag, __ATOMIC_RELAXED);
     __atomic_store_n(&p->cursor_seen, 1, __ATOMIC_RELAXED);

@@ -19,6 +19,7 @@
 #include "sysreg.h"
 #include "translate.h"
 #include "waitdiag.h"
+#include "idlediag.h"   /* INSTR-001: WFI timer state and PC histogram, read-only diagnostics */
 
 void hv_flush_blocks(HvMachine *m) {
     /* Every other CPU is parked (stop_the_world): the one moment the TLB layout can change. */
@@ -616,9 +617,10 @@ static int wait_for_interrupt(HvCpu *cpu) {
     HvMachine *m = cpu->m;
     uint64_t deadline = m->tick ? m->tick(m, cpu) : 0;
     HvPerCpu *p = cpu->pc_state;
-    if (p->irq_line || p->fiq_line) return 0;
+    if (p->irq_line || p->fiq_line) { hv_idl_wfi_imm(cpu); return 0; }   /* diagnostic count only */
     if (!m->tick) return -1; /* nothing could ever wake us */
     uint64_t now = mach_absolute_time();
+    hv_idl_wfi_enter(cpu, deadline, now);   /* diagnostic only (core/idlediag.h): the guest's timer state at this WFI; reads, never writes the guest or the engine */
     uint64_t wait_ticks = deadline && deadline > now ? deadline - now : 240000; /* the counter runs at 24 MHz */
     if (wait_ticks > 240000) wait_ticks = 240000;
     uint64_t t0 = mach_absolute_time();
@@ -652,12 +654,14 @@ static int wait_for_interrupt(HvCpu *cpu) {
         struct timespec ts = {(time_t)(wait_ticks / 24000000), (long)(wait_ticks % 24000000) * 1000 / 24};
         pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
     }
+    int idl_woken = p->wake_pending;   /* diagnostic only: was it woken (flag set) or did the timed wait run out */
     p->wake_pending = 0;
     pthread_mutex_unlock(&p->wake_mu);
     unpark(cpu);
     hv_big_lock(m);
     m->stats.wfi++;
     uint64_t wfi_dt = mach_absolute_time() - t0;
+    hv_idl_wfi_exit(cpu, wfi_dt, wait_ticks, idl_woken, p->irq_line || p->fiq_line);   /* diagnostic only */
     m->stats.wfi_ticks += wfi_dt;
     HV_VPERF_ADD(p->perf.wfi_n, 1); HV_VPERF_ADD(p->perf.wfi_ticks, wfi_dt);   /* per-vCPU, exact: the clock reads are the ones already here */
     m->tick(m, cpu);
@@ -1250,6 +1254,7 @@ static int run_loop(HvCpu *cpu, int one) {
             /* only this CPU's thread writes its slot; hv_diag_blocks() reads it from another thread, hence the relaxed atomics (same count, same printing as before) */
             uint64_t n = __atomic_load_n(&g_cpudiag[cpu->index].pcdiag, __ATOMIC_RELAXED);
             __atomic_store_n(&g_cpudiag[cpu->index].pcdiag, n + 1, __ATOMIC_RELAXED);
+            hv_idl_pc_sample(cpu, n);   /* diagnostic only: one AND on the counter above; every 1024th dispatch the PC goes into a 16 MiB bucket (core/idlediag.h) */
             if ((n % 200000) == 0)
                 fprintf(stderr, "hengevm: cpu %u pc sample #%llu pc=%#llx el=%u x30=%#llx\n", cpu->index,
                         (unsigned long long)(n + 1), (unsigned long long)cpu->pc, (unsigned)cpu->el, (unsigned long long)cpu->x[30]); /* x30 is the raw link register, not necessarily the caller */

@@ -45,6 +45,9 @@ on:
       - tests/test_g7_lat.c
       - host/g7_lat.h
       - tools/g7-diag-test.sh
+      - tools/idlediag-test.sh
+      - tests/test_idlediag.c
+      - core/idlediag.h
       - tools/ui-runner-vm-clone-build.sh
       - tools/check-runner-vm-clone-safe.sh
       - tools/clone-dir-test.sh
@@ -102,6 +105,7 @@ jobs:
           tools/g7-hostcpu-test.sh
           tools/g7-lat-test.sh
           tools/g7-diag-test.sh
+          tools/idlediag-test.sh "$(mktemp -d)"
           tools/g7-tssdiag-test.sh
           tools/net-probe-test.sh build-netprobe-host
           tools/clone-dir-test.sh

@@ -62,6 +62,8 @@
 #include "runner_vm_core.h"
 #include "usb_host.h"
 #include "../core/waitdiag.h"
+#include "../core/sysreg.h"   /* hv_counter() */
+#include "../core/idlediag.h"   /* INSTR-001: WFI timer state, PC histogram, guest-vs-host time, common mono_ms key */
 #include "vm.h"
 
 extern uint64_t hv_net_tx_frames, hv_net_rx_frames;
@@ -176,6 +178,13 @@ static void inj_key_cancel(void *ctx) { (void)ctx; hv_vm_key_release_all(); }
 static uint64_t inj_reset_gen(void *ctx) { (void)ctx; return hv_vm_usb_reset_gen(); }
 static int g_overlay;   /* --pointer-overlay: paint the HOST's tracked pointer into the frame FILE copy (host/pointer_overlay.h). Host-drawn: it moves even if the guest ignores the mouse. */
 static unsigned long g_overlay_drawn, g_overlay_skipped;
+static uint64_t boot_ms(void);
+/* INSTR-001 (G7_DIAG_VMCLK=0 turns it off, default ON): the end of an INJECT / INJECT-CMD line. t_ms = ms since the runner's start (the zero of every t_ms in this runner's screen timeline); mono_ms = CLOCK_MONOTONIC ms,
+   the same clock and the same number as the mono_ms of the g7-wfi / g7-pc-hist / g7-vtime lines and of the pvg-lite 'cursor-fb change' lines, so an input line can be joined with when the guest took the pointer. */
+static void stamp_tail(void) {
+    if (hv_idl_vmclk_on) printf(" | t_ms=%llu mono_ms=%llu", (unsigned long long)boot_ms(), (unsigned long long)hv_idl_mono_ms());
+    printf("\n");
+}
 static void inj_log(void *ctx, const char *line) {
     (void)ctx;
     HvVmapple *b = hv_vm_board();
@@ -185,7 +194,8 @@ static void inj_log(void *ctx, const char *line) {
     int px = -1, py = -1, pk = hv_vm_pointer(&px, &py) == 0;
     printf("ui_runner_vm_clone INJECT: %s | kbd reports delivered-to-guest-buffer %llu pending %llu | mouse events delivered-to-guest-buffer %llu pending %llu dropped %llu short_writes %llu | guest pointer %s", line, kd, kp, md, mq, mx, ms, pk ? "" : "not reported");
     if (pk) printf("%d,%d", px, py);
-    printf(" | mouse buffers re-posted by the guest (recycled) %llu config_queries %llu | guest consumption by an application: unknown\n", b && b->mouse ? (unsigned long long)hv_virtio_input_recycled(b->mouse) : 0ULL, b && b->mouse ? (unsigned long long)b->mouse->config_queries : 0ULL);
+    printf(" | mouse buffers re-posted by the guest (recycled) %llu config_queries %llu | guest consumption by an application: unknown", b && b->mouse ? (unsigned long long)hv_virtio_input_recycled(b->mouse) : 0ULL, b && b->mouse ? (unsigned long long)b->mouse->config_queries : 0ULL);
+    stamp_tail();   /* INSTR-001: ' | t_ms=<ms since the runner start> mono_ms=<CLOCK_MONOTONIC ms>' and the newline */
     if (b && b->usb) { char st[1024]; hv_xhci_input_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }
     if (b && b->usb && hv_xhci_tablet_present(b->usb)) { char st[1024]; hv_xhci_tablet_status(b->usb, st, sizeof st); printf("ui_runner_vm_clone %s\n", st); }   /* guest_consumed=yes = its xHCI driver read the completion event after the first keyboard report */
     fflush(stdout);
@@ -790,6 +800,9 @@ int main(int argc, char **argv) {
     printf("ui_runner_vm_clone usb mode %ld (%s): usb_on_normal_boot=%d usb_probe_on_normal_boot=%d installer=%d\n", usb_mode, usb_mode == 0 ? "A none" : usb_mode == 1 ? "B port only" : usb_mode == 2 ? "C port+enumeration" : usb_mode == 3 ? "D port+enumeration+getenv(read-only)" : "E clone-001 only: getenv + fixed setenv auto-boot true + saveenv",
            cfg.usb_on_normal_boot, cfg.usb_probe_on_normal_boot, cfg.installer);
     printf("ui_runner_vm_clone env: %d HV_* variable(s) removed%s%s\n", scrubbed, scrubbed ? ": " : "", scrubbed ? names : "");
+    hv_idl_configure();   /* INSTR-001: G7_DIAG_WFI / G7_DIAG_PCHIST / G7_DIAG_VMCLK (not HV_* names, so the scrub above leaves them); each "0" = off, default ON. Before the machine starts. */
+    { const char *ce = getenv("G7_DIAG_CURSORFB"); printf("g7-diag-knobs: wfi=%d pchist=%d vmclk=%d cursorfb=%d (INSTR-001 read-only diagnostics; env G7_DIAG_WFI / G7_DIAG_PCHIST / G7_DIAG_VMCLK / G7_DIAG_CURSORFB, \"0\" = off; clock of every mono_ms = CLOCK_MONOTONIC) mono_ms=%llu\n",
+             hv_idl_wfi_on, hv_idl_pc_on, hv_idl_vmclk_on, !(ce && ce[0] == '0' && !ce[1]), (unsigned long long)hv_idl_mono_ms()); }
     fflush(stdout);
 
     printf("g7-process: runner_pid=%ld\n", (long)getpid());
@@ -951,7 +964,7 @@ int main(int argc, char **argv) {
                     if (ir == 0) hv_lat_input(&g_lat, now());
                     if (!g_input_line_done) { g_input_line_done = 1; input_path_line(); }
                     /* REJECTED = the device the command needs does not exist: nothing was queued or sent, no counter moved. "queued" = accepted by the injector only; it says nothing about the guest. */
-                    printf("ui_runner_vm_clone INJECT-CMD: '%s' -> %s%s%s\n", inl + 7, ir == 0 ? "queued (accepted by the injector; guest delivery is reported by the INJECT lines)" : ir == -2 ? "REJECTED" : "refused", im[0] || !g_inj_on ? ": " : "", g_inj_on ? im : "machine not running"); fflush(stdout);
+                    printf("ui_runner_vm_clone INJECT-CMD: '%s' -> %s%s%s", inl + 7, ir == 0 ? "queued (accepted by the injector; guest delivery is reported by the INJECT lines)" : ir == -2 ? "REJECTED" : "refused", im[0] || !g_inj_on ? ": " : "", g_inj_on ? im : "machine not running"); stamp_tail(); fflush(stdout);
                 }
                 else ignored++;
             } else if (ll + 1 < sizeof inl) inl[ll++] = c;
@@ -973,6 +986,12 @@ int main(int argc, char **argv) {
             if (nmem % 3 == 2) { static char mm[1400]; if (hv_g7m_maps_sample(mm, sizeof mm, (uint64_t)(t - tstart))) fputs(mm, stdout); }   /* read-only: where the process's memory sits, per mapping (guest RAM / JIT / shared / GPU), every 30 s */
             if (nmem == 0 || nmem % 10 == 9) { char pl[100]; hv_g7m_pss_line(pl, sizeof pl, (uint64_t)(t - tstart), hv_g7m_pss_kb()); fputs(pl, stdout); }
             char d1[900], d2[1800]; hv_g7d_sample_lines(&diag_prev, (uint64_t)(t - tstart), d1, sizeof d1, d2, sizeof d2); fputs(d1, stdout); fputs(d2, stdout);   /* read-only: vmstat, PSI, swaps, one line per thread */
+            {   /* INSTR-001, read-only (core/idlediag.h): what each guest vCPU is waiting for in WFI (g7-wfi), where it runs (g7-pc-hist), guest virtual time vs host time (g7-vtime); every line carries mono_ms */
+                static char il[HV_IDL_LINE_MAX]; int nc = hv_vm_machine()->ncpus; uint64_t ts_ = (uint64_t)(t - tstart), mn_ = hv_idl_mono_ns();
+                size_t iln = hv_idl_wfi_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);
+                iln = hv_idl_pc_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);
+                if (hv_idl_vmclk_on && hv_vm_machine()->cpus[0]) { iln = hv_idl_vtime_line(il, sizeof il, ts_, mn_, hv_counter(), hv_vm_machine()->cpus[0]->cntvoff); if (iln) fputs(il, stdout); }
+            }
             {   /* read-only wait-site timing (core/waitdiag.h): why a stalled boot stalled. wd: one line per wait site, wd-cpu: one per vCPU (last pc / exit reason / which wait it is in), gfx-ch: the gfx channels' ring pointers */
                 static char wd[6000], gl[3200];
                 size_t wl = hv_wd_report(wd, sizeof wd, (uint64_t)(t - tstart), hv_vm_machine()); if (wl) fputs(wd, stdout);

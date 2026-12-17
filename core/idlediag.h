@@ -152,6 +152,20 @@ static inline void hv_idl_wfi_exit(HvCpu *cpu, uint64_t dt, uint64_t wait, int w
     if (dt > HV_IDL_LD(s->sleep_max_ticks)) HV_IDL_ST(s->sleep_max_ticks, dt);
 }
 
+/* Writes `s` (one or more '\n'-ended lines) to f with " mono_ms=<CLOCK_MONOTONIC ms>" appended at the END of every line, so the existing prefix / field parsers of those lines are unaffected.
+   Off (G7_DIAG_VMCLK=0): the text is written unchanged. The ms is read once per call, so all lines of one call share it. */
+static inline void hv_idl_put_stamped(const char *s, FILE *f) {
+    if (!hv_idl_vmclk_on) { fputs(s, f); return; }
+    uint64_t ms = hv_idl_mono_ms();
+    while (*s) {
+        const char *e = strchr(s, '\n');
+        if (!e) { fputs(s, f); return; }
+        fwrite(s, 1, (size_t)(e - s), f);
+        fprintf(f, " mono_ms=%llu\n", (unsigned long long)ms);
+        s = e + 1;
+    }
+}
+
 /* ---- reader (the runner's main thread, every 10 s) ---- */
 #define HV_IDL_APPEND(...) do { if (len + 1 < cap) { int k_ = snprintf(out + len, cap - len, __VA_ARGS__); if (k_ > 0) len = len + (size_t)k_ < cap ? len + (size_t)k_ : cap - 1; } } while (0)
 

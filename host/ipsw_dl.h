@@ -62,6 +62,7 @@ typedef struct {
     unsigned max_total;            /* default 50: reconnects in ONE run, however much progress there was (0 = the default); the next run starts the count again */
     unsigned parallel;             /* default 1 = one stream (the old path). 2..16 = that many connections, each fetching its own Range segment; see below */
     uint64_t chunk_bytes;          /* default 32 MiB: size of one segment in the parallel path (at least 256 KiB) */
+    int recv_buffer;               /* 0 = the process default (off unless $HV_CURL_RECVBUF=1), 1 = receive read-ahead buffer on, -1 = off (curl_last.h: fewer poll()/recv() calls, same timeouts); for comparing runs */
     const volatile int *cancel;    /* optional */
     FILE *out;                     /* progress and log lines, prefixed "dl: " */
 } DlCfg;

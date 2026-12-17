@@ -848,9 +848,9 @@ static void emit_start(Dl *d) {
     const char *abi = "other";
 #endif
     char mode[40]; if (d->mode_name) snprintf(mode, sizeof mode, "%s", d->mode_name); else if (c->stop_after) snprintf(mode, sizeof mode, "stop_after:%llu", LLU(c->stop_after)); else snprintf(mode, sizeof mode, "full");
-    ev(d, "start", "v=1 ts_ms=%lld pid=%d build_id=%s abi=%s tls=mbedtls-%s url=%s size=%llu mode=%s parallel=%u connect_timeout_s=%ld max_retries=%u max_total=%u ctx=\"%s\"",
+    ev(d, "start", "v=1 ts_ms=%lld pid=%d build_id=%s abi=%s tls=mbedtls-%s url=%s size=%llu mode=%s parallel=%u connect_timeout_s=%ld max_retries=%u max_total=%u recv_buffer=%d ctx=\"%s\"",
        (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, (int)getpid(), bid, abi, MBEDTLS_VERSION_STRING, url, LLU(c->expect_size), mode, c->parallel ? c->parallel : 1,
-       c->connect_timeout_s, c->max_retries, c->max_total, ctx);
+       c->connect_timeout_s, c->max_retries, c->max_total, hv_curl_recv_buffer(), ctx);
 }
 /* the last line of a run (written whatever the outcome; if the process dies before it, the app notes that it is missing) */
 static void emit_end(Dl *d, int rc, const char *msg) {
@@ -876,6 +876,7 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
     if (msg && cap) msg[0] = 0;
     rc = init_paths(d, c, msg, cap);
     d->t_start = t_start; d->sha_state = "not_run"; pthread_mutex_init(&d->errmu, NULL);
+    if (c->recv_buffer) hv_curl_set_recv_buffer(c->recv_buffer > 0);   /* an explicit choice for this run; 0 leaves the process default */
     emit_start(d);
     if (rc) { fail_at(d, "args", "-", 0, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
     if ((rc = lock_dir(d, msg, cap))) { fail_at(d, "lock", "flock", errno, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
@@ -1053,6 +1054,15 @@ int ipsw_dl_delete_partial(const DlCfg *c, char *msg, size_t cap) {
    is checked before and after, and only a file with the expected size AND SHA-256 is renamed to its final name (atomic: an existing NAME is either still the old file or already the new
    one; the new one is by then verified, so a good file is only ever replaced by an equally good one). Everything else - open failure, wrong size, short or long source, read or write
    error (no space), SHA-256 mismatch, cancel - removes NAME.import and changes nothing else: not the final file, not NAME.part, not NAME.meta. Takes the same lock as the downloader. */
+#ifdef HV_DL_ALLOW_HTTP_TEST
+/* tests only: HV_DL_TEST_IMPORT_PAUSE_AT=after_read|before_rename with HV_DL_TEST_IMPORT_PAUSE_MS holds the import for that long at one of the two points where a cancel is hardest to place, and says so, so a test can send SIGTERM exactly there */
+static void import_pause(Dl *d, const char *where) {
+    const char *e = getenv("HV_DL_TEST_IMPORT_PAUSE_MS"), *at = getenv("HV_DL_TEST_IMPORT_PAUSE_AT"); long ms = e ? atol(e) : 0;
+    if (ms <= 0 || !at || strcmp(at, where)) return;
+    lg(d, "IMPORT-PAUSE %s", where);
+    while (ms > 0 && !(d->c->cancel && *d->c->cancel)) { usleep(10000); ms -= 10; }
+}
+#endif
 int ipsw_dl_import(const DlCfg *c, const char *src_path, int src_fd, char *msg, size_t cap) {
     Dl dl, *d = &dl; int rc = DL_INTERRUPTED;
     long long t_start = now_ns();
@@ -1094,7 +1104,22 @@ int ipsw_dl_import(const DlCfg *c, const char *src_path, int src_fd, char *msg, 
             setmsg(msg, cap, "not enough free space for a copy: %llu MiB needed (the whole file plus a reserve), %llu MiB free; nothing was changed", LLU(need >> 20), LLU(avail >> 20)); rc = DL_REFUSED; goto out;
         }
     }
-    tfd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);   /* a NAME.import left by a crashed import is ours: the lock is held, nothing else uses it */
+    {   /* NAME.import is ours, but it is only a name: whatever sits there (a leftover of a crash, a symbolic link, a hard link of something that matters) is never written through or truncated.
+           If it is, or points at, the source, the installed file or the partial download, the import is refused and nothing is touched; otherwise the NAME is removed (unlink never changes
+           what a link points at or the other names of a hard-linked file) and a fresh file is created with O_EXCL | O_NOFOLLOW. */
+        struct stat ls, ts; int has_l = lstat(tmp, &ls) == 0, has_t = stat(tmp, &ts) == 0;
+        struct stat ps; int has_p = stat(d->part, &ps) == 0;
+        for (int k = 0; k < 2; k++) {
+            const struct stat *x = k == 0 ? (has_l ? &ls : NULL) : (has_t ? &ts : NULL);
+            if (!x) continue;
+            if ((x->st_dev == sst.st_dev && x->st_ino == sst.st_ino) || (final_existed && x->st_dev == fst.st_dev && x->st_ino == fst.st_ino) || (has_p && x->st_dev == ps.st_dev && x->st_ino == ps.st_ino)) {
+                fail_at(d, "import_open", "-", 0, 0, "the temporary name is the source, the installed file or the partial download");
+                setmsg(msg, cap, "the temporary file name %s.import is (a link to) the source, the installed file or the partial download: refusing, nothing was touched", c->name); rc = DL_REFUSED; goto out;
+            }
+        }
+        if (has_l && unlink(tmp) != 0) { fail_at(d, "disk_write", "unlink_import", errno, 0, "cannot remove the old temporary name"); setmsg(msg, cap, "cannot remove the old temporary file (%s)", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
+    }
+    tfd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (tfd < 0) { fail_at(d, "disk_write", "create_import", errno, 0, "cannot create the temporary copy"); setmsg(msg, cap, "cannot create the temporary copy (%s)", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
     tmp_made = 1;
     buf = malloc(1u << 20);
@@ -1130,6 +1155,10 @@ int ipsw_dl_import(const DlCfg *c, const char *src_path, int src_fd, char *msg, 
     }
     { ssize_t x; do x = read(sfd, buf, 1); while (x < 0 && errno == EINTR);   /* more after the expected end: not the file we want */
       if (x > 0) { fail_at(d, "import_size", "-", 0, 0, "the source is longer than %llu bytes", LLU(c->expect_size)); setmsg(msg, cap, "the source file is longer than the expected %llu bytes (it changed while it was copied?); nothing was installed", LLU(c->expect_size)); rc = DL_REFUSED; goto out; } }
+#ifdef HV_DL_ALLOW_HTTP_TEST
+    import_pause(d, "after_read");
+#endif
+    if (c->cancel && *c->cancel) { fail_at(d, "cancel", "-", 0, 0, "stopped on request"); setmsg(msg, cap, "stopped on request after the last byte was read; the temporary copy was removed, nothing else was changed"); rc = DL_CANCELLED; goto out; }
     if (fsync(tfd) != 0) { fail_at(d, "disk_write", "fsync_import", errno, 0, "fsync of the copy failed"); setmsg(msg, cap, "fsync of the copy failed (%s); nothing was installed", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
     {
         unsigned char dg[32]; char hex[65];
@@ -1144,6 +1173,12 @@ int ipsw_dl_import(const DlCfg *c, const char *src_path, int src_fd, char *msg, 
     }
     if (close(tfd) != 0) { tfd = -1; fail_at(d, "disk_write", "close_import", errno, 0, "close of the copy failed"); setmsg(msg, cap, "closing the copy failed (%s); nothing was installed", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
     tfd = -1;
+#ifdef HV_DL_ALLOW_HTTP_TEST
+    import_pause(d, "before_rename");
+#endif
+    if (c->cancel && *c->cancel) { fail_at(d, "cancel", "-", 0, 0, "stopped on request"); setmsg(msg, cap, "stopped on request just before the install; the verified copy was removed, nothing else was changed"); rc = DL_CANCELLED; goto out; }
+    { struct stat a2, b2; if (lstat(tmp, &a2) != 0 || !S_ISREG(a2.st_mode) || a2.st_nlink != 1 || stat(tmp, &b2) != 0 || b2.st_size != (off_t)c->expect_size) {
+        fail_at(d, "disk_write", "check_import", 0, 0, "the temporary copy changed before the install"); setmsg(msg, cap, "the temporary copy was replaced or linked while it was written; nothing was installed"); rc = DL_INTERRUPTED; goto out; } }
     if (rename(tmp, d->fin) != 0) { fail_at(d, "disk_write", "rename_final", errno, 0, "cannot move the verified copy to its final name"); setmsg(msg, cap, "cannot move the verified copy to its final name (%s); the existing file, if any, was not touched", strerror(errno)); rc = DL_INTERRUPTED; goto out; }
     tmp_made = 0;
     fsync_dir(c->dir);

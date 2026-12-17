@@ -424,6 +424,12 @@ try: o, _ = p.communicate(timeout=10)
 except subprocess.TimeoutExpired: p.kill(); o = b"TIMEOUT"
 check("  the running one still stops cleanly on SIGTERM (exit 8) and afterwards the status says lock=free", p.returncode == 8 and "lock=free" in status_line(d), (p.returncode, o[-200:]))
 
+# ---- 12b. the receive-buffer comparison switch (host loopback; default identical) ----
+for rb, want in ((None, "recv_buffer=0"), ("1", "recv_buffer=1"), ("0", "recv_buffer=0")):
+    d = fresh("t12b" + str(rb)); M.clear()
+    out, rc, _ = run(args(d, "--stop-after", str(N // 2), extra_args=(["--recv-buffer", rb] if rb else [])))
+    pb = read(P(d, ".part"))[:1 << 20] if os.path.exists(P(d, ".part")) else b""
+    check(f"--recv-buffer {rb}: start line says {want}, planned pause (exit 7), partial bytes equal the source", want in out and rc == 7 and len(pb) == 1 << 20 and pb == DATA[:1 << 20], (rc, out[-300:]))
 # ---- 13. the shipped build ----
 d = fresh("t13"); n = len(REQS)
 out, rc, _ = run(["--dir", d], t=shipped)
@@ -436,6 +442,10 @@ out, rc, _ = run(["--dir", d, "--parallel", "3"], t=shipped)
 check("shipped build: --parallel takes 1, 2, 4 or 8 only", rc == 2 and "must be 1, 2, 4 or 8" in out, (rc, out))
 out, rc, _ = run(["--dir", d, "--parallel", "4"], t=shipped)
 check("shipped build: --parallel 4 is accepted as an option (then 'nothing to do' without --full)", rc == 2 and "nothing to do" in out, (rc, out))
+out, rc, _ = run(["--dir", d, "--parallel", "2", "--recv-buffer", "2"], t=shipped)
+check("shipped build: --recv-buffer takes 0 or 1 only", rc == 2 and "--recv-buffer" in out, (rc, out))
+out, rc, _ = run(["--dir", d, "--recv-buffer", "1"], t=shipped)
+check("shipped build: --recv-buffer 1 is accepted as an option (then 'nothing to do' without --full)", rc == 2 and "nothing to do" in out, (rc, out))
 out, rc, _ = run(["--dir", d, "--stop-after", "1000", "--chunk-size", "1000"], t=shipped)
 check("shipped build has no --chunk-size (the segment size is fixed)", rc == 2 and "unknown argument" in out, (rc, out))
 out, rc, _ = run(["--dir", d, "--stop-after", "1000", "--retries", "9"], t=shipped)

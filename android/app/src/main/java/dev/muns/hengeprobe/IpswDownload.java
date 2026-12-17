@@ -32,6 +32,9 @@ final class IpswDownload {
 
     void setParallel(int n) { parallel = (n == 2 || n == 4 || n == 8) ? n : 1; }
 
+    private int recvBuffer = 0;   // 0 = the program's default (off), 1 = receive read-ahead buffer on (--recv-buffer 1), for comparing runs
+    void setRecvBuffer(boolean on) { recvBuffer = on ? 1 : 0; }
+
     private File logDir;       // where the per-run error log goes (the app's files directory); null = no log
     private String logCtx = "";   // one line about this device and build, given by the app; also handed to the program (HENGE_IPSW_CTX) for its start line
     /** Turns the per-run error log on for run(): one g7_ipsw_dl_<stamp>.txt in dir per run (IpswRunLog). ctx: model, SoC, SDK, ABI, build; no secrets. */
@@ -51,6 +54,7 @@ final class IpswDownload {
         else {
             cmd.add("--full");   // to the end; the program then checks the SHA-256 and installs the file only if it matches
             cmd.add("--parallel"); cmd.add(Integer.toString(parallel));
+            if (recvBuffer == 1) { cmd.add("--recv-buffer"); cmd.add("1"); }
         }
         return exec(cmd, l, true);
     }

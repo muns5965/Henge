@@ -47,6 +47,17 @@ public final class IpswImportTest {
         long t0 = System.currentTimeMillis(); r = dl3.importFrom("/x/y.ipsw", null); long ms = System.currentTimeMillis() - t0;
         check((r.code == 5 || r.code == 8) && ms < 10000, "cancel() ends an import quickly (code " + r.code + ", " + ms + " ms)");
 
+        // the download path: no --recv-buffer by default (as before), "--recv-buffer 1" only when asked
+        File args2 = new File(d, "args2.txt");
+        File rs = script(d, "rs.sh", "printf '%s\\n' \"$@\" > '" + args2.getPath() + "'\necho \"dl: RESULT 0 ok\"\n");
+        dl = new IpswDownload(rs, work); dl.run(0, null);
+        check(!Files.readAllLines(args2.toPath()).contains("--recv-buffer"), "run(): no --recv-buffer unless it was asked for (default as before)");
+        dl = new IpswDownload(rs, work); dl.setRecvBuffer(true); dl.run(0, null);
+        List<String> a2 = Files.readAllLines(args2.toPath()); int ix = a2.indexOf("--recv-buffer");
+        check(ix >= 0 && a2.get(ix + 1).equals("1") && a2.contains("--full"), "run(): setRecvBuffer(true) adds --recv-buffer 1");
+        dl = new IpswDownload(rs, work); dl.setRecvBuffer(true); dl.run(1000, null);
+        check(!Files.readAllLines(args2.toPath()).contains("--recv-buffer"), "a --stop-after run does not carry it");
+
         System.out.println(fails == 0 ? "ALL PASS (" + passes + ")" : "FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);
     }

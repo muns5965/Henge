@@ -6,6 +6,7 @@ arrive mid-copy); SHIPPED_TOOL is the build without any test switch (compiled-in
 import hashlib, os, random, shutil, signal, stat, subprocess, sys, time, fcntl
 
 tool, shipped, work = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
+shutil.rmtree(work, ignore_errors=True); os.makedirs(work)
 fails = []
 def check(name, ok, info=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else "  " + str(info)[:900])); sys.stdout.flush()
@@ -144,6 +145,46 @@ if os.geteuid() != 0:
     os.chmod(src, 0); d = fresh("noperm"); rc, out, res = run(["--import-from", src], d); check("   an unreadable source: refused with the reason", rc == 2 and "cannot open the source" in res and no_temp(d), (rc, res))
 else:
     print("SKIP unreadable-source case (running as root, permissions do not apply)")
+
+# 8b. NAME.import that is a symbolic link or a hard link: never written through or truncated
+victim_data = rnd.randbytes(50000)
+d = fresh("symlink"); victim = os.path.join(work, "victim.bin"); put(victim, victim_data); b = snap(victim); src = os.path.join(work, "src.bin"); put(src, GOOD)
+os.symlink(victim, os.path.join(d, NAME + ".import"))
+rc, out, res = run(["--import-from", src], d)
+check("8b. NAME.import is a symlink to some file: the file is not written or truncated, the import still succeeds with a regular file", rc == 0 and snap(victim) == b and open(os.path.join(d, NAME), "rb").read() == GOOD and no_temp(d), (rc, res))
+d = fresh("dangling"); os.symlink(os.path.join(work, "nowhere.bin"), os.path.join(d, NAME + ".import"))
+rc, out, res = run(["--import-from", src], d)
+check("   a dangling symlink there is replaced, nothing is created at its target", rc == 0 and not os.path.exists(os.path.join(work, "nowhere.bin")) and no_temp(d), (rc, res))
+d = fresh("hardlink"); os.link(victim, os.path.join(d, NAME + ".import"))
+rc, out, res = run(["--import-from", src], d)
+check("   NAME.import hard-linked to another file: that file keeps its bytes and inode", rc == 0 and snap(victim) == b and open(os.path.join(d, NAME), "rb").read() == GOOD and no_temp(d), (rc, res))
+d = fresh("symsrc"); put(os.path.join(work, "s2.bin"), GOOD); s2 = snap(os.path.join(work, "s2.bin")); os.symlink(os.path.join(work, "s2.bin"), os.path.join(d, NAME + ".import"))
+rc, out, res = run(["--import-from", os.path.join(work, "s2.bin")], d)
+check("   NAME.import is a link to the SOURCE: refused (exit 2), the source is untouched", rc == 2 and snap(os.path.join(work, "s2.bin")) == s2 and "refusing" in res, (rc, res))
+d = fresh("hlfinal"); fin = os.path.join(d, NAME); put(fin, GOOD); os.link(fin, os.path.join(d, NAME + ".import")); before = snap(fin)
+rc, out, res = run(["--import-from", src], d)
+check("   NAME.import hard-linked to the installed file: refused (exit 2), the installed file keeps bytes, inode and mtime", rc == 2 and snap(fin) == before, (rc, res))
+d = fresh("hlpart"); part = os.path.join(d, NAME + ".part"); put(part, b"z" * 4000); os.symlink(part, os.path.join(d, NAME + ".import")); bp = snap(part)
+rc, out, res = run(["--import-from", src], d)
+check("   NAME.import is a link to the partial download: refused, .part untouched", rc == 2 and snap(part) == bp, (rc, res))
+
+# 8c. SIGTERM exactly after the last read and just before the rename (test pause points)
+for where in ("after_read", "before_rename"):
+    d = fresh("cx_" + where); fin = os.path.join(d, NAME); put(fin, OLD); part = os.path.join(d, NAME + ".part"); meta = os.path.join(d, NAME + ".meta"); put(part, b"p" * 3000); put(meta, b"HENGE-DL 1\nx\n")
+    b1, b2, b3 = snap(fin), snap(part), snap(meta)
+    e = dict(os.environ); e["HV_DL_TEST_IMPORT_PAUSE_MS"] = "20000"; e["HV_DL_TEST_IMPORT_PAUSE_AT"] = where
+    p = subprocess.Popen([tool, "--dir", d, "--url", "http://127.0.0.1:9/never", "--size", str(N), "--sha256", SHA, "--name", NAME, "--reserve", "1000", "--import-from", src], stdout=subprocess.PIPE, env=e)
+    seen = b""; t0 = time.time()
+    while time.time() - t0 < 20 and (f"IMPORT-PAUSE {where}").encode() not in seen:
+        l = p.stdout.readline()
+        if not l: break
+        seen += l
+    paused = (f"IMPORT-PAUSE {where}").encode() in seen
+    p.send_signal(signal.SIGTERM)
+    try: rest = p.communicate(timeout=20)[0]
+    except subprocess.TimeoutExpired: p.kill(); rest = b"TIMEOUT"
+    out = (seen + rest).decode(errors="replace")
+    check(f"8c. SIGTERM at {where}: exit 8, temporary copy gone, existing file, .part and .meta untouched (old file NOT replaced although the copy was good)", paused and p.returncode == 8 and no_temp(d) and snap(fin) == b1 and snap(part) == b2 and snap(meta) == b3 and "stopped on request" in out, (paused, p.returncode, files(d), out[-300:]))
 
 # 14. the shipped build: only the compiled-in IPSW can be installed; anything else is refused without a byte being copied
 d = fresh("shipped"); src = os.path.join(work, "src.bin")

@@ -70,6 +70,18 @@ int main(void) {
         char sm[60]; hv_g7d_top_line(tp, 8, 5, "0", sm, sizeof sm);
         CHECK(memchr(sm, 0, sizeof sm) && sm[strlen(sm) - 1] == '\n', "a small buffer is cut and still ends in a newline");
         hv_g7d_top_line(tp, 0, 5, "?", l3, sizeof l3); CHECK(!strcmp(l3, "g7-diag-top: t=5s delayacct=? top=0/0\n"), "no threads: an empty list, not a crash: %s", l3);
+        /* INSTR-001: every hv-vcpu* thread is listed whatever its rank, after the top six of the other threads; a 0 wait is "n/a" when delay accounting is off or unprovable */
+        snprintf(tp[7].comm, sizeof tp[7].comm, "hv-vcpu0"); snprintf(tp[0].comm, sizeof tp[0].comm, "hv-vcpu1");   /* quiet threads that would not make the top six */
+        tp[7].tid = 107; tp[0].tid = 100; tp[7].blkio_ms = 0; tp[0].blkio_ms = 0;
+        hv_g7d_top_line(tp, 8, 30, "1", l3, sizeof l3);
+        const char *vc = strstr(l3, " || vcpu=2 ");
+        CHECK(!strncmp(l3, "g7-diag-top: t=30s delayacct=1 top=6/8 ", 39) && vc && strstr(vc, "100:hv-vcpu1 maj=1000(+0) ut_ms=10(+0) st_ms=5(+0) blkio_ms=0(+0)") && strstr(vc, "| 107:hv-vcpu0 maj=1000") && !strstr(l3, "top=6/8 100:"),
+              "both vCPU threads are listed after the top six: %s", l3);
+        CHECK(!strstr(l3, "top=6/8 100:") && strchr(l3, '\n') == l3 + strlen(l3) - 1 && (size_t)(vc - l3) < strlen(l3), "the vCPU threads are not counted in the top six");
+        hv_g7d_top_line(tp, 8, 30, "0", l3, sizeof l3);
+        CHECK(strstr(l3, "107:hv-vcpu0 maj=1000(+0) ut_ms=10(+0) st_ms=5(+0) blkio_ms=n/a(delayacct=0)") && !strstr(l3, "blkio_ms=0(+0)"), "delayacct=0: the wait is n/a, never 0: %s", l3);
+        hv_g7d_top_line(tp, 8, 30, "?", l3, sizeof l3);
+        CHECK(strstr(l3, "107:hv-vcpu0 maj=1000(+0) ut_ms=10(+0) st_ms=5(+0) blkio_ms=n/a(delayacct=?,zero)") && strstr(l3, "106:t6 maj=1100(+100) ut_ms=10(+0) st_ms=5(+0) blkio_ms=90(+90)"), "delayacct=?: a zero counter is n/a(?,zero), a nonzero or other value is shown: %s", l3);
         /* live: the third line of the real sampler */
         HvG7DPrev lp; hv_g7d_prev_init(&lp); char a1[1024], a2[4096], a3[2048];
         hv_g7d_sample_all(&lp, 10, a1, sizeof a1, a2, sizeof a2, a3, sizeof a3);

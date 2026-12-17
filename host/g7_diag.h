@@ -4,7 +4,7 @@
    Why it exists: the 900 s boot log could not tell a slow engine from a guest that is waiting. This adds what that log lacked, from procfs only:
      g7-diag: t=<s>s vm pswpin=<n>(+<d>) pswpout=<n>(+<d>) pgmajfault=<n>(+<d>) psi_some_avg10=<x> psi_some_us=<n>(+<d>) psi_full_avg10=<x> psi_full_us=<n>(+<d>) swaps=<dev>:<used>/<size>MiB,...
      g7-diag-thr: t=<s>s <tid>:<name> cpu_ms=<n>(+<d>) maj=<n>(+<d>) min=<n>(+<d>) | ...
-     g7-diag-top: t=<s>s delayacct=<0|1|?> top=<k>/<threads> <tid>:<name> maj=<n>(+<d>) ut_ms=<n>(+<d>) st_ms=<n>(+<d>) blkio_ms=<n>(+<d>) | ...   (INSTR-002 / P4)
+     g7-diag-top: t=<s>s delayacct=<0|1|?> top=<k>/<threads> <tid>:<name> maj=<n>(+<d>) ut_ms=<n>(+<d>) st_ms=<n>(+<d>) blkio_ms=<n>(+<d>|n/a(delayacct=0)|n/a(delayacct=?,zero)|?) | ... || vcpu=<m> <same fields for EVERY hv-vcpu* thread>   (INSTR-002 / P4; vCPU part INSTR-001)
    g7-diag-top is the same threads on the same 10 s tick, the six with the most major faults in this window (ties: more block-I/O wait, then more CPU), with user and system CPU apart and
    delayacct_blkio_ticks (field 42 of /proc/<pid>/task/<tid>/stat: the time the thread waited for block I/O, in clock ticks, shown in ms), so the wait of a vCPU thread for a swapped-in or
    file page can be put on the same time axis as its major faults. blkio_ms is "?" when the kernel line has no field 42. A kernel with task delay accounting built in but switched off
@@ -175,10 +175,21 @@ static inline int hv_g7d_top_before(const HvG7DTop *a, const HvG7DTop *b) {
     uint64_t bc = b->ut_ms + b->st_ms - (b->put != HV_G7D_UNKNOWN && b->pst != HV_G7D_UNKNOWN && b->ut_ms + b->st_ms >= b->put + b->pst ? b->put + b->pst : 0);
     return ac > bc;
 }
-/* The g7-diag-top line from the threads read in one pass (n entries); fills l3 (ends in '\n'). */
+/* One thread's block-I/O wait as printed: the value with its delta, or an explicit "n/a(...)" when 0 would be misread as "no wait": task delay accounting switched off (delayacct=0), or
+   not provable (delayacct=? and the thread's counter is 0). An unreadable field stays "?". */
+static inline void hv_g7d_blk_text(char *o, size_t c, const HvG7DTop *t, const char *delayacct) {
+    if (t->blkio_ms == HV_G7D_UNKNOWN) { snprintf(o, c, "?"); return; }
+    if (delayacct[0] == '0') { snprintf(o, c, "n/a(delayacct=0)"); return; }
+    if (delayacct[0] != '1' && t->blkio_ms == 0) { snprintf(o, c, "n/a(delayacct=?,zero)"); return; }
+    hv_g7d_delta(o, c, t->blkio_ms, t->pblk);
+}
+static inline int hv_g7d_is_vcpu(const HvG7DTop *t) { return !strncmp(t->comm, "hv-vcpu", 7); }
+/* The g7-diag-top line from the threads read in one pass (n entries); fills l3 (ends in '\n'). The six non-vCPU threads with the most major faults come first (as before); then, whatever their rank,
+   EVERY vCPU thread (name hv-vcpu*) with the same fields after " || vcpu=<count>" (only when the list is not empty). */
 static inline void hv_g7d_top_line(const HvG7DTop *th, int n, uint64_t t_s, const char *delayacct, char *l3, size_t c3) {
-    int idx[HV_G7D_TOPN], k = 0;
+    int idx[HV_G7D_TOPN], k = 0, nv = 0;
     for (int i = 0; i < n; i++) {   /* insertion into a list of at most HV_G7D_TOPN */
+        if (hv_g7d_is_vcpu(&th[i])) { nv++; continue; }
         int at = k;
         while (at > 0 && hv_g7d_top_before(&th[i], &th[idx[at - 1]])) at--;
         if (at >= HV_G7D_TOPN) continue;
@@ -187,10 +198,18 @@ static inline void hv_g7d_top_line(const HvG7DTop *th, int n, uint64_t t_s, cons
         idx[at] = i; if (k < HV_G7D_TOPN) k++;
     }
     size_t off = (size_t)snprintf(l3, c3, "g7-diag-top: t=%llus delayacct=%s top=%d/%d", (unsigned long long)t_s, delayacct, k, n);
-    for (int j = 0; j < k && off < c3; j++) {
-        const HvG7DTop *t = &th[idx[j]]; char a[48], b[48], c[48], d[48];
-        hv_g7d_delta(a, sizeof a, t->maj, t->pmaj); hv_g7d_delta(b, sizeof b, t->ut_ms, t->put); hv_g7d_delta(c, sizeof c, t->st_ms, t->pst); hv_g7d_delta(d, sizeof d, t->blkio_ms, t->pblk);
-        off += (size_t)snprintf(l3 + off, c3 - off, " %s%llu:%s maj=%s ut_ms=%s st_ms=%s blkio_ms=%s", j ? "| " : "", (unsigned long long)t->tid, t->comm, a, b, c, d);
+    for (int pass = 0; pass < 2; pass++) {
+        int cnt = pass ? nv : k;
+        if (pass && !nv) break;
+        if (pass && off < c3) off += (size_t)snprintf(l3 + off, c3 - off, " || vcpu=%d", nv);
+        for (int j = 0, seen = 0; (pass ? j < n : j < cnt) && off < c3; j++) {
+            const HvG7DTop *t = pass ? &th[j] : &th[idx[j]];
+            if (pass && !hv_g7d_is_vcpu(t)) continue;
+            char a[48], b[48], c[48], d[48];
+            hv_g7d_delta(a, sizeof a, t->maj, t->pmaj); hv_g7d_delta(b, sizeof b, t->ut_ms, t->put); hv_g7d_delta(c, sizeof c, t->st_ms, t->pst); hv_g7d_blk_text(d, sizeof d, t, delayacct);
+            off += (size_t)snprintf(l3 + off, c3 - off, " %s%llu:%s maj=%s ut_ms=%s st_ms=%s blkio_ms=%s", seen ? "| " : "", (unsigned long long)t->tid, t->comm, a, b, c, d);
+            seen++;
+        }
     }
     if (off + 2 > c3) { if (c3 >= 2) { l3[c3 - 2] = '\n'; l3[c3 - 1] = 0; } } else { l3[off] = '\n'; l3[off + 1] = 0; }
 }

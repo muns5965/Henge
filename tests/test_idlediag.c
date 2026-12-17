@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "../core/idlediag.h"
 
 static int g_fail;
@@ -87,6 +88,11 @@ int main(void) {
     vn = hv_idl_vtime_line(vl, sizeof vl, 30, 21000000000ull, 100000000ull + 240000000ull + 120000000ull, 1000000ull);   /* 10 s host, 5 s guest */
     CHECK(strstr(vl, "ratio=0.500000"), "a counter that advanced half as fast shows 0.5: %.160s", vl);
 
+    /* the mono_ms stamp is appended at the END of every line (prefix parsers unaffected) and only when G7_DIAG_VMCLK is on */
+    {   char fn[64]; snprintf(fn, sizeof fn, "/tmp/test_idlediag_%d.txt", (int)getpid());
+        FILE *f = fopen(fn, "w"); hv_idl_vmclk_on = 1; hv_idl_put_stamped("g7-mem: t=1s rss=1MiB\ng7-mem-map: t=1s #1 size=1MiB\n", f); hv_idl_vmclk_on = 0; hv_idl_put_stamped("g7-mem: t=2s\n", f); fclose(f);
+        char b[512] = {0}; f = fopen(fn, "r"); size_t g = f ? fread(b, 1, sizeof b - 1, f) : 0; if (f) fclose(f); unlink(fn); (void)g;
+        CHECK(!strncmp(b, "g7-mem: t=1s rss=1MiB mono_ms=", 30) && strstr(b, "\ng7-mem-map: t=1s #1 size=1MiB mono_ms=") && strstr(b, "\ng7-mem: t=2s\n") && lines(b) == 3, "mono_ms appended at the end of each line, none when off: %s", b); }
     printf(g_fail ? "IDLEDIAG FAIL %d\n" : "IDLEDIAG OK\n", g_fail);
     free(c0); free(c1);
     return g_fail != 0;

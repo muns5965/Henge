@@ -34,6 +34,8 @@ typedef struct {
     int poll_calls;         /* poll() system calls on this thread during the request (connect, send and receive waits) */
     int bio_calls;          /* times the TLS/plain layer asked for bytes (bio_recv calls); recv_calls/bio_calls shows what the read-ahead saved */
     int recv_buffer;        /* 1 when the read-ahead buffer was on for this request */
+    int conn_reused;        /* 1 when the request went out on a kept-alive connection of an earlier request (no lookup, connect or handshake: conns, tls_ms_sum stay 0) */
+    int reuse_fail;         /* times a reused connection was found dead before any response byte and the request was repeated on a new connection */
     char tls_version[12];   /* of the last completed handshake, e.g. "TLSv1.3"; empty = none or plain http */
     char tls_cipher[56];    /* e.g. "TLS1-3-AES-256-GCM-SHA384" (mbedtls name) */
 } HvCurlLast;
@@ -45,6 +47,14 @@ void hv_curl_last(HvCurlLast *out);
    for the process when this function was never called. Applies to connections opened after the call. */
 void hv_curl_set_recv_buffer(int on);
 int hv_curl_recv_buffer(void);
+/* Connection reuse (DL-001). 1 = send "Connection: keep-alive" on GET requests and keep the TLS connection idle after a complete, length-delimited HTTP/1.1 response so the same
+   thread's next request to the same scheme/host/port skips lookup, connect and handshake. At most one idle connection per thread, dropped after 30 s idle, on any error, timeout,
+   cancel, redirect, server "Connection: close", extra bytes, or a different host. A reused connection that was already dead before any response byte is replaced once.
+   Default OFF (every request is "Connection: close"); $HV_CURL_KEEPALIVE=1 turns it on when this was never called. hv_curl_pool_close() closes this thread's idle connection
+   (also done when the thread exits). */
+void hv_curl_set_keepalive(int on);
+int hv_curl_keepalive(void);
+void hv_curl_pool_close(void);
 /* Thread-local cap on the DECODED response body (after chunked framing is removed; this client does no content decompression). 0 = none (the default). Header
    bytes have their own fixed cap. An over-long body ends the request with CURLE_FILESIZE_EXCEEDED before the bytes reach the write callback. */
 /* Returns the cap that was set before (0 = none), so a caller can put it back. */

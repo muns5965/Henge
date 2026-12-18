@@ -13,7 +13,7 @@
      one certificate (third_party/apple_ca, SHA-256 checked at build and again at run time) is added to the system store for connections to exactly that
      host name. Every other host, including after a redirect, gets the system store only. Chain and host name are verified as for any host.
    Synchronous like curl_easy_perform; the body is streamed to the write callback. Not implemented: proxies, cookies, HTTP/2,
-   compressed transfer, keep-alive (every request is "Connection: close").
+   compressed transfer; keep-alive only when hv_curl_set_keepalive(1) (default every request is "Connection: close").
    Receive read-ahead (hv_curl_set_recv_buffer / $HV_CURL_RECVBUF=1, default OFF): fewer poll()/recv() calls, same timeout / cancel / deadline behaviour (curl_last.h). */
 #include <errno.h>
 #include <limits.h>
@@ -315,6 +315,52 @@ static void conn_close(Conn *c) {
     if (c->fd >= 0) close(c->fd);
     c->fd = -1;
     free(c->rb), c->rb = NULL, c->rb_pos = c->rb_len = 0;
+}
+
+typedef struct { int https; char host[256], port[8], path[2048]; } Url;
+static void conn_free(Conn *c) { conn_close(c); free(c); }
+
+/* ---- keep-alive (connection reuse), DL-001. Default OFF: every request is "Connection: close" exactly as before. ---- */
+static int g_ka_knob = -1;
+void hv_curl_set_keepalive(int on) { __atomic_store_n(&g_ka_knob, on ? 1 : 0, __ATOMIC_RELAXED); }
+int hv_curl_keepalive(void) {
+    int v = __atomic_load_n(&g_ka_knob, __ATOMIC_RELAXED);
+    if (v < 0) { const char *e = getenv("HV_CURL_KEEPALIVE"); v = e && e[0] == '1' ? 1 : 0; __atomic_store_n(&g_ka_knob, v, __ATOMIC_RELAXED); }
+    return v;
+}
+#define IDLE_MAX_NS 30000000000LL   /* an idle connection older than this is dropped, not reused */
+/* At most ONE idle connection per thread (a download worker has one request at a time), kept for the same scheme, host and port only. The Conn is heap-allocated
+   because the TLS layer holds its address. owner is cleared while idle (the Easy handle of the finished request is gone). */
+typedef struct { Conn *c; int https; char host[256], port[8]; long long idle_ns; } IdleConn;
+static __thread IdleConn g_idle;
+static pthread_key_t g_idle_key;
+static pthread_once_t g_idle_once = PTHREAD_ONCE_INIT;
+static void idle_drop(void) { if (g_idle.c) { Conn *c = g_idle.c; g_idle.c = NULL; c->owner = NULL; conn_free(c); } }
+static void idle_dtor(void *p) { (void)p; idle_drop(); }
+static void idle_key_make(void) { pthread_key_create(&g_idle_key, idle_dtor); }
+void hv_curl_pool_close(void) { idle_drop(); }
+static void idle_put(Conn *c, const Url *u) {
+    pthread_once(&g_idle_once, idle_key_make);
+    pthread_setspecific(g_idle_key, (void *)1);   /* so the thread's exit closes what is left */
+    idle_drop();
+    c->owner = NULL;
+    g_idle.c = c, g_idle.https = u->https, g_idle.idle_ns = now_ns();
+    snprintf(g_idle.host, sizeof g_idle.host, "%s", u->host);
+    snprintf(g_idle.port, sizeof g_idle.port, "%s", u->port);
+}
+/* The idle connection if it is for this scheme/host/port, still young and quiet (nothing readable: no close, no stray bytes); else it is dropped (a different host, e.g. after a
+   redirect, always gets a new connection). */
+static Conn *idle_take(Easy *e, const Url *u) {
+    Conn *c = g_idle.c;
+    if (!c) return NULL;
+    g_idle.c = NULL;
+    int ok = g_idle.https == u->https && !strcasecmp(g_idle.host, u->host) && !strcmp(g_idle.port, u->port) && now_ns() - g_idle.idle_ns < IDLE_MAX_NS;
+    if (ok) { struct pollfd pf = {c->fd, POLLIN, 0}; if (poll(&pf, 1, 0) != 0) ok = 0; }
+    if (ok && c->rb_pos != c->rb_len) ok = 0;
+    if (ok && c->tls && mbedtls_ssl_get_bytes_avail(&c->ssl) != 0) ok = 0;
+    if (!ok) { c->owner = NULL; conn_free(c); return NULL; }
+    c->owner = e;
+    return c;
 }
 
 /* ---- per-host extra trust anchors ---- */
@@ -651,7 +697,6 @@ void curl_slist_free_all(struct curl_slist *list) {
 }
 
 /* ---- URL ---- */
-typedef struct { int https; char host[256], port[8], path[2048]; } Url;
 
 static int parse_url(const char *u, Url *o) {
     memset(o, 0, sizeof *o);
@@ -878,13 +923,29 @@ static int has_header(struct curl_slist *h, const char *name) {
 }
 
 /* One hop. On a redirect to follow, location is filled and *redirect set. */
-static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size_t loccap, int *redirect, long long *dl_total) {
-    Conn c;
+static CURLcode do_request_once(Easy *e, const Url *u, int post, char *location, size_t loccap, int *redirect, long long *dl_total, int allow_reuse, int *pre_byte_fail) {
+    int reused = 0, can_reuse = 0, srv_close = 0, http11 = 0;
+    *pre_byte_fail = 0;
     *redirect = 0;
     long long t_hop = now_ns(), t_sent = 0, t_body = 0;   /* INSTR-002: hop start, request written, headers done */
     int got_first_line = 0;
-    CURLcode rc = conn_open(&c, e, u->https, u->host, u->port);
-    if (rc) { seterr(e, "%s", c.err); return rc; }
+    CURLcode rc = CURLE_OK;
+    Conn *cp = NULL;
+    if (allow_reuse && !post && hv_curl_keepalive()) cp = idle_take(e, u);
+    if (cp) {   /* a verified TLS connection from an earlier request of this thread: no name lookup, connect or handshake */
+        reused = 1;
+        g_last.conn_reused = 1, g_last.connected = 1, g_last.recv_buffer = cp->rb != NULL;
+        tls_done = g_last.tls_done = cp->tls;
+        if (cp->tls) {
+            snprintf(g_last.tls_version, sizeof g_last.tls_version, "%s", mbedtls_ssl_get_version(&cp->ssl));
+            snprintf(g_last.tls_cipher, sizeof g_last.tls_cipher, "%s", mbedtls_ssl_get_ciphersuite(&cp->ssl));
+        }
+    } else {
+        cp = calloc(1, sizeof *cp);
+        if (!cp) return CURLE_OUT_OF_MEMORY;
+        rc = conn_open(cp, e, u->https, u->host, u->port);
+        if (rc) { seterr(e, "%s", cp->err); free(cp); return rc; }
+    }
 
     Buf req = {0};
     char tmp[512];
@@ -899,7 +960,8 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
     buf_add(&req, u->host, strlen(u->host));
     if (strchr(u->host, ':')) buf_add(&req, "]", 1);
     if (!dflt) { snprintf(tmp, sizeof tmp, ":%s", u->port); buf_add(&req, tmp, strlen(tmp)); }
-    buf_add(&req, "\r\nConnection: close\r\n", 21);
+    if (hv_curl_keepalive() && !post) buf_add(&req, "\r\nConnection: keep-alive\r\n", 26);
+    else buf_add(&req, "\r\nConnection: close\r\n", 21);
     if (!has_header(e->headers, "Accept")) buf_add(&req, "Accept: */*\r\n", 13);
     if (e->useragent && !has_header(e->headers, "User-Agent")) {
         snprintf(tmp, sizeof tmp, "User-Agent: %.400s\r\n", e->useragent);
@@ -920,10 +982,11 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
     buf_add(&req, "\r\n", 2);
     if (post && plen) buf_add(&req, e->postfields, (size_t)plen);
 
-    if (!req.p || conn_write(&c, req.p, req.len)) {
+    if (!req.p || conn_write(cp, req.p, req.len)) {
         free(req.p);
         seterr(e, "send failed to %s", u->host);
-        conn_close(&c);
+        if (reused && !stop_check(e)) *pre_byte_fail = 1;   /* nothing was received: the caller may retry once on a new connection */
+        conn_free(cp);
         return CURLE_SEND_ERROR;
     }
     free(req.p);
@@ -932,8 +995,8 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
 
     Rd *rd = calloc(1, sizeof *rd);
     Buf line = {0};
-    if (!rd) { conn_close(&c); return CURLE_OUT_OF_MEMORY; }
-    Xfer x = {.e = e, .c = &c, .expected = -1};
+    if (!rd) { conn_free(cp); return CURLE_OUT_OF_MEMORY; }
+    Xfer x = {.e = e, .c = cp, .expected = -1};
     int status = 0;
     rc = CURLE_OK;
 
@@ -942,9 +1005,15 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
         int lr = rd_hline(&x, rd, &line);
         if (!got_first_line && lr == 0) { got_first_line = 1; g_last.ttfb_ms_sum += (int)((now_ns() - t_sent) / 1000000LL); }
         if (lr == -3) { rc = CURLE_FILESIZE_EXCEEDED; seterr(e, "response headers from %s are too large", u->host); goto out; }
-        if (lr) { rc = lr == -1 ? CURLE_GOT_NOTHING : (io_error_is_timeout() ? CURLE_OPERATION_TIMEDOUT : CURLE_RECV_ERROR); goto out; }
+        if (lr) {
+            rc = lr == -1 ? CURLE_GOT_NOTHING : (io_error_is_timeout() ? CURLE_OPERATION_TIMEDOUT : CURLE_RECV_ERROR);
+            /* a reused connection the server had already closed (or reset): not one byte of a response arrived, so nothing reached the callbacks */
+            if (reused && !got_first_line && !stop_check(e) && (lr == -1 || !io_error_is_timeout())) *pre_byte_fail = 1;
+            goto out;
+        }
         if (strncmp(line.p, "HTTP/1.", 7) != 0) { rc = CURLE_RECV_ERROR; seterr(e, "not an HTTP response from %s", u->host); goto out; }
         status = atoi(line.p + 8);
+        http11 = line.p[7] == '1';
         if (status < 100 || status > 999) { rc = CURLE_RECV_ERROR; goto out; }
         if (status >= 200 || status == 101) break;
         int ir;
@@ -980,6 +1049,7 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
         while (*v == ' ' || *v == '\t') v++;
         if (!strcasecmp(line.p, "Content-Length")) { char *end; long long l = strtoll(v, &end, 10); if (end != v && l >= 0) clen = l; }
         else if (!strcasecmp(line.p, "Transfer-Encoding") && strcasestr(v, "chunked")) chunked = 1;
+        else if (!strcasecmp(line.p, "Connection") && strcasestr(v, "close")) srv_close = 1;
         else if (!strcasecmp(line.p, "Location")) { free(loc); loc = strdup(v); }
     }
     if (e->header_cb) e->header_cb("\r\n", 1, 2, e->header_data);
@@ -1006,6 +1076,9 @@ static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size
     else if (chunked) rc = body_chunked(&x, rd);
     else rc = body_sized(&x, rd, clen >= 0 ? clen : -1);
     g_last.body_ms = (int)((now_ns() - t_body) / 1000000LL);
+    /* the connection may serve the next request only when this response ended exactly where its framing says and nothing was read past it */
+    if (rc == CURLE_OK && !post && hv_curl_keepalive() && http11 && !srv_close && (nobody || chunked || clen >= 0) && rd->pos == rd->len && cp->rb_pos == cp->rb_len &&
+        (!cp->tls || mbedtls_ssl_get_bytes_avail(&cp->ssl) == 0)) can_reuse = 1;
     *dl_total += x.dl;
     if (rc == CURLE_FILESIZE_EXCEEDED) seterr(e, "response body from %s is larger than the allowed %lld bytes", u->host, g_body_cap);
     else if (rc == CURLE_RECV_ERROR) seterr(e, "connection to %s lost during the transfer", u->host);
@@ -1018,7 +1091,21 @@ out:
     }
     free(line.p);
     free(rd);
-    conn_close(&c);
+    if (can_reuse && rc == CURLE_OK && !*redirect && !stop_check(e)) idle_put(cp, u);
+    else conn_free(cp);   /* an error, a timeout, a cancel, a redirect, "Connection: close" or keep-alive off: the connection is discarded */
+    return rc;
+}
+
+/* One hop; with keep-alive a reused connection that failed before any response byte arrived is retried ONCE on a new connection (nothing had been delivered, so nothing
+   can be duplicated). A failure after the first response byte is never retried here: the caller's own resume logic restarts from the bytes it already committed. */
+static CURLcode do_request(Easy *e, const Url *u, int post, char *location, size_t loccap, int *redirect, long long *dl_total) {
+    int pbf = 0;
+    CURLcode rc = do_request_once(e, u, post, location, loccap, redirect, dl_total, 1, &pbf);
+    if (rc && pbf && !stop_check(e)) {
+        g_last.reuse_fail++;
+        if (e->errorbuffer) e->errorbuffer[0] = 0;
+        rc = do_request_once(e, u, post, location, loccap, redirect, dl_total, 0, &pbf);
+    }
     return rc;
 }
 

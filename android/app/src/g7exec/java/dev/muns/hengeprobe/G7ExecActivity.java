@@ -2918,7 +2918,7 @@ public class G7ExecActivity extends Activity {
         final File vmDir = privDir; final int par = ipswParallel();
         new Thread(() -> {
             final File workDir = redownload ? new File(vmDir, "ipsw_redl") : vmDir;
-            final IpswDownload d = new IpswDownload(exe, workDir); d.setParallel(par); d.setRecvBuffer(ipswRecvBuf()); d.setLog(getFilesDir(), ipswLogCtx()); prepDl = d;
+            final IpswDownload d = new IpswDownload(exe, workDir); d.setParallel(par); d.setRecvBuffer(ipswRecvBuf()); d.setKeepAlive(ipswKeepAlive()); d.setLog(getFilesDir(), ipswLogCtx()); prepDl = d;
             runOnUiThread(() -> prepStop.setEnabled(true));
             final String head = redownload ? "IPSW 다시 받는 중 (새 폴더, 기존 파일은 검증 끝난 뒤에만 교체)\n" : "IPSW 무결성 검사 중 (SHA-256 계산, 네트워크 없음, 아무것도 바꾸지 않음)\n";
             prepShow(head);
@@ -2950,6 +2950,8 @@ public class G7ExecActivity extends Activity {
 
     private static final int[] IPSW_CONN = {1, 2, 4, 8};
     /** DL-001 comparison switch (default OFF = as before): the program's receive read-ahead buffer for the next IPSW download. Stored in the same preferences as the connection count. */
+    /** DL-001 comparison switch (default OFF = as before): reuse the TLS connection between the segment requests of a worker, for the next IPSW download. */
+    private boolean ipswKeepAlive() { return getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).getBoolean("ipsw_keepalive", false); }
     private boolean ipswRecvBuf() { return getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).getBoolean("ipsw_recv_buf", false); }
     private int ipswParallel() { int v = getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).getInt("ipsw_parallel", 4); for (int c : IPSW_CONN) if (c == v) return v; return 4; }
 
@@ -2973,6 +2975,7 @@ public class G7ExecActivity extends Activity {
         TextView mt = new TextView(this); mt.setText(m.toString()); mt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); box.addView(mt);
         box.addView(labelRow("IPSW 다운로드 연결 수(다음 다운로드부터 적용, 저장됨)", connSp));
         final CheckBox rbuf = new CheckBox(this); rbuf.setText("수신 버퍼 사용 (성능 비교용, 기본 꺼짐, 다음 다운로드부터 적용)"); rbuf.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); rbuf.setChecked(ipswRecvBuf()); box.addView(rbuf);
+        final CheckBox kal = new CheckBox(this); kal.setText("연결 재사용 (성능 비교용, 기본 꺼짐, 다음 다운로드부터 적용)"); kal.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); kal.setChecked(ipswKeepAlive()); box.addView(kal);
         if (missing) box.addView(ok);
         final AlertDialog[] dref = new AlertDialog[1];
         if (!pf.ipsw) {   // DL-002: the IPSW is missing but the person may already have it on the phone: copy it in (SHA-256 is computed while copying; installed only if it is the expected file)
@@ -2987,7 +2990,7 @@ public class G7ExecActivity extends Activity {
         }
         final AlertDialog dlg = new AlertDialog.Builder(this).setTitle(missing ? "설치 파일 준비" : "설치 파일 상태").setView(box).setNegativeButton(missing ? "취소" : "닫기", null).setPositiveButton(missing ? "준비 시작" : "확인", null).create();
         dref[0] = dlg;
-        dlg.setOnDismissListener(x -> getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).edit().putInt("ipsw_parallel", IPSW_CONN[Math.max(0, Math.min(IPSW_CONN.length - 1, connSp.getSelectedItemPosition()))]).putBoolean("ipsw_recv_buf", rbuf.isChecked()).apply());
+        dlg.setOnDismissListener(x -> getSharedPreferences(OPTS_PREFS, MODE_PRIVATE).edit().putInt("ipsw_parallel", IPSW_CONN[Math.max(0, Math.min(IPSW_CONN.length - 1, connSp.getSelectedItemPosition()))]).putBoolean("ipsw_recv_buf", rbuf.isChecked()).putBoolean("ipsw_keepalive", kal.isChecked()).apply());
         dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (!missing) { dlg.dismiss(); return; }   // nothing to prepare: information only
             if (!ok.isChecked()) { Toast.makeText(this, "동의에 체크해야 시작합니다.", Toast.LENGTH_SHORT).show(); return; }
@@ -3165,7 +3168,7 @@ public class G7ExecActivity extends Activity {
                 if (!exe.exists()) { done.append("✖ IPSW: libipswdl.so가 이 APK에 없습니다.\n"); fail = true; }
                 else {
                     runOnUiThread(() -> prepStop.setEnabled(true));
-                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(ipswParallel()); d.setRecvBuffer(ipswRecvBuf()); d.setLog(getFilesDir(), ipswLogCtx()); prepDl = d;
+                    final IpswDownload d = new IpswDownload(exe, vmDir); d.setParallel(ipswParallel()); d.setRecvBuffer(ipswRecvBuf()); d.setKeepAlive(ipswKeepAlive()); d.setLog(getFilesDir(), ipswLogCtx()); prepDl = d;
                     final String base = done.toString(); final long[] lastUi = {0}; final Meter pmeter = new Meter(0);
                     IpswDownload.Result r = d.run(0, new IpswDownload.Listener() {
                         @Override public void onProgress(long dn, long total) {

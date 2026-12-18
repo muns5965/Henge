@@ -44,7 +44,7 @@ typedef struct {
     long long t_start;
     /* INSTR-002 measurements. They only count and time; nothing here changes what the program does. */
     struct {   /* D1: every request of the run (atomic: the workers add), summed per request from HvCurlLast; the ms are thread time summed over connections, not wall time */
-        unsigned long long req, ok, failed, stopped, conns, redirect_hops, dns_ms, tcp_ms, tls_ms, ttfb_ms, redirect_ms, body_ms, req_ms, body_bytes, recv_calls, poll_calls, bio_calls, rbuf_reqs;
+        unsigned long long req, ok, failed, stopped, conns, redirect_hops, dns_ms, tcp_ms, tls_ms, ttfb_ms, redirect_ms, body_ms, req_ms, body_bytes, recv_calls, poll_calls, bio_calls, rbuf_reqs, reused_reqs, reuse_fail;
         char tls_version[12], tls_cipher[56];   /* of the last request that had a TLS handshake (under errmu) */
     } agg;
     /* D2: the coordinator thread only (hash_range, commit, the wait loop of parallel_run) */
@@ -562,7 +562,7 @@ static int perform(Dl *d, Rq *r, CURLcode *crc, char *errbuf) {
     ADD(d->agg.conns, L.conns); ADD(d->agg.redirect_hops, L.redirect_hops);
     ADD(d->agg.dns_ms, L.dns_ms_sum); ADD(d->agg.tcp_ms, L.tcp_ms_sum); ADD(d->agg.tls_ms, L.tls_ms_sum); ADD(d->agg.ttfb_ms, L.ttfb_ms_sum);
     ADD(d->agg.redirect_ms, L.redirect_ms); ADD(d->agg.body_ms, L.body_ms); ADD(d->agg.req_ms, req_ns / 1000000);
-    ADD(d->agg.body_bytes, r->body_got); ADD(d->agg.recv_calls, L.recv_calls); ADD(d->agg.poll_calls, L.poll_calls); ADD(d->agg.bio_calls, L.bio_calls); ADD(d->agg.rbuf_reqs, L.recv_buffer ? 1 : 0);
+    ADD(d->agg.body_bytes, r->body_got); ADD(d->agg.recv_calls, L.recv_calls); ADD(d->agg.poll_calls, L.poll_calls); ADD(d->agg.bio_calls, L.bio_calls); ADD(d->agg.rbuf_reqs, L.recv_buffer ? 1 : 0); ADD(d->agg.reused_reqs, L.conn_reused ? 1 : 0); ADD(d->agg.reuse_fail, L.reuse_fail);
     if (L.tls_version[0]) { pthread_mutex_lock(&d->errmu); snprintf(d->agg.tls_version, sizeof d->agg.tls_version, "%s", L.tls_version); snprintf(d->agg.tls_cipher, sizeof d->agg.tls_cipher, "%s", L.tls_cipher); pthread_mutex_unlock(&d->errmu); }
     if (!r->refused && *crc == CURLE_OK && !r->headers_done) finish_headers(r);
 
@@ -571,9 +571,9 @@ static int perform(Dl *d, Rq *r, CURLcode *crc, char *errbuf) {
     if (att <= 6 || failed) {
         const char *em = !r->status ? "no_reply" : !had_etag ? (r->r_etag[0] ? "new" : r->weak ? "weak" : "none") : !r->r_etag[0] ? "missing" : strcmp(r->r_etag, d->etag) ? "no" : "yes";
         ev(d, "http", "attempt=%u tag=%s status=%d range_start=%llu range_end=%llu if_range=%s etag_match=%s redirects=%d curl_code=%d body_bytes=%llu ms=%lld dns_ms=%d tcp_ms=%d tls_ms=%d"
-           " tls=%s cipher=%s conns=%d ttfb_ms=%d redirect_ms=%d body_ms=%d recv_calls=%d poll_calls=%d bio_calls=%d recv_buffer=%d",
+           " tls=%s cipher=%s conns=%d ttfb_ms=%d redirect_ms=%d body_ms=%d recv_calls=%d poll_calls=%d bio_calls=%d recv_buffer=%d conn_reused=%d reuse_fail=%d",
            att, r->tag[0] ? r->tag : "-", r->status, LLU(r->start), LLU(r->end), had_etag ? "sent" : "no", em, r->hops > 0 ? r->hops - 1 : 0, (int)*crc, LLU(r->body_got), req_ns / 1000000LL, L.dns_ms, L.tcp_ms, L.tls_ms,
-           L.tls_version[0] ? L.tls_version : "-", L.tls_cipher[0] ? L.tls_cipher : "-", L.conns, L.ttfb_ms_sum, L.redirect_ms, L.body_ms, L.recv_calls, L.poll_calls, L.bio_calls, L.recv_buffer);
+           L.tls_version[0] ? L.tls_version : "-", L.tls_cipher[0] ? L.tls_cipher : "-", L.conns, L.ttfb_ms_sum, L.redirect_ms, L.body_ms, L.recv_calls, L.poll_calls, L.bio_calls, L.recv_buffer, L.conn_reused, L.reuse_fail);
     }
     if (failed) {
         int https = !strncasecmp(c->url, "https://", 8);
@@ -718,6 +718,7 @@ static void *worker(void *arg) {
     }
     pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
+    hv_curl_pool_close();   /* this worker's idle kept-alive connection (keep-alive off: none) */
 #ifdef RUSAGE_THREAD
     { struct rusage ru; if (getrusage(RUSAGE_THREAD, &ru) == 0) {   /* D4: this worker's own CPU, user and system, before it ends */
         unsigned k = wa->id % DL_MAX_PARALLEL;
@@ -848,9 +849,9 @@ static void emit_start(Dl *d) {
     const char *abi = "other";
 #endif
     char mode[40]; if (d->mode_name) snprintf(mode, sizeof mode, "%s", d->mode_name); else if (c->stop_after) snprintf(mode, sizeof mode, "stop_after:%llu", LLU(c->stop_after)); else snprintf(mode, sizeof mode, "full");
-    ev(d, "start", "v=1 ts_ms=%lld pid=%d build_id=%s abi=%s tls=mbedtls-%s url=%s size=%llu mode=%s parallel=%u connect_timeout_s=%ld max_retries=%u max_total=%u recv_buffer=%d ctx=\"%s\"",
+    ev(d, "start", "v=1 ts_ms=%lld pid=%d build_id=%s abi=%s tls=mbedtls-%s url=%s size=%llu mode=%s parallel=%u connect_timeout_s=%ld max_retries=%u max_total=%u recv_buffer=%d keepalive=%d ctx=\"%s\"",
        (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, (int)getpid(), bid, abi, MBEDTLS_VERSION_STRING, url, LLU(c->expect_size), mode, c->parallel ? c->parallel : 1,
-       c->connect_timeout_s, c->max_retries, c->max_total, hv_curl_recv_buffer(), ctx);
+       c->connect_timeout_s, c->max_retries, c->max_total, hv_curl_recv_buffer(), hv_curl_keepalive(), ctx);
 }
 /* the last line of a run (written whatever the outcome; if the process dies before it, the app notes that it is missing) */
 static void emit_end(Dl *d, int rc, const char *msg) {
@@ -876,6 +877,7 @@ int ipsw_dl_run(const DlCfg *c, char *msg, size_t cap) {
     if (msg && cap) msg[0] = 0;
     rc = init_paths(d, c, msg, cap);
     d->t_start = t_start; d->sha_state = "not_run"; pthread_mutex_init(&d->errmu, NULL);
+    if (c->keepalive) hv_curl_set_keepalive(c->keepalive > 0);   /* same: 1 = connection reuse on, -1 = off, 0 = process default */
     if (c->recv_buffer) hv_curl_set_recv_buffer(c->recv_buffer > 0);   /* an explicit choice for this run; 0 leaves the process default */
     emit_start(d);
     if (rc) { fail_at(d, "args", "-", 0, 0, "%s", msg ? msg : ""); emit_end(d, rc, msg); return rc; }
@@ -1003,13 +1005,14 @@ out:
         if (wire >= (64ULL << 20)) { double g = (double)wire / (double)(1ULL << 30); snprintf(pg, sizeof pg, "gib=%.3f user_ms_per_gib=%.0f sys_ms_per_gib=%.0f cpu_ms_per_gib=%.0f", g, (double)ut / g, (double)st2 / g, (double)(ut + st2) / g); }
         lg(d, "TIME wall=%lld user=%lld sys=%lld (ms) parallel=%u coord_user=%lld coord_sys=%lld workers_user=%llu workers_sys=%llu w_cpu_ms=%s %s", (now_ns() - t_start) / 1000000LL,
            ut, st2, c->parallel ? c->parallel : 1, cu, cs, wu / 1000, ws / 1000, wl[0] ? wl : "-", pg);
+        hv_curl_pool_close();   /* the main thread's (single stream) idle connection */
         /* D1: one line for the whole run. Counts are exact; the *_ms are summed over requests (thread time, so with N connections they can exceed the wall time). */
         unsigned long long tw = (unsigned long long)__atomic_load_n(&d->pwrite_ns, __ATOMIC_RELAXED);
         ev(d, "agg", "requests=%llu ok=%llu failed=%llu stopped=%llu conns=%llu redirect_hops=%llu dns_ms=%llu tcp_ms=%llu tls_ms=%llu ttfb_ms=%llu redirect_ms=%llu body_ms=%llu req_ms=%llu body_bytes=%llu"
-           " recv_calls=%llu poll_calls=%llu bio_calls=%llu recv_buffer_reqs=%llu tls=%s cipher=%s hash_ns=%llu hash_bytes=%llu pread_ns=%llu pread_bytes=%llu pre_hash_ns=%llu pre_hash_bytes=%llu commits=%llu fsync_part_ns=%llu"
+           " recv_calls=%llu poll_calls=%llu bio_calls=%llu recv_buffer_reqs=%llu reused_reqs=%llu reuse_fail=%llu tls=%s cipher=%s hash_ns=%llu hash_bytes=%llu pread_ns=%llu pread_bytes=%llu pre_hash_ns=%llu pre_hash_bytes=%llu commits=%llu fsync_part_ns=%llu"
            " meta_ns=%llu idle_ms=%llu max_lag=%llu pwrite_ns=%llu pwrite_n=%llu pwrite_bytes=%llu max_cb=%llu",
            LLU(d->agg.req), LLU(d->agg.ok), LLU(d->agg.failed), LLU(d->agg.stopped), LLU(d->agg.conns), LLU(d->agg.redirect_hops), LLU(d->agg.dns_ms), LLU(d->agg.tcp_ms), LLU(d->agg.tls_ms), LLU(d->agg.ttfb_ms),
-           LLU(d->agg.redirect_ms), LLU(d->agg.body_ms), LLU(d->agg.req_ms), LLU(d->agg.body_bytes), LLU(d->agg.recv_calls), LLU(d->agg.poll_calls), LLU(d->agg.bio_calls), LLU(d->agg.rbuf_reqs),
+           LLU(d->agg.redirect_ms), LLU(d->agg.body_ms), LLU(d->agg.req_ms), LLU(d->agg.body_bytes), LLU(d->agg.recv_calls), LLU(d->agg.poll_calls), LLU(d->agg.bio_calls), LLU(d->agg.rbuf_reqs), LLU(d->agg.reused_reqs), LLU(d->agg.reuse_fail),
            d->agg.tls_version[0] ? d->agg.tls_version : "-", d->agg.tls_cipher[0] ? d->agg.tls_cipher : "-",
            LLU(d->hash_ns), LLU(d->hash_bytes), LLU(d->pread_ns), LLU(d->pread_bytes), LLU(d->pre_hash_ns), LLU(d->pre_hash_bytes), LLU(d->commits), LLU(d->fsync_part_ns), LLU(d->meta_ns), LLU(d->idle_ns / 1000000), LLU(d->max_lag),
            tw, LLU(__atomic_load_n(&d->pwrite_n, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->pwrite_bytes, __ATOMIC_RELAXED)), LLU(__atomic_load_n(&d->max_cb_bytes, __ATOMIC_RELAXED)));

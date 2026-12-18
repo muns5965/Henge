@@ -55,8 +55,13 @@ public final class IpswImportTest {
         dl = new IpswDownload(rs, work); dl.setRecvBuffer(true); dl.run(0, null);
         List<String> a2 = Files.readAllLines(args2.toPath()); int ix = a2.indexOf("--recv-buffer");
         check(ix >= 0 && a2.get(ix + 1).equals("1") && a2.contains("--full"), "run(): setRecvBuffer(true) adds --recv-buffer 1");
-        dl = new IpswDownload(rs, work); dl.setRecvBuffer(true); dl.run(1000, null);
-        check(!Files.readAllLines(args2.toPath()).contains("--recv-buffer"), "a --stop-after run does not carry it");
+        dl = new IpswDownload(rs, work); dl.run(0, null);
+        check(!Files.readAllLines(args2.toPath()).contains("--keepalive"), "run(): no --keepalive unless it was asked for (default as before)");
+        dl = new IpswDownload(rs, work); dl.setKeepAlive(true); dl.setRecvBuffer(true); dl.run(0, null);
+        a2 = Files.readAllLines(args2.toPath()); ix = a2.indexOf("--keepalive");
+        check(ix >= 0 && a2.get(ix + 1).equals("1") && a2.contains("--recv-buffer"), "run(): setKeepAlive(true) adds --keepalive 1 (independent of --recv-buffer)");
+        dl = new IpswDownload(rs, work); dl.setRecvBuffer(true); dl.setKeepAlive(true); dl.run(1000, null);
+        check(!Files.readAllLines(args2.toPath()).contains("--recv-buffer") && !Files.readAllLines(args2.toPath()).contains("--keepalive"), "a --stop-after run carries neither");
 
         System.out.println(fails == 0 ? "ALL PASS (" + passes + ")" : "FAILED " + fails);
         System.exit(fails == 0 ? 0 : 1);

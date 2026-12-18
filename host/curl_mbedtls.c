@@ -227,6 +227,7 @@ typedef struct {
     Easy *owner;        /* whose transfer this is: its deadline, cancel flag and progress callbacks apply to every wait on the socket */
     unsigned char *rb;  /* read-ahead buffer (RB_CAP bytes) when hv_curl_recv_buffer() was on at connect time, else NULL */
     size_t rb_pos, rb_len;
+    long long rx;       /* bytes received from the socket since the current request was written (0 = the server has not answered with a single byte); decides whether a reused connection may be retried */
     char err[CURL_ERROR_SIZE];
 } Conn; /* fd must stay the first member: the TLS layer is handed the Conn, the plain path the same pointer */
 
@@ -251,7 +252,7 @@ static int bio_recv(void *ctx, unsigned char *b, size_t n) {
             if (w <= 0) { errno = w == 0 ? ETIMEDOUT : ECANCELED; return -0x004C; }
             g_last.recv_calls++;
             ssize_t r = recv(c->fd, b, n, 0);
-            if (r >= 0) return (int)r;
+            if (r >= 0) { c->rx += r; return (int)r; }
             if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
             return -0x004C;
         }
@@ -270,6 +271,7 @@ static int bio_recv(void *ctx, unsigned char *b, size_t n) {
         int direct = n >= RB_CAP;   /* a request this large goes straight into the caller's buffer */
         g_last.recv_calls++;
         ssize_t r = recv(c->fd, direct ? (void *)b : (void *)c->rb, direct ? n : RB_CAP, MSG_DONTWAIT);
+        if (r > 0) c->rx += r;
         if (r > 0 && !direct) { c->rb_pos = 0; c->rb_len = (size_t)r; continue; }
         if (r >= 0) return (int)r;   /* 0: the peer closed */
         if (errno == EINTR) continue;
@@ -928,7 +930,7 @@ static CURLcode do_request_once(Easy *e, const Url *u, int post, char *location,
     *pre_byte_fail = 0;
     *redirect = 0;
     long long t_hop = now_ns(), t_sent = 0, t_body = 0;   /* INSTR-002: hop start, request written, headers done */
-    int got_first_line = 0;
+    int got_first_line = 0;   /* the status line is complete (for the time-to-first-byte statistic only; NOT the retry criterion: cp->rx is) */
     CURLcode rc = CURLE_OK;
     Conn *cp = NULL;
     if (allow_reuse && !post && hv_curl_keepalive()) cp = idle_take(e, u);
@@ -982,10 +984,11 @@ static CURLcode do_request_once(Easy *e, const Url *u, int post, char *location,
     buf_add(&req, "\r\n", 2);
     if (post && plen) buf_add(&req, e->postfields, (size_t)plen);
 
+    cp->rx = 0;
     if (!req.p || conn_write(cp, req.p, req.len)) {
         free(req.p);
         seterr(e, "send failed to %s", u->host);
-        if (reused && !stop_check(e)) *pre_byte_fail = 1;   /* nothing was received: the caller may retry once on a new connection */
+        if (reused && cp->rx == 0 && !stop_check(e)) *pre_byte_fail = 1;   /* nothing was received: the caller may retry once on a new connection */
         conn_free(cp);
         return CURLE_SEND_ERROR;
     }
@@ -1007,8 +1010,9 @@ static CURLcode do_request_once(Easy *e, const Url *u, int post, char *location,
         if (lr == -3) { rc = CURLE_FILESIZE_EXCEEDED; seterr(e, "response headers from %s are too large", u->host); goto out; }
         if (lr) {
             rc = lr == -1 ? CURLE_GOT_NOTHING : (io_error_is_timeout() ? CURLE_OPERATION_TIMEDOUT : CURLE_RECV_ERROR);
-            /* a reused connection the server had already closed (or reset): not one byte of a response arrived, so nothing reached the callbacks */
-            if (reused && !got_first_line && !stop_check(e) && (lr == -1 || !io_error_is_timeout())) *pre_byte_fail = 1;
+            /* a reused connection the server had already closed (or reset): not ONE byte came back on it for this request (cp->rx counts the bytes received from the socket, so even a
+               partial status line forbids the repeat and the caller's resume logic takes over), hence nothing reached the callbacks */
+            if (reused && cp->rx == 0 && !stop_check(e) && (lr == -1 || !io_error_is_timeout())) *pre_byte_fail = 1;
             goto out;
         }
         if (strncmp(line.p, "HTTP/1.", 7) != 0) { rc = CURLE_RECV_ERROR; seterr(e, "not an HTTP response from %s", u->host); goto out; }

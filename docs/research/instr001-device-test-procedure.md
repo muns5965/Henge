@@ -98,17 +98,30 @@ Path: `inject click X Y` -> `host/input_inject.c` (absolute job, `report_pos`) -
 ### 5.3 No input at the Language window in this run (confirmed)
 Every `INJECT` line with a position or a button in the run is before line 4923 (loop time about 90-93 s by the nearest `g7-mem t=` line). After that only `up` commands with `up: no button was held` (lines 4926-4929 and 5375-5382, about 140 s). The Language swaps 155 and 157 (ledger 591, PVG time 189.95 s and 193.30 s; the PVG axis and the loop axis differ, see `instr001-time-axes.md`) are after the last position/button input. So this run contains no click on the Language screen, and nothing in it can say whether a click on that screen would arrive. This is a statement about what the run contains, not a result about the mapping on that screen.
 
-### 5.4 Calculation table: what must be assumed for a click on the Language screen to arrive
-Tablet units are fixed by the host (right column). The two assumptions that decide arrival are the guest's mapping space and where the window is on the screen. Window-local points: `L` = a point in the 800x600 window (the scissors above give the lower bar 20,509,760,71 and the boxes 20,231,249,278 / 516,231,264,278 / 20,20,760,211).
+### 5.4 Calculation table: what must be assumed for a click on the Language screen to arrive (corrected)
+One target for every row: the guest pixel (400,545), a point of the 800x600 window placed at the screen origin (0,0) (inside the lower bar scissor 20,509,760,71 seen in 5.1). The window position is itself unconfirmed (5.1); the table only fixes the target so rows can be compared. Tablet units = round(p * 32767 / (span - 1)) over the assumed mapping space; "guest reads" = round(units * (span - 1) / 32767).
 
-| Assumed guest mapping space (tablet 0..0x7fff spans) | Window origin on screen | Click to send in the app picture (1920x1080) for window point L=(400,545) | Tablet units sent | Same units read back by a guest using that space |
+| Assumed guest mapping space | What the app must send (app picture 1920x1080) for the guest to read (400,545) | Tablet units for (400,545) | Result for click 4 (units 16409,29123): guest reads | Inside the 800x600 window at (0,0)? |
 |---|---|---|---|---|
-| 1920x1080 (what the earlier stage showed) | (0,0) | 400,545 | 6830,16551 | 400,545 |
-| 1920x1080 | centred (560,240) | 960,785 | 16392,23839 | 960,785 |
-| 960x540 (if the guest used half-size units) | any | not reachable by sending 1920x1080 pixels: the same units are read by such a guest as 200,272 | 6830,16551 | 200,272 |
-| 800x600 as the whole mapping space (units over the window) | any | the click must be sent as if the screen were 800x600: units 16409,29123 land at 400,532 | 16409,29123 | 400,532 |
+| 1920x1080 (what the earlier desktop stage showed) | 400,545 | 6830,16551 | 961,959 | no (x 961 >= 800, y 959 >= 600) |
+| 960x540 | y=545 is outside this space (max 539): (400,545) cannot be read there; x alone would be 400 -> unit 13667 | x 13667; y not representable for 545 | 480,479 | yes (0<=480<800, 0<=479<600) |
+| 800x600 (units span the window) | the units must be 16404,29813, which the host sends only if it treats the screen as 800x600 (it does not: app picture 1920x1080) | 16404,29813 | 400,532 | yes |
 
-Reading the table (arithmetic is confirmed; which row is true is NOT known): with a 1920x1080 mapping, click 4 (961,959) is below the 800x600 window at (0,0) and below a centred window (ends at y=840), so it could not have been a click on the Language window; it was aimed at the stage before. If the guest used 960x540 units, the same units 16409,29123 are 480,479 in the guest, again not inside an origin-(0,0) 800x600 window. Only a mapping over the window itself (800x600) would turn those units into 400,532 inside the window; no line of this run says the guest does that, and the earlier error=0,0 lines argue against it for the desktop stage (estimate).
+Reading the table (arithmetic is confirmed; which row is true is NOT known): click 4 aimed at the stage before, so inside or outside the window is only a property of the assumed mapping: outside for 1920x1080, inside for 960x540 (480,479) and inside for 800x600 (400,532). For a click aimed at (400,545) the units are 6830,16551 if the mapping is 1920x1080; if the guest used another space the same units are read differently (960x540: 200,272; 800x600: 167,303). The earlier error=0,0 lines favour the 1920x1080 row for the desktop stage (estimate, not shown for the Language screen).
+
+Two Language clicks give two different coordinate pieces of evidence: the language selection click (a list row) and the Next/Continue click (the lower bar). Their feedback x,y (cursor-fb change), `error` and tablet units can be solved for the mapping separately in x and y; one point cannot separate the rows (see the decision rule in 5.5).
+
+Pointer arrival is not click success. Five stages, each read from its own line; a later stage is only valid if the earlier ones are present:
+
+| Stage | Question | Where to read it | Passes when |
+|---|---|---|---|
+| 1 Request | was the input accepted and sent | `INJECT-CMD ... queued` and `INJECT: INPUT-POS move_sent` / `at_button_down` | line present with the requested coordinates |
+| 2 Guest receipt | did the guest xHCI driver take the report | `xhci-tablet: ... delivered= pending=0 guest_consumed=yes` | `delivered` rises, `pending` back to 0 (does not show a pointer move) |
+| 3 Position | did the pointer reach the target | `INPUT-POS at_button_down` `error=` and `feedback=confirmed` without `FROZEN`; `cursor-fb change` x,y | error within 1.5 px, confirmed |
+| 4 Button effect | did the click act | `after_button_up`, then a selection or screen change (new swap, `FRAME-STAMP` change, selected row visible in the saved frame) | visible change tied to the click time |
+| 5 Progress | did the setup proceed | next stage frame after Language selection plus Next (new window, swap counters) | the screen after Next differs from the Language window |
+
+A failure is attributed to the first stage that fails; stage 3 passing with stage 4 failing means the pointer arrived but the click had no effect (or the target was not an active control), which is not a mapping error.
 
 ### 5.5 What to read in this APK's device-test log to tell whether input was right at the Language screen
 Send the planned Language inputs only after the Language window is visible (a swap after the last one of the stage shows it: `g7-pvg-swap` / `g7-gpu-display` counters, `FRAME-STAMP` change), and log the target the click is aimed at in window-local and screen terms in the test notes (no estimate by the reader).

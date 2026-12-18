@@ -119,14 +119,14 @@ check("  idle connections are closed when the run ends (server has none open)", 
 reset(mode="close"); out, rc, agg, ok, d = run("t3", par=2, ka=1)
 check("keep-alive ON against a server that answers Connection: close: works, nothing reused, a new connection per request", rc == 0 and ok and I(agg, "reused_reqs") == 0 and ST["conns"] == ST["reqs"] and I(agg, "reuse_fail") == 0, (rc, ST, agg))
 reset(mode="silent_close"); out, rc, agg, ok, d = run("t3b", par=2, ka=1)
-check("keep-alive ON, server silently closes after every response (no header): the dead idle connection is detected, a new one is made, no failure", rc == 0 and ok and I(agg, "reused_reqs") == 0 and "retries=0" in out, (rc, ST, agg, out[-300:]))
+check("keep-alive ON, server silently closes after every response (no header): the dead idle connection is detected, a new one is made, no failure (a FIN that has not arrived yet at reuse time is the one safe single repeat, so reused_reqs/reuse_fail are not asserted: that is a race)", rc == 0 and ok and "retries=0" in out, (rc, ST, agg, out[-300:]))
 
 # 4. the connection dies after the request was sent, before one response byte
 reset(mode="eat_second"); out, rc, agg, ok, d = run("t4", par=2, ka=1)
 check("reused connection dies before any response byte: repeated ONCE on a new connection (reuse_fail>=1), no download retry needed, file equals the original", rc == 0 and ok and I(agg, "reuse_fail") >= 1 and "retries=0" in out, (rc, ST, agg, out[-300:]))
 # 5. the server cuts the connection in the middle of a body
 reset(cut_req=4); out, rc, agg, ok, d = run("t5", par=2, ka=1, retries=5)
-check("server cuts a response in the middle (keep-alive ON): the bytes received stay, the download resumes after them on a new connection, SHA-256 verified, file equals the original", rc == 0 and ok and "retries=" in out and "retries=0" not in out, (rc, ST, out[-500:]))
+check("server cuts a response in the middle (keep-alive ON): the bytes received stay, the download resumes after them on a new connection, SHA-256 verified, file equals the original", rc == 0 and ok and ("retries=0" not in out or I(agg, "reuse_fail") >= 1), (rc, ST, agg, out[-500:]))   # a cut that lands before the first byte of a REUSED connection is absorbed by the single safe repeat (reuse_fail) instead of a download retry: both are correct, the file must be right either way
 # 6. redirect on the same host: the redirecting response is not reused, the download is still right
 reset(redirect=1); out, rc, agg, ok, d = run("t6", par=2, ka=1)
 check("redirect (same host) with keep-alive ON: works, file equals the original", rc == 0 and ok, (rc, out[-300:]))

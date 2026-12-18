@@ -5,23 +5,30 @@ Status: a plan only. Nothing here has been run, and no result is assumed. The po
 Open items it serves: BOOT-001 (guest command gaps after the task 2 redefinition), INPUT-001 (when the guest applies the pointer), BOOT-002 (does the guest advance past Language when it gets input).
 
 ## 0. Fixed conditions for every run
-- One build (the APK that contains the INSTR-001 / INSTR-002 diagnostics), same phone, same clone state restored the same way, same RAM / CPU / JIT settings, GPU diagnostic captures OFF (they change timing), network setting recorded in the notes and kept the same in all four runs.
+- One build (the APK that contains the INSTR-001 / INSTR-002 diagnostics), same phone, same clone state restored the same way, same RAM / CPU / JIT settings, GPU diagnostic captures OFF (they change timing), network setting recorded in the notes and kept the same in all runs.
 - Diagnostics default ON; do not change `G7_DIAG_*` between runs. The first `g7-diag-knobs:` line of each log proves what was on.
 - Run length: 400 s each (enough to cover the first gap, the second gap and 200 s+ on the Language screen); stop with the normal quit so the final lines are written.
 - Write down for every input: the wall clock time you pressed, and the screen state you saw. The log's `INJECT` lines carry `t_ms` and `mono_ms`; use them, not your stopwatch, for the analysis. If an input is sent from the app's own screen (not `inject`), the log still shows it as an `INJECT:` line.
 - Do not touch the screen outside the listed inputs. Do not wait for results before the run ends.
-- Keep the raw log, `g7_perf.csv`, the saved frames. Name each run `A1..D1` in the notes.
+- Keep the raw log, `g7_perf.csv`, the saved frames. Name each run `A1..E1` in the notes.
 
-## 1. The four runs
+## 1. The runs (timing corrected after review a8d2a7d6)
+
+Reference timeline of the only S26 run so far (20261217-025725-013, VM elapsed time, not app time): first PVG frame swap ~29.9 s, task 2 REDEFINE 58.457 s, first command gap ends ~88.6 s, Language window seen ~190 s. A click "45-55 s after the first PVG frame" would land at ~75-85 s, i.e. INSIDE the first gap, so the first draft was wrong. Rules that replace it:
+- Click as soon as the screen state wanted is VISIBLE (Hello with the button, or Language), within 3-5 s (Hello) or 5-10 s (Language). Read the state from the screen, not from a stopwatch.
+- After the click observe at least 60-120 s.
+- Afterwards compare the logged click time (`INJECT` `mono_ms`) with the REDEFINE time and the gap boundaries (`g7-gap*`, converted per `instr001-time-axes.md`). A click that falls after the REDEFINE belongs to "click in the gap", not to the normal-part test; say so in the notes instead of repeating the run with other timing.
+- Keep app elapsed time and VM elapsed time apart in the notes; the logs give both (`t_ms` runner, `mono_ms`).
 
 | Run | Input | Purpose |
 |---|---|---|
-| A: Hello, normal part | One click on "Get Started" (about guest 960,980 in 1920x1080; use the position the app maps to it) once the Hello screen is visible, in the window about 45-55 s after the first PVG frame, i.e. before the first command gap starts. Then no more input. | Does input in the normal part change when the gap starts, how long it lasts, or what follows? |
-| B: Language screen | No input until the Language screen has been displayed for 200 s or more. Then: click one language, then click "Continue/Next" (or whatever the screen offers), 5 s apart. Then nothing. | Does the guest advance past Language when it gets input after a long wait? |
-| C: keyboard | Same as B for the wait; then the `enter` key once (key name `enter`), 10 s later `tab` then `enter`. | Is the keyboard path accepted when the pointer path is not? |
+| A: Hello, normal part | One click on "Get Started" (about guest 960,980 in 1920x1080; use the position the app maps to it) 3-5 s after the Hello screen with the button is visible (expected before the REDEFINE, ~30-58 s VM time on the earlier run). Then no more input. | Does input in the normal part change when the gap starts, how long it lasts, or what follows? |
+| B: Language screen, prompt | Click one language 5-10 s after the Language screen is visible, then "Continue/Next" (or what the screen offers) 5 s later. Then nothing; observe at least 120 s. | Does the guest advance past Language when it gets input promptly? |
+| C: keyboard | Same timing as B, with the `enter` key once (key name `enter`), 10 s later `tab` then `enter`, instead of clicks. Observe at least 120 s. | Is the keyboard path accepted when the pointer path is not? |
 | D: control | No input at all for the whole run. | The baseline for the gap lengths and for the counters. |
+| E: long wait (separate control, run only after A-D) | No input until Language has been displayed for 200 s or more, then the clicks of B. Run length extended accordingly (about 600 s). | Does the same input behave differently after a long wait? Kept apart so it does not eat the observation time of B. |
 
-If the screen does not reach Language within 400 s in a run, say so in the notes and do not repeat the run with different timing in the same session (extra runs go on a separate list).
+If the screen does not reach Language within the run length in a run, say so in the notes and do not repeat the run with different timing in the same session (extra runs go on a separate list). Run length for A-D: 400 s (Language ~190 s on the earlier run + 10 s + 120 s observation fits); E: 600 s.
 
 ## 2. What to read in each log (and what each reading would mean only if it is seen)
 

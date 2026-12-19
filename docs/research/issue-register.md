@@ -40,7 +40,7 @@
 | INSTR-001 | 부팅·입력 계측 보강 (읽기 전용, 동작 변경 없음) | 🟠 검증대기 | P0 | 총괄(조정) / 에이전트 A(구현) | Y | Y | Y | Y | - | 항목5(프레임 커서 bbox)는 사후 대조로 대체, 항목6(gap-capture 사유 확장)은 lagfx 쪽 패치 필요, blkio는 INSTR-002 |
 | DL-001 | IPSW 다운로드: 요청마다 Connection: close | 🟠 검증대기 | P1 | 에이전트 B | Y | Y | - | - | N | 기기에서 reused_reqs/reuse_fail·연결 수·시간 비교(옵션 기본 OFF); 후속: retries 직접 파싱 단언, HTTPS 부분 상태 줄 시험(에이전트 B 진행 중) ; DL-003(TLS 병렬+keep-alive handshake 간헐 실패) 해결 전 keep-alive는 기본 OFF 유지 |
 | DL-002 | 기존 IPSW 파일 직접 가져오기 | 🟣 부분해결 | P1 | 총괄(조정) / 에이전트 B(구현) | Y | Y | Y | Y | N | CI 컴파일 → 기기: /proc/<pid>/fd 접근(SELinux), 17GiB 복사·해시 시간, 취소 정리 |
-| DL-003 | IPSW TLS 병렬+keep-alive에서 간헐적 handshake 실패 | 🔵 분석중 | P1 | 에이전트 E | N | N | - | - | - | 호스트에서 원인 분리(스레딩 설정 여부, 스레드 간 공유 상태); 원인 확정 전에는 keep-alive 기본 OFF 유지, 설정 변경은 승인 후; 시험의 RECONNECT 제외 규칙은 결함 수정 후 제거 |
+| DL-003 | IPSW TLS: 둘 이상의 스레드가 동시에 handshake할 때 PSA 전역 상태 경합 | 🔵 분석중 | P1 | 에이전트 E | N | N | - | - | - | 수정안 A(권장, 승인 필요): mbedtls_config.h의 MBEDTLS_THREADING_PTHREAD/THREADING_C 활성화 후 전체 재빌드(코드 변경 없음, 사본 시험 실패 0); 모든 빌드(안드로이드 워크플로·tools·iOS)에 같은 설정 적용 확인 필요. 대안 B(TLS1.2 제한)는 TLS1.3 포기라 비권장 선택지. 적용 후 시험의 RECONNECT 제외 규칙 제거. keep-alive가 비율을 높이는 이유는 미판별(ka1 24 vs ka0 15) |
 | GPU-005 | 라이브러리 해시 비용 측정 및 기본값 결정 | 🟣 부분해결 | P1 | 총괄 | Y | Y | - | - | - | (비차단) 기기 로그의 디스패치당 소요 확인 후 기본값 유지/변경 판단. 현재 기본 ON 유지(정확성 우선). 해시를 더 빠르게 바꾸는 것은 식별자 의미가 바뀌므로 하지 않음 |
 | GPU-006 | 버튼 주변 검은 네모, 흐릿한 라이선스 푸터 | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 참조 화면과 대조 |
 | GPU-007 | 파이프라인 생성 실패 -13 (6건) | 🔴 미착수 | P1 | 총괄 | N | N | - | - | - | 실패 파이프라인 식별 |
@@ -530,18 +530,18 @@
 | 다음 작업 | 번호 내 작업 분리와 후속 해결 연결(도구 또는 수동) |
 | 완료 기준 | 후보 목록과 관리대장이 같은 항목으로 연결됨 |
 
-### DL-003 — IPSW TLS 병렬+keep-alive에서 간헐적 handshake 실패
+### DL-003 — IPSW TLS: 둘 이상의 스레드가 동시에 handshake할 때 PSA 전역 상태 경합
 
 | 항목 | 내용 |
 |---|---|
 | 진행 상태 | 분석중 |
 | 우선순위 | P1 |
 | 발생 조건 | - |
-| 증상 | 호스트 시험: HTTPS, --parallel 2, --keepalive 1에서 새 TLS 연결의 handshake가 가끔 실패(mbedtls -0x6E ERROR_CORRUPTION_DETECTED, 한 번 -0x7100); 25회 중 10회. par1·par2 ka0·par4 ka0은 각 25회 중 0회. 다운로드는 재시도로 성공해 숨겨져 있었음 |
-| 확정된 것 | 에이전트 B 시험 중 발견(Henge 6507d80f 병합). keep-alive 옵션은 기본 OFF이므로 현재 기본 경로 영향은 관측되지 않음(ka0 병렬 0/25) |
+| 증상 | 호스트: 병렬(--parallel 2/4)에서 새 TLS 연결의 handshake가 간헐 실패(mbedtls -0x6E ERROR_CORRUPTION_DETECTED 등). 실제 ipsw_dl 100회: par1 ka1 0, par2 ka0 15, par2 ka1 24, par4 ka0 15 (모두 재시도로 완료, 종료 코드 0). 이전 기록의 "ka0 병렬 0/25"는 표본이 작아 놓친 값으로 정정 |
+| 확정된 것 | 에이전트 E(fbecd895, 호스트): 원인은 keep-alive가 아니라 동시 handshake 시 PSA 전역 상태(키 슬롯 표·전역 RNG) 경합. mbedtls 3.6.2, MBEDTLS_THREADING_C/PTHREAD 꺼짐·PSA_CRYPTO_C 켜짐. ThreadSanitizer가 psa_allocate_volatile_key_slot, psa_start_key_creation, psa_generate_key_custom, 전역 ctr_drbg 경합 보고. 최소 하니스 2스레드 약 1~4%, 서버 TLS1.2/1.3 고정에도 실패(ClientHello의 TLS1.3 key_share가 PSA 키 생성), THREADING_C+PTHREAD만 켠 사본 0/600, 클라이언트 최대 TLS1.2 사본 0/600. 병렬 1(앱 기본)에서는 관측 0건이나 앱 UI에서 병렬 2/4/8 선택 가능 → 병렬>1이면 기본 경로도 영향(재시도로 완료, 속도 저하 가능). 기기 미확인 |
 | 추정 원인 | mbedtls 설정에 MBEDTLS_THREADING_C/PTHREAD가 꺼져 있는데 TLS 1.3/PSA를 여러 스레드가 동시에 사용(추정, 미검증) |
 | 선행 작업 | - |
-| 다음 작업 | 호스트에서 원인 분리(스레딩 설정 여부, 스레드 간 공유 상태); 원인 확정 전에는 keep-alive 기본 OFF 유지, 설정 변경은 승인 후; 시험의 RECONNECT 제외 규칙은 결함 수정 후 제거 |
+| 다음 작업 | 수정안 A(권장, 승인 필요): mbedtls_config.h의 MBEDTLS_THREADING_PTHREAD/THREADING_C 활성화 후 전체 재빌드(코드 변경 없음, 사본 시험 실패 0); 모든 빌드(안드로이드 워크플로·tools·iOS)에 같은 설정 적용 확인 필요. 대안 B(TLS1.2 제한)는 TLS1.3 포기라 비권장 선택지. 적용 후 시험의 RECONNECT 제외 규칙 제거. keep-alive가 비율을 높이는 이유는 미판별(ka1 24 vs ka0 15) |
 | 완료 기준 | par2+ka1 TLS 반복에서 handshake 실패 0, 시험의 제외 규칙 제거 |
 
 ## 기존 행 (open-items-register.md 가져옴)

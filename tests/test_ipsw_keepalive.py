@@ -122,6 +122,35 @@ def run(name, par=1, ka=None, url=None, env=None, retries=3, extra=(), t=tool, t
     ok = os.path.exists(d + "/t.ipsw") and open(d + "/t.ipsw", "rb").read() == DATA
     return out, r.returncode, agg, ok, d
 def I(agg, k): return int(agg.get(k, "-1"))
+def end_retries(out):
+    """retries= of the LAST download end log line, parsed as a number; None when there is no end line or no such field (a test that needs a value then fails: absence of a string proves nothing)"""
+    ends = [l for l in out.splitlines() if "g7-ipsw-end:" in l]
+    m = re.search(r"\bretries=(\d+)\b", ends[-1]) if ends else None
+    return int(m[1]) if m else None
+def resume_check(out):
+    """Compares what the CLIENT says it kept with where the SERVER saw the resume start. The client's own accounting: every RECONNECT line names the segment and how many bytes of it are stored
+    ('segment K, S of L bytes'), and the failed attempt's http line gives the bytes it received (body_bytes). Per reconnect: S == body_bytes of the failed attempt of that segment (a first attempt of
+    the segment, nothing stored before), S <= what the server sent on it, and a later request with Range start == segment start + S and the same end exists on the server.
+    A reconnect whose reason is 'TLS handshake ... failed' is a connect-phase failure of the client's TLS stack (a request that never reached the server, no bytes of any segment involved): it is counted in
+    the total (retries= must equal ALL reconnects) but not compared with the server log, see the note at the https partial-status case. Returns (ok, why, n_reconnects_total, n_compared)."""
+    allrec = re.findall(r"RECONNECT \d+ \(segment (\d+), (\d+) of (\d+) bytes\): ([^;\n]*)", out)
+    rec = [(int(a), int(b), int(c)) for a, b, c, why in allrec if "TLS handshake" not in why]
+    https = [dict(re.findall(r"(\w+)=(\S+)", l)) for l in out.splitlines() if "g7-ipsw-http:" in l]
+    nt = len(allrec)
+    if not rec: return False, "no RECONNECT log line of a transfer failure", nt, 0
+    for k, stored, seglen in rec:
+        a0 = k * CH; b0 = min(a0 + CH, N) - 1
+        failed = [h for h in https if h.get("range_start") == str(a0) and h.get("curl_code", "0") != "0"]
+        if not failed: return False, f"segment {k}: no failed http line", nt, len(rec)
+        if int(failed[0]["body_bytes"]) != stored: return False, f"segment {k}: stored {stored} != received {failed[0]['body_bytes']}", nt, len(rec)
+        with LK: srv = [dict(r) for r in LOG]
+        bad = [r for r in srv if r["a"] == a0 and r["what"] in ("cut", "partial", "eaten") ]
+        bad = bad or [r for r in srv if r["range"] == f"bytes={a0}-{b0}" and r["what"] in ("cut", "partial", "eaten")]
+        if not bad: return False, f"segment {k}: no failed request on the server", nt, len(rec)
+        if stored > bad[0]["sent"] + 0 and bad[0]["what"] == "cut": return False, f"segment {k}: stored {stored} > sent {bad[0]['sent']}", nt, len(rec)
+        res = [r for r in srv if r["id"] > bad[0]["id"] and r["a"] == a0 + stored and r["b"] == b0]
+        if not res: return False, f"segment {k}: no resume request at {a0 + stored}-{b0} after request {bad[0]['id']}", nt, len(rec)
+    return True, "", nt, len(rec)
 
 # 1. default: off, identical to before
 reset(); out, rc, agg, ok, d = run("t1", ka=None)
@@ -137,7 +166,7 @@ for par in (2, 4):
     nseg = -(-N // CH)
     check(f"keep-alive ON, parallel {par}: file equals the original, SHA-256 verified, start line keepalive=1", rc == 0 and ok and "keepalive=1" in out and f"SHA256 computed {SHA}" in out, (rc, out[-400:]))
     check(f"  connections fell to about one per worker ({ST['conns']} for {ST['reqs']} requests), reused_reqs counted by the program", ST["conns"] <= par + 2 and ST["reqs"] >= nseg and I(agg, "reused_reqs") >= ST["reqs"] - ST["conns"] - 1 and I(agg, "reused_reqs") > 0 and I(agg, "conns") <= par + 1, (ST, agg))
-    check("  no retries and no reuse failure on a healthy server", "retries=0" in out and I(agg, "reuse_fail") == 0, (agg, out[-300:]))
+    check("  no retries and no reuse failure on a healthy server", end_retries(out) == 0 and I(agg, "reuse_fail") == 0, (agg, out[-300:]))
 check("  the instrumentation shows the effect: conns= and tls/connect counters per request are 0 on reused requests (g7-ipsw-http conn_reused=1 present)", "conn_reused=1" in out and "conns=0" in out, out[-600:])
 check("  idle connections are closed when the run ends (server has none open)", open_now() == 0, ST)
 
@@ -145,26 +174,32 @@ check("  idle connections are closed when the run ends (server has none open)", 
 reset(mode="close"); out, rc, agg, ok, d = run("t3", par=2, ka=1)
 check("keep-alive ON against a server that answers Connection: close: works, nothing reused, a new connection per request", rc == 0 and ok and I(agg, "reused_reqs") == 0 and ST["conns"] == ST["reqs"] and I(agg, "reuse_fail") == 0, (rc, ST, agg))
 reset(mode="silent_close"); out, rc, agg, ok, d = run("t3b", par=2, ka=1)
-check("keep-alive ON, server closes right after every response (no header). Whether its FIN is already there when the client reuses the connection is a race, so EITHER path must be right: the dead idle connection is seen and skipped (no reuse), or the request goes out on it and is repeated once on a new connection (reuse_fail). Asserted: file and SHA correct, no download retry, and every repeat is accounted for (reused requests that failed <= reused requests)", rc == 0 and ok and f"SHA256 computed {SHA}" in out and "retries=0" in out and I(agg, "reuse_fail") <= I(agg, "reused_reqs") and I(agg, "reuse_fail") <= ST["reqs"], (rc, ST, agg, out[-300:]))
+check("keep-alive ON, server closes right after every response (no header). Whether its FIN is already there when the client reuses the connection is a race, so EITHER path must be right: the dead idle connection is seen and skipped (no reuse), or the request goes out on it and is repeated once on a new connection (reuse_fail). Asserted: file and SHA correct, no download retry, and every repeat is accounted for (reused requests that failed <= reused requests)", rc == 0 and ok and f"SHA256 computed {SHA}" in out and end_retries(out) == 0 and I(agg, "reuse_fail") <= I(agg, "reused_reqs") and I(agg, "reuse_fail") <= ST["reqs"], (rc, ST, agg, out[-300:]))
 reset(mode="late_close"); out, rc, agg, ok, d = run("t3c", par=2, ka=1)
-check("keep-alive ON, server closes a random 0-4 ms after each response (race): EITHER path is right (dead connection seen and skipped, or request repeated once on a new one): file and SHA correct, no download retry, every reuse failure was repeated once at most per request", rc == 0 and ok and f"SHA256 computed {SHA}" in out and "retries=0" in out and I(agg, "reuse_fail") <= I(agg, "reused_reqs"), (rc, ST, agg, out[-300:]))
+check("keep-alive ON, server closes a random 0-4 ms after each response (race): EITHER path is right (dead connection seen and skipped, or request repeated once on a new one): file and SHA correct, no download retry, every reuse failure was repeated once at most per request", rc == 0 and ok and f"SHA256 computed {SHA}" in out and end_retries(out) == 0 and I(agg, "reuse_fail") <= I(agg, "reused_reqs"), (rc, ST, agg, out[-300:]))
 
 # 4. the connection dies after the request was sent, before one response byte
 reset(mode="eat_second"); out, rc, agg, ok, d = run("t4", par=2, ka=1)
-check("reused connection dies before any response byte: the server dropped requests (recorded), each was repeated ONCE on a new connection (reuse_fail == dropped), no download retry, file equals the original", rc == 0 and ok and ST["eaten"] >= 1 and I(agg, "reuse_fail") == ST["eaten"] and "retries=0" in out, (rc, ST, agg, out[-300:]))
+check("reused connection dies before any response byte: the server dropped requests (recorded), each was repeated ONCE on a new connection (reuse_fail == dropped), no download retry, file equals the original", rc == 0 and ok and ST["eaten"] >= 1 and I(agg, "reuse_fail") == ST["eaten"] and end_retries(out) == 0, (rc, ST, agg, out[-300:]))
 # 5. the server cuts the connection in the middle of a body (once, a request at or after offset 3*CH)
 reset(cut_once=3 * CH); out, rc, agg, ok, d = run("t5", par=2, ka=1, retries=5)
 cutr = [r for r in LOG if r["what"] == "cut"]
 cr = cutr[0] if cutr else None
 later = [r for r in LOG if cr and r["id"] > cr["id"] and r["a"] is not None and cr["a"] < r["a"] <= cr["a"] + cr["sent"] and r["b"] == cr["b"]]
-check("server cuts one response in the middle (keep-alive ON): exactly one request was cut, part of its body had been sent (>0), the resume request starts after the bytes already committed (inside the sent part, not at the old start) and ends at the same segment end, retry counted, SHA-256 verified, file equals the original",
-      rc == 0 and ok and ST["cuts"] == 1 and len(cutr) == 1 and cr["sent"] > 0 and len(later) >= 1 and "retries=0" not in out, (rc, ST, cr, later[:2], out[-400:]))
+rok, rwhy, rn, rcmp = resume_check(out)
+check("server cuts one response in the middle (keep-alive ON): exactly one request was cut, part of its body had been sent (>0), the resume request starts after the bytes already committed (inside the sent part, not at the old start) and ends at the same segment end; its Range start equals exactly the last byte the client says it stored (segment start + 'S of L bytes' of its RECONNECT line = body_bytes of the failed attempt <= bytes the server sent); retries= parsed from the end line is >= 1 and equals the number of reconnects; SHA-256 verified, file equals the original",
+      rc == 0 and ok and ST["cuts"] == 1 and len(cutr) == 1 and cr["sent"] > 0 and len(later) >= 1 and (end_retries(out) or 0) >= 1 and rok and rn == 1 and rcmp == 1 and end_retries(out) == rn, (rc, ST, cr, later[:2], rok, rwhy, rn, end_retries(out), out[-400:]))
 # 5b. a partial status line on a reused connection: bytes were received, so the request is NOT repeated at this level; the download's own resume repeats the segment
 reset(mode="partial_status"); out, rc, agg, ok, d = run("t5b", par=2, ka=1, retries=5)
-pr = [r for r in LOG if r["what"] == "partial"]
-rep_ = [r for r in LOG if pr and r["id"] > pr[0]["id"] and r["range"] == pr[0]["range"] and r["what"] != "partial"]
-check("partial status line on a reused connection (server sent 'HTTP/1.' and closed): not repeated at the connection level (reuse_fail == 0), the download resumes the same range again, retries counted, SHA-256 verified, file equals the original",
-      rc == 0 and ok and ST["partials"] >= 1 and I(agg, "reuse_fail") == 0 and len(rep_) >= 1 and "retries=0" not in out, (rc, ST, agg, pr[:1], rep_[:1], out[-300:]))
+def partial_case(label, url, env):
+    reset(mode="partial_status"); out, rc, agg, ok, d = run(label, par=2, ka=1, retries=5, url=url, env=env)
+    pr = [r for r in LOG if r["what"] == "partial"]
+    rep_ = [r for r in LOG if pr and r["id"] > pr[0]["id"] and r["range"] == pr[0]["range"] and r["what"] != "partial"]
+    rok, rwhy, rn, rc_ = resume_check(out)
+    return out, rc, agg, ok, pr, rep_, rok, rwhy, rn, rc_
+out, rc, agg, ok, pr, rep_, rok, rwhy, rn, rcmp = partial_case("t5b", None, None)
+check("partial status line on a reused connection (server sent 'HTTP/1.' and closed): not repeated at the connection level (reuse_fail == 0), the download resumes the same range again, retries= parsed from the end line is >= 1 and equals the number of reconnects, every resume Range start equals the client's stored bytes (0 of the segment: its start), SHA-256 verified, file equals the original",
+      rc == 0 and ok and ST["partials"] >= 1 and I(agg, "reuse_fail") == 0 and len(rep_) >= 1 and (end_retries(out) or 0) >= 1 and rok and rcmp >= 1 and end_retries(out) == rn, (rok, rwhy, rn, end_retries(out), rc, ok, ST, I(agg, 'reuse_fail'), len(rep_), pr[:1], rep_[:1], out[-300:]))
 # 6. redirect on the same host: the redirecting response is not reused, the download is still right
 reset(redirect=1); out, rc, agg, ok, d = run("t6", par=2, ka=1)
 check("redirect (same host) with keep-alive ON: works, file equals the original", rc == 0 and ok, (rc, out[-300:]))
@@ -194,6 +229,11 @@ if have_tls:
     check(f"  TLS connections {n0} -> {n1}, program conns= {I(a0,'conns')} -> {I(a1,'conns')}, tls handshakes fewer, reused_reqs {I(a1,'reused_reqs')}, tls_ms sum {I(a0,'tls_ms')} -> {I(a1,'tls_ms')} (loopback)", n1 < n0 and I(a1, "conns") < I(a0, "conns") and I(a1, "reused_reqs") > 0 and "tls=TLSv1" in o1, (n0, n1, a0, a1))
     reset(mode="eat_second"); o2, rc2, a2_, ok2, _ = run("t8c", par=2, ka=1, url=TURL, env=env)
     check("  https: a reused TLS connection that died before a response byte is replaced once (reuse_fail>=1), file equals the original", rc2 == 0 and ok2 and I(a2_, "reuse_fail") >= 1, (rc2, a2_, o2[-300:]))
+    # NOTE: with TLS and 2 parallel workers the client's TLS stack sometimes fails a handshake by itself ("TLS handshake ... failed: ERROR - This is a bug in the library", the download retries and
+    # finishes): a defect that is independent of the status line and is reported separately; such reconnects are counted in retries= but are not part of the Range comparison above.
+    o3, rc3, a3, ok3, pr3, rep3, rok3, rwhy3, rn3, rcmp3 = partial_case("t8d", TURL, env)
+    check("  https: partial status line ('HTTP/1.' then close, no TLS close_notify): not repeated at the connection level (reuse_fail == 0), same Range resumed, retries >= 1 (parsed from the end line), every resume start equals the stored bytes, SHA-256 verified, file equals the original",
+          rc3 == 0 and ok3 and f"SHA256 computed {SHA}" in o3 and ST["partials"] >= 1 and I(a3, "reuse_fail") == 0 and len(rep3) >= 1 and (end_retries(o3) or 0) >= 1 and rok3 and rcmp3 >= 1 and end_retries(o3) == rn3, (rok3, rwhy3, rn3, end_retries(o3), rc3, ok3, ST, I(a3, 'reuse_fail'), len(rep3), pr3[:1], rep3[:1], o3[-300:]))
 else:
     print("SKIP https cases (no openssl)")
 

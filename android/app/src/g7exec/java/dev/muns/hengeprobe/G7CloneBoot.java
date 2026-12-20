@@ -137,6 +137,28 @@ public final class G7CloneBoot {
     static final int MAX_LOG_BYTES = 2 * 1024 * 1024;
     /** After the ordinary cap is reached only the periodic statistics lines (and the runner's VERDICT / RESULT) are still written, up to this many more bytes: the 2 MiB cap alone ended wd-cpu / g7-jit / g7-mem / stats at 390-680 s of 900-2347 s runs (three device logs), so the late part of a long run had no CPU / JIT / memory numbers. */
     static final int PERIODIC_EXTRA_BYTES = 6 * 1024 * 1024;
+    /** OBSERVATION ONLY. Past the ordinary cap the runner's own input records (INJECT / INJECT-CMD / INPUT-POS, g7-input) have budgets of their own so the input history is not lost when the first 2 MiB are used up (R1/R2: 69-78 % of those 2 MiB were input lines). Keys and pointer moves are counted apart so mouse moves cannot push key records out; neither budget touches PERIODIC_EXTRA_BYTES. The xhci-input / xhci-tablet lines that follow each INJECT line are NOT in these budgets (the 30 s status lines carry the same counters). Largest log: MAX_LOG_BYTES + PERIODIC_EXTRA_BYTES + INPUT_KEY_EXTRA_BYTES + INPUT_POINTER_EXTRA_BYTES = 9 MiB (+ one marker line, which is not counted). */
+    static final int INPUT_KEY_EXTRA_BYTES = 256 * 1024, INPUT_POINTER_EXTRA_BYTES = 768 * 1024, INPUT_EXTRA_BYTES = INPUT_KEY_EXTRA_BYTES + INPUT_POINTER_EXTRA_BYTES;
+    static final String RUNNER_PFX = "ui_runner_vm_clone ";
+    /** A key record of the injector: the app's INJECT-CMD for a key, and the INJECT lines that queue / start / send / release keys. */
+    static boolean inputKeyLine(String t) {
+        if (t.startsWith(RUNNER_PFX + "INJECT-CMD: 'key")) return true;
+        if (!t.startsWith(RUNNER_PFX + "INJECT: ")) return false;
+        String r = t.substring((RUNNER_PFX + "INJECT: ").length());
+        return r.startsWith("key") || r.startsWith("queued: key") || r.startsWith("start: key") || r.startsWith("tap") || r.startsWith("stuck-key") || r.startsWith("release_all") || r.startsWith("exit release");
+    }
+    /** Any other injector line (moves, clicks, INPUT-POS, INPUT-SPACE, the once-per-run g7-input) that belongs to the pointer budget. The xhci-input / xhci-tablet follow-up lines are neither. */
+    static boolean inputPointerLine(String t) { return !inputKeyLine(t) && (t.startsWith(RUNNER_PFX + "INJECT") || t.startsWith(RUNNER_PFX + "g7-input:")); }
+    /** 1 = key budget, 2 = pointer budget, 0 = no input budget (this includes the xhci-input / xhci-tablet follow-up lines). */
+    static int inputBudgetKind(String t) { return inputKeyLine(t) ? 1 : inputPointerLine(t) ? 2 : 0; }
+    /** Key of a repeated whole-device state line (30 s status / final xhci-input, xhci-tablet, virtio-input-*): past the cap only a changed text is written. null = not such a line. */
+    static String deviceStateKey(String t) {
+        for (String k : new String[] { "status", "final" }) {
+            String h = RUNNER_PFX + k + " ";
+            if (t.startsWith(h + "xhci-input:") || t.startsWith(h + "xhci-tablet:") || t.startsWith(h + "virtio-input-")) { int c = t.indexOf(':'); return c > 0 ? t.substring(0, c) : null; }
+        }
+        return null;
+    }
     /** The runner's one-time line when the library's device-lost latch is first seen (devices/pvg_lagfx.c). */
     static boolean isGpuLostLine(String t) { return t.contains("hengevm: lagfx: GPU device LOST"); }
     static boolean periodicLine(String t) {
@@ -150,6 +172,10 @@ public final class G7CloneBoot {
                 || t.startsWith("gfx-ch:") || t.startsWith("g7-gpu-sync:") || t.startsWith("g7-ring-state:")
                 // network state for the RST analysis (the runner prints it as its own line and as the 30 s status line; the black-watch copy is already kept by its prefix): about 0.6 KB every 30 s
                 || t.startsWith("g7-net-status:") || t.startsWith("ui_runner_vm_clone status net:")
+                // input counters at 30 s and at the end (key_events / kbd reports / pointer events; about 2.3 KB per 30 s) and the guest serial console (the runner caps it at 20000 lines)
+                || t.startsWith("ui_runner_vm_clone status input:") || t.startsWith("ui_runner_vm_clone final input:") || t.startsWith("ui_runner_vm_clone status xhci-input:") || t.startsWith("ui_runner_vm_clone final xhci-input:")
+                || t.startsWith("ui_runner_vm_clone status xhci-tablet:") || t.startsWith("ui_runner_vm_clone final xhci-tablet:") || t.startsWith("ui_runner_vm_clone status virtio-input-") || t.startsWith("ui_runner_vm_clone final virtio-input-")
+                || t.startsWith("g7-serial")
                 || t.startsWith("ui_runner_vm_clone VERDICT:") || t.startsWith("ui_runner_vm_clone RESULT:");
     }
     static final long STATUS_EVERY_MS = 30_000, STOP_WAIT_MS = 25_000;
@@ -688,7 +714,27 @@ public final class G7CloneBoot {
         private final Object logLock = new Object();   // serialises the FILE writes only; the Run lock (tail(), injectNote ...) is held for the in-memory append and never across a disk write
         /** An app-side stall record from the UI watchdog (always written). */
         public void uiStall(String text) { put("g7-ui-stall: " + text + "\n", true); }
-        private boolean capNoted;
+        private boolean capNoted, inputCapNoted;
+        /** Input budgets (INPUT_KEY_EXTRA_BYTES / INPUT_POINTER_EXTRA_BYTES), bytes used and lines / bytes left out, per kind (index 1 = key, 2 = pointer). Touched only under logLock. */
+        final int[] inputUsed = new int[3], inputLeftOut = new int[3]; final long[] inputLeftOutBytes = new long[3];
+        int deviceStateSkipped; private final java.util.Map<String, String> lastDeviceState = new java.util.HashMap<>();
+        /** Writes an input record past the ordinary cap into its own budget (never counted in `written`). The first record that no longer fits writes one g7-log-input-capped line. Caller holds logLock. */
+        private void writeInputExtra(int kind, byte[] b) {
+            int limit = kind == 1 ? INPUT_KEY_EXTRA_BYTES : INPUT_POINTER_EXTRA_BYTES;
+            if (inputUsed[kind] + b.length > limit) {
+                inputLeftOut[kind]++; inputLeftOutBytes[kind] += b.length;
+                if (!inputCapNoted) { inputCapNoted = true; byte[] m = ("g7-log-input-capped: " + (kind == 1 ? "key" : "pointer") + " input budget " + limit + " bytes used up (key " + INPUT_KEY_EXTRA_BYTES + " + pointer " + INPUT_POINTER_EXTRA_BYTES + "); further input records are left out of this file; counters are in the 30 s status lines and the closing g7-log-input-final line\n").getBytes(StandardCharsets.UTF_8); try { log.write(m); log.flush(); } catch (IOException ignored) { } }
+                return;
+            }
+            try { log.write(b); inputUsed[kind] += b.length; log.flush(); } catch (IOException ignored) { }
+        }
+        /** The closing line about the input budgets (written once, only when something was left out or an unchanged state line was skipped). */
+        String inputFinalLine() {
+            synchronized (logLock) {
+                if (!inputCapNoted && deviceStateSkipped == 0) return null;
+                return "g7-log-input-final: key_used=" + inputUsed[1] + " key_left_out_lines=" + inputLeftOut[1] + " key_left_out_bytes=" + inputLeftOutBytes[1] + " pointer_used=" + inputUsed[2] + " pointer_left_out_lines=" + inputLeftOut[2] + " pointer_left_out_bytes=" + inputLeftOutBytes[2] + " unchanged_device_state_lines_skipped=" + deviceStateSkipped + "\n";
+            }
+        }
         void put(String text, boolean always) {
             synchronized (logLock) {
                 synchronized (this) {   // short: PID parse and the screen tail (what the UI thread reads under the same lock)
@@ -699,7 +745,14 @@ public final class G7CloneBoot {
                 }
                 if (log == null) return;
                 byte[] b = text.getBytes(StandardCharsets.UTF_8);
+                String dk = always ? null : deviceStateKey(text);
+                if (dk != null) {   // remember the text of a whole-device state line; past the cap an unchanged one is not written again (counted)
+                    String prev = lastDeviceState.put(dk, text);
+                    if (written + b.length > MAX_LOG_BYTES && text.equals(prev)) { deviceStateSkipped++; return; }
+                }
                 if (!always && written + b.length > MAX_LOG_BYTES) {
+                    int ik = periodicLine(text) ? 0 : inputBudgetKind(text);
+                    if (ik != 0) { writeInputExtra(ik, b); return; }
                     if (!periodicLine(text) || written + b.length > MAX_LOG_BYTES + PERIODIC_EXTRA_BYTES) return;
                     if (!capNoted) { capNoted = true; byte[] m = ("g7-log-capped: ordinary lines stop at " + MAX_LOG_BYTES + " bytes; only periodic statistics and VERDICT/RESULT continue (up to +" + PERIODIC_EXTRA_BYTES + " bytes)\n").getBytes(StandardCharsets.UTF_8); try { log.write(m); written += m.length; } catch (IOException ignored) { } }
                 }
@@ -950,6 +1003,7 @@ public final class G7CloneBoot {
             try { reader.join(5000); } catch (InterruptedException ignored) { }
             run.exitCode = code;
             { G7BootEnvAuto be = run.bootEnv; if (be != null) { be.finish(code, run.cancelled); run.put("g7-bootenv-record: folder=" + be.dir().getName() + " (before.txt, after.txt, diff.txt, info.txt; read-only, no raw NVRAM bytes)\n", true); } }
+            { String il = run.inputFinalLine(); if (il != null) run.put(il, true); }
             run.put("g7-cboot-exit: " + code + (run.cancelled ? " (cancelled)" : "") + "\n" + run.stages.summary() + "\ng7-cboot-verdict: " + run.verdict() + "\n", true);
             synchronized (run.logLock) { try { if (run.log != null) run.log.close(); } catch (IOException ignored) { } run.log = null; }
             run.finished = true;

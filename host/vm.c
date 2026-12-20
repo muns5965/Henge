@@ -884,6 +884,11 @@ size_t hv_vm_gfx_diag(char *out, size_t cap) {   /* diagnostic only: see hv_pvg_
     return pvg ? hv_pvg_lite_chan_diag(pvg, out, cap) : 0;
 }
 
+unsigned long long hv_vm_pvg_swaps(void) {   /* log only (INJECT lines: which swap the picture was at when the input was sent); 0 without a display device */
+    HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
+    return pvg ? hv_pvg_lite_swaps(pvg) : 0;
+}
+
 uint64_t hv_vm_gpu_frames(void) {
     HvPvgLite *pvg = atomic_load_explicit(&display_pvg, memory_order_acquire);
     return pvg ? hv_pvg_lite_gpu_frames(pvg) : 0;

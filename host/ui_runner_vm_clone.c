@@ -179,10 +179,10 @@ static uint64_t inj_reset_gen(void *ctx) { (void)ctx; return hv_vm_usb_reset_gen
 static int g_overlay;   /* --pointer-overlay: paint the HOST's tracked pointer into the frame FILE copy (host/pointer_overlay.h). Host-drawn: it moves even if the guest ignores the mouse. */
 static unsigned long g_overlay_drawn, g_overlay_skipped;
 static uint64_t boot_ms(void);
-/* INSTR-001 (G7_DIAG_VMCLK=0 turns it off, default ON): the end of an INJECT / INJECT-CMD line. t_ms = ms since the runner's start (the zero of every t_ms in this runner's screen timeline); mono_ms = CLOCK_MONOTONIC ms,
+/* INSTR-001 (G7_DIAG_VMCLK=0 turns it off, default ON): the end of an INJECT / INJECT-CMD line. t_ms = ms since the runner's start (the zero of every t_ms in this runner's screen timeline); swaps = the guest's display swap count at that moment; mono_ms = CLOCK_MONOTONIC ms,
    the same clock and the same number as the mono_ms of the g7-wfi / g7-pc-hist / g7-vtime lines and of the pvg-lite 'cursor-fb change' lines, so an input line can be joined with when the guest took the pointer. */
 static void stamp_tail(void) {
-    if (hv_idl_vmclk_on) printf(" | t_ms=%llu mono_ms=%llu", (unsigned long long)boot_ms(), (unsigned long long)hv_idl_mono_ms());
+    if (hv_idl_vmclk_on) printf(" | t_ms=%llu mono_ms=%llu swaps=%llu", (unsigned long long)boot_ms(), (unsigned long long)hv_idl_mono_ms(), hv_vm_pvg_swaps());   /* swaps = the guest's display swap count when this line was made (read-only; added at the end) */
     printf("\n");
 }
 static void inj_log(void *ctx, const char *line) {

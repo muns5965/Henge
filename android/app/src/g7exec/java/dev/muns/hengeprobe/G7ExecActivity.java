@@ -1598,7 +1598,7 @@ public class G7ExecActivity extends Activity {
             + "JIT 정확 통계(기본 꺼짐, 기억하지 않음): 엔진이 \"이전에 번역한 블록\"을 정확한 집합으로 기록(G7_STATS_EXACT=2048). 표는 최대 96 MiB, 커지는 동안 최대 144 MiB(48+96). 메모리 한도 100 MiB를 고르면 표가 48 MiB(최대 72 MiB, 약 147만 키)에서 멈춰 부팅의 고유 블록 약 200만 개를 모두 기록할 수 없고(넘친 만큼 exact_overflow), 150 MiB 이상이면 모두 기록할 수 있음. 일반 A/B 비교 실행에서는 끔.\n\n"
             + "셰이더·파이프라인 저장: 게스트 셰이더·파이프라인 데이터를 앱 외부 저장 폴더 g7_gpudump에 크기 제한으로 저장.\n\n"
             + "그리기별 진단(G7_DRAW_DIAG, 기본 켜짐, 마지막 선택을 기억): 라이브러리가 draw별 요약을 로그에 남김(용량 제한). 켬=1, 끔=0을 항상 명시해 전달. Render Replay 캡처와 별개.\n\n"
-            + "Render Replay 캡처(LAGFX_ARM64_DUMP_DATA=1, 기본 꺼짐, 마지막 선택을 기억): draw의 버퍼·텍스처·어태치먼트 전후 이미지 저장(최대 256 draw·128 MiB). 셰이더 저장과 GPU 실행을 함께 켜야 하며 메모리 여유가 적으니 주의.\n\n"
+            + "Render Replay 캡처(LAGFX_ARM64_DUMP_DATA=1, 기본 꺼짐, 마지막 선택을 기억): draw의 버퍼·텍스처·어태치먼트 전후 이미지 저장(최대 256 draw·128 MiB; 이 한도 안에서 64 MiB는 작업 재정의(0x38→0x44) 뒤 명령 공백 직후의 첫 패스용으로 따로 떼어 둠 - 별도 선택 불필요, 늘리지 않음). 셰이더 저장과 GPU 실행을 함께 켜야 하며 메모리 여유가 적으니 주의.\n\n"
             + "동의: 선택한 복제본의 디스크·AUX에 부팅 중 쓰기가 일어나는 것에 동의(원본은 쓰지 않음).";
     private void wireHelp(AlertDialog dlg) {
         dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("옵션 설명").setMessage(HELP_TEXT).setPositiveButton("닫기", null).show()));

@@ -1,6 +1,9 @@
 /* host/g7_diag.h: the diagnostic lines of the G7 clone runner, from synthetic procfs text plus one live read of this test's own /proc. Nothing is run on a device. */
 #include <stdio.h>
 #include <string.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include "../host/g7_diag.h"
 
 static int g_fail;
@@ -46,6 +49,31 @@ int main(void) {
     CHECK(strstr(l1, "(+?)") || strstr(l1, "pswpin=?"), "the first sample has no previous value (+? or ?)");
     hv_g7d_sample_lines(&pv, 20, l1, sizeof l1, l2, sizeof l2);
     CHECK(strstr(l2, "cpu_ms=") && (strstr(l2, "(+0)") || strstr(l2, "(+")), "the second sample carries deltas");
+
+    /* OBSERVATION: scheduler fields of the vCPU threads (schedstat, status), parsed and printed; unreadable = ? */
+    {   uint64_t r, w, sl;
+        CHECK(hv_g7d_parse_schedstat("123456789 987654 42\n", &r, &w, &sl) == 0 && r == 123456789ull && w == 987654ull && sl == 42, "schedstat parsed");
+        CHECK(hv_g7d_parse_schedstat("garbage", &r, &w, &sl) == -1 && r == HV_G7D_UNKNOWN && w == HV_G7D_UNKNOWN && sl == HV_G7D_UNKNOWN, "unreadable schedstat: all unknown (printed ?)");
+        CHECK(hv_g7d_parse_schedstat(NULL, &r, &w, &sl) == -1, "no text: unknown");
+        const char stt[] = "Name:\thv-vcpu0\nvoluntary_ctxt_switches:\t1500\nnonvoluntary_ctxt_switches:\t77\n";
+        CHECK(hv_g7d_status_field(stt, "voluntary_ctxt_switches") == 1500 && hv_g7d_status_field(stt, "nonvoluntary_ctxt_switches") == 77, "context switches: the non- prefix is not mistaken for the plain key");
+        CHECK(hv_g7d_status_field("Name:\tx\n", "voluntary_ctxt_switches") == HV_G7D_UNKNOWN && hv_g7d_status_field(NULL, "a") == HV_G7D_UNKNOWN, "absent: unknown");
+#ifdef __linux__
+        char nm[16];
+        /* live: name this thread like a vCPU; its part of the line gets the five fields at the end, other threads are unchanged */
+        snprintf(nm, sizeof nm, "hv-vcpu7"); prctl(PR_SET_NAME, nm, 0, 0, 0);
+        HvG7DPrev pv2; hv_g7d_prev_init(&pv2); char m1[1024], m2[4096];
+        hv_g7d_sample_lines(&pv2, 10, m1, sizeof m1, m2, sizeof m2);
+        const char *vp = strstr(m2, ":hv-vcpu7 cpu_ms=");
+        CHECK(vp && strstr(vp, " min=") && strstr(vp, " run_ns=") && strstr(vp, " wait_ns=") && strstr(vp, " slices=") && strstr(vp, " vcs=") && strstr(vp, " ivcs=") && strchr(m2, '\n') == m2 + strlen(m2) - 1, "a vCPU-named thread carries the scheduler fields at the end of its part: %.300s", m2);
+        hv_g7d_sample_lines(&pv2, 20, m1, sizeof m1, m2, sizeof m2);
+        vp = strstr(m2, ":hv-vcpu7 cpu_ms=");
+        CHECK(vp && (strstr(vp, "run_ns=?") || strstr(vp, "run_ns=")) && !strstr(m2, "run_ns=-"), "second sample prints run_ns with a delta or ? (kernel without CONFIG_SCHED_INFO): %.300s", m2);
+        snprintf(nm, sizeof nm, "g7diag-test"); prctl(PR_SET_NAME, nm, 0, 0, 0);
+        hv_g7d_sample_lines(&pv2, 30, m1, sizeof m1, m2, sizeof m2);
+        CHECK(!strstr(m2, "run_ns="), "a thread that is not a vCPU gets no scheduler field: %.200s", m2);
+#endif
+    }
 
     /* INSTR-002 / P4: field 42 (delayacct_blkio_ticks) and the g7-diag-top line */
     {

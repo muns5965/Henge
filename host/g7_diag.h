@@ -3,7 +3,7 @@
 /* Read-only host diagnostics for the G7 clone runner, written next to the g7-mem line (header-only so tests/test_g7_diag.c compiles the same code).
    Why it exists: the 900 s boot log could not tell a slow engine from a guest that is waiting. This adds what that log lacked, from procfs only:
      g7-diag: t=<s>s vm pswpin=<n>(+<d>) pswpout=<n>(+<d>) pgmajfault=<n>(+<d>) psi_some_avg10=<x> psi_some_us=<n>(+<d>) psi_full_avg10=<x> psi_full_us=<n>(+<d>) swaps=<dev>:<used>/<size>MiB,...
-     g7-diag-thr: t=<s>s <tid>:<name> cpu_ms=<n>(+<d>) maj=<n>(+<d>) min=<n>(+<d>) | ...
+     g7-diag-thr: t=<s>s <tid>:<name> cpu_ms=<n>(+<d>) maj=<n>(+<d>) min=<n>(+<d>) | ...   (a hv-vcpu* thread's part ends with  run_ns=<n>(+<d>) wait_ns=<n>(+<d>) slices=<n>(+<d>) vcs=<n>(+<d>) ivcs=<n>(+<d>)  from its schedstat / status files; ? = not readable)
      g7-diag-top: t=<s>s delayacct=<0|1|?> top=<k>/<threads> <tid>:<name> maj=<n>(+<d>) ut_ms=<n>(+<d>) st_ms=<n>(+<d>) blkio_ms=<n>(+<d>|n/a(delayacct=0)|n/a(delayacct=?,zero)|?) | ... || vcpu=<m> <same fields for EVERY hv-vcpu* thread>   (INSTR-002 / P4; vCPU part INSTR-001)
    g7-diag-top is the same threads on the same 10 s tick, the six with the most major faults in this window (ties: more block-I/O wait, then more CPU), with user and system CPU apart and
    delayacct_blkio_ticks (field 42 of /proc/<pid>/task/<tid>/stat: the time the thread waited for block I/O, in clock ticks, shown in ms), so the wait of a vCPU thread for a swapped-in or
@@ -150,7 +150,34 @@ static inline int hv_g7d_delta(char *out, size_t cap, uint64_t cur, uint64_t pre
     return snprintf(out, cap, "%llu(+%llu)", (unsigned long long)cur, (unsigned long long)(cur - prev));
 }
 
-typedef struct { uint64_t tid, cpu_ms, maj, min, ut_ms, st_ms, blkio_ms; } HvG7DThrPrev;
+/* "<run_ns> <wait_ns> <timeslices>" (/proc/self/task/<tid>/schedstat; needs CONFIG_SCHED_INFO). 0 when all three are read, -1 otherwise (all unknown). */
+static inline int hv_g7d_parse_schedstat(const char *text, uint64_t *run_ns, uint64_t *wait_ns, uint64_t *slices) {
+    unsigned long long a, b, c;
+    *run_ns = *wait_ns = *slices = HV_G7D_UNKNOWN;
+    if (!text || sscanf(text, "%llu %llu %llu", &a, &b, &c) != 3) return -1;
+    *run_ns = a; *wait_ns = b; *slices = c;
+    return 0;
+}
+/* "<key>:<blanks><digits>" at the start of a line (/proc/<pid>/task/<tid>/status, e.g. voluntary_ctxt_switches); HV_G7D_UNKNOWN when absent. */
+static inline uint64_t hv_g7d_status_field(const char *text, const char *key) {
+    size_t kl = strlen(key);
+    const char *p = text ? text : "";
+    while (*p) {
+        if (strncmp(p, key, kl) == 0 && p[kl] == ':') {
+            const char *q = p + kl + 1;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q < '0' || *q > '9') return HV_G7D_UNKNOWN;
+            uint64_t v = 0;
+            while (*q >= '0' && *q <= '9') { if (v > (UINT64_MAX - 9) / 10) return HV_G7D_UNKNOWN; v = v * 10 + (uint64_t)(*q - '0'); q++; }
+            return v;
+        }
+        p = strchr(p, '\n');
+        if (!p) break;
+        p++;
+    }
+    return HV_G7D_UNKNOWN;
+}
+typedef struct { uint64_t tid, cpu_ms, maj, min, ut_ms, st_ms, blkio_ms, run_ns, wait_ns, slices, vcs, ivcs; } HvG7DThrPrev;
 typedef struct {
     uint64_t pswpin, pswpout, pgmajfault, some_us, full_us;
     HvG7DThrPrev thr[HV_G7D_MAX_THREADS];
@@ -247,13 +274,28 @@ static inline void hv_g7d_sample_all(HvG7DPrev *pv, uint64_t t_s, char *l1, size
         uint64_t ut_ms = t.utime * 1000ull / (uint64_t)hz, st_ms = t.stime * 1000ull / (uint64_t)hz, cpu_ms = (t.utime + t.stime) * 1000ull / (uint64_t)hz;
         uint64_t blk_ms = t.blkio_ticks == HV_G7D_UNKNOWN ? HV_G7D_UNKNOWN : t.blkio_ticks * 1000ull / (uint64_t)hz;
         uint64_t pc = HV_G7D_UNKNOWN, pm = HV_G7D_UNKNOWN, pn = HV_G7D_UNKNOWN, pu = HV_G7D_UNKNOWN, ps = HV_G7D_UNKNOWN, pb = HV_G7D_UNKNOWN;
-        for (int i = 0; i < pv->nthr; i++) if (pv->thr[i].tid == t.tid) { pc = pv->thr[i].cpu_ms; pm = pv->thr[i].maj; pn = pv->thr[i].min; pu = pv->thr[i].ut_ms; ps = pv->thr[i].st_ms; pb = pv->thr[i].blkio_ms; }
+        uint64_t srun = HV_G7D_UNKNOWN, swait = HV_G7D_UNKNOWN, ssl = HV_G7D_UNKNOWN, vcs = HV_G7D_UNKNOWN, ivcs = HV_G7D_UNKNOWN, prun = HV_G7D_UNKNOWN, pwait = HV_G7D_UNKNOWN, psl = HV_G7D_UNKNOWN, pvcs = HV_G7D_UNKNOWN, pivcs = HV_G7D_UNKNOWN;
+        int is_vcpu = !strncmp(t.comm, "hv-vcpu", 7);
+        if (is_vcpu) {   /* OBSERVATION ONLY: scheduler view of the vCPU threads (run / wait ns, time slices, voluntary and involuntary context switches); a file that cannot be read stays "?" */
+            char sc[160], st[4096];
+            snprintf(path, sizeof path, "/proc/self/task/%.20s/schedstat", de->d_name);
+            if (hv_g7d_read(path, sc, sizeof sc) >= 0) hv_g7d_parse_schedstat(sc, &srun, &swait, &ssl);
+            snprintf(path, sizeof path, "/proc/self/task/%.20s/status", de->d_name);
+            if (hv_g7d_read(path, st, sizeof st) >= 0) { vcs = hv_g7d_status_field(st, "voluntary_ctxt_switches"); ivcs = hv_g7d_status_field(st, "nonvoluntary_ctxt_switches"); }
+        }
+        for (int i = 0; i < pv->nthr; i++) if (pv->thr[i].tid == t.tid) { pc = pv->thr[i].cpu_ms; pm = pv->thr[i].maj; pn = pv->thr[i].min; pu = pv->thr[i].ut_ms; ps = pv->thr[i].st_ms; pb = pv->thr[i].blkio_ms; prun = pv->thr[i].run_ns; pwait = pv->thr[i].wait_ns; psl = pv->thr[i].slices; pvcs = pv->thr[i].vcs; pivcs = pv->thr[i].ivcs; }
         if (nn < HV_G7D_THR_LINE_MAX) {
             char x[48], y[48], z[48];
             hv_g7d_delta(x, sizeof x, cpu_ms, pc); hv_g7d_delta(y, sizeof y, t.majflt, pm); hv_g7d_delta(z, sizeof z, t.minflt, pn);
             if (off < c2) off += (size_t)snprintf(l2 + off, c2 - off, " %s%llu:%s cpu_ms=%s maj=%s min=%s", nn ? "| " : "", (unsigned long long)t.tid, t.comm, x, y, z);
+            if (is_vcpu && off < c2) {   /* appended at the END of this thread's part */
+                char r1[48], r2[48], r3[48], r4[48], r5[48];
+                hv_g7d_delta(r1, sizeof r1, srun, prun); hv_g7d_delta(r2, sizeof r2, swait, pwait); hv_g7d_delta(r3, sizeof r3, ssl, psl); hv_g7d_delta(r4, sizeof r4, vcs, pvcs); hv_g7d_delta(r5, sizeof r5, ivcs, pivcs);
+                off += (size_t)snprintf(l2 + off, c2 - off, " run_ns=%s wait_ns=%s slices=%s vcs=%s ivcs=%s", r1, r2, r3, r4, r5);
+            }
         }
         now[nn].tid = t.tid; now[nn].cpu_ms = cpu_ms; now[nn].maj = t.majflt; now[nn].min = t.minflt; now[nn].ut_ms = ut_ms; now[nn].st_ms = st_ms; now[nn].blkio_ms = blk_ms;
+        now[nn].run_ns = srun; now[nn].wait_ns = swait; now[nn].slices = ssl; now[nn].vcs = vcs; now[nn].ivcs = ivcs;
         snprintf(top[nn].comm, sizeof top[nn].comm, "%s", t.comm);
         top[nn].tid = t.tid; top[nn].maj = t.majflt; top[nn].ut_ms = ut_ms; top[nn].st_ms = st_ms; top[nn].blkio_ms = blk_ms; top[nn].pmaj = pm; top[nn].put = pu; top[nn].pst = ps; top[nn].pblk = pb;
         nn++;

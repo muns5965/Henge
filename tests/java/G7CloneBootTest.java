@@ -75,6 +75,8 @@ public class G7CloneBootTest {
             ir.put(R + "xhci-tablet: events=3 FOLLOWUP-DROPPED\n", false);
             ir.put(R + "INJECT-CMD: 'key Down' -> queued | t_ms=1 mono_ms=2\n", false);
             ir.put(R + "INJECT: INPUT-POS at_button_down: path=absolute requested=1,2\n", false);
+            ir.put(R + "INJECT: JOB id=7 kind=click q_ms=1 start_ms=2 down_ms=3 up_ms=4 wait_ms=1 resends=0 end=exact depth=0 fb=1,2 target=1,2 | kbd reports 1 | t_ms=1 mono_ms=2\n", false);
+            ir.put(R + "INJECT: JOB id=8 kind=key q_ms=1 start_ms=2 down_ms=-1 up_ms=-1 wait_ms=1 resends=0 end=done depth=0 fb=none target=-1,-1 | t_ms=1 mono_ms=2\n", false);
             ir.put(R + "status xhci-input: key_events=9 BBB\n", false);
             ir.put(R + "status xhci-input: key_events=9 BBB\n", false);   // unchanged device state: skipped
             ir.put(R + "status xhci-input: key_events=11 CCC\n", false);
@@ -82,6 +84,7 @@ public class G7CloneBootTest {
             ir.put("g7-serial: t=+1.000s hello\n", false);
             String s1 = sink.toString("UTF-8");
             check("input budgets: past the cap ordinary and xhci follow-up lines are dropped, key / pointer records and the 30 s input counters stay", !s1.contains("LATE-ORDINARY") && !s1.contains("FOLLOWUP-DROPPED") && s1.contains("INJECT: key down code 108") && s1.contains("INJECT-CMD: 'key Down'") && s1.contains("INPUT-POS at_button_down") && s1.contains("kbd reports delivered 11") && s1.contains("g7-serial: t=+1.000s hello"));
+            check("per-job input lines (JOB id=N kind=... end=...) survive the 2 MiB ordinary cap in their input budgets", s1.contains("JOB id=7 kind=click") && s1.contains("JOB id=8 kind=key") && G7CloneBoot.inputBudgetKind(R + "INJECT: JOB id=8 kind=key q_ms=1") == 1 && G7CloneBoot.inputBudgetKind(R + "INJECT: JOB id=9 kind=keydown q_ms=1") == 1 && G7CloneBoot.inputBudgetKind(R + "INJECT: JOB id=7 kind=click q_ms=1") == 2 && G7CloneBoot.inputBudgetKind(R + "INJECT: JOB id=7 kind=move q_ms=1") == 2 && G7CloneBoot.inputBudgetKind(R + "INJECT: JOBSUM exact=1") == 2);
             check("input budgets: an unchanged device state line is written once, a changed one again", s1.indexOf("key_events=9 BBB") >= 0 && s1.indexOf("key_events=9 BBB") == s1.lastIndexOf("key_events=9 BBB") && s1.contains("key_events=11 CCC") && !s1.contains("g7-log-input-capped"));
             // use up the POINTER budget
             StringBuilder pp = new StringBuilder(); for (int i = 0; i < 900; i++) pp.append('p');
@@ -99,6 +102,19 @@ public class G7CloneBootTest {
             String fl = ir.inputFinalLine();
             check("input budgets: closing line carries the left-out counts and the skipped state lines", fl != null && fl.startsWith("g7-log-input-final: ") && fl.contains("key_left_out_lines=" + ir.inputLeftOut[1]) && fl.contains("unchanged_device_state_lines_skipped=1"));
             check("input budgets: total file maximum is 9 MiB", G7CloneBoot.MAX_LOG_BYTES + G7CloneBoot.PERIODIC_EXTRA_BYTES + G7CloneBoot.INPUT_EXTRA_BYTES == 9 * 1024 * 1024);
+        }
+        {   // the runner's "this input did not reach the guest" answers: one path (injectRejected / injectRejectedCount) for REJECTED, refused (queue full too) and stale
+            String R2 = "ui_runner_vm_clone ";
+            check("rejection parse: REJECTED (old path unchanged)", G7CloneBoot.rejectedInject(R2 + "INJECT-CMD: 'click 5 6' -> REJECTED: no USB tablet; input cannot reach the guest | t_ms=1 mono_ms=2 swaps=0") != null);
+            check("rejection parse: refused: queue full", "INJECT-CMD: 'click 965 959' -> refused: queue full | t_ms=77801 mono_ms=1 swaps=44".equals(G7CloneBoot.rejectedInject(R2 + "INJECT-CMD: 'click 965 959' -> refused: queue full | t_ms=77801 mono_ms=1 swaps=44")));
+            check("rejection parse: refused when the machine is not running / other refusals", G7CloneBoot.rejectedInject(R2 + "INJECT-CMD: 'move 1 2' -> refused: machine not running | t_ms=1 mono_ms=2") != null && G7CloneBoot.rejectedInject(R2 + "INJECT-CMD: 'key bogus' -> refused: unknown key name 'bogus'") != null);
+            check("rejection parse: queued answers are NOT rejections", G7CloneBoot.rejectedInject(R2 + "INJECT-CMD: 'click 1 2' -> queued (accepted by the injector; guest delivery is reported by the INJECT lines): queued click 1,2 | t_ms=1 mono_ms=2") == null && G7CloneBoot.rejectedInject(R2 + "INJECT-CMD: 'move 1 2' -> queued (accepted by the injector; guest delivery is reported by the INJECT lines): accepted, then dropped at once: move 1,2 (queue full of clicks and keys; nothing was sent) | t_ms=1") == null);
+            check("rejection parse: a stale click job is a rejection, an exact / frozen / refused-job record or a move is not", G7CloneBoot.rejectedInject(R2 + "INJECT: JOB id=3 kind=click q_ms=1 start_ms=-1 down_ms=-1 up_ms=-1 wait_ms=-1 resends=0 end=stale depth=2 fb=1,2 target=5,6 | kbd reports 0 | t_ms=1") != null
+                && G7CloneBoot.rejectedInject(R2 + "INJECT: JOB id=3 kind=click q_ms=1 start_ms=2 down_ms=3 up_ms=4 wait_ms=1 resends=0 end=exact depth=0 fb=1,2 target=5,6 | t_ms=1") == null
+                && G7CloneBoot.rejectedInject(R2 + "INJECT: JOB id=3 kind=click q_ms=1 start_ms=2 down_ms=3 up_ms=4 wait_ms=1 resends=6 end=frozen depth=0 fb=1,2 target=5,6 | t_ms=1") == null
+                && G7CloneBoot.rejectedInject(R2 + "INJECT: JOB id=3 kind=click q_ms=1 start_ms=-1 down_ms=-1 up_ms=-1 wait_ms=-1 resends=0 end=refused depth=16 fb=1,2 target=5,6 | t_ms=1") == null
+                && G7CloneBoot.rejectedInject(R2 + "INJECT: JOB id=3 kind=move q_ms=1 start_ms=2 down_ms=-1 up_ms=-1 wait_ms=1 resends=0 end=stale depth=0 fb=1,2 target=5,6") == null
+                && G7CloneBoot.rejectedInject(R2 + "INJECT: start: click 5,6 (guest pointer feedback known) | kbd reports") == null && G7CloneBoot.rejectedInject(null) == null);
         }
         check("input classification and the new periodic prefixes", G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT: key down code 1") == 1 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT: queued: key Down (display 1x1)") == 1 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT-CMD: 'key Down' -> queued") == 1
             && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT: INPUT-POS move_done: x") == 2 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT-CMD: 'click 1 2' -> queued") == 2 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone g7-input: usb_present=1") == 2

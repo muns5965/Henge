@@ -39,7 +39,19 @@
 #define HV_INJECT_RELEASE_WAIT_MS 200   /* upper bound of the wait in hv_inject_release_all_wait (runner exit): longer requests are clamped */
 #define HV_INJECT_HELD_MAX_MS 20000   /* a left button held by "down" with no command for this long is released (the app died or lost the finger) */
 
-typedef struct { int kind; int x, y; int count; uint16_t codes[HV_INJECT_STEPS]; int ncodes; char text[40]; } HvInjectJob;
+/* Defaults of the queue-policy switches (each can be turned off / changed by env, see hv_inject_init; HV_ first, then G7_ because the clone runner scrubs HV_*). Rationale in docs/research/input-queue-policy.md. */
+#define HV_INJECT_ABS_FREEZE_N 5        /* G7_INJECT_ABS_FREEZE (0 = off = the old behaviour): this many consecutive position-report checks in which the trusted guest pointer feedback sat on the SAME wrong coordinate = frozen (about 0.6 s with the 20,40,80,160,320 ms back-off; a live guest that merely lags moves its pointer between checks, which restarts the count) */
+#define HV_INJECT_ABS_FROZEN_REPEAT 2   /* once frozen at a coordinate, a later job whose feedback is still exactly that coordinate needs only this many checks (the freeze is remembered until the feedback changes); cut by the same switch */
+#define HV_INJECT_QUEUE_MERGE 1         /* G7_INJECT_QUEUE_MERGE (0 = off): a full queue drops the OLDEST waiting move for a new input instead of refusing it (clicks, keys, down/up and their order are never touched) */
+#define HV_INJECT_STALE_MS 0            /* G7_INJECT_STALE_MS (0 = off, the default): a CLICK that waited longer than this in the queue is not executed (end=stale, shown as rejected). Default OFF: see the policy document */
+#define HV_INJECT_JOBLOG_MAX 600        /* G7_INJECT_JOBLOG_MAX: detailed per-job lines per run; later jobs only count into the JOBSUM summary lines (0 = no per-job lines at all) */
+#define HV_INJECT_JOBSUM_EVERY 64       /* a JOBSUM line after this many aggregated (not individually logged) jobs */
+
+/* why a job ended (per-job INJECT line "JOB ... end=<name>") */
+enum { HV_JE_EXACT, HV_JE_TIMEOUT, HV_JE_FROZEN, HV_JE_DROPPED, HV_JE_REFUSED, HV_JE_STALE, HV_JE_UNVERIFIED, HV_JE_STRICT, HV_JE_ABORTED, HV_JE_DONE, HV_JE_N };
+
+typedef struct { int kind; int x, y; int count; uint16_t codes[HV_INJECT_STEPS]; int ncodes; char text[40];
+    int id, depth; int64_t q_ms, s_ms, d_ms, u_ms; } HvInjectJob;   /* id/depth/q_ms: set when the command is registered (depth = jobs ahead, the running one included); s_ms start, d_ms first button DOWN, u_ms last UP (-1 = never) */
 
 typedef struct HvInject {
     HvInputSink sink;                  /* the real machine's functions (or a recorder in a test) */
@@ -63,6 +75,11 @@ typedef struct HvInject {
     uint64_t (*reset_gen)(void *ctx); void *reset_ctx; uint64_t reset_seen; int resetting_gen; uint64_t resets_seen, tap_reset_cancelled;
     /* runner exit (hv_inject_release_all_wait): release reports the guest took / that were abandoned (not delivered within the bound, or discarded by a reset, or no hooks to tell) */
     uint64_t exit_released_delivered, exit_released_abandoned, exit_released_unknown; int exit_wait_ms;
+    /* per-job log + queue policy (see the HV_INJECT_ABS_FREEZE_N .. HV_INJECT_JOBLOG_MAX comments) */
+    int freeze_n, freeze_repeat, queue_merge, joblog_max; int64_t stale_ms;
+    int next_id, end_reason, job_resent_last; int64_t tick_now; int fb_known, fb_x, fb_y;   /* last guest pointer feedback seen by the tick */
+    int fz_obs, fz_x, fz_y, fz_carry, fz_cx, fz_cy;   /* consecutive same-coordinate mismatch checks of the running job; the remembered frozen coordinate */
+    uint64_t jc[8][HV_JE_N]; uint64_t job_lines, job_agg_pending, frozen_jobs, merged_moves, dropped_moves, stale_dropped, jobsum_lines; int joblog_capped_noted;
     unsigned stale_seen;               /* how many times hv_touch decided the guest pointer feedback is frozen (logged once each) */
 } HvInject;
 
@@ -80,6 +97,8 @@ void hv_inject_set_guest_space(HvInject *j, int w, int h);
 void hv_inject_set_fast(HvInject *j, int on);
 void hv_inject_set_abs_pending(HvInject *j, int (*pending)(void *ctx), void *ctx);
 int hv_inject_busy(const HvInject *j);
+/* queue-policy switches for a test or a caller that does not use the environment: freeze_n 0 = off; merge 0/1; stale_ms 0 = off; joblog_max lines of detail */
+void hv_inject_set_policy(HvInject *j, int freeze_n, int merge, int64_t stale_ms, int joblog_max);
 /* EXPERIMENT tap/hold. on = 1 enables tap mode and the keydown/keyup commands (also G7_INJECT_TAP / HV_INJECT_TAP at init). Times in ms (<= 0 keeps the current value).
    hooks: queued(ctx) = newest key report number queued (hv_xhci_key_seq_queued), delivered(ctx) = newest report number delivered to the guest (hv_xhci_key_seq_delivered), cancel(ctx) = drop undelivered key
    reports and release everything on the host side (hv_xhci_key_release_all). All three or none; the injector is the only key sender while tap mode is used (a report queued by another thread between

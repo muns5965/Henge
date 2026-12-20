@@ -2686,7 +2686,7 @@ public class G7ExecActivity extends Activity {
     private void injTick() {
         G7CloneBoot.Run r = G7CloneBoot.current();
         if (r != null && injOut != null) { String t = r.injectTail(); if (!t.isEmpty() && !t.equals(injShown)) { injShown = t; injOut.setText(t); } }
-        if (r != null && r.injectRejected != null && !r.injectRejected.equals(injRejShown)) { injRejShown = r.injectRejected; injNote("입력 거부됨(게스트에 전달되지 않음): " + injRejShown); }
+        if (r != null && r.injectRejected != null && !r.injectRejected.equals(injRejShown)) { injRejShown = r.injectRejected; injNote("입력 거부됨(게스트에 전달되지 않음, 이번 실행 누적 " + r.injectRejectedCount + "건): " + injRejShown); }
         cbImage.postDelayed(this::injTick, 500);
     }
     private String injShown = "", injRejShown = "";

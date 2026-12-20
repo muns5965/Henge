@@ -145,7 +145,16 @@ public final class G7CloneBoot {
         if (t.startsWith(RUNNER_PFX + "INJECT-CMD: 'key")) return true;
         if (!t.startsWith(RUNNER_PFX + "INJECT: ")) return false;
         String r = t.substring((RUNNER_PFX + "INJECT: ").length());
+        if (r.startsWith("JOB ") && (r.contains(" kind=key ") || r.contains(" kind=keydown ") || r.contains(" kind=keyup "))) return true;   // the injector's per-job record of a key (host/input_inject.c "JOB id=N kind=... end=...")
         return r.startsWith("key") || r.startsWith("queued: key") || r.startsWith("start: key") || r.startsWith("tap") || r.startsWith("stuck-key") || r.startsWith("release_all") || r.startsWith("exit release");
+    }
+    private static final java.util.regex.Pattern INJECT_ANSWER_REJECT = java.util.regex.Pattern.compile("^ui_runner_vm_clone INJECT-CMD: '.*' -> (REJECTED|refused)(:.*)?$");
+    private static final java.util.regex.Pattern INJECT_JOB_STALE = java.util.regex.Pattern.compile("^ui_runner_vm_clone INJECT: JOB id=\\d+ kind=(click|key|down) .* end=stale( .*)?$");
+    /** The runner's answer to one injected command or a job it did not execute, when the input did NOT reach the guest: "INJECT-CMD ... -> REJECTED" (the device is missing), "INJECT-CMD ... -> refused: ..." (syntax, machine not running, "queue full") and a click that waited past the stale limit ("JOB ... end=stale"). Returns the line without the runner prefix, or null for any other line (queued, accepted, other INJECT lines). The same path shows all of them as "rejected". */
+    static String rejectedInject(String line) {
+        if (line == null) return null;
+        if (INJECT_ANSWER_REJECT.matcher(line).matches() || INJECT_JOB_STALE.matcher(line).matches()) return line.substring(RUNNER_PFX.length());
+        return null;
     }
     /** Any other injector line (moves, clicks, INPUT-POS, INPUT-SPACE, the once-per-run g7-input) that belongs to the pointer budget. The xhci-input / xhci-tablet follow-up lines are neither. */
     static boolean inputPointerLine(String t) { return !inputKeyLine(t) && (t.startsWith(RUNNER_PFX + "INJECT") || t.startsWith(RUNNER_PFX + "g7-input:")); }
@@ -695,6 +704,8 @@ public final class G7CloneBoot {
         public synchronized void injectNote(String s) { injectLog.addLast(s); while (injectLog.size() > 80) injectLog.removeFirst(); }
         /** The runner's last "INJECT-CMD ... -> REJECTED: ..." answer (null = none yet): the input could not reach the guest. */
         public volatile String injectRejected;
+        /** How many such answers there were in this run (the newest line above replaces the older ones when several come within one UI poll, so the count is what shows that none was lost). */
+        public volatile int injectRejectedCount;
         public synchronized String injectTail() { StringBuilder b = new StringBuilder(); for (String l : injectLog) b.append(l).append('\n'); return b.toString(); }
         /** Sends one injection command (only the lines G7InputMap.allowed accepts) to the runner's stdin. Returns null when it was written, else why not. The runner's own answer comes back as an INJECT-CMD line. */
         public String sendInject(String line) {
@@ -1009,7 +1020,7 @@ public final class G7CloneBoot {
                     if (line.startsWith("ui_runner_vm_clone VERDICT:")) run.verdictLine = line;
                     if (line.startsWith("ui_runner_vm_clone RESULT:")) run.resultLine = line;
                     if (line.startsWith("ui_runner_vm_clone INJECT") || line.startsWith("ui_runner_vm_clone g7-input:")) run.injectNote(line.substring("ui_runner_vm_clone ".length()));
-                    if (line.startsWith("ui_runner_vm_clone INJECT-CMD") && line.contains("-> REJECTED")) run.injectRejected = line.substring("ui_runner_vm_clone ".length());
+                    { String rj = rejectedInject(line); if (rj != null) { run.injectRejected = rj; run.injectRejectedCount++; } }   // REJECTED, refused (queue full too) and stale: all one "rejected" path
                     run.mon.feed(line, System.currentTimeMillis());
                     run.put(line + "\n", false);
                     if (s != null) run.put("g7-stage: " + s.name().toLowerCase() + " first seen at " + (System.currentTimeMillis() - run.t0) / 1000 + "s (estimate)\n", true);

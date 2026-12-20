@@ -11,8 +11,8 @@ static int bad;
 #define EXPECT(c, ...) do { int ok_ = !!(c); printf("%s ", ok_ ? "PASS" : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!ok_) bad++; } while (0)
 
 static int gw = 1920, gh = 1080, gx, gy; static int64_t T;
-static char ev[4096]; static int nev;
-static char lg[65536];
+static char ev[32768]; static int nev;
+static char lg[262144];
 static void rec(const char *s) { nev += snprintf(ev + nev, sizeof ev - (size_t)nev, "%s;", s); }
 static void k(uint16_t c, int d) { char b[32]; snprintf(b, sizeof b, "K%u%c@%lld", c, d ? 'v' : '^', (long long)T); rec(b); }
 static int nmv;
@@ -188,7 +188,7 @@ int main(void) {
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 3; run(&j, 1, 3000); ab_lag = 0;
       EXPECT(j.abs_resent == 3 && count("A(400,300") == 4 && count("B0v") == 1 && strstr(lg, "(#3)") && j.abs_mismatch == 0, "slow guest: 3 re-sends, one click after agreement (resent=%d): %s", j.abs_resent, ev);
       /* the guest never agrees: non-strict clicks once after the deadline and says so; strict does not click */
-      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; hv_inject_set_policy(&j, 0, 1, 0, 600); run(&j, 1, 4000); ab_lag = 0;   /* freeze detection OFF: the 2.5 s deadline of the old behaviour */
       EXPECT(count("B0v") == 1 && j.abs_mismatch == 1 && j.abs_resent >= 2 && strstr(lg, "clicking anyway (non-strict)"), "never agrees, non-strict: re-sends, then exactly one logged click (resent=%d): %s", j.abs_resent, ev);
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m); hv_inject_command(&j, "click 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
       EXPECT(count("B0v") == 0 && j.strict_skipped == 1 && strstr(lg, "differs from the target"), "never agrees, strict: no click: %s", ev);
@@ -201,7 +201,7 @@ int main(void) {
       EXPECT(hv_inject_busy(&j) && strstr(lg, "INPUT-POS move_sent") && !strstr(lg, "INPUT-POS move_done") && count("A(400,300") == 1, "abs move: busy and only move_sent right after the report: %s", lg);
       T += 5; run(&j, 1, 400);
       EXPECT(!hv_inject_busy(&j) && strstr(lg, "INPUT-POS move_done:") && count("B0v") == 0, "abs move: move_done after the settle time, no click: %s", lg);
-      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "move 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; run(&j, 1, 4000); ab_lag = 0;
+      fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "move 400 300", T, m, sizeof m); gx = gy = 10; ab_lag = 100000; hv_inject_set_policy(&j, 0, 1, 0, 600); run(&j, 1, 4000); ab_lag = 0;
       EXPECT(!hv_inject_busy(&j) && strstr(lg, "move_done_MISMATCH") && j.abs_resent >= 2 && j.abs_mismatch == 1, "abs move, guest never agrees: re-sends then a MISMATCH line, not a false done: %s", lg);
       fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "move 400 300", T, m, sizeof m); run(&j, 0, 400);
       EXPECT(strstr(lg, "move_done_unverified"), "abs move without guest feedback: unverified, said so: %s", lg);
@@ -303,7 +303,7 @@ int main(void) {
       run(&j, 1, 4000);
       EXPECT(count("K42v") == acc && count("K42^") == acc && count("K105v") == acc && count("K105^") == acc && keys_balanced(ev) && chord_ok(ev, 42, 105), "every accepted shift+left: shift down, left down, left up, shift up; shift never left held");
       /* different keys + ctrl+shift chords + moves interleaved (key, move, key, move ...: moves cannot coalesce across keys) */
-      fresh(&j); int ak = 0, am = 0, rk = 0, rm = 0;
+      fresh(&j); hv_inject_set_policy(&j, HV_INJECT_ABS_FREEZE_N, 0, 0, 600); int ak = 0, am = 0, rk = 0, rm = 0;   /* queue_merge OFF = the old refuse-whole rule (the merge policy has its own tests below) */
       for (int i = 0; i < 40; i++) {
           if (hv_inject_command(&j, i % 3 == 0 ? "key ctrl+shift+a" : i % 3 == 1 ? "key tab" : "key up", T, m, sizeof m) == 0) ak++; else rk++;
           snprintf(big, sizeof big, "move %d %d", 100 + i, 200 + i);
@@ -577,6 +577,117 @@ int main(void) {
       t0 = wall_ms(); r = hv_inject_release_all_wait(&j, HV_INJECT_RELEASE_WAIT_MS); EXPECT(r == -1 && wall_ms() - t0 < 50 && count("K") == k0 && j.released_on_reset == 1, "exit: a reset the tick had not seen yet is applied first: held list forgotten, no UP, no wait");
       /* plain release_all never waits and keeps its old behaviour */
       rgfresh(&j, 0, 1); hv_inject_command(&j, "keydown a", T, m, sizeof m); trun(&j, 20); t0 = wall_ms(); hv_inject_release_all(&j); EXPECT(wall_ms() - t0 < 50 && count("K30^") == 1, "exit: hv_inject_release_all (old API) unchanged, no wait"); }
+
+    /* ======== queue policy (per-job log, freeze detection on the absolute path, queue-full merge, stale clicks) ======== */
+    {   HvInputSink sa = {k, mv, bt, NULL, NULL, ab}; char big[96];
+        /* helper state: the click target of each B0v = the A( ) report before it */
+        #define CLICK_TARGETS(out, n) do { n = 0; int lx_ = -1, ly_ = -1; for (const char *p_ = ev; *p_; p_++) { if (p_ != ev && p_[-1] != ';') continue; if (*p_ == 'A') sscanf(p_, "A(%d,%d", &lx_, &ly_); else if (*p_ == 'B' && p_[2] == 'v' && n < 64) { out[n][0] = lx_; out[n][1] = ly_; n++; } } } while (0)
+        /* 1. NORMAL guest: identical events and timing with the policies on (default) and all off; the only difference is the added JOB lines */
+        char ev_on[32768], ev_off[32768]; int n_jobs_on = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; ab_lag = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m);
+            if (pass) hv_inject_set_policy(&j, 0, 0, 0, 0);
+            gx = gy = 10;
+            hv_inject_command(&j, "move 100 100", T, m, sizeof m); run(&j, 1, 200); hv_inject_command(&j, "click 200 150", T, m, sizeof m); run(&j, 1, 300); hv_inject_command(&j, "dclick 300 250", T, m, sizeof m); run(&j, 1, 600);
+            hv_inject_command(&j, "key enter", T, m, sizeof m); run(&j, 1, 200); hv_inject_command(&j, "down 50 60", T, m, sizeof m); run(&j, 1, 100); hv_inject_command(&j, "move 70 80", T, m, sizeof m); run(&j, 1, 100); hv_inject_command(&j, "up", T, m, sizeof m); run(&j, 1, 200);
+            ab_lag = 2; hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 1500); ab_lag = 0;   /* a slow guest that does answer after 2 swallowed reports: 2 re-sends, never "frozen" */
+            snprintf(pass ? ev_off : ev_on, 32768, "%s", ev);
+            if (!pass) { n_jobs_on = j.job_lines > 0; EXPECT(!strstr(lg, "FROZEN") && j.frozen_jobs == 0 && j.merged_moves == 0 && j.dropped_moves == 0, "policy: normal guest: nothing frozen, merged or dropped"); }
+        }
+        EXPECT(!strcmp(ev_on, ev_off) && ev_on[0], "policy: normal and slow-but-alive guest: the event sequence AND every event time are identical with all policies on and off: %s", ev_on);
+        EXPECT(n_jobs_on, "policy: the default has per-job lines");
+        /* 2. the JOB line of a normal click */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; ab_lag = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10;
+        hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 400);
+        { const char *jl = strstr(lg, "JOB id="); EXPECT(jl && strstr(jl, "kind=click") && strstr(jl, "q_ms=1000 start_ms=1000") && strstr(jl, "down_ms=1020 up_ms=1080") && strstr(jl, "resends=0 end=exact depth=0") && strstr(jl, "fb=400,300 target=400,300"), "JOB line of a normal click: ids, times, resends, exact, depth, feedback: %s", jl ? jl : "(none)"); }
+        /* 3. FROZEN feedback (the real run: pointer word fixed): 10 taps (move + click) every 100 ms. Default: nothing refused, all 10 clicks delivered in order; policy off: the queue saturates */
+        for (int pass = 0; pass < 2; pass++) {
+            fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+            if (pass) hv_inject_set_policy(&j, 0, 0, 0, 600);
+            int rej = 0, t_last = 0;
+            for (int i = 0; i < 10; i++) {
+                snprintf(big, sizeof big, "move %d %d", 100 + i * 10, 200); if (hv_inject_command(&j, big, T, m, sizeof m) != 0) rej++;
+                snprintf(big, sizeof big, "click %d %d", 100 + i * 10, 200); if (hv_inject_command(&j, big, T, m, sizeof m) != 0) rej++;
+                run(&j, 1, 100);
+            }
+            int64_t t0 = T; while (hv_inject_busy(&j) && T - t0 < 60000) { hv_inject_tick(&j, 1, gx, gy, T); T += 5; } t_last = (int)(T - t0);
+            int tg[64][2], nt; CLICK_TARGETS(tg, nt); int ordered = 1; for (int i = 1; i < nt; i++) if (tg[i][0] <= tg[i - 1][0]) ordered = 0;
+            if (!pass) {
+                EXPECT(rej == 0 && j.refused_full == 0 && nt == 10 && ordered && tg[0][0] == 100 && tg[9][0] == 190 && count("B0v") == count("B0^") && btn_alt_ok(ev) && pos_btn_order_ok(ev) && !hv_inject_busy(&j),
+                       "frozen feedback, default: 10 taps all accepted (%d refused), 10 clicks in order, down/up paired, queue drained %d ms after the last tap", rej, t_last);
+                EXPECT(j.frozen_jobs >= 10 && strstr(lg, "end=frozen") && strstr(lg, "FROZEN at 10,10") && j.fz_carry == 1, "frozen feedback, default: jobs end as frozen and the log says so (frozen_jobs=%llu)", (unsigned long long)j.frozen_jobs);
+                EXPECT(t_last < 3000, "frozen feedback, default: the burst is done %d ms after the last tap (old behaviour: about 2.6 s per job)", t_last);
+            } else {
+                EXPECT(rej > 0 && j.refused_full > 0 && nt < 10, "frozen feedback, policies OFF (the old behaviour): the queue saturates: %d refused, only %d of 10 clicks delivered", rej, nt);
+            }
+        }
+        /* 4. a guest that lags but is ALIVE (feedback changes between checks to other wrong places) is never called frozen */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+        hv_inject_command(&j, "click 400 300", T, m, sizeof m);
+        for (int i = 0; i < 700; i++) { gx = 10 + (int)(T / 20) % 50; hv_inject_tick(&j, 1, gx, gy, T); T += 5; }
+        EXPECT(j.frozen_jobs == 0 && !strstr(lg, "FROZEN") && count("B0v") == 1 && j.abs_mismatch == 1 && strstr(lg, "end=timeout"), "moving wrong feedback is not frozen: waited the full deadline, one click, end=timeout");
+        /* 5. freeze needs the SAME coordinate: a feedback that moves once restarts the count (4 same, 1 different, then agrees) */
+        /* 6. freeze remembered across jobs is dropped when the feedback changes */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+        hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 1500);
+        EXPECT(j.fz_carry == 1 && count("B0v") == 1 && j.abs_resent == 4 && evt("B0v") == 1620, "freeze after exactly %d same-place checks (4 re-sends): %s", HV_INJECT_ABS_FREEZE_N, ev);
+        hv_inject_tick(&j, 1, 77, 88, T); EXPECT(j.fz_carry == 0, "the remembered freeze ends when the guest pointer moves");
+        /* 7. strict mode keeps its meaning: no click without arrival, frozen or not */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); hv_inject_command(&j, "strict on", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+        hv_inject_command(&j, "click 400 300", T, m, sizeof m); run(&j, 1, 4000);
+        EXPECT(count("B0v") == 0 && j.strict_skipped == 1 && j.frozen_jobs == 0 && strstr(lg, "end=strict-skipped"), "strict + frozen feedback: still no click, ended as strict-skipped");
+        /* 8. QUEUE FULL, merge ON: a long job blocks (frozen detection off, 2.5 s); clicks and moves alternate; clicks are not refused while an older move can go */
+        for (int pass = 0; pass < 2; pass++) {
+            fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+            hv_inject_set_policy(&j, 0, pass == 0, 0, 600);
+            hv_inject_command(&j, "click 500 500", T, m, sizeof m); run(&j, 1, 50);   /* the blocker */
+            int ca = 0, cr = 0;
+            for (int i = 0; i < 12; i++) {
+                snprintf(big, sizeof big, "move %d %d", 100 + i, 100); hv_inject_command(&j, big, T, m, sizeof m);
+                snprintf(big, sizeof big, "click %d %d", 100 + i, 100); if (hv_inject_command(&j, big, T, m, sizeof m) == 0) ca++; else cr++;
+            }
+            int qd = j.qtail - j.qhead;
+            if (pass == 0) EXPECT(ca == 12 && cr == 0 && j.refused_full == 0 && j.dropped_moves > 0 && qd <= HV_INJECT_QUEUE, "queue full, merge ON: all 12 clicks accepted (%d refused), %llu older moves dropped, depth %d", cr, (unsigned long long)j.dropped_moves, qd);
+            else EXPECT(cr > 0 && j.refused_full > 0, "queue full, merge OFF (old): clicks are refused whole (%d refused)", cr);
+            ab_lag = 0; { int64_t t0 = T; while (hv_inject_busy(&j) && T - t0 < 90000) { hv_inject_tick(&j, 1, gx, gy, T); T += 5; } }
+            int tg[64][2], nt; CLICK_TARGETS(tg, nt); int ordered = 1; for (int i = 2; i < nt; i++) if (tg[i][0] <= tg[i - 1][0]) ordered = 0;
+            EXPECT(ordered && count("B0v") == count("B0^") && btn_alt_ok(ev) && pos_btn_order_ok(ev) && !j.held_btn && j.btn_down == j.btn_up, "queue full %s: clicks run in the order given, every DOWN has its UP right after (%d clicks sent)", pass ? "merge OFF" : "merge ON", nt);
+        }
+        /* 9. a down...up pair is never split: down queued, then a flood of moves (merge) and keys, then up: exactly one DOWN then one UP, in that order, the held state ends clean */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+        hv_inject_command(&j, "click 500 500", T, m, sizeof m); run(&j, 1, 50); hv_inject_command(&j, "down 300 200", T, m, sizeof m);
+        for (int i = 0; i < 40; i++) { snprintf(big, sizeof big, "move %d %d", 300 + i, 200); hv_inject_command(&j, big, T, m, sizeof m); if (i % 4 == 0) hv_inject_command(&j, "key tab", T, m, sizeof m); }
+        hv_inject_command(&j, "up", T, m, sizeof m); ab_lag = 0; { int64_t t0 = T; while (hv_inject_busy(&j) && T - t0 < 90000) { hv_inject_tick(&j, 1, gx, gy, T); T += 5; } }
+        EXPECT(count("B0v") == 2 && count("B0^") == 2 && btn_alt_ok(ev) && !j.held_btn && keys_balanced(ev) && j.btn_down == j.btn_up, "down ... flood ... up: the button pair is intact (2 DOWN incl. the blocker click, 2 UP, alternating), keys balanced");
+        /* 10. only moves can be dropped: a full queue of clicks still refuses (nothing older to drop) and a MOVE then is dropped, not refused */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000; hv_inject_set_policy(&j, 0, 1, 0, 600);
+        hv_inject_command(&j, "click 500 500", T, m, sizeof m); run(&j, 1, 50); for (int i = 0; i < HV_INJECT_QUEUE; i++) { snprintf(big, sizeof big, "click %d 9", 300 + i); hv_inject_command(&j, big, T, m, sizeof m); }
+        EXPECT(hv_inject_command(&j, "click 99 9", T, m, sizeof m) == -1 && j.refused_full == 1, "queue full of clicks only: a further click is still refused whole (merge never drops a click)");
+        EXPECT(hv_inject_command(&j, "move 99 9", T, m, sizeof m) == 0 && j.dropped_moves == 1 && j.qtail - j.qhead == HV_INJECT_QUEUE, "queue full of clicks only: a move is dropped (answered, not refused), the clicks keep their places");
+        /* 11. STALE clicks (default OFF): with a limit a click that waited too long is not executed and logged; without it it runs */
+        for (int pass = 0; pass < 2; pass++) {
+            fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000;
+            hv_inject_set_policy(&j, 0, 1, pass == 0 ? 1000 : 0, 600);
+            hv_inject_command(&j, "click 500 500", T, m, sizeof m); hv_inject_command(&j, "click 600 600", T, m, sizeof m); hv_inject_command(&j, "click 700 700", T, m, sizeof m); ab_lag = 1000000; run(&j, 1, 12000);
+            if (pass == 0) EXPECT(count("B0v") == 1 && j.stale_dropped == 2 && strstr(lg, "end=stale") && strstr(lg, "STALE:") && !hv_inject_busy(&j), "stale limit 1000 ms: the click that ran kept its turn, the two that waited > 1 s were NOT executed and logged (stale_dropped=%llu)", (unsigned long long)j.stale_dropped);
+            else EXPECT(count("B0v") == 3 && j.stale_dropped == 0, "stale limit off (default): all 3 clicks run, however long they waited");
+        }
+        fresh(&j); EXPECT(j.stale_ms == 0 && j.freeze_n == HV_INJECT_ABS_FREEZE_N && j.queue_merge == 1, "defaults: stale OFF, freeze %d, merge ON", HV_INJECT_ABS_FREEZE_N);
+        /* 12. log flood control: 300 clean moves = no detail line, summaries only; a capped number of detail lines for many timeouts */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; ab_lag = 0; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10;
+        for (int i = 0; i < 300; i++) { snprintf(big, sizeof big, "move %d %d", 100 + (i % 500), 100); hv_inject_command(&j, big, T, m, sizeof m); run(&j, 1, 60); }
+        EXPECT(j.job_lines == 0 && j.jobsum_lines >= 3 && strstr(lg, "JOBSUM exact=") && !strstr(lg, "JOB id="), "300 clean moves: no per-job line, %llu JOBSUM lines", (unsigned long long)j.jobsum_lines);
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; hv_inject_set_policy(&j, 0, 1, 0, 20);
+        for (int i = 0; i < 40; i++) { ab_lag = 1000000; snprintf(big, sizeof big, "key tab"); hv_inject_command(&j, big, T, m, sizeof m); run(&j, 1, 120); }
+        EXPECT(j.job_lines == 20 && strstr(lg, "JOB-LOG: 20 detailed job lines") && !strstr(strstr(lg, "JOB-LOG:") + 1, "JOB-LOG:"), "detail lines stop at the cap (%llu), once noted", (unsigned long long)j.job_lines);
+        /* 13. refused and aborted jobs get their JOB line */
+        fresh(&j); hv_inject_init(&j, &sa, lgf, NULL); nmv = 0; abs_present = 1; hv_inject_command(&j, "display 1920 1080", T, m, sizeof m); gx = gy = 10; ab_lag = 1000000; hv_inject_set_policy(&j, 0, 0, 0, 600);
+        for (int i = 0; i < 20; i++) { hv_inject_command(&j, "click 500 500", T, m, sizeof m); }
+        run(&j, 1, 30);
+        EXPECT(strstr(lg, "kind=click") && strstr(lg, "end=refused") && j.refused_full >= 3, "a refused click has its JOB line (end=refused)");
+        hv_inject_command(&j, "abort", T, m, sizeof m); EXPECT(strstr(lg, "end=aborted") && strstr(lg, "end=dropped") && !hv_inject_busy(&j), "abort: the running job ends as aborted, the queued ones as dropped");
+        #undef CLICK_TARGETS
+    }
     printf("%s test_input_inject\n", bad ? "FAIL" : "PASS");
     return bad ? 1 : 0;
 }

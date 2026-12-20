@@ -53,6 +53,39 @@ static const char *env2(const char *name) {
     return e;
 }
 
+
+/* ---- per-job record (INSTR: one INJECT line per input job) -------------------------------------------------------------------------------------------------------------------------------
+   "JOB id=N kind=move|click|key|down|up|keydown|keyup q_ms=<registered> start_ms=<started> down_ms=<first button DOWN> up_ms=<last UP> wait_ms=<start-q> resends=<position re-sends> end=<why> depth=<jobs ahead when registered>
+    fb=<last guest pointer feedback or none> target=X,Y"; times are the caller's clock (the runner: ms), -1 = never. end = exact | timeout | frozen | dropped | refused | stale (the five of the request) plus unverified (no trustworthy
+   guest feedback to judge by), strict-skipped, aborted, done (keys and other jobs with nothing to verify). The line goes out through the same log callback as every other INJECT line, so the app's input budgets
+   (G7CloneBoot.INPUT_*_EXTRA_BYTES) still keep it after the 2 MiB ordinary cap. Flood control: at most joblog_max detailed lines (a quarter of them for moves); a clean move (exact, no re-send) and a merged move are only
+   counted; every HV_INJECT_JOBSUM_EVERY counted jobs one JOBSUM line gives the totals. */
+static const char *const JE_NAME[HV_JE_N] = {"exact", "timeout", "frozen", "dropped", "refused", "stale", "unverified", "strict-skipped", "aborted", "done"};
+static const char *kind_name(int k) { switch (k) { case J_KEY: return "key"; case J_CLICK: return "click"; case J_MOVE: return "move"; case J_DOWN: return "down"; case J_UP: return "up"; case J_KDOWN: return "keydown"; case J_KUP: return "keyup"; default: return "?"; } }
+static void job_summary(HvInject *j) {
+    uint64_t t[HV_JE_N]; memset(t, 0, sizeof t);
+    for (int k = 0; k < 8; k++) for (int r = 0; r < HV_JE_N; r++) t[r] += j->jc[k][r];
+    j->jobsum_lines++; j->job_agg_pending = 0;
+    say(j, "JOBSUM exact=%llu timeout=%llu frozen=%llu dropped=%llu refused=%llu stale=%llu unverified=%llu strict-skipped=%llu aborted=%llu done=%llu | merged_moves=%llu dropped_moves=%llu frozen_jobs=%llu stale_dropped=%llu refused_full=%llu | detailed_job_lines=%llu (max %d)",
+        (unsigned long long)t[0], (unsigned long long)t[1], (unsigned long long)t[2], (unsigned long long)t[3], (unsigned long long)t[4], (unsigned long long)t[5], (unsigned long long)t[6], (unsigned long long)t[7], (unsigned long long)t[8], (unsigned long long)t[9],
+        (unsigned long long)j->merged_moves, (unsigned long long)j->dropped_moves, (unsigned long long)j->frozen_jobs, (unsigned long long)j->stale_dropped, (unsigned long long)j->refused_full, (unsigned long long)j->job_lines, j->joblog_max);
+}
+static void job_end(HvInject *j, const HvInjectJob *c, int reason, int resends) {
+    if (c->kind < 1 || c->kind > 7 || reason < 0 || reason >= HV_JE_N) return;
+    j->jc[c->kind][reason]++;
+    int quiet_move = c->kind == J_MOVE && (reason == HV_JE_DROPPED || (reason == HV_JE_EXACT && resends == 0));
+    int allowed = j->joblog_max > 0 && !quiet_move && (c->kind == J_MOVE ? j->job_lines < (uint64_t)(j->joblog_max / 4) : j->job_lines < (uint64_t)j->joblog_max);
+    if (!allowed) {
+        if (++j->job_agg_pending >= HV_INJECT_JOBSUM_EVERY) job_summary(j);
+        return;
+    }
+    j->job_lines++;
+    if (j->job_lines == (uint64_t)j->joblog_max && !j->joblog_capped_noted) { j->joblog_capped_noted = 1; say(j, "JOB-LOG: %d detailed job lines written: later jobs are only counted in the JOBSUM lines", j->joblog_max); }
+    char fb[32]; if (j->fb_known) snprintf(fb, sizeof fb, "%d,%d", j->fb_x, j->fb_y); else snprintf(fb, sizeof fb, "none");
+    say(j, "JOB id=%d kind=%s q_ms=%lld start_ms=%lld down_ms=%lld up_ms=%lld wait_ms=%lld resends=%d end=%s depth=%d fb=%s target=%d,%d", c->id, kind_name(c->kind), (long long)c->q_ms, (long long)c->s_ms, (long long)c->d_ms, (long long)c->u_ms,
+        c->s_ms >= 0 ? (long long)(c->s_ms - c->q_ms) : -1LL, resends, JE_NAME[reason], c->depth, fb, c->x, c->y);
+}
+
 void hv_inject_init(HvInject *j, const HvInputSink *sink, void (*log)(void *, const char *), void *log_ctx) {
     memset(j, 0, sizeof *j);
     if (sink) j->sink = *sink;
@@ -62,6 +95,15 @@ void hv_inject_init(HvInject *j, const HvInputSink *sink, void (*log)(void *, co
     /* EXPERIMENT tap/hold: read like G7_INJECT_FAST (HV_ first, then G7_: the clone runner scrubs HV_*); default OFF */
     { const char *e = env2("INJECT_TAP"); j->tap = e && e[0] && strcmp(e, "0"); }
     j->tap_hold_ms = HV_INJECT_TAP_MIN_HOLD_MS; j->tap_detect_ms = HV_INJECT_TAP_DETECT_MS;
+    /* queue policy (see host/input_inject.h): switches default to the documented values; an unset / empty / non-numeric value keeps the default, "0" turns the policy off */
+    j->freeze_n = HV_INJECT_ABS_FREEZE_N; j->freeze_repeat = HV_INJECT_ABS_FROZEN_REPEAT; j->queue_merge = HV_INJECT_QUEUE_MERGE; j->stale_ms = HV_INJECT_STALE_MS; j->joblog_max = HV_INJECT_JOBLOG_MAX;
+    { const char *e = env2("INJECT_ABS_FREEZE"); if (e && e[0] >= '0' && e[0] <= '9') j->freeze_n = atoi(e);
+      e = env2("INJECT_QUEUE_MERGE"); if (e && e[0] >= '0' && e[0] <= '9') j->queue_merge = atoi(e) != 0;
+      e = env2("INJECT_STALE_MS"); if (e && e[0] >= '0' && e[0] <= '9') j->stale_ms = atoll(e);
+      e = env2("INJECT_JOBLOG_MAX"); if (e && e[0] >= '0' && e[0] <= '9') j->joblog_max = atoi(e); }
+    if (j->freeze_n < 0 || j->freeze_n > 50) j->freeze_n = HV_INJECT_ABS_FREEZE_N;
+    if (j->freeze_n > 0 && j->freeze_repeat > j->freeze_n) j->freeze_repeat = j->freeze_n;
+    j->end_reason = HV_JE_DONE;
     { const char *e = env2("INJECT_TAP_HOLD_MS"); if (e && atoi(e) > 0) j->tap_hold_ms = atoi(e); e = env2("INJECT_TAP_DETECT_MS"); if (e && atoi(e) > 0) j->tap_detect_ms = atoi(e); }
     hv_touch_init(&j->touch, sink);
     hv_touch_set_display(&j->touch, j->dw, j->dh);
@@ -99,6 +141,10 @@ void hv_inject_set_guest_space(HvInject *j, int w, int h) {
 }
 
 void hv_inject_set_fast(HvInject *j, int on) { j->fast = on ? 1 : 0; }
+void hv_inject_set_policy(HvInject *j, int freeze_n, int merge, int64_t stale_ms, int joblog_max) {
+    j->freeze_n = freeze_n < 0 ? 0 : freeze_n; j->queue_merge = merge ? 1 : 0; j->stale_ms = stale_ms < 0 ? 0 : stale_ms; j->joblog_max = joblog_max < 0 ? 0 : joblog_max;
+    j->freeze_repeat = HV_INJECT_ABS_FROZEN_REPEAT; if (j->freeze_n > 0 && j->freeze_repeat > j->freeze_n) j->freeze_repeat = j->freeze_n;
+}
 void hv_inject_set_tap(HvInject *j, int on) { j->tap = on ? 1 : 0; }
 void hv_inject_set_tap_times(HvInject *j, int hold_ms, int detect_ms) { if (hold_ms > 0) j->tap_hold_ms = hold_ms; if (detect_ms > 0) j->tap_detect_ms = detect_ms; }
 void hv_inject_set_key_delivery(HvInject *j, uint64_t (*queued)(void *), uint64_t (*delivered)(void *), void (*cancel)(void *), void *ctx) {
@@ -118,7 +164,14 @@ static int hold_release(HvInject *j, int code) {
     return n;
 }
 
+/* the running job (aborted) and every queued one (dropped) end here, each counted once; used by abort and release_all */
+static void end_all_jobs(HvInject *j) {
+    if (j->active) job_end(j, &j->cur, HV_JE_ABORTED, j->abs_retry);
+    for (int i = j->qhead; i != j->qtail; i++) job_end(j, &j->q[i % HV_INJECT_QUEUE], HV_JE_DROPPED, 0);
+    j->end_reason = HV_JE_DONE;
+}
 void hv_inject_release_all(HvInject *j) {
+    end_all_jobs(j);
     if (j->held_btn && j->sink.mouse_button) { j->sink.mouse_button(0, 0); j->btn_up++; }
     for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) { if (j->sink.key) j->sink.key((uint16_t)j->held_key[i], 0); j->keys_up++; }
     hold_release(j, 0);
@@ -187,6 +240,18 @@ static int abs_settle_early(HvInject *j) {
     return 1;
 }
 
+/* Queue-full policy (switch queue_merge): the OLDEST waiting move is dropped to make room (the job after it moves up one place, so the order of everything else is unchanged). Only a pure move can go: a click, a key, a
+   down or an up is a pair / a state change and is never dropped here, so a button DOWN can never lose its UP. Returns 1 when one was dropped. */
+static int drop_oldest_move(HvInject *j) {
+    for (int i = j->qhead; i != j->qtail; i++) if (j->q[i % HV_INJECT_QUEUE].kind == J_MOVE) {
+        HvInjectJob d = j->q[i % HV_INJECT_QUEUE];
+        for (int k2 = i; k2 + 1 != j->qtail; k2++) j->q[k2 % HV_INJECT_QUEUE] = j->q[(k2 + 1) % HV_INJECT_QUEUE];
+        j->qtail--; j->dropped_moves++; job_end(j, &d, HV_JE_DROPPED, 0);
+        return 1;
+    }
+    return 0;
+}
+
 static int push(HvInject *j, const HvInjectJob *job) {
     if (j->qtail - j->qhead >= HV_INJECT_QUEUE) return -1;
     j->q[j->qtail++ % HV_INJECT_QUEUE] = *job;
@@ -205,6 +270,7 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         if (j->held_btn && j->sink.mouse_button) { j->sink.mouse_button(0, 0); j->btn_up++; }   /* counted, so downs and ups still balance after an abort */
         for (int i = 0; i < HV_INJECT_STEPS; i++) if (j->held_key[i]) { if (j->sink.key) j->sink.key((uint16_t)j->held_key[i], 0); j->keys_up++; }
         hold_release(j, 0);   /* keys held by keydown too */
+        end_all_jobs(j);
         memset(j->held_key, 0, sizeof j->held_key); j->held_btn = 0; j->active = 0; j->qhead = j->qtail = 0;
         say(j, "abort: jobs dropped, held button/keys released");
         if (msg && cap) snprintf(msg, cap, "aborted");
@@ -296,11 +362,19 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         job.kind = J_MOVE; job.x = x; job.y = y;
         snprintf(job.text, sizeof job.text, "move %d,%d", x, y);
     } else REFUSE("unknown command '%s'", w);
+    job.id = ++j->next_id; job.q_ms = now_ms; job.s_ms = job.d_ms = job.u_ms = -1; job.depth = (j->qtail - j->qhead) + (j->active ? 1 : 0);
     if (job.kind == J_MOVE) {   /* a newer move replaces an older move that has not finished (a finger or mouse dragging over the preview must not fill the queue with places it has already left) */
-        if (j->qhead == j->qtail && j->active && j->cur.kind == J_MOVE) { j->cur = job; j->phase = 0; say(j, "retarget: %s", job.text); if (msg && cap) snprintf(msg, cap, "retargeted %s", job.text); return 0; }
-        if (j->qhead != j->qtail && j->q[(j->qtail - 1) % HV_INJECT_QUEUE].kind == J_MOVE) { j->q[(j->qtail - 1) % HV_INJECT_QUEUE] = job; if (msg && cap) snprintf(msg, cap, "queued %s (replaced the older move)", job.text); return 0; }
+        if (j->qhead == j->qtail && j->active && j->cur.kind == J_MOVE) { job_end(j, &j->cur, HV_JE_DROPPED, j->abs_retry); j->merged_moves++; job.s_ms = now_ms; j->cur = job; j->phase = 0; say(j, "retarget: %s", job.text); if (msg && cap) snprintf(msg, cap, "retargeted %s", job.text); return 0; }
+        if (j->qhead != j->qtail && j->q[(j->qtail - 1) % HV_INJECT_QUEUE].kind == J_MOVE) { job_end(j, &j->q[(j->qtail - 1) % HV_INJECT_QUEUE], HV_JE_DROPPED, 0); j->merged_moves++; j->q[(j->qtail - 1) % HV_INJECT_QUEUE] = job; if (msg && cap) snprintf(msg, cap, "queued %s (replaced the older move)", job.text); return 0; }
     }
-    if (push(j, &job) != 0) { j->refused_full++; say(j, "queue full (%d jobs waiting): %s REFUSED as a whole (nothing of it was sent; refused_full=%llu)", HV_INJECT_QUEUE, job.text, (unsigned long long)j->refused_full); REFUSE("queue full"); }   /* a job is accepted or refused as a whole: a key's down and up are one job, so a refusal can never leave a key or button held */
+    if (j->queue_merge && j->qtail - j->qhead >= HV_INJECT_QUEUE && drop_oldest_move(j))
+        say(j, "queue full: the oldest waiting move was dropped to make room for %s (queue_merge; clicks, keys and button pairs are never dropped; dropped_moves=%llu)", job.text, (unsigned long long)j->dropped_moves);
+    if (j->queue_merge && job.kind == J_MOVE && j->qtail - j->qhead >= HV_INJECT_QUEUE) {   /* full of clicks / keys / button jobs only: a move is not worth a refusal, the next click carries its own position */
+        j->dropped_moves++; job_end(j, &job, HV_JE_DROPPED, 0);
+        if (msg && cap) snprintf(msg, cap, "accepted, then dropped at once: %s (queue full of clicks and keys; nothing was sent)", job.text);
+        return 0;
+    }
+    if (push(j, &job) != 0) { job_end(j, &job, HV_JE_REFUSED, 0); j->refused_full++; say(j, "queue full (%d jobs waiting): %s REFUSED as a whole (nothing of it was sent; refused_full=%llu)", HV_INJECT_QUEUE, job.text, (unsigned long long)j->refused_full); REFUSE("queue full"); }   /* a job is accepted or refused as a whole: a key's down and up are one job, so a refusal can never leave a key or button held */
     say(j, "queued: %s (display %dx%d)", job.text, j->dw, j->dh);
     if (msg && cap) snprintf(msg, cap, "queued %s", job.text);
     return 0;
@@ -330,7 +404,8 @@ static void report_pos(HvInject *j, const char *tag, int64_t now) {
         d.pointer_confirmed ? "confirmed" : "not-confirmed", d.feedback_stale ? ",FROZEN" : "", d.open_loop ? ",open-loop" : "", (long long)(now - j->start_ms));
 }
 
-static void finish(HvInject *j) { j->active = 0; j->jobs_done++; }
+static void finish(HvInject *j) { job_end(j, &j->cur, j->end_reason, j->abs_retry); j->end_reason = HV_JE_DONE; j->active = 0; j->jobs_done++; }
+static void finish_as(HvInject *j, int reason) { j->end_reason = reason; finish(j); }
 
 /* The delivery-failure detector fired (or no report was queued for the DOWN): NO normal UP. The undelivered reports are dropped so the guest never sees a half press and the keyboard state is released; with other
    keys held by keydown only this tap's own keys get an UP (the cancel would release theirs too). Counted in tap_undelivered / tap_recovered_*. */
@@ -343,11 +418,26 @@ static void tap_recover(HvInject *j) {
     memset(j->held_key, 0, sizeof j->held_key);
     say(j, "tap RECOVERY: DOWN report #%llu not delivered within %d ms (or never queued): no normal UP sent; %s (tap_undelivered=%llu)", (unsigned long long)j->tap_seq, j->tap_detect_ms,
         holding ? "this tap's keys released" : "undelivered key reports cancelled, keyboard state released", (unsigned long long)j->tap_undelivered);
-    finish(j);
+    finish_as(j, HV_JE_TIMEOUT);
+}
+
+/* The guest pointer feedback of an absolute job disagrees with the target: is it FROZEN? hv_touch_tick's freeze detection (HV_TOUCH_STALE_STEPS) only runs in the relative closed loop and never during an absolute job, so the
+   absolute path has to count for itself: freeze_n consecutive checks (each after a position report and the settle back-off) in which the trusted feedback sat on the very same coordinate. A guest that lags but is alive moves
+   its pointer between checks, which restarts the count. Once frozen at a coordinate it is remembered (fz_carry): later jobs whose feedback is still exactly there need only freeze_repeat checks, until the feedback changes.
+   freeze_n = 0 (G7_INJECT_ABS_FREEZE=0) = never (the old behaviour: wait up to HV_INJECT_ARRIVE_MS for every job). */
+static int abs_frozen_check(HvInject *j) {
+    if (j->freeze_n <= 0 || !j->fb_known) return 0;
+    if (j->fz_obs > 0 && j->fb_x == j->fz_x && j->fb_y == j->fz_y) j->fz_obs++; else { j->fz_obs = 1; j->fz_x = j->fb_x; j->fz_y = j->fb_y; }
+    int need = (j->fz_carry && j->fb_x == j->fz_cx && j->fb_y == j->fz_cy) ? j->freeze_repeat : j->freeze_n;
+    if (j->fz_obs < need) return 0;
+    j->fz_carry = 1; j->fz_cx = j->fb_x; j->fz_cy = j->fb_y;
+    return 1;
 }
 
 void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     poll_reset(j);
+    j->tick_now = now; j->fb_known = known ? 1 : 0; if (known) { j->fb_x = px; j->fb_y = py; }
+    if (j->fz_carry && known && (px != j->fz_cx || py != j->fz_cy)) j->fz_carry = 0;   /* the guest's pointer moved again: the remembered freeze is over */
     hv_touch_pointer(&j->touch, known, px, py);
     {   /* an absolute job owns the pointer: the relative closed loop must not move it - neither while it runs nor in the cycle that is about to start it */
         int abs_now = j->active && j->abs_job;
@@ -366,8 +456,16 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         say(j, "stuck-key guard: no command for %d ms while %d key(s) were held by keydown: released", HV_INJECT_HELD_MAX_MS, cnt);
     }
     if (!j->active) {
-        if (j->qhead == j->qtail) return;
-        j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE]; j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now; j->abs_job = 0; j->abs_denied = 0; j->abs_retry = 0;
+        for (;;) {
+            if (j->qhead == j->qtail) return;
+            j->cur = j->q[j->qhead++ % HV_INJECT_QUEUE];
+            if (j->stale_ms > 0 && j->cur.kind == J_CLICK && now - j->cur.q_ms > j->stale_ms) {   /* waited too long: the screen the user tapped on may be gone (default OFF, see host/input_inject.h) */
+                j->stale_dropped++; say(j, "STALE: %s waited %lld ms in the queue (limit %lld ms, G7_INJECT_STALE_MS): NOT executed, nothing was sent (stale_dropped=%llu)", j->cur.text, (long long)(now - j->cur.q_ms), (long long)j->stale_ms, (unsigned long long)j->stale_dropped);
+                job_end(j, &j->cur, HV_JE_STALE, 0); continue;
+            }
+            break;
+        }
+        j->active = 1; j->phase = 0; j->clicks_done = 0; j->start_ms = j->phase_ms = now; j->abs_job = 0; j->abs_denied = 0; j->abs_retry = 0; j->fz_obs = 0; j->end_reason = HV_JE_DONE; j->cur.s_ms = now;
         say(j, "start: %s (guest pointer feedback %s)", j->cur.text, known ? "known" : "NOT available, dead reckoning");
     }
     HvInjectJob *c = &j->cur;
@@ -395,18 +493,24 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         double tx = j->dw > 1 ? (double)c->x * (tw - 1) / (j->dw - 1) : c->x, ty = j->dh > 1 ? (double)c->y * (th - 1) / (j->dh - 1) : c->y;
         int trusted = md.pointer_confirmed && !md.feedback_stale;
         int agree = trusted && fabs(md.pointer_x - tx) <= HV_INJECT_ABS_TOL_PX && fabs(md.pointer_y - ty) <= HV_INJECT_ABS_TOL_PX;
+        if (trusted && !agree && abs_frozen_check(j)) {   /* the same wrong coordinate over freeze_n checks: waiting longer proves nothing, the move ends here and says so */
+            j->abs_mismatch++; j->frozen_jobs++;
+            say(j, "absolute move: guest pointer feedback FROZEN at %d,%d over %d position reports (target %.0f,%.0f): not waiting for it (frozen)", j->fb_x, j->fb_y, j->fz_obs, tx, ty);
+            report_pos(j, "move_done_FROZEN", now);
+            finish_as(j, HV_JE_FROZEN); return;
+        }
         if (trusted && !agree && now - j->start_ms < HV_INJECT_ARRIVE_MS) {
             j->abs_retry++; j->abs_resent++;
             say(j, "absolute move: guest feedback %.0f,%.0f is not at target %.0f,%.0f: position report sent again (#%d)", md.pointer_x, md.pointer_y, tx, ty, j->abs_retry);
-            if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { say(j, "USB tablet no longer usable: the move is dropped"); finish(j); return; }
+            if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { say(j, "USB tablet no longer usable: the move is dropped"); finish_as(j, HV_JE_DROPPED); return; }
             j->phase_ms = now; return;
         }
         if (trusted && !agree) j->abs_mismatch++;
         report_pos(j, agree ? "move_done" : (trusted ? "move_done_MISMATCH" : "move_done_unverified"), now);
-        finish(j); return;
+        finish_as(j, agree ? HV_JE_EXACT : (trusted ? HV_JE_TIMEOUT : HV_JE_UNVERIFIED)); return;
     }
     if (c->kind == J_UP) {
-        if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; say(j, "button left UP (drag end)"); }
+        if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); c->u_ms = now; j->held_btn = 0; j->btn_up++; say(j, "button left UP (drag end)"); }
         else say(j, "up: no button was held");
         finish(j); return;
     }
@@ -465,10 +569,10 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
             if (j->arrive_confirmed) say(j, "pointer arrived at %.0f,%.0f (confirmed by the guest's pointer feedback)", mx, my);
             else say(j, "pointer ESTIMATED at %.0f,%.0f (ESTIMATE ONLY: host dead reckoning, not an arrival: the guest has not confirmed it)", mx, my);
             report_pos(j, "move_done", now);
-            finish(j);
+            finish_as(j, j->arrive_confirmed ? HV_JE_EXACT : HV_JE_UNVERIFIED);
         } else if (now - j->phase_ms >= HV_INJECT_ARRIVE_MS) {
             say(j, "pointer did NOT arrive within %d ms (now %.0f,%.0f)", HV_INJECT_ARRIVE_MS, mx, my);
-            finish(j);
+            finish_as(j, HV_JE_TIMEOUT);
         }
         return;
     }
@@ -491,9 +595,10 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
             if (!good && j->strict) {
                 say(j, "STRICT: guest-confirmed arrival not seen within %d ms (now %.0f,%.0f, %s): NOT clicking", HV_INJECT_ARRIVE_MS, ex, ey, ok ? "estimate only" : "pointer not at target");
                 j->strict_skipped++;
-                finish(j);
+                finish_as(j, HV_JE_STRICT);
                 break;
             }
+            j->end_reason = ok ? (j->arrive_confirmed ? HV_JE_EXACT : HV_JE_UNVERIFIED) : HV_JE_TIMEOUT;
             if (ok && j->arrive_confirmed) say(j, "pointer arrived at %.0f,%.0f (confirmed by the guest's pointer feedback)", ex, ey);
             else if (ok) say(j, "pointer ESTIMATED at %.0f,%.0f (ESTIMATE ONLY: dead reckoning, no usable guest pointer feedback, so guest arrival is NOT proven): clicking on the estimate", ex, ey);
             else say(j, "pointer did NOT arrive within %d ms (now %.0f,%.0f): clicking anyway", HV_INJECT_ARRIVE_MS, ex, ey);
@@ -514,13 +619,17 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
                 int agree = trusted && fabs(ad.pointer_x - tx) <= HV_INJECT_ABS_TOL_PX && fabs(ad.pointer_y - ty) <= HV_INJECT_ABS_TOL_PX;
                 if (j->strict && !agree) {   /* strict means the same for both devices: no click without guest-confirmed arrival */
                     if (now - j->start_ms < HV_INJECT_ARRIVE_MS) {
-                        if (trusted) { j->abs_retry++; j->abs_resent++; if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { say(j, "STRICT: USB tablet gone while re-sending the position: NOT clicking"); j->strict_skipped++; finish(j); break; } }
+                        if (trusted) { j->abs_retry++; j->abs_resent++; if (!j->sink.mouse_abs(c->x, c->y, j->dw, j->dh)) { say(j, "STRICT: USB tablet gone while re-sending the position: NOT clicking"); j->strict_skipped++; finish_as(j, HV_JE_STRICT); break; } }
                         j->phase_ms = now; break;
                     }
                     say(j, "STRICT: guest-confirmed arrival not seen within %d ms (%s): NOT clicking", HV_INJECT_ARRIVE_MS, trusted ? "feedback differs from the target" : "no trustworthy feedback");
-                    j->strict_skipped++; finish(j); break;
+                    j->strict_skipped++; finish_as(j, HV_JE_STRICT); break;
                 }
-                if (trusted && !agree) {
+                j->end_reason = agree ? HV_JE_EXACT : (trusted ? HV_JE_TIMEOUT : HV_JE_UNVERIFIED);
+                if (trusted && !agree && abs_frozen_check(j)) {   /* the same wrong coordinate over freeze_n checks (see abs_frozen_check): stop waiting, send the button and say it was frozen */
+                    j->abs_mismatch++; j->frozen_jobs++; j->end_reason = HV_JE_FROZEN;
+                    say(j, "absolute pointer: guest pointer feedback FROZEN at %d,%d over %d position reports (target %.0f,%.0f, %d re-sends): not waiting for it, button goes now (frozen)", j->fb_x, j->fb_y, j->fz_obs, tx, ty, j->abs_retry);
+                } else if (trusted && !agree) {
                     if (now - j->start_ms < HV_INJECT_ARRIVE_MS) {
                         j->abs_retry++; j->abs_resent++;
                         say(j, "absolute pointer: guest feedback %.0f,%.0f is not at target %.0f,%.0f: position report sent again (#%d)", ad.pointer_x, ad.pointer_y, tx, ty, j->abs_retry);
@@ -535,6 +644,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
         }
         if (c->kind == J_DOWN && j->held_btn) { say(j, "down: the button is already held"); finish(j); break; }
         if (j->sink.mouse_button) j->sink.mouse_button(0, 1);
+        if (c->d_ms < 0) c->d_ms = now;
         report_pos(j, "at_button_down", now);
         j->held_btn = 1; j->btn_down++; say(j, j->abs_job ? "button left DOWN -> hv_vm_mouse_button (USB tablet button report queued)" : "button left DOWN -> hv_vm_mouse_button (pointer-device event queued)");
         if (c->kind == J_DOWN) { j->held_ms = now; finish(j); break; }   /* held until "up" (a release asked for earlier is done by the next tick) */
@@ -543,7 +653,7 @@ void hv_inject_tick(HvInject *j, int known, int px, int py, int64_t now) {
     case 3:
         if (now - j->phase_ms >= HV_INJECT_HOLD_MS) {
             if (j->sink.mouse_button) j->sink.mouse_button(0, 0);
-            j->held_btn = 0; j->btn_up++; j->clicks_done++; say(j, "button left UP (click %d of %d)", j->clicks_done, c->count);
+            c->u_ms = now; j->held_btn = 0; j->btn_up++; j->clicks_done++; say(j, "button left UP (click %d of %d)", j->clicks_done, c->count);
             report_pos(j, "after_button_up", now);
             if (j->clicks_done < c->count) { j->phase = 4; j->phase_ms = now; } else finish(j);
         }

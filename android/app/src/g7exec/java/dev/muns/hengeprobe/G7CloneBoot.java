@@ -223,6 +223,7 @@ public final class G7CloneBoot {
     }
 
     /** integ7b T7: independent readback (LAGFX_GPU_READBACK=1) and write-back verify (LAGFX_WB_VERIFY=1) of the library. Default OFF, never remembered, only set when exactly asked (otherwise the variable is removed, never "0"); logged in g7-gpu-options. WB_VERIFY alone does not enable the readback sync. */
+    static volatile boolean resLookupVerifyRootOff = false, renderPipeVerifyDepOff = false;   // render-cache fixes A and B are ON in the library by default; these two diagnostic switches (regression test only) set LAGFX_RES_LOOKUP_VERIFY_ROOT=0 / LAGFX_RENDER_PIPE_VERIFY_DEP=0. Default OFF (= library default, fixes stay on), never remembered
     static volatile boolean gpuReadback = false, wbVerify = false, gammaApply = false, msLocalReadForce = false;   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
     static volatile boolean noRasterOrder = false;   // noRasterOrder: LAGFX_VK_NO_RASTER_ORDER=1 (experiment: do not enable VK_EXT/ARM rasterization-order attachment access, so the framebuffer-fetch pipelines are built without the raster-order flag; default OFF, never remembered)
     /** Render path: 0 = automatic (the library picks Legacy VkRenderPass only when the device has dynamic rendering but no local read: default), 1 = keep Dynamic (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0), 2 = force Legacy (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1). Never remembered. */
@@ -230,9 +231,9 @@ public final class G7CloneBoot {
     static volatile boolean oldDispatch = false;   // LAGFX_DISPATCH_ACYCLIC=0: old state-machine shader lowering for comparison; default OFF, never remembered
     static final String[] RENDER_PATH_LABELS = {"자동 (기본: Local Read가 없는 GPU만 Legacy)", "Dynamic 유지 (자동 Legacy 끔)", "Legacy 강제"};
     static volatile boolean autoLegacyExp = false;   // legacy name, unused: the library default is automatic now   // LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=1 (experiment: VkRenderPass backend when the device has dynamic rendering but no local read; default OFF, never remembered)
-    static final String[] RGB541_LABELS = {"끔 (OFF: 541 면은 이전처럼 지원 안 함으로 거절)", "원본 그대로 raw (진단 APK 기본: 게스트 변환 커널이 받는 값 그대로 올림)", "RGB 변환 (=1: CPU 변환, 게스트 커널이 다시 변환하면 이중 변환)"};
+    static final String[] RGB541_LABELS = {"끔 (OFF: 541 면은 이전처럼 지원 안 함으로 거절)", "원본 그대로 raw (기본: 게스트 변환 커널이 받는 값 그대로 올림; raw 의미는 가정이며 Apple 값과의 대조는 없음)", "RGB 변환 (=1: CPU 변환, 게스트 커널이 다시 변환하면 이중 변환)"};
     static final int RGB541_RAW = 1;
-    static volatile int rgb541Mode = RGB541_RAW;   // 0 OFF, 1 RAW (default in this DIAGNOSTIC APK only; the library default stays OFF), 2 RGB; never remembered
+    static volatile int rgb541Mode = RGB541_RAW;   // 0 OFF, 1 RAW (the app default; the library default stays OFF), 2 RGB; never remembered
     static volatile boolean computeExp = false;   // computeExp: LAGFX_ARM64_COMPUTE=1 (experiment: run the guest's compute segments; several wire layouts are ASSUMED in the library, default OFF, never remembered; only with GPU exec)
     static volatile boolean pipeChanHold = false;   // pipeChanHold: LAGFX_PIPE_CHAN_HOLD=1 (only with pipeAsync: a channel that waits for its own pipeline compile holds only itself; other channels' execs keep running. Default OFF, never remembered; host-tested with a fake slow compile only, NOT verified on a device)
     static volatile boolean pipeAsync = false;   // pipeAsync: LAGFX_PIPE_ASYNC=1 (experiment: a graphics pipeline that is still compiling defers the command in the ring instead of stalling the whole device thread; default OFF, never remembered)
@@ -320,7 +321,10 @@ public final class G7CloneBoot {
     public static final String[] VBL_EXP_CHOICES = {"0", "tick_none", "bit3_once", "swap_no_or2", "bit3_on_enable"};
     static boolean validVblExp(String v) { for (String c : VBL_EXP_CHOICES) if (c.equals(v)) return true; return false; }
     static volatile String vblExp = "0";
-    static volatile boolean fmt53UintView = false;   // LAGFX_FMT53_UINTVIEW=1 (default OFF): Metal-53 (R32Uint) description of a BGRA8 mapped surface bound as an R32_UINT view, for the integer VTMTS consumer (texture2d<uint, read>); experiment
+    /** fmt 53 (Metal R32Uint) view choice of a BGRA8 mapped surface, default FMT53_OFF (never remembered): FMT53_FORCE = LAGFX_FMT53_UINTVIEW=1 (every such surface bound as an R32_UINT view, for the integer VTMTS consumer texture2d<uint, read>); FMT53_AUTO = LAGFX_FMT53_UINTVIEW=auto (the library picks the view from the shader's sampled number type; needs a lagfx that knows "auto", 7256378 or newer, an older one ignores the value = same as OFF). Not valid with RAWHALF: RAWHALF is ignored for FORCE and AUTO. */
+    static final int FMT53_OFF = 0, FMT53_FORCE = 1, FMT53_AUTO = 2;
+    static final String[] FMT53_LABELS = {"끔 (기본)", "강제 정수 뷰 R32_UINT (=1: fmt 53 면을 항상 정수 뷰로 묶음)", "자동 (=auto: 셰이더의 수치 타입으로 뷰 선택, lagfx 7256378 이상 필요, 기기 검증 전)"};
+    static volatile int fmt53Mode = FMT53_OFF;
     static volatile boolean fmt53RawHalf = false;   // LAGFX_FMT53_RAWHALF=1 (default OFF): Metal-53 (R32Uint) description of a BGRA8 mapped surface sampled as the low 16 bits read as a half (A17 Pro P1 measurement); independent of the 541 mode and of the VBL experiment
     static volatile boolean displayEvents = false;   // HV_PVG_DISPLAY_EVENTS: VBL + display cause bit (experiment)
     static volatile File gpuDumpDir = null;
@@ -328,6 +332,20 @@ public final class G7CloneBoot {
 
     /** The identity of the run being started (G7RunId): set by startCore around the spawn, so the GPU log and the dump / capture folders of THIS run carry the same stamp as its VM log. null (tests, other callers): each reads the clock itself, as before. */
     static volatile G7RunId spawningRun = null;
+
+    /** Start-dialog line naming the remembered diagnostic values (they carry over to the next start). Indices are the dialog's own choice indices; "" when everything remembered is at its normal-boot value. */
+    static String savedDiagText(boolean replay, int replayFrom, int logIdx, int wbdIdx, int dvIdx, int lnIdx, int waIdx) {
+        StringBuilder b = new StringBuilder();
+        if (replay) b.append("Render Replay 캡처 켜짐").append(replayFrom > 0 ? "(draw " + replayFrom + "번부터)" : "").append(", ");
+        else if (replayFrom > 0) b.append("캡처 구간 draw ").append(replayFrom).append("번부터, ");
+        if (logIdx > 0 && logIdx < LOG_LEVEL_CHOICES.length) b.append("로그 수준 ").append(LOG_LEVEL_CHOICES[logIdx]).append(", ");
+        if (wbdIdx > 0) b.append("되쓰기 범위 ").append(wbdIdx).append(", ");
+        if (dvIdx > 0) b.append("디스크 I/O 방식 ").append(dvIdx).append(", ");
+        if (lnIdx > 0) b.append("장치 잠금 축소 ").append(lnIdx).append(", ");
+        if (waIdx > 0) b.append("되쓰기 감사 켜짐, ");
+        if (b.length() == 0) return "";
+        return b.substring(0, b.length() - 2);
+    }
 
     static void lagfxEnv(java.util.Map<String, String> env, List<String> cmd) {
         lastLagfxLogName = "";   // reset FIRST: a run whose runner gets no LAGFX_LOG_FILE (the early returns below) must not inherit the previous run's name
@@ -364,6 +382,9 @@ public final class G7CloneBoot {
         if (wbVerify) env.put("LAGFX_WB_VERIFY", "1");
         env.remove("LAGFX_GAMMA_APPLY"); env.remove("LAGFX_VK_FORCE_MS_LOCAL_READ");   // a value inherited from the launching environment must not switch an experiment on
         if (gammaApply) env.put("LAGFX_GAMMA_APPLY", "1");
+        env.remove("LAGFX_RES_LOOKUP_VERIFY_ROOT"); env.remove("LAGFX_RENDER_PIPE_VERIFY_DEP");   // inherited values must not switch the render-cache fixes off
+        if (resLookupVerifyRootOff) env.put("LAGFX_RES_LOOKUP_VERIFY_ROOT", "0");
+        if (renderPipeVerifyDepOff) env.put("LAGFX_RENDER_PIPE_VERIFY_DEP", "0");
         if (msLocalReadForce) env.put("LAGFX_VK_FORCE_MS_LOCAL_READ", "1");
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
         env.remove("LAGFX_ARM64_COMPUTE");   // an inherited value must not switch the experiment on
@@ -375,12 +396,15 @@ public final class G7CloneBoot {
         if (gpuExec && renderPath == 2) env.put("LAGFX_VK_FORCE_LEGACY_RENDERPASS", "1");
         note.append("render_path=" + (!gpuExec ? "n/a (GPU off)" : renderPath == 1 ? "DYNAMIC kept (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0)" : renderPath == 2 ? "LEGACY forced (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1)" : "AUTO (library default: Legacy only without local read)") + "; ");
         env.remove("LAGFX_422F_RGB541");
-        if (fmt53UintView && gpuExec) { env.put("LAGFX_FMT53_UINTVIEW", "1"); note.append("fmt53_uintview=ON (LAGFX_FMT53_UINTVIEW=1, experiment); "); }
-        if (fmt53RawHalf && gpuExec && !fmt53UintView) { env.put("LAGFX_FMT53_RAWHALF", "1"); note.append("fmt53_rawhalf=ON (LAGFX_FMT53_RAWHALF=1, experiment); "); }
+        env.remove("LAGFX_FMT53_UINTVIEW"); env.remove("LAGFX_FMT53_RAWHALF");   // an inherited value must not choose the view: the start dialog alone decides
+        final int f53m = fmt53Mode;
+        if (f53m == FMT53_FORCE && gpuExec) { env.put("LAGFX_FMT53_UINTVIEW", "1"); note.append("fmt53_uintview=ON (LAGFX_FMT53_UINTVIEW=1, forced R32_UINT view); "); }
+        else if (f53m == FMT53_AUTO && gpuExec) { env.put("LAGFX_FMT53_UINTVIEW", "auto"); note.append("fmt53_uintview=AUTO (LAGFX_FMT53_UINTVIEW=auto; view chosen from the shader's number type, needs lagfx 7256378 or newer, see the build line for the lagfx in use; raw-half ignored); "); }
+        if (fmt53RawHalf && gpuExec && f53m == FMT53_OFF) { env.put("LAGFX_FMT53_RAWHALF", "1"); note.append("fmt53_rawhalf=ON (LAGFX_FMT53_RAWHALF=1, experiment); "); }
         if (rgb541Mode == 1 && gpuExec) env.put("LAGFX_422F_RGB541", "raw");
         else if (rgb541Mode == 2 && gpuExec) env.put("LAGFX_422F_RGB541", "1");
-        note.append("rgb541=" + (gpuExec ? (rgb541Mode == 1 ? "RAW (LAGFX_422F_RGB541=raw; diagnostic-APK default)" : rgb541Mode == 2 ? "RGB (LAGFX_422F_RGB541=1; double conversion possible)" : "OFF") : "OFF (no GPU exec)") + "; ");
-        note.append("compute=" + (computeExp && gpuExec ? "ON (LAGFX_ARM64_COMPUTE=1 + LAGFX_ARM64_COMPUTE_TEX=1; experiment: some compute record layouts are assumed, not verified on a device)" : computeExp ? "OFF (requested, but GPU exec is OFF: compute needs it)" : "OFF (unset)") + "; ");
+        note.append("rgb541=" + (gpuExec ? (rgb541Mode == 1 ? "RAW (LAGFX_422F_RGB541=raw; app default; meaning of the raw values is assumed, no comparison with Apple output)" : rgb541Mode == 2 ? "RGB (LAGFX_422F_RGB541=1; double conversion possible)" : "OFF") : "OFF (no GPU exec)") + "; ");
+        note.append("compute=" + (computeExp && gpuExec ? "ON (LAGFX_ARM64_COMPUTE=1 + LAGFX_ARM64_COMPUTE_TEX=1; executes on S26 device runs (153-204 dispatches, none refused); some record layouts are assumed and there is no pixel comparison with Apple output)" : computeExp ? "OFF (requested, but GPU exec is OFF: compute needs it)" : "OFF (unset)") + "; ");
         env.remove("LAGFX_DISPATCH_ACYCLIC"); if (oldDispatch) env.put("LAGFX_DISPATCH_ACYCLIC", "0");
         note.append("shader_lowering=" + (oldDispatch ? "OLD state machine (LAGFX_DISPATCH_ACYCLIC=0)" : "default (acyclic functions as structured branches)") + "; ");
         env.remove("LAGFX_VK_NO_RASTER_ORDER");   // an inherited value must not switch the experiment on
@@ -411,6 +435,7 @@ public final class G7CloneBoot {
           note.append("gpu_profile=" + (gp > 0 && gp < GPU_PROFILE_ENV.length ? GPU_PROFILE_ENV[gp] + " (LAGFX_ARM64_GPU_PROFILE; experiment: only what the guest is told about key 0x17 / 0x18 changes; the effect on the guest's rendering path is not verified; the values the library really sent are in the lagfx log line 'CmdGetDeviceInfo2: gpu_profile=')" : "default (unset)") + "; "); }
         if (spvSsa) { env.put("LAGFX_SPV_SSA", "3"); env.put("LAGFX_SPV_SSA_MAXPHI", "8"); }
         note.append("spv_ssa=" + (spvSsa ? "ON (LAGFX_SPV_SSA=3 LAGFX_SPV_SSA_MAXPHI=8; experiment, equivalence not proven for the large shader)" : "OFF (unset)") + "; ");
+        note.append("render_cache_fix_a=" + (resLookupVerifyRootOff ? "OFF (LAGFX_RES_LOOKUP_VERIFY_ROOT=0; regression-test switch)" : "ON (library default)") + "; render_cache_fix_b=" + (renderPipeVerifyDepOff ? "OFF (LAGFX_RENDER_PIPE_VERIFY_DEP=0; regression-test switch)" : "ON (library default)") + "; ");
         note.append("gamma_apply=" + (gammaApply ? "ON (LAGFX_GAMMA_APPLY=1; plane order R,G,B and colour space ASSUMED)" : "OFF (unset)") + "; ms_local_read_force=" + (msLocalReadForce ? "ON (LAGFX_VK_FORCE_MS_LOCAL_READ=1; outside the Vulkan spec when the device reports 0)" : "OFF (unset)") + "; ");
         note.append("gpu_readback=" + (gpuReadback ? "ON (LAGFX_GPU_READBACK=1)" : "OFF (unset)") + "; " + WBV_MARK + "; ");   // the effective value is filled in at the end from the environment actually built (the write-back mode also sets it)
         if (fb0) env.put("G7_FB0", "1"); note.append("fb0=" + (fb0 ? "ON (G7_FB0=1" : "OFF (G7_FB0 unset") + ", early framebuffer observation, g7-fb0: lines; default OFF: enable only in the dedicated F0 run, keep OFF in J0/J1 timing comparisons); ");

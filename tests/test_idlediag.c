@@ -74,6 +74,25 @@ int main(void) {
     CHECK(lines(out) == 1 && out[n - 1] == '\n' && strstr(out, "g7-pc-hist: t=50s mono_ms=999 every=1024 dispatches bucket=16MiB"), "one line for all vCPUs: %.100s", out);
     CHECK(strstr(out, "cpu0 samples=6 overflow=0 [wfi/el1@0xfffffe0010000000=5 el1@0xfffffe0010000000=4 el0@0x100000000=2]"), "cpu0: el1 4, el0 2, plus the WFI entries: %.400s", out);
     CHECK(strstr(out, "cpu1 samples=1 overflow=0 [el1@0xfffffe0011000000=1]"), "cpu1: a different 16 MiB bucket: %.400s", out);
+    /* the same samples also name their address space (TTBR0 base + ASID) in parts at the END of the line, after every cpu part */
+    CHECK(strstr(out, "| ttbr0 c0 n=6 overflow=0 [") && strstr(out, "| ttbr0 c1 n=1 overflow=0 [") && strstr(out, "] | ttbr0 c0") && strstr(out, "0x0/a0=6") && strstr(out, "0x0/a0=1"), "TTBR0/ASID parts at the end (all-zero registers: base 0, ASID 0): %.700s", out);
+    CHECK(strstr(out, "bucket=16MiB | cpu0 samples=6 overflow=0 [wfi/el1@0xfffffe0010000000=5 el1@0xfffffe0010000000=4 el0@0x100000000=2] | cpu1 samples=1"), "the old cpu parts keep their order and format");
+    {   /* ASID from TTBR0 (TCR.A1=0, AS=1: 16 bit) and from TTBR1 (A1=1, AS=0: 8 bit); base = bits 47:1 */
+        HvCpu t; memset(&t, 0, sizeof t);
+        t.ttbr0_el1 = 0x0123000033233000ull; t.ttbr1_el1 = 0x00ab000000100000ull; t.tcr_el1 = 1ull << 36;
+        CHECK(hv_idl_tt_key(&t) == (0x33233000ull | (0x0123ull << 48) | 1ull), "ASID from TTBR0 (A1=0, AS=1): %llx", (unsigned long long)hv_idl_tt_key(&t));
+        t.tcr_el1 = 1ull << 22;
+        CHECK(hv_idl_tt_key(&t) == (0x33233000ull | (0xabull << 48) | 1ull), "ASID from TTBR1 (A1=1, AS=0 -> 8 bit): %llx", (unsigned long long)hv_idl_tt_key(&t));
+        HvIdlCpu *d = &hv_idl_cpu[0]; uint64_t sm0 = d->pc_samples;
+        t.index = 0; t.pc = 0x1a0000000ull; t.el = 0; t.tcr_el1 = 1ull << 36;
+        for (uint64_t i = 0; i < 3072; i++) hv_idl_pc_sample(&t, i);   /* 3 samples */
+        CHECK(d->pc_samples == sm0 + 3, "three more samples");
+        (void)hv_idl_pc_report(out, sizeof out, 61, 1001, 2);
+        CHECK(strstr(out, "| ttbr0 c0 n=3 overflow=0 [0x33233000/a291=3]"), "base 0x33233000, ASID 0x123 = 291, 3 samples: %.700s", out);
+        for (uint64_t b = 0; b < 100; b++) { t.ttbr0_el1 = (b + 1) << 20; hv_idl_pc_sample(&t, 0); }
+        CHECK(d->tt_overflow > 0, "more address spaces than slots: overflow counted (%llu)", (unsigned long long)d->tt_overflow);
+        (void)hv_idl_pc_report(out, sizeof out, 62, 1002, 2);   /* resync the report's baselines */
+    }
     n = hv_idl_pc_report(out, sizeof out, 60, 1000, 2);
     CHECK(strstr(out, "cpu0 samples=0 overflow=0 []") && strstr(out, "cpu1 samples=0"), "the next window is empty (differences, no reset of the writer's counters)");
     /* more distinct buckets than slots: overflow is counted, nothing crashes */

@@ -60,6 +60,51 @@ public class G7CloneBootTest {
             String all2 = sink.toString("UTF-8");
             check("the extra budget is bounded (about +6 MiB) and 'always' lines still pass", szBeforeAlways <= G7CloneBoot.MAX_LOG_BYTES + G7CloneBoot.PERIODIC_EXTRA_BYTES && sink.size() > szBeforeAlways && !all2.contains("AFTER-EXTRA-LIMIT") && all2.contains("RESULT: kept"));
         }
+        {   // input budgets past the ordinary cap (observation only): keys and pointer apart, xhci follow-up lines outside, periodic budget untouched, one marker
+            final G7CloneBoot.Run ir = new G7CloneBoot.Run(null, "g7_cboot_0000000000002.txt");
+            final java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream(); ir.log = sink;
+            StringBuilder pad = new StringBuilder(); for (int i = 0; i < 1000; i++) pad.append('x');
+            while (sink.size() + 1100 <= G7CloneBoot.MAX_LOG_BYTES) ir.put("g7-draw: early " + pad + "\n", false);
+            { int rem = G7CloneBoot.MAX_LOG_BYTES - sink.size(); StringBuilder f = new StringBuilder("g7-draw: "); while (f.length() < rem - 1) f.append('f'); f.append('\n'); ir.put(f.toString(), false); }   // the file is now exactly at the cap
+            check("input budgets: setup reached the cap exactly", sink.size() == G7CloneBoot.MAX_LOG_BYTES);
+            String R = "ui_runner_vm_clone ";
+            ir.put(R + "status xhci-input: key_events=5 AAA\n", false);   // before the cap is exceeded or right at it: remembered as the last device state
+            ir.put("g7-draw: LATE-ORDINARY " + pad + "\n", false);
+            ir.put(R + "INJECT: key down code 108 -> hv_vm_key | kbd reports 1 | t_ms=1 mono_ms=2\n", false);
+            ir.put(R + "xhci-input: key_events=1 FOLLOWUP-DROPPED\n", false);
+            ir.put(R + "xhci-tablet: events=3 FOLLOWUP-DROPPED\n", false);
+            ir.put(R + "INJECT-CMD: 'key Down' -> queued | t_ms=1 mono_ms=2\n", false);
+            ir.put(R + "INJECT: INPUT-POS at_button_down: path=absolute requested=1,2\n", false);
+            ir.put(R + "status xhci-input: key_events=9 BBB\n", false);
+            ir.put(R + "status xhci-input: key_events=9 BBB\n", false);   // unchanged device state: skipped
+            ir.put(R + "status xhci-input: key_events=11 CCC\n", false);
+            ir.put(R + "status input: mouse delivered 1 | kbd reports delivered 11\n", false);
+            ir.put("g7-serial: t=+1.000s hello\n", false);
+            String s1 = sink.toString("UTF-8");
+            check("input budgets: past the cap ordinary and xhci follow-up lines are dropped, key / pointer records and the 30 s input counters stay", !s1.contains("LATE-ORDINARY") && !s1.contains("FOLLOWUP-DROPPED") && s1.contains("INJECT: key down code 108") && s1.contains("INJECT-CMD: 'key Down'") && s1.contains("INPUT-POS at_button_down") && s1.contains("kbd reports delivered 11") && s1.contains("g7-serial: t=+1.000s hello"));
+            check("input budgets: an unchanged device state line is written once, a changed one again", s1.indexOf("key_events=9 BBB") >= 0 && s1.indexOf("key_events=9 BBB") == s1.lastIndexOf("key_events=9 BBB") && s1.contains("key_events=11 CCC") && !s1.contains("g7-log-input-capped"));
+            // use up the POINTER budget
+            StringBuilder pp = new StringBuilder(); for (int i = 0; i < 900; i++) pp.append('p');
+            int n = 0; while (n++ < 2000) ir.put(R + "INJECT: absolute pointer at guest " + n + " " + pp + "\n", false);
+            ir.put(R + "INJECT: key up code 108 KEY-AFTER-POINTER-FULL\n", false);   // the key budget is separate
+            ir.put("g7-jit: flush=1 PERIODIC-AFTER-INPUT-FULL\n", false);   // the periodic budget is separate
+            String s2 = sink.toString("UTF-8");
+            check("input budgets: pointer budget used up -> one marker line, key records and periodic lines still written", s2.indexOf("g7-log-input-capped:") > 0 && s2.indexOf("g7-log-input-capped:") == s2.lastIndexOf("g7-log-input-capped:") && s2.contains("KEY-AFTER-POINTER-FULL") && s2.contains("PERIODIC-AFTER-INPUT-FULL") && s2.contains("pointer input budget"));
+            check("input budgets: the pointer records stay inside their budget", ir.inputUsed[2] <= G7CloneBoot.INPUT_POINTER_EXTRA_BYTES && ir.inputUsed[2] > G7CloneBoot.INPUT_POINTER_EXTRA_BYTES - 1000 && ir.inputLeftOut[2] > 0);
+            // use up the KEY budget
+            int k = 0; while (k++ < 4000) ir.put(R + "INJECT: key down code " + k + " " + pp + "\n", false);
+            ir.put("g7-jit: flush=2 PERIODIC-AFTER-KEY-FULL\n", false);
+            String s3 = sink.toString("UTF-8");
+            check("input budgets: key budget bounded, periodic lines still written, still one marker", ir.inputUsed[1] <= G7CloneBoot.INPUT_KEY_EXTRA_BYTES && ir.inputLeftOut[1] > 0 && s3.contains("PERIODIC-AFTER-KEY-FULL") && s3.indexOf("g7-log-input-capped:") == s3.lastIndexOf("g7-log-input-capped:"));
+            String fl = ir.inputFinalLine();
+            check("input budgets: closing line carries the left-out counts and the skipped state lines", fl != null && fl.startsWith("g7-log-input-final: ") && fl.contains("key_left_out_lines=" + ir.inputLeftOut[1]) && fl.contains("unchanged_device_state_lines_skipped=1"));
+            check("input budgets: total file maximum is 9 MiB", G7CloneBoot.MAX_LOG_BYTES + G7CloneBoot.PERIODIC_EXTRA_BYTES + G7CloneBoot.INPUT_EXTRA_BYTES == 9 * 1024 * 1024);
+        }
+        check("input classification and the new periodic prefixes", G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT: key down code 1") == 1 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT: queued: key Down (display 1x1)") == 1 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT-CMD: 'key Down' -> queued") == 1
+            && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT: INPUT-POS move_done: x") == 2 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone INJECT-CMD: 'click 1 2' -> queued") == 2 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone g7-input: usb_present=1") == 2
+            && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone xhci-input: key_events=1") == 0 && G7CloneBoot.inputBudgetKind("ui_runner_vm_clone xhci-tablet: events=1") == 0 && G7CloneBoot.inputBudgetKind("g7-draw: x") == 0
+            && G7CloneBoot.periodicLine("ui_runner_vm_clone status input: mouse") && G7CloneBoot.periodicLine("ui_runner_vm_clone final xhci-input: k") && G7CloneBoot.periodicLine("ui_runner_vm_clone status xhci-tablet: e") && G7CloneBoot.periodicLine("ui_runner_vm_clone status virtio-input-mouse: x") && G7CloneBoot.periodicLine("g7-serial: t=+1s x")
+            && !G7CloneBoot.periodicLine("ui_runner_vm_clone xhci-input: key_events=1") && !G7CloneBoot.periodicLine("ui_runner_vm_clone INJECT: key down code 1"));
         { java.util.Map<String, String> le = new java.util.HashMap<>(); le.put("G7_LOCK_NARROW", "9"); G7CloneBoot.lockEnv(le);
           check("lock narrowing is off by default and sets no environment variable", "0".equals(G7CloneBoot.lockNarrow) && !le.containsKey("G7_LOCK_NARROW"));
           G7CloneBoot.lockNarrow = "2"; G7CloneBoot.lockEnv(le); boolean on2 = "2".equals(le.get("G7_LOCK_NARROW"));

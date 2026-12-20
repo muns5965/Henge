@@ -33,6 +33,7 @@
 #define HV_IDL_PC_SHIFT 24            /* 16 MiB buckets */
 #define HV_IDL_PC_EVERY 1024u         /* one sample per this many dispatcher iterations of a vCPU (power of two) */
 #define HV_IDL_PC_SLOTS 64            /* distinct (bucket, el, wfi) keys per vCPU; more are counted in `overflow` */
+#define HV_IDL_TT_SLOTS 32            /* distinct (TTBR0 base, ASID) keys per vCPU for the same samples; more are counted in `tt_overflow` */
 #define HV_IDL_LINE_MAX 6144
 #define HV_IDL_TICKS_PER_MS 24000.0
 
@@ -58,6 +59,9 @@ typedef struct {
     /* PC histogram */
     uint64_t pc_samples, pc_overflow;
     HvIdlPcSlot pc[HV_IDL_PC_SLOTS];
+    /* address space of the same PC samples (TTBR0_EL1 base + ASID); written only at the sampled dispatch, from the cpu struct's own copy of the registers (no system register is executed, no lock) */
+    uint64_t tt_overflow;
+    HvIdlPcSlot tt[HV_IDL_TT_SLOTS];   /* key = (TTBR0_EL1 & 0x0000fffffffffffe) | asid << 48 | 1 */
 } __attribute__((aligned(128))) HvIdlCpu;
 
 __attribute__((weak)) HvIdlCpu hv_idl_cpu[HV_IDL_CPUS];
@@ -91,6 +95,22 @@ static inline void hv_idl_wfi_imm(HvCpu *cpu) {
     if (!hv_idl_wfi_on || cpu->index >= HV_IDL_CPUS) return;
     HvIdlCpu *s = &hv_idl_cpu[cpu->index];
     HV_IDL_INC(s->in, 1); HV_IDL_INC(s->imm, 1);
+}
+
+/* ASID of the running address space: TCR_EL1.A1 (bit 22) says which of TTBR0 / TTBR1 holds it; TCR_EL1.AS (bit 36) 0 = only the low 8 bits are an ASID. */
+static inline uint64_t hv_idl_tt_key(const HvCpu *cpu) {
+    uint64_t tcr = cpu->tcr_el1, src = (tcr >> 22) & 1 ? cpu->ttbr1_el1 : cpu->ttbr0_el1, asid = (src >> 48) & ((tcr >> 36) & 1 ? 0xffffull : 0xffull);
+    return (cpu->ttbr0_el1 & 0x0000fffffffffffeull) | (asid << 48) | 1ull;
+}
+static inline void hv_idl_tt_add(HvIdlCpu *s, uint64_t key) {
+    uint32_t h = (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 59);   /* 5 bits = HV_IDL_TT_SLOTS */
+    for (uint32_t i = 0; i < 8; i++) {
+        HvIdlPcSlot *sl = &s->tt[(h + i) & (HV_IDL_TT_SLOTS - 1)];
+        uint64_t k = __atomic_load_n(&sl->key, __ATOMIC_RELAXED);
+        if (k == key) { HV_IDL_INC(sl->count, 1); return; }
+        if (!k) { HV_IDL_ST(sl->count, 1); __atomic_store_n(&sl->key, key, __ATOMIC_RELEASE); return; }
+    }
+    HV_IDL_INC(s->tt_overflow, 1);
 }
 
 static inline void hv_idl_pc_note_wfi(HvIdlCpu *s, HvCpu *cpu);
@@ -138,6 +158,7 @@ static inline void hv_idl_pc_sample(HvCpu *cpu, uint64_t n) {
     HvIdlCpu *s = &hv_idl_cpu[cpu->index];
     HV_IDL_INC(s->pc_samples, 1);
     hv_idl_pc_add(s, hv_idl_pc_key(cpu->pc, cpu->el, 0));
+    hv_idl_tt_add(s, hv_idl_tt_key(cpu));
 }
 
 /* Back from the sleep. dt/wait are host ticks; woken = the wake flag was set (a device / GIC / other CPU woke it), else the timed wait ran out; irq = an interrupt line is up now. */
@@ -208,8 +229,13 @@ static inline size_t hv_idl_wfi_report(char *out, size_t cap, uint64_t t_s, uint
 
 /* One line, the PC histogram of the last window (since the previous call) for every vCPU, top HV_IDL_PC_TOP buckets each:
      g7-pc-hist: t=<s>s mono_ms=<ms> every=<N> dispatches bucket=16MiB | cpu<i> samples=<d> overflow=<d> [el1@0x<bucket base>=<d> wfi/el1@0x...=<d> el0@... ] | cpu<j> ...
-   wfi/elN = counted at WFI entry (where the vCPU went to sleep), elN = counted at a dispatcher iteration. */
+   wfi/elN = counted at WFI entry (where the vCPU went to sleep), elN = counted at a dispatcher iteration.
+   At the END of the line (after every cpu part) one part per vCPU names the address space of the same dispatcher samples (WFI entries are not in it):
+     | ttbr0 c<i> n=<d> overflow=<d> [0x<TTBR0 base>/a<ASID>=<d> ...top HV_IDL_TT_TOP]
+   base = TTBR0_EL1 bits 47:1 (as 0x<hex>), ASID per TCR_EL1.A1/AS; a kernel (EL1, TTBR1) sample carries the TTBR0 of the user task it ran for. A parser that splits on " | " and
+   wants "cpu<i> samples=" is not affected (these parts start with "ttbr0 c"). */
 #define HV_IDL_PC_TOP 5
+#define HV_IDL_TT_TOP 5
 static inline size_t hv_idl_pc_report(char *out, size_t cap, uint64_t t_s, uint64_t mono_ms, int ncpus) {
     static uint64_t prev_cnt[HV_IDL_CPUS][HV_IDL_PC_SLOTS], prev_samples[HV_IDL_CPUS], prev_over[HV_IDL_CPUS];
     size_t len = 0;
@@ -237,6 +263,28 @@ static inline size_t hv_idl_pc_report(char *out, size_t cap, uint64_t t_s, uint6
             d[b] = 0;
         }
         HV_IDL_APPEND("]");
+    }
+    {   static uint64_t prev_tt[HV_IDL_CPUS][HV_IDL_TT_SLOTS], prev_tover[HV_IDL_CPUS];
+        for (int i = 0; i < ncpus && i < HV_IDL_CPUS; i++) {
+            HvIdlCpu *s = &hv_idl_cpu[i];
+            uint64_t d[HV_IDL_TT_SLOTS], k[HV_IDL_TT_SLOTS], tot = 0, ov = HV_IDL_LD(s->tt_overflow);
+            for (int j = 0; j < HV_IDL_TT_SLOTS; j++) {
+                k[j] = __atomic_load_n(&s->tt[j].key, __ATOMIC_ACQUIRE);
+                uint64_t c = k[j] ? HV_IDL_LD(s->tt[j].count) : 0;
+                d[j] = c >= prev_tt[i][j] ? c - prev_tt[i][j] : c;
+                prev_tt[i][j] = c; tot += d[j];
+            }
+            HV_IDL_APPEND(" | ttbr0 c%d n=%llu overflow=%llu [", i, (unsigned long long)tot, (unsigned long long)(ov - prev_tover[i]));
+            prev_tover[i] = ov;
+            for (int top = 0; top < HV_IDL_TT_TOP; top++) {
+                int b = -1;
+                for (int j = 0; j < HV_IDL_TT_SLOTS; j++) if (d[j] && (b < 0 || d[j] > d[b])) b = j;
+                if (b < 0) break;
+                HV_IDL_APPEND("%s0x%llx/a%llu=%llu", top ? " " : "", (unsigned long long)(k[b] & 0x0000fffffffffffeull), (unsigned long long)(k[b] >> 48), (unsigned long long)d[b]);
+                d[b] = 0;
+            }
+            HV_IDL_APPEND("]");
+        }
     }
     HV_IDL_APPEND("\n");
     return len;

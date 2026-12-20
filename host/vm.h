@@ -110,6 +110,8 @@ int hv_vm_pvg_surface_fallback(void);
 #include "scanout_hook.h"
 void hv_vm_set_scanout_filter(HvScanoutFilter f);
 void hv_vm_hold_stats(int *on, unsigned long *held_frames, unsigned long *stored);
+/* The number of display swaps the guest has made so far (devices/pvg_lite.c, read under the device lock; 0 = none / no display). Log only. */
+unsigned long long hv_vm_pvg_swaps(void);
 /* host/display_policy.h: the display source state (log only). n[] has 6 entries: frames shown per state (boot_framebuffer, pvg_new, pvg_black, pvg_black_gpu_lost, held_old_picture, pvg_read_failed). */
 void hv_vm_display_policy_stats(int *state, int *valid_seen, unsigned long n[6], unsigned long *transitions);
 const char *hv_vm_display_policy_state_name(int s);

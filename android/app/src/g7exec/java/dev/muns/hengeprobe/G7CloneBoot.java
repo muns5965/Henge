@@ -900,6 +900,7 @@ public final class G7CloneBoot {
         if (usbMode < USB_NONE || usbMode > USB_AUTOBOOT_FIX) return new Start(false, "알 수 없는 USB 모드라 시작하지 않았습니다.", null);
         if (usbMode == USB_AUTOBOOT_FIX && (direct || cloneDir == null || !"clone-001".equals(cloneDir.getName()))) return new Start(false, "E 모드(auto-boot 켜기)는 clone-001에서만 허용됩니다. 시작하지 않았습니다.", null);
         final boolean exportNow = bootEnvExport;   // one read: the check, the command line and the log use this value
+        if (exportNow) usbMode = USB_NONE;   // an export-only run starts no guest, so no usb mode that edits the NVRAM (E) is passed on (checked above, then dropped to 0)
         if (exportNow && direct) return new Start(false, "부팅 환경 내보내기는 복제본 전용입니다(원본 직접 부팅에서는 허용되지 않음). 시작하지 않았습니다.", null);
         final boolean cow = !direct && cloneDir != null && G7Storage.isCowDir(cloneDir);   // a copy-on-write clone: its disk is a finished base clone (read-only) plus its own overlay (host/cow_clone.h)
         if (exportNow && cow) return new Start(false, "COW 복제본은 아직 부팅 환경 내보내기를 지원하지 않습니다(논리 디스크 읽기 미구현). 시작하지 않았습니다.", null);

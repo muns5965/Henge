@@ -21,6 +21,21 @@ public final class G7BootMode {
     public static boolean confirmed(int mode) { return valid(mode) && CONFIRMED[mode]; }
     public static String runnerName(int mode) { return valid(mode) ? RUNNER_NAMES[mode] : "?"; }
 
+    /** The boot dialog's own choice values (spinner position): 0 normal (clears leftover Recovery variables when present), 1 Recovery (writes them), 2 NVRAM as it is. */
+    public static final int CHOICE_NORMAL = 0, CHOICE_RECOVERY = 1, CHOICE_AS_IS = 2;
+
+    /** An export-only run (--boot-env-export: the runner opens the clone read-only and creates no machine) never changes the clone's NVRAM: whatever the dialog says, it behaves as "NVRAM as it is". */
+    public static int effectiveDialogChoice(int choice, boolean exportOnly) { return exportOnly ? CHOICE_AS_IS : choice; }
+
+    /** true when applying this dialog choice would write the clone's NVRAM (backup + G7RecoveryExp edit). Always false for an export-only run; mirrors what the dialog does for the other runs. */
+    public static boolean writesNvram(int choice, boolean hasRecoverySettings, boolean exportOnly) {
+        if (exportOnly) return false;
+        return choice == CHOICE_RECOVERY || (choice == CHOICE_NORMAL && hasRecoverySettings);
+    }
+
+    /** The opt-in NVRAM pre-seed marker (G7Storage.setPreseedMarker) is only touched by runs that boot a machine; an export-only run leaves it exactly as it is. */
+    public static boolean mayTouchPreseedMarker(boolean exportOnly) { return !exportOnly; }
+
     /** One line for the dialog under the spinner. */
     public static String note(int mode) {
         if (!valid(mode)) return "알 수 없는 부팅 모드";

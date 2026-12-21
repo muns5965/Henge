@@ -1317,7 +1317,7 @@ public class G7ExecActivity extends Activity {
                     int limIdx = Math.max(0, Math.min(G7CloneBoot.RUN_SECONDS_CHOICES.length - 1, limSp.getSelectedItemPosition()));
                     final int seconds = G7CloneBoot.RUN_SECONDS_CHOICES[limIdx];
                     G7Storage.setPatternMarker(privDir, pat.isChecked());
-                    G7Storage.setPreseedMarker(privDir, nvp.isChecked());   // "0" when unchecked, so an old marker can never carry over
+                    if (G7BootMode.mayTouchPreseedMarker(bec.isChecked())) G7Storage.setPreseedMarker(privDir, nvp.isChecked());   // "0" when unchecked, so an old marker can never carry over; an export-only run (no machine) leaves the marker alone
                     G7CloneBoot.bootMode = G7BootMode.NORMAL;   /* the NVRAM change is applied by the app (applyBootChoice) before the start, never by the runner */   // an unconfirmed mode is refused by G7CloneBoot.start with the reason
                     G7CloneBoot.gpuExec = gx.isChecked();
                     opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
@@ -1365,7 +1365,7 @@ public class G7ExecActivity extends Activity {
                     G7CrashLog.step("BOOT-STEP-02", "dialog settings read");
                     G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
                     final File bootClone = clones.get(pick[0]);
-                    final int bootChoice = Math.max(0, Math.min(2, bmSp.getSelectedItemPosition()));   // 0 normal / 1 Recovery / 2 NVRAM as is
+                    final int bootChoice = G7BootMode.effectiveDialogChoice(Math.max(0, Math.min(2, bmSp.getSelectedItemPosition())), bec.isChecked());   // 0 normal / 1 Recovery / 2 NVRAM as is; an export-only run (boot-env export checked) is always 2: it never writes the NVRAM
                     final Runnable startNow = () -> {
                     try {
                     G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), bootClone, ok.isChecked() || recFlow, runnerSt(), mode, seconds);
@@ -1404,7 +1404,7 @@ public class G7ExecActivity extends Activity {
     private void applyBootChoice(final File clone, final int w, final boolean hasRec, final Runnable startNow) {
         G7CrashLog.step("BOOT-STEP-04", "boot-mode choice=" + (w == 0 ? "normal" : w == 1 ? "recovery" : w == 2 ? "as-is" : "cancel") + " clone=" + clone.getName());
         if (w == 3) return;
-        if (w == 2) { startNow.run(); return; }
+        if (w == 2 || !G7BootMode.writesNvram(w, hasRec, G7CloneBoot.bootEnvExport)) { startNow.run(); return; }   // as is, or an export-only run: nothing is backed up or written
         if (w == 0 && !hasRec) { startNow.run(); return; }   // normal and nothing to clear: no write, no backup
         status.setText("NVRAM 백업 후 " + (w == 0 ? "Recovery 설정 해제" : "Recovery 설정 적용") + " 중… (" + clone.getName() + ")");
         new Thread(() -> {

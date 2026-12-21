@@ -504,6 +504,37 @@ public class G7CloneBootTest {
             G7CloneBoot.bootEnvExport = false;
             check("boot-env export is refused for the direct boot of the original pair, nothing spawned", !ds.started && ds.message.contains("복제본 전용") && spawned == nE);
         }
+        {   // export-only run: no NVRAM-changing step for ANY boot-mode value (the dialog choice, the start's boot mode, the preseed marker, usb mode E)
+            boolean allSame = true, anyWrite = false;
+            for (int choice = -1; choice <= 3; choice++) for (int hr = 0; hr <= 1; hr++) {
+                allSame &= G7BootMode.effectiveDialogChoice(choice, true) == G7BootMode.CHOICE_AS_IS;
+                anyWrite |= G7BootMode.writesNvram(G7BootMode.effectiveDialogChoice(choice, true), hr == 1, true) || G7BootMode.writesNvram(choice, hr == 1, true);
+            }
+            check("export-only: every dialog choice (-1..3, with and without leftover Recovery settings) becomes 'NVRAM as it is' and writes nothing", allSame && !anyWrite);
+            check("not export-only: the dialog choice is unchanged and Recovery / clear-when-present still write (defaults not changed)",
+                    G7BootMode.effectiveDialogChoice(0, false) == 0 && G7BootMode.effectiveDialogChoice(1, false) == 1 && G7BootMode.effectiveDialogChoice(2, false) == 2
+                    && G7BootMode.writesNvram(1, false, false) && G7BootMode.writesNvram(0, true, false) && !G7BootMode.writesNvram(0, false, false) && !G7BootMode.writesNvram(2, true, false));
+            check("export-only leaves the NVRAM pre-seed marker alone; other runs may set it", !G7BootMode.mayTouchPreseedMarker(true) && G7BootMode.mayTouchPreseedMarker(false));
+            for (int bm = G7BootMode.NORMAL; bm <= G7BootMode.AUTO; bm++) {
+                final int spBefore = spawned; final int savedMode = G7CloneBoot.bootMode;
+                File[] recBefore = files.listFiles((d, n) -> n.contains("recovery") || n.contains("nvram")); int nb = recBefore == null ? 0 : recBefore.length;
+                G7CloneBoot.bootMode = bm; G7CloneBoot.bootEnvExport = true;
+                Fake xf = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 0, false);
+                G7CloneBoot.Start xs = G7CloneBoot.startWith(sp(xf), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, 0);
+                String xc = lastCmd == null ? "" : String.join(" ", lastCmd);
+                G7CloneBoot.bootEnvExport = false; G7CloneBoot.bootMode = savedMode;
+                File[] recAfter = files.listFiles((d, n) -> n.contains("recovery") || n.contains("nvram")); int na = recAfter == null ? 0 : recAfter.length;
+                if (bm == G7BootMode.NORMAL) check("export-only with boot mode normal: one runner start, --boot-env-export once, --boot-mode normal, no NVRAM backup/recovery file created", xs.started && spawned == spBefore + 1 && xc.split("--boot-env-export", -1).length == 2 && xc.contains("--boot-mode normal") && na == nb);
+                else check("export-only with boot mode " + G7BootMode.runnerName(bm) + ": refused before anything starts (the unconfirmed mode never reaches a write), nothing spawned, no NVRAM file", !xs.started && spawned == spBefore && na == nb);
+                if (xs.started) waitDone(xs.run);
+            }
+            if (clone.getName().equals("clone-001")) {
+                G7CloneBoot.bootEnvExport = true; Fake ef2 = new Fake("ui_runner_vm_clone RESULT: OK, boot environment exported (no machine was started)\n", 0, false);
+                G7CloneBoot.Start e2 = G7CloneBoot.startWith(sp(ef2), ROMS, true, () -> false, lib, ext, priv, files, clone, true, none, G7CloneBoot.USB_AUTOBOOT_FIX); G7CloneBoot.bootEnvExport = false;
+                String c2 = lastCmd == null ? "" : String.join(" ", lastCmd);
+                check("export-only with usb mode E (auto-boot write): the runner is told --usb-mode 0, never 4", e2.started && c2.contains("--usb-mode 0") && !c2.contains("--usb-mode 4") && G7CloneBoot.lastRunConfig.contains("usb_mode=0")); waitDone(e2.run);
+            } else System.out.println("INFO test clone is named " + clone.getName() + ", the usb-mode-E export case needs clone-001");
+        }
         {   // xHCI interrupter-0 mapping and USB tablet: default OFF, each is one plain flag, independent of the other, nothing else changes, and the effective value is in the run config text
             for (int mask = 1; mask <= 3; mask++) {
                 G7CloneBoot.xhciIntrZero = (mask & 1) != 0; G7CloneBoot.usbTablet = (mask & 2) != 0;

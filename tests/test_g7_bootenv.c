@@ -123,8 +123,84 @@ static void test_boot_volume_guid(void) {
     CHECK(g7be_guid_swap("not-a-guid", o) == 1 && g7be_guid_swap("EF57347C-0000-AA11-AA11-00306543ECAG", o) == 1, "malformed GUIDs are refused");
 }
 
+/* ---- LocalPolicy field decoder on SYNTHETIC DER (no real Apple data exists on this host) */
+typedef struct { uint8_t b[4096]; size_t n; } Der;
+static void der_len(Der *d, size_t len) { if (len < 0x80) d->b[d->n++] = (uint8_t)len; else if (len < 0x100) { d->b[d->n++] = 0x81; d->b[d->n++] = (uint8_t)len; } else { d->b[d->n++] = 0x82; d->b[d->n++] = (uint8_t)(len >> 8); d->b[d->n++] = (uint8_t)len; } }
+static void der_tlv(Der *o, uint8_t tag, const uint8_t *c, size_t cl) { o->b[o->n++] = tag; der_len(o, cl); memcpy(o->b + o->n, c, cl); o->n += cl; }
+static void der_cat(Der *o, const Der *a) { memcpy(o->b + o->n, a->b, a->n); o->n += a->n; }
+static void der_wrap(Der *o, uint8_t tag, const Der *c) { der_tlv(o, tag, c->b, c->n); }
+static void der_ia5(Der *o, const char *s) { der_tlv(o, 0x16, (const uint8_t *)s, strlen(s)); }
+static void der_int(Der *o, uint64_t v) { uint8_t t[9]; size_t n = 0; int started = 0; for (int i = 7; i >= 0; i--) { uint8_t x = (uint8_t)(v >> (8 * i)); if (x || started || i == 0) { if (!started && (x & 0x80)) t[n++] = 0; started = 1; t[n++] = x; } } der_tlv(o, 0x02, t, n); }
+static void der_bool(Der *o, int v) { uint8_t x = v ? 0xFF : 0; der_tlv(o, 0x01, &x, 1); }
+/* property: private-class constructed tag whose number is the 4CC, content { IA5String 4CC, value } */
+static void der_priv(Der *o, const char *cc, const Der *content) {
+    uint32_t v = (uint32_t)(uint8_t)cc[0] << 24 | (uint32_t)(uint8_t)cc[1] << 16 | (uint32_t)(uint8_t)cc[2] << 8 | (uint8_t)cc[3];
+    o->b[o->n++] = 0xFF; for (int sh = 28; sh >= 0; sh -= 7) { uint8_t x = (uint8_t)((v >> sh) & 0x7F); if (sh == 28 && !x) continue; o->b[o->n++] = (uint8_t)(x | (sh ? 0x80 : 0)); }
+    der_len(o, content->n); der_cat(o, content);
+}
+static void der_prop(Der *o, const char *cc, const Der *val) { Der c; c.n = 0; der_ia5(&c, cc); der_cat(&c, val); der_priv(o, cc, &c); }
+static void der_prop_bool(Der *o, const char *cc, int v) { Der x; x.n = 0; der_bool(&x, v); der_prop(o, cc, &x); }
+static void der_prop_int(Der *o, const char *cc, uint64_t v) { Der x; x.n = 0; der_int(&x, v); der_prop(o, cc, &x); }
+static void der_prop_oct(Der *o, const char *cc, const char *data) { Der x; x.n = 0; der_tlv(&x, 0x04, (const uint8_t *)data, strlen(data)); der_prop(o, cc, &x); }
+static void der_im4m(Der *o, const Der *props) {   /* IM4M { "IM4M", 0, SET { MANB { "MANB", SET { MANP { "MANP", SET { props } } } } } } */
+    Der manp_set, manb_set, manb, set, body, ver, manp_v, manb_v;
+    manp_set.n = 0; der_wrap(&manp_set, 0x31, props);
+    manp_v.n = 0; der_prop(&manp_v, "MANP", &manp_set);
+    manb_set.n = 0; der_wrap(&manb_set, 0x31, &manp_v);
+    manb_v.n = 0; der_prop(&manb_v, "MANB", &manb_set); manb = manb_v;
+    set.n = 0; der_wrap(&set, 0x31, &manb);
+    body.n = 0; der_ia5(&body, "IM4M"); ver.n = 0; der_int(&ver, 0); der_cat(&body, &ver); der_cat(&body, &set);
+    o->n = 0; der_wrap(o, 0x30, &body);
+}
+static void lp_line(const uint8_t *b, size_t n, char *out, size_t cap) {   /* decode and format exactly like the export line's value part */
+    G7BeLp *lp = calloc(1, sizeof *lp); char parse[48]; g7be_lp_decode(lp, b, n, parse, sizeof parse);
+    char v[16][40]; for (int i = 0; i < 16; i++) g7be_lp_fmt(&lp->w[i], i >= 3 && i <= 8, v[i], sizeof v[i]);
+    char keys[400] = ""; size_t kl = 0; for (int i = 0; i < lp->nkeys; i++) kl += (size_t)snprintf(keys + kl, sizeof keys - kl, "%s%s", i ? "," : "", lp->keys[i]);
+    snprintf(out, cap, "parse=%s sip0=%s sip1=%s sip2=%s sip3=%s smb0=%s smb3=%s lobo=%s hrlp=%s coih=%s auxi=%s keys=%s", parse, v[0], v[1], v[2], v[3], v[4], v[7], v[9], v[10], lp->w[11].kind ? "present" : "absent", lp->w[12].kind ? "present" : "absent", keys);
+    free(lp);
+}
+static void test_lp_decoder(void) {
+    Der props, m; char o[700];
+    props.n = 0; der_prop_int(&props, "sip0", 0x80); der_prop_int(&props, "sip1", 0); der_prop_bool(&props, "sip3", 1); der_prop_bool(&props, "smb0", 0); der_prop_int(&props, "smb3", 1); der_prop_int(&props, "lobo", 2); der_prop_int(&props, "hrlp", 0);
+    der_prop_oct(&props, "vuid", "SECRETVUID16BYTES"); der_prop_oct(&props, "ECID", "SECRETECID"); der_prop_oct(&props, "coih", "xx"); der_prop_oct(&props, "auxi", "yy");
+    der_im4m(&m, &props); lp_line(m.b, m.n, o, sizeof o);
+    CHECK(strstr(o, "parse=ok") && strstr(o, "sip0=0x80 sip1=0 sip2=absent sip3=true smb0=false smb3=true lobo=2 hrlp=0 coih=present auxi=present"), "decoder: bare IM4M with sip3 true, sip0 0x80, integer smb3=1 read as true (%s)", o);
+    CHECK(strstr(o, "keys=MANB,MANP,sip0,sip1,sip3,smb0,smb3,lobo,hrlp,vuid,ECID,coih,auxi") != NULL, "decoder: keys lists every 4CC name found (names only) (%s)", o);
+    CHECK(!strstr(o, "SECRET"), "decoder: no vuid/ECID value reaches the output");
+    props.n = 0; der_prop_bool(&props, "sip3", 0); der_prop_int(&props, "sip0", 1); der_im4m(&m, &props); lp_line(m.b, m.n, o, sizeof o);
+    CHECK(strstr(o, "parse=ok") && strstr(o, "sip3=false") && strstr(o, "sip0=1 "), "decoder: sip3 false");
+    props.n = 0; der_prop_int(&props, "sip0", 0); der_im4m(&m, &props); lp_line(m.b, m.n, o, sizeof o);
+    CHECK(strstr(o, "parse=ok") && strstr(o, "sip3=absent") && strstr(o, "coih=absent") && strstr(o, "auxi=absent"), "decoder: sip3 absent");
+    {   /* IMG4 { "IMG4", IM4P { "IM4P", "lpol", "x", OCTET STRING }, [0] IM4M }, and a payload that itself holds DER */
+        Der pl, inner, p4, body, wrap; props.n = 0; der_prop_bool(&props, "sip3", 1); der_im4m(&m, &props);
+        p4.n = 0; { Der c; c.n = 0; der_ia5(&c, "IM4P"); der_ia5(&c, "lpol"); der_ia5(&c, "x"); der_tlv(&c, 0x04, (const uint8_t *)"data", 4); der_wrap(&p4, 0x30, &c); }
+        wrap.n = 0; der_wrap(&wrap, 0xA0, &m);
+        body.n = 0; der_ia5(&body, "IMG4"); der_cat(&body, &p4); der_cat(&body, &wrap); pl.n = 0; der_wrap(&pl, 0x30, &body);
+        lp_line(pl.b, pl.n, o, sizeof o); CHECK(strstr(o, "parse=ok") && strstr(o, "sip3=true"), "decoder: IMG4 with IM4P and [0] IM4M is handled (%s)", o);
+        Der two; two.n = 0; der_cat(&two, &p4); der_cat(&two, &m); lp_line(two.b, two.n, o, sizeof o); CHECK(strstr(o, "parse=ok") && strstr(o, "sip3=true"), "decoder: IM4P followed by IM4M (two top-level SEQUENCEs) is handled");
+        Der pp; pp.n = 0; { Der c; c.n = 0; der_ia5(&c, "IM4P"); der_ia5(&c, "lpol"); der_ia5(&c, "x"); Der pr; pr.n = 0; der_prop_bool(&pr, "sip3", 1); inner.n = 0; der_wrap(&inner, 0x31, &pr); Der seq; seq.n = 0; der_wrap(&seq, 0x30, &inner); der_tlv(&c, 0x04, seq.b, seq.n); der_wrap(&pp, 0x30, &c); }
+        lp_line(pp.b, pp.n, o, sizeof o); CHECK(strstr(o, "parse=ok") && strstr(o, "sip3=true"), "decoder: a property inside an IM4P payload OCTET STRING is found");
+    }
+    props.n = 0; der_prop_bool(&props, "sip3", 1); der_im4m(&m, &props);
+    for (size_t cut = 1; cut < m.n; cut += 7) { lp_line(m.b, cut, o, sizeof o); if (!strstr(o, "parse=fail(")) { CHECK(0, "decoder: a file truncated to %zu of %zu bytes must not parse ok (%s)", cut, m.n, o); break; } }
+    lp_line(m.b, m.n - 9, o, sizeof o); CHECK(strstr(o, "parse=fail(length-overflow)") != NULL, "decoder: truncated file -> fail(length-overflow) (%s)", o);
+    lp_line(m.b, 1, o, sizeof o); CHECK(strstr(o, "parse=fail(truncated)") != NULL, "decoder: one byte -> fail(truncated)");
+    lp_line(m.b, 0, o, sizeof o); CHECK(strstr(o, "parse=fail(empty)") != NULL, "decoder: empty file -> fail(empty)");
+    { uint8_t g[300]; for (int i = 0; i < 300; i++) g[i] = (uint8_t)(rnd() | 1); g[0] = 'P'; lp_line(g, sizeof g, o, sizeof o); CHECK(strstr(o, "parse=fail(not-der)") && strstr(o, "sip3=absent"), "decoder: garbage -> fail(not-der)");
+      g[0] = 0x30; lp_line(g, sizeof g, o, sizeof o); CHECK(strstr(o, "parse=fail(") != NULL, "decoder: garbage that starts like a SEQUENCE does not parse ok (%s)", o); }
+    { uint8_t ov[] = {0x30, 0x84, 0xFF, 0xFF, 0xFF, 0xF0, 0x16, 0x04, 'I', 'M', '4', 'M'}; lp_line(ov, sizeof ov, o, sizeof o); CHECK(strstr(o, "parse=fail(length-overflow)") != NULL, "decoder: a 4 GiB length inside a 12-byte file -> fail(length-overflow)");
+      uint8_t ov2[] = {0x30, 0x0C, 0x16, 0x04, 'I', 'M', '4', 'M', 0x31, 0x84, 0x7F, 0xFF, 0xFF, 0xFF}; lp_line(ov2, sizeof ov2, o, sizeof o); CHECK(strstr(o, "parse=fail(length-overflow)") != NULL, "decoder: a nested length that exceeds its parent -> fail(length-overflow) (%s)", o);
+      uint8_t ov3[] = {0x30, 0x88, 1, 2, 3, 4, 5, 6, 7, 8}; lp_line(ov3, sizeof ov3, o, sizeof o); CHECK(strstr(o, "parse=fail(length-overflow)") != NULL, "decoder: an 8-byte length field is refused");
+      uint8_t ind[] = {0x30, 0x80, 0x16, 0x04, 'I', 'M', '4', 'M', 0, 0}; lp_line(ind, sizeof ind, o, sizeof o); CHECK(strstr(o, "parse=fail(indefinite-length)") != NULL, "decoder: indefinite length refused"); }
+    {   /* nesting deeper than 12 */
+        Der cur; cur.n = 0; der_ia5(&cur, "IM4M"); for (int i = 0; i < 30; i++) { Der w2; w2.n = 0; der_wrap(&w2, 0x31, &cur); cur = w2; }
+        Der top; top.n = 0; der_wrap(&top, 0x30, &cur); lp_line(top.b, top.n, o, sizeof o); CHECK(strstr(o, "parse=fail(depth)") != NULL, "decoder: nesting deeper than 12 -> fail(depth), no recursion beyond it (%s)", o); }
+    props.n = 0; der_prop_bool(&props, "sip3", 1); der_im4m(&m, &props);
+    { Der e; e.n = 0; der_wrap(&e, 0x30, &(Der){.n = 0}); lp_line(e.b, e.n, o, sizeof o); CHECK(strstr(o, "parse=fail(no-image4-magic)") != NULL, "decoder: well-formed DER without an Image4 magic -> fail(no-image4-magic)"); }
+}
+
 int main(int argc, char **argv) {
-    test_inode_xattrs(); test_boot_volume_guid(); test_resolve();
+    test_inode_xattrs(); test_lp_decoder(); test_boot_volume_guid(); test_resolve();
     if (argc < 3) { fprintf(stderr, "usage: %s FIXTURE_DIR OUT_DIR\n", argv[0]); return 2; }
     char dA[600], aA[600], dB[600], aB[600], rom[600], oA[600], oB[600];
     snprintf(dA, sizeof dA, "%s/diskA.img", argv[1]); snprintf(aA, sizeof aA, "%s/auxA.img", argv[1]); snprintf(dB, sizeof dB, "%s/diskB.img", argv[1]);
@@ -162,6 +238,7 @@ int main(int argc, char **argv) {
     CHECK(strstr(B, "update-file") != NULL, "B: the Update files are read too");
     CHECK(strstr(B, "kind=f size=") == NULL || !strstr(B, "BaseSystem.dmg\"") , "B has no arm64eBaseSystem.dmg listing"); CHECK(!strstr(B, "g7-bootenv: recovery-image ") && strstr(B, "basesystem_in_preboot=absent") && strstr(B, "basesystem_found_in_any_container=no") && !strstr(B, "recovery-target-boot "), "B: no recovery-image line; the Preboot boot hash says its BaseSystem is absent and found nowhere");
     CHECK(count(A, "g7-bootenv: localpolicy ") == 1 && strstr(A, "ecid_bytes_inside=yes"), "A: one LocalPolicy file, ECID bytes inside yes");
+    CHECK(count(A, "g7-bootenv: localpolicy-fields ") == 1 && strstr(A, "localpolicy-fields part=disk1 vol=0 idx=0 file=normal size=57 parse=fail(") && strstr(A, " keys="), "A: one localpolicy-fields line per LocalPolicy file, file=normal, a failed parse says why (fixture bytes are not Image4)");
     CHECK(count(B, "g7-bootenv: localpolicy ") == 1 && strstr(B, "ecid_bytes_inside=no"), "B: one LocalPolicy file, ECID bytes inside no");
     CHECK(count(A, "g7-bootenv: nvram-bank ") == 2 && count(A, "adler=ok") == 2, "A: two NVRAM banks, both Adler ok (%d)", count(A, "adler=ok"));
     CHECK(strstr(A, "generation=17") && strstr(A, "generation=16"), "A: generations 17 (0x11) and 16 (0x10)");

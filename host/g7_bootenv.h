@@ -300,7 +300,7 @@ static const char *g7be_role_name(uint16_t r) {
 
 /* ---- file-system tree index of one volume */
 typedef struct { uint64_t parent, child; uint32_t noff; uint16_t nlen; uint8_t dtype; } G7BeDrec;
-typedef struct { uint64_t id, size, flags, uncompressed; uint32_t sym_off, sym_len; uint16_t mode; uint8_t has_dstream, xa_decmpfs, xa_rsrc, xa_symlink, n_xattr, xa_stream; uint32_t cmp_type; uint64_t cmp_size, rsrc_oid, rsrc_size; } G7BeIno;   /* flags / mode / uncompressed: inode fields [I]; sym_*: symlink target (names pool) when the com.apple.fs.symlink xattr is embedded */
+typedef struct { uint64_t id, size, flags, uncompressed; uint32_t sym_off, sym_len; uint16_t mode; uint8_t has_dstream, xa_decmpfs, xa_rsrc, xa_symlink, n_xattr, xa_stream; uint32_t cmp_type; uint64_t cmp_size, rsrc_oid, rsrc_size; uint64_t mtime, ctime; uint32_t pclass; } G7BeIno;   /* flags / mode / uncompressed: inode fields [I]; sym_*: symlink target (names pool) when the com.apple.fs.symlink xattr is embedded */
 typedef struct { uint64_t id, cmp_size, stream_oid, stream_size; uint32_t sym_off, sym_len, cmp_type; uint8_t kind, stream; } G7BeXa;   /* one XATTR record, kept by object id and applied to its inode after the walk (kind 0 other, 1 decmpfs, 2 ResourceFork, 3 fs.symlink) */
 typedef struct { uint64_t id, logical, phys, len, crypto; } G7BeExt;
 typedef struct {
@@ -337,7 +337,7 @@ static int g7be_fs_leaf(void *u, const uint8_t *k, uint32_t kl, const uint8_t *v
         if (vl >= 96) { unsigned ne = g7be_u16(v + 92), off = 96 + 4 * ne; for (unsigned i = 0; i < ne && 96 + 4 * (i + 1) <= vl; i++) { const uint8_t *xf = v + 96 + 4 * i; unsigned xs = g7be_u16(xf + 2); if (off + xs > vl) break; if (xf[0] == 8 && xs >= 8) has_ds = 1; off += (xs + 7) & ~7u; } }
         if (g7be_grow((void **)&f->ino, &f->cino, f->nino, sizeof *f->ino, G7BE_REC_CAP)) { f->trunc = 1; return 1; }
         G7BeIno *ni = &f->ino[f->nino++]; memset(ni, 0, sizeof *ni);
-        ni->id = id; ni->size = size; ni->flags = g7be_u64(v + 48); ni->mode = g7be_u16(v + 80); ni->uncompressed = g7be_u64(v + 84); ni->has_dstream = (uint8_t)has_ds; ni->sym_off = 0xFFFFFFFFu;
+        ni->id = id; ni->size = size; ni->flags = g7be_u64(v + 48); ni->mode = g7be_u16(v + 80); ni->uncompressed = g7be_u64(v + 84); ni->mtime = g7be_u64(v + 24); ni->ctime = g7be_u64(v + 32); ni->pclass = g7be_u32(v + 60); ni->has_dstream = (uint8_t)has_ds; ni->sym_off = 0xFFFFFFFFu;
     } else if (ty == 4 && kl >= 10 && vl >= 4) {   /* XATTR: kept by object id (the walk is key-ordered, but nothing here depends on an inode having been seen first); applied to its inode by g7be_fs_apply_xa() */
         unsigned nl = g7be_u16(k + 8); if (10 + nl > kl) return 0;
         const char *nm = (const char *)(k + 10); if (nl && nm[nl - 1] == 0) nl--;
@@ -539,12 +539,164 @@ static int g7be_parse_boot_path(const char *p, char dir[40], char hash[100]) {
     memcpy(dir, p + 1, 36); dir[36] = 0; memcpy(hash, h, hl); hash[hl] = 0; return 1;
 }
 typedef struct { const char *tag; unsigned vol; int emit; unsigned emitted; int trunc_lines; const G7BeNx *nx; unsigned visited; unsigned lp_dirs; uint16_t role; } G7BeWalk;
+/* ---- LocalPolicy field decoder (read-only, decodes ON THE DEVICE, prints only a fixed set of integer/boolean fields; never raw bytes, never an ECID/vuid/digest value).
+   Image4 DER as remembered from the public format [I, NOT checked against a real LocalPolicy of this guest; the tests use synthetic DER]: IM4M = SEQUENCE { IA5String "IM4M", INTEGER version, SET { private-class tags whose number is a 4CC ... } };
+   a file may also be IMG4 = SEQUENCE { "IMG4", IM4P, [0] IM4M } or IM4P and IM4M one after the other. A property is a constructed PRIVATE-class element whose tag number is the 4CC (high-tag-number form 0xFF + base-128),
+   holding { IA5String 4CC, value }. The decoder is generic: it walks every constructed element (depth <= 12), takes every private-class element (and every SEQUENCE { IA5String 4CC, value }) as a property, and also looks
+   inside an OCTET STRING when that holds exactly one DER SEQUENCE. Every length is checked against the enclosing element; nothing is allocated. */
+#define G7BE_LP_DEPTH 12
+#define G7BE_LP_KEYS 64
+typedef struct { int cls, cons; uint64_t tag; size_t hdr, len; } G7BeTlv;
+typedef struct { char name[5]; int kind; uint64_t val; } G7BeLpv;   /* kind: 0 absent, 1 boolean, 2 integer, 3 other (present, not a number) */
+typedef struct {
+    char keys[G7BE_LP_KEYS][5]; int nkeys, keys_more;
+    G7BeLpv w[20]; int magic_m, magic_p, magic_g;   /* IM4M, IM4P, IMG4 seen */
+    const char *err; int nodes;
+} G7BeLp;
+static const char *const g7be_lp_watch[20] = {"sip0", "sip1", "sip2", "sip3", "smb0", "smb1", "smb2", "smb3", "smb4", "lobo", "hrlp", "coih", "auxi", "auxp", "auxr", "auxu", "", "", "", ""};
+/* 0 = ok; else an error text for a malformed header */
+static const char *g7be_der_hdr(const uint8_t *p, size_t n, G7BeTlv *t) {
+    if (n < 2) return "truncated";
+    uint8_t b = p[0]; size_t i = 1;
+    t->cls = b >> 6; t->cons = (b >> 5) & 1; t->tag = b & 0x1F;
+    if (t->tag == 0x1F) {
+        t->tag = 0; int k = 0;
+        for (;; k++) {
+            if (i >= n) return "truncated";
+            if (k >= 5) return "bad-tag";
+            uint8_t x = p[i++]; if (k == 0 && x == 0x80) return "bad-tag";
+            t->tag = t->tag << 7 | (x & 0x7F);
+            if (!(x & 0x80)) break;
+        }
+        if (t->tag > 0xFFFFFFFFull) return "bad-tag";
+    }
+    if (i >= n) return "truncated";
+    uint8_t l = p[i++]; size_t len;
+    if (l < 0x80) len = l;
+    else if (l == 0x80) return "indefinite-length";
+    else {
+        unsigned nb = l & 0x7F; if (nb > 4) return "length-overflow";
+        if (i + nb > n) return "truncated";
+        len = 0; for (unsigned k = 0; k < nb; k++) len = len << 8 | p[i++];
+    }
+    if (len > n - i) return "length-overflow";
+    t->hdr = i; t->len = len; return NULL;
+}
+static int g7be_4cc_ok(const uint8_t *s) { for (int i = 0; i < 4; i++) if (s[i] < 0x20 || s[i] > 0x7E) return 0; return 1; }
+static void g7be_lp_key(G7BeLp *lp, const char *nm) {
+    for (int i = 0; i < lp->nkeys; i++) if (!memcmp(lp->keys[i], nm, 4)) return;
+    if (lp->nkeys >= G7BE_LP_KEYS) { lp->keys_more = 1; return; }
+    memcpy(lp->keys[lp->nkeys], nm, 4); lp->keys[lp->nkeys][4] = 0; lp->nkeys++;
+}
+static void g7be_lp_val(G7BeLp *lp, const char *nm, const uint8_t *v, size_t vl) {   /* v = the whole value element (header included) */
+    for (int i = 0; i < 16; i++) {
+        if (memcmp(g7be_lp_watch[i], nm, 4)) continue;
+        G7BeLpv *o = &lp->w[i]; if (o->kind) return;   /* first occurrence wins */
+        memcpy(o->name, nm, 4); o->name[4] = 0;
+        G7BeTlv t; o->kind = 3;
+        if (vl && !g7be_der_hdr(v, vl, &t) && t.cls == 0 && !t.cons) {
+            if (t.tag == 1 && t.len == 1) { o->kind = 1; o->val = v[t.hdr] != 0; }
+            else if (t.tag == 2 && t.len >= 1 && t.len <= 9) { uint64_t x = 0; size_t s = 0; if (t.len == 9) { if (v[t.hdr]) return; s = 1; } for (size_t k = s; k < t.len; k++) x = x << 8 | v[t.hdr + k]; o->kind = 2; o->val = x; }
+        }
+        return;
+    }
+}
+static void g7be_lp_walk(G7BeLp *lp, const uint8_t *p, size_t n, unsigned depth);
+static void g7be_lp_prop(G7BeLp *lp, const char *nm, const uint8_t *c, size_t cl, unsigned depth) {   /* c = content of a property: { [IA5String name,] value } */
+    g7be_lp_key(lp, nm);
+    G7BeTlv t; size_t off = 0;
+    if (!g7be_der_hdr(c, cl, &t)) {
+        if (t.cls == 0 && t.tag == 0x16 && t.len == 4) off = t.hdr + t.len;   /* skip the IA5String name */
+        if (off < cl) { G7BeTlv v; if (!g7be_der_hdr(c + off, cl - off, &v)) g7be_lp_val(lp, nm, c + off, v.hdr + v.len); }
+    }
+    g7be_lp_walk(lp, c, cl, depth + 1);
+}
+static void g7be_lp_walk(G7BeLp *lp, const uint8_t *p, size_t n, unsigned depth) {
+    if (depth > G7BE_LP_DEPTH) { if (!lp->err) lp->err = "depth"; return; }
+    size_t off = 0;
+    while (off < n) {
+        G7BeTlv t; const char *e = g7be_der_hdr(p + off, n - off, &t);
+        if (e) { if (!lp->err) lp->err = e; return; }
+        if (++lp->nodes > 20000) { if (!lp->err) lp->err = "too-many-elements"; return; }
+        const uint8_t *c = p + off + t.hdr; size_t cl = t.len;
+        if (t.cls == 3 && t.cons && t.tag >= 0x20202020ull) {
+            uint8_t nm[5] = {(uint8_t)(t.tag >> 24), (uint8_t)(t.tag >> 16), (uint8_t)(t.tag >> 8), (uint8_t)t.tag, 0};
+            if (g7be_4cc_ok(nm)) g7be_lp_prop(lp, (const char *)nm, c, cl, depth); else g7be_lp_walk(lp, c, cl, depth + 1);
+        } else if (t.cons) {
+            G7BeTlv f;
+            if (t.cls == 0 && t.tag == 0x10 && !g7be_der_hdr(c, cl, &f) && f.cls == 0 && f.tag == 0x16 && f.len == 4) {   /* SEQUENCE { IA5String 4CC, ... } */
+                const uint8_t *s = c + f.hdr;
+                if (!memcmp(s, "IM4M", 4)) lp->magic_m = 1; else if (!memcmp(s, "IM4P", 4)) lp->magic_p = 1; else if (!memcmp(s, "IMG4", 4)) lp->magic_g = 1;
+                else if (g7be_4cc_ok(s) && f.hdr + f.len < cl) { char nm[5]; memcpy(nm, s, 4); nm[4] = 0; g7be_lp_prop(lp, nm, c, cl, depth); off += t.hdr + t.len; continue; }
+            }
+            g7be_lp_walk(lp, c, cl, depth + 1);
+        } else if (t.cls == 0 && t.tag == 4 && cl >= 4 && c[0] == 0x30 && depth < 6) {   /* OCTET STRING holding exactly one SEQUENCE (the IM4P payload) */
+            G7BeTlv in;
+            if (!g7be_der_hdr(c, cl, &in) && in.hdr + in.len == cl) { const char *keep = lp->err; g7be_lp_walk(lp, c, cl, depth + 1); if (!keep) lp->err = NULL; }   /* a payload that is not DER is not an error of the file */
+        }
+        off += t.hdr + t.len;
+    }
+}
+/* what the file is and whether it parsed: out gets "ok" or "fail(<reason>)" */
+static void g7be_lp_decode(G7BeLp *lp, const uint8_t *b, size_t n, char *out, size_t cap) {
+    memset(lp, 0, sizeof *lp);
+    if (!n) { snprintf(out, cap, "fail(empty)"); return; }
+    if (b[0] != 0x30) { snprintf(out, cap, "fail(not-der)"); return; }
+    g7be_lp_walk(lp, b, n, 0);
+    if (lp->err) snprintf(out, cap, "fail(%s)", lp->err);
+    else if (!lp->magic_m && !lp->magic_p && !lp->magic_g) snprintf(out, cap, "fail(no-image4-magic)");
+    else snprintf(out, cap, "ok");
+}
+static void g7be_lp_fmt(const G7BeLpv *v, int want_bool, char *o, size_t cap) {
+    if (!v->kind) snprintf(o, cap, "absent");
+    else if (v->kind == 1 || (want_bool && v->kind == 2 && v->val <= 1)) snprintf(o, cap, "%s", v->val ? "true" : "false");
+    else if (v->kind == 2) snprintf(o, cap, v->val < 10 ? "%llu" : "0x%llx", (unsigned long long)v->val);
+    else snprintf(o, cap, "present(non-numeric)");
+}
+/* the stored bytes of a small file (<= max), no decryption: *crypto = 1 when an extent has a non-zero crypto id. Returns a malloc'd buffer (size bytes, never larger than the file) or NULL. */
+static int g7be_ext_crypto(const G7BeFs *f, uint64_t id, size_t *ne) {
+    G7BeExt key = {id, 0, 0, 0, 0}; size_t lo = 0, hi = f->nex; int cr = 0; if (ne) *ne = 0;
+    while (lo < hi) { size_t m = (lo + hi) / 2; if (g7be_cmp_ext(&f->ex[m], &key) < 0) lo = m + 1; else hi = m; }
+    for (size_t i = lo; i < f->nex && f->ex[i].id == id; i++) { if (f->ex[i].crypto) cr = 1; if (ne) (*ne)++; }
+    return cr;
+}
+static uint8_t *g7be_file_load(G7BeCtx *c, const G7BeNx *nx, const G7BeFs *f, uint64_t id, uint64_t max, size_t *n, int *crypto) {
+    const G7BeIno *in = g7be_ino(f, id); *n = 0; *crypto = 0;
+    if (!in || in->size > max) return NULL;
+    *crypto = g7be_ext_crypto(f, id, NULL);
+    size_t sz = (size_t)in->size; uint8_t *b = calloc(1, sz ? sz : 1); size_t cov = 0;
+    if (!b) return NULL;
+    if (sz && g7be_file_range(c, nx, f, id, 0, sz, b, &cov)) { free(b); return NULL; }
+    *n = sz; return b;
+}
+static void g7be_lp_fields(G7BeCtx *c, const G7BeWalk *w, const G7BeFs *f, const G7BeDrec *d, unsigned idx) {
+    const char *nm = f->names + d->noff; size_t nl = d->nlen;
+    const char *kind = (nl > 10 && strstr(nm, ".recovery.")) ? "recovery" : (nl > 5 && !strcmp(nm + nl - 5, ".img4")) ? "normal" : "index";   /* the normal-boot policy has no ".recovery." in its name */
+    size_t n; int cr; uint8_t *b = g7be_file_load(c, w->nx, f, d->child, G7BE_FILE_HASH_MAX, &n, &cr);
+    const G7BeIno *in = g7be_ino(f, d->child);
+    char parse[48]; G7BeLp *lp = calloc(1, sizeof *lp);
+    if (!lp) { free(b); return; }
+    if (!b) snprintf(parse, sizeof parse, "fail(unreadable)");
+    else if (cr) snprintf(parse, sizeof parse, "fail(encrypted)");
+    else g7be_lp_decode(lp, b, n, parse, sizeof parse);
+    char v[16][40]; for (int i = 0; i < 16; i++) g7be_lp_fmt(&lp->w[i], i >= 3 && i <= 8, v[i], sizeof v[i]);
+    char keys[G7BE_LP_KEYS * 5 + 8] = ""; size_t kl = 0;
+    for (int i = 0; i < lp->nkeys; i++) kl += (size_t)snprintf(keys + kl, sizeof keys - kl, "%s%s", i ? "," : "", lp->keys[i]);
+    if (lp->keys_more && kl + 4 < sizeof keys) snprintf(keys + kl, sizeof keys - kl, ",...");
+    #define LPP(i) (lp->w[i].kind ? "present" : "absent")
+    g7be_emit(c, "localpolicy-fields part=%s vol=%u idx=%u file=%s size=%llu parse=%s sip0=%s sip1=%s sip2=%s sip3=%s smb0=%s smb1=%s smb2=%s smb3=%s smb4=%s lobo=%s hrlp=%s coih=%s auxi=%s auxp=%s auxr=%s auxu=%s keys=%s",
+              w->tag, w->vol, idx, kind, (unsigned long long)(in ? in->size : 0), parse, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], LPP(11), LPP(12), LPP(13), LPP(14), LPP(15), keys);
+    #undef LPP
+    free(lp); free(b);
+}
 static void g7be_lp_dir(G7BeCtx *c, G7BeWalk *w, const G7BeFs *f, uint64_t dirid, const char *path) {
+    unsigned fi = 0;
     for (size_t i = g7be_first_child(f, dirid); i < f->ndr && f->dr[i].parent == dirid; i++) {
         const G7BeDrec *d = &f->dr[i]; if (d->dtype == 4) continue;
         char q[1100], pp[1000], txt[400]; snprintf(pp, sizeof pp, "%s/%.*s", path, (int)d->nlen, f->names + d->noff); g7be_q(q, sizeof q, (const uint8_t *)pp, strlen(pp));
         g7be_file_hash(c, w->nx, f, d->child, txt, sizeof txt);
         g7be_emit(c, "localpolicy part=%s vol=%u path=%s %s", w->tag, w->vol, q, txt);
+        g7be_lp_fields(c, w, f, d, fi++);
     }
 }
 static void g7be_dfs(G7BeCtx *c, G7BeWalk *w, const G7BeFs *f, uint64_t dirid, char *path, size_t plen, unsigned depth) {

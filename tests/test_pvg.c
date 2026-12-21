@@ -1497,8 +1497,8 @@ static void s_vblexp(void) {
       EXPECT(b.bits[3] == 1 && (b.b4_pre & 8) == 0, "vblexp bit3_once (unchanged): still nothing before the first swap");
     }
     /* upstream (0fa98dbb): bit 3 only, no +0x1014 cause bit anywhere; the default in the same scenario sets the cause bit */
-    { VblRun u, dflt; g_vblexp_arm = 0xd;
-      vblexp_scenario(0, &dflt, log, sizeof log);
+    { VblRun u, dflt; static char dlog[16384]; g_vblexp_arm = 0xd;
+      vblexp_scenario(0, &dflt, dlog, sizeof dlog);
       vblexp_scenario(5, &u, log, sizeof log); g_vblexp_arm = 0xc;
       EXPECT(hv_pvg_lite_vbl_exp_parse("upstream") == 5 && hv_pvg_lite_vbl_exp_parse("bit3_on_enable") == 4, "vblexp upstream: parses as 5; the earlier values keep their numbers");
       EXPECT(strstr(log, "g7-vbl: init exp=upstream") != NULL, "vblexp upstream: the init line names it");
@@ -1506,6 +1506,9 @@ static void s_vblexp(void) {
       EXPECT(u.swaps == 1 && (u.swap_word & 2), "vblexp upstream: the swap still ORs 0x2 (word %x)", u.swap_word);
       EXPECT((u.post_a & 8) && (u.post_b & 8) && u.pend_post > 0, "vblexp upstream: ticks continue after the swap (%x, %x, %d pends)", u.post_a, u.post_b, u.pend_post);
       EXPECT(u.b4_pre == 8 && u.post_a == 8 && u.post_b == 8 && u.bits[0] == 0 && u.bits[3] >= 3 && u.supp == 0 && u.skipped == 0, "vblexp upstream: guest armed 0xd, only bit 3 is delivered, bit 0 is not (words %x %x %x, bit0=%llu bit3=%llu)", u.b4_pre, u.post_a, u.post_b, (unsigned long long)u.bits[0], (unsigned long long)u.bits[3]);
+      /* the vbl-diag tick lines must say what the tick really handed to the 0x1014 path (review 2026-12-21: they used to say cause=1 in upstream too) */
+      EXPECT(strstr(log, "vbl-diag tick #1") != NULL && strstr(log, "cause=0 page+100") != NULL && strstr(log, "cause=1 page+100") == NULL, "vblexp upstream: the vbl-diag tick line records cause=0");
+      EXPECT(strstr(dlog, "vbl-diag tick #1") != NULL && strstr(dlog, "cause=1 page+100") != NULL, "vblexp default (control): the vbl-diag tick line records cause=1");
       EXPECT(u.cause_pre == 0 && u.cause_post == 0, "vblexp upstream: +0x1014 stays 0 through ticks and the swap (%x, %x)", u.cause_pre, u.cause_post);
       EXPECT((dflt.cause_pre & 1) && (dflt.cause_post & 1) && (dflt.b4_pre & 9) == 9, "vblexp default (control, same 0xd scenario): the cause bit is set on ticks and swap, bit 0 is sent too (%x, %x, word %x)", dflt.cause_pre, dflt.cause_post, dflt.b4_pre);
     }

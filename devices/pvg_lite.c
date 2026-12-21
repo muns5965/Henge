@@ -1639,10 +1639,10 @@ static void vbl_diag_read(HvPvgLite *p, uint64_t off, uint64_t v) {
     char line[256];
     if (hv_vbldiag_note_read(&p->vbl, off, (uint32_t)v, d != NULL, p0, p100, p104, vbl_now_ns(), line, sizeof line)) fprintf(stderr, "%s\n", line);
 }
-static void vbl_diag_tick(HvPvgLite *p, uint8_t *d, uint32_t en, uint32_t bits, uint32_t before, uint64_t now) {
+static void vbl_diag_tick(HvPvgLite *p, uint8_t *d, uint32_t en, uint32_t bits, uint32_t before, uint32_t cause, uint64_t now) {   /* cause = what this tick hands to the +0x1014 path (0 in the `upstream` experiment) */
     char line[320];
     uint32_t after = __atomic_load_n((uint32_t *)(d + 0x100), __ATOMIC_ACQUIRE);
-    if (hv_vbldiag_note_tick(&p->vbl, en, bits, before, after, 1u, now, line, sizeof line)) fprintf(stderr, "%s\n", line);
+    if (hv_vbldiag_note_tick(&p->vbl, en, bits, before, after, cause, now, line, sizeof line)) fprintf(stderr, "%s\n", line);
 }
 /* Totals plus the GIC's view of the gfx SPI, every ~5 s, at most 24 times (about 2 minutes), flag on or off (so an OFF run gives the baseline). */
 static void vbl_diag_summary(HvPvgLite *p, uint64_t now) {
@@ -1752,7 +1752,7 @@ static void display_events_tick(HvPvgLite *p) {
     }
     uint32_t before = __atomic_fetch_or((uint32_t *)(d + 0x100), tick_bits, __ATOMIC_RELEASE);
     if (before & tick_bits) __atomic_fetch_add(&c_vbl_unread, 1, __ATOMIC_RELAXED);
-    vbl_diag_tick(p, d, en, tick_bits, before, now);   /* diagnostics only: the page word around our OR, before the cause bit and the interrupt */
+    vbl_diag_tick(p, d, en, tick_bits, before, vbl_exp() == VBL_EXP_UPSTREAM ? 0u : 1u, now);   /* diagnostics only: the page word around our OR, before the cause bit and the interrupt */
     if (vbl_exp() != VBL_EXP_UPSTREAM) display_cause(p, 1u);   /* upstream mode: no +0x1014 cause bit on the tick */
     hv_gicv3_pend(p->gic, p->gfx_irq);
     __atomic_fetch_add(&c_vbl, 1, __ATOMIC_RELAXED);

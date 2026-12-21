@@ -1382,7 +1382,8 @@ static void s_vbldiag(void) {
 
 /* ---- [g7-vbl, research/g7-hjit2] LAGFX_VBL_EXP switches: default unchanged, each switch does what it says ----
    Scenario for every mode: display events ON, the guest armed 0xc (as the real guest does), polls paced 20 ms (the tick's 16.7 ms gate), +0x100 cleared by hand where the guest would, a swap in the middle. */
-typedef struct { uint32_t b4_pre, b4_after_swap, swap_word, post_a, post_b; int pend_pre, pend_post; uint64_t bits[4], supp, skipped; uint32_t swaps; } VblRun;
+typedef struct { uint32_t b4_pre, b4_after_swap, swap_word, post_a, post_b; int pend_pre, pend_post; uint64_t bits[4], supp, skipped; uint32_t swaps; uint32_t cause_pre, cause_post; } VblRun;   /* cause_*: OR of the reads of +0x1014 (read-and-clear) after the pre-swap / post-swap ticks */
+static uint32_t g_vblexp_arm = 0xc;   /* what the scenario's guest writes to +0x104 */
 static void vblexp_scenario(int mode, VblRun *r, char *log, size_t logcap) {
     char path[64]; snprintf(path, sizeof path, "/tmp/test_pvg_vblexp_%d.err", (int)getpid());
     fflush(stderr);
@@ -1399,10 +1400,10 @@ static void vblexp_scenario(int mode, VblRun *r, char *log, size_t logcap) {
     uint8_t *pg = hv_pvg_lite_display_page(dev);
 #define P32(o) (*(volatile uint32_t *)(pg + (o)))
     if (pg) {
-        P32(0x104) = 0xc; P32(0x100) = 0;
+        P32(0x104) = g_vblexp_arm; P32(0x100) = 0;
         int p0 = pends;
         for (int i = 0; i < 4; i++) { usleep(20000); hv_pvg_lite_poll(dev); }
-        r->b4_pre = P32(0x100); r->pend_pre = pends - p0;
+        r->b4_pre = P32(0x100); r->pend_pre = pends - p0; r->cause_pre = (uint32_t)Rg(0x1014);
         P32(0x100) = 0;
         uint32_t swap[10] = {0, 0, 3, 0x5, 0, 0, 0, 0, 3, 0xabcd};
         chan_cmd(4, 8, 43, swap, 40); ring_bell(4);
@@ -1413,7 +1414,7 @@ static void vblexp_scenario(int mode, VblRun *r, char *log, size_t logcap) {
         r->post_a = P32(0x100); r->pend_post = pends - p0;
         P32(0x100) = 0;
         for (int i = 0; i < 4; i++) { usleep(20000); hv_pvg_lite_poll(dev); }
-        r->post_b = P32(0x100);
+        r->post_b = P32(0x100); r->cause_post = (uint32_t)Rg(0x1014);
         hv_pvg_lite_vbl_exp_counters(dev, r->bits, &r->supp, &r->skipped);
     }
 #undef P32
@@ -1456,7 +1457,7 @@ static void s_vbl_default_off(void) {
 static void s_vblexp(void) {
     static char log[1 << 17]; VblRun d, t, b, w;
     EXPECT(hv_pvg_lite_vbl_exp_parse(NULL) == 0 && hv_pvg_lite_vbl_exp_parse("") == 0 && hv_pvg_lite_vbl_exp_parse("0") == 0 && hv_pvg_lite_vbl_exp_parse("tick_none") == 1 && hv_pvg_lite_vbl_exp_parse("bit3_once") == 2 &&
-           hv_pvg_lite_vbl_exp_parse("swap_no_or2") == 3 && hv_pvg_lite_vbl_exp_parse("send_0x8") == -1 && hv_pvg_lite_vbl_exp_parse("1") == -1, "vblexp: names parse; unset/empty/0 = none; anything else (incl. send_0x8, 1) is unrecognized");
+           hv_pvg_lite_vbl_exp_parse("swap_no_or2") == 3 && hv_pvg_lite_vbl_exp_parse("upstream") == 5 && hv_pvg_lite_vbl_exp_parse("send_0x8") == -1 && hv_pvg_lite_vbl_exp_parse("1") == -1, "vblexp: names parse; unset/empty/0 = none; anything else (incl. send_0x8, 1) is unrecognized");
     /* default (0): exactly the earlier behaviour */
     vblexp_scenario(0, &d, log, sizeof log);
     EXPECT(strstr(log, "g7-vbl: init exp=0 display_events=") != NULL, "vblexp: default: one init line says exp=0");
@@ -1494,6 +1495,19 @@ static void s_vblexp(void) {
       EXPECT(e.bits[3] == 1 && e.bits[0] == 0 && e.supp >= 6, "vblexp bit3_on_enable: exactly one bit-3 delivery (%llu), the other ticks suppressed (%llu)", (unsigned long long)e.bits[3], (unsigned long long)e.supp);
       EXPECT(strstr(log, "bit3_sent=1 bit3_sent_at_swaps=0") != NULL || e.bits[3] == 1, "vblexp bit3_on_enable: the counters line says it was sent at swaps=0");
       EXPECT(b.bits[3] == 1 && (b.b4_pre & 8) == 0, "vblexp bit3_once (unchanged): still nothing before the first swap");
+    }
+    /* upstream (0fa98dbb): bit 3 only, no +0x1014 cause bit anywhere; the default in the same scenario sets the cause bit */
+    { VblRun u, dflt; g_vblexp_arm = 0xd;
+      vblexp_scenario(0, &dflt, log, sizeof log);
+      vblexp_scenario(5, &u, log, sizeof log); g_vblexp_arm = 0xc;
+      EXPECT(hv_pvg_lite_vbl_exp_parse("upstream") == 5 && hv_pvg_lite_vbl_exp_parse("bit3_on_enable") == 4, "vblexp upstream: parses as 5; the earlier values keep their numbers");
+      EXPECT(strstr(log, "g7-vbl: init exp=upstream") != NULL, "vblexp upstream: the init line names it");
+      EXPECT((u.b4_pre & 8) && u.pend_pre > 0, "vblexp upstream: before the swap the tick ORs bit 3 and pends the interrupt (word %x, %d pends)", u.b4_pre, u.pend_pre);
+      EXPECT(u.swaps == 1 && (u.swap_word & 2), "vblexp upstream: the swap still ORs 0x2 (word %x)", u.swap_word);
+      EXPECT((u.post_a & 8) && (u.post_b & 8) && u.pend_post > 0, "vblexp upstream: ticks continue after the swap (%x, %x, %d pends)", u.post_a, u.post_b, u.pend_post);
+      EXPECT(u.b4_pre == 8 && u.post_a == 8 && u.post_b == 8 && u.bits[0] == 0 && u.bits[3] >= 3 && u.supp == 0 && u.skipped == 0, "vblexp upstream: guest armed 0xd, only bit 3 is delivered, bit 0 is not (words %x %x %x, bit0=%llu bit3=%llu)", u.b4_pre, u.post_a, u.post_b, (unsigned long long)u.bits[0], (unsigned long long)u.bits[3]);
+      EXPECT(u.cause_pre == 0 && u.cause_post == 0, "vblexp upstream: +0x1014 stays 0 through ticks and the swap (%x, %x)", u.cause_pre, u.cause_post);
+      EXPECT((dflt.cause_pre & 1) && (dflt.cause_post & 1) && (dflt.b4_pre & 9) == 9, "vblexp default (control, same 0xd scenario): the cause bit is set on ticks and swap, bit 0 is sent too (%x, %x, word %x)", dflt.cause_pre, dflt.cause_post, dflt.b4_pre);
     }
     /* the unrecognized value leaves behaviour unchanged and says so */
     setenv("LAGFX_VBL_EXP", "send_0x8", 1); hv_pvg_lite_set_vbl_exp(-1);

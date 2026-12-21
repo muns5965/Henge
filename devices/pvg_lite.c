@@ -160,7 +160,7 @@ static uint32_t root_ring32(HvPvgLite *p, uint64_t buf, uint32_t off, uint32_t r
 static int display_events_on(void);
 static void display_cause(HvPvgLite *p, uint32_t bits);
 /* [g7-vbl, research/g7-hjit2] VBL experiment switches, env LAGFX_VBL_EXP (default unset/"0" = the behaviour before this change, byte for byte). See hv_pvg_lite_set_vbl_exp. */
-enum { VBL_EXP_NONE = 0, VBL_EXP_TICK_NONE, VBL_EXP_BIT3_ONCE, VBL_EXP_SWAP_NO_OR2, VBL_EXP_BIT3_ON_ENABLE, VBL_EXP_N };   /* integ7b: bit3_on_enable appended (the earlier values keep their numbers) */
+enum { VBL_EXP_NONE = 0, VBL_EXP_TICK_NONE, VBL_EXP_BIT3_ONCE, VBL_EXP_SWAP_NO_OR2, VBL_EXP_BIT3_ON_ENABLE, VBL_EXP_UPSTREAM, VBL_EXP_N };   /* integ7b: bit3_on_enable appended (the earlier values keep their numbers) */
 static int vbl_exp(void);
 static uint32_t reg(HvPvgLite *p, uint32_t off) { return p->regs[(off - 0x1000) / 4]; }
 
@@ -968,7 +968,7 @@ static void display_swap(HvPvgLite *p, uint64_t mapping, const uint32_t *args) {
     *(uint32_t *)(d + 0xfb0) = (uint32_t)mapping;
     if (vbl_exp() != VBL_EXP_SWAP_NO_OR2) { __atomic_fetch_or((uint32_t *)(d + 0x100), 2, __ATOMIC_RELEASE); p->ev_bit[1]++; }   /* V4 (LAGFX_VBL_EXP=swap_no_or2) skips exactly this OR */
     else p->ev_swap_or2_skipped++;
-    if (display_events_on()) display_cause(p, 1u);   /* the display cause bit: the ISR reads +0x1014 first */
+    if (display_events_on() && vbl_exp() != VBL_EXP_UPSTREAM) display_cause(p, 1u);   /* the display cause bit: the ISR reads +0x1014 first (upstream mode: never set by this device) */
     if (p->log) fprintf(stderr, "hengevm: pvg-lite: swap %llu: mapping %llu\n", (unsigned long long)p->swaps, (unsigned long long)mapping);
     /* [2026-11-21, explicitly approved, read-only diagnostic] HV_PVG_TALLY only: one bounded line per swap
        connecting it to the command tally tally_exec()/tally_buffer() have accumulated so far (execs/bad, and
@@ -1672,8 +1672,8 @@ static void vbl_diag_summary(HvPvgLite *p, uint64_t now) {
 /* LAGFX_VBL_EXP (read once; an explicit hv_pvg_lite_set_vbl_exp() wins, for tests). Unset, "" or "0" = 0 = unchanged. Names: tick_none (V3': the 60 Hz tick sends nothing: no +0x100 bit, no cause bit, no interrupt; everything
    else unchanged), bit3_once (V3'': the tick sends nothing except bit 3 exactly once, at the first tick after the first swap, only if the guest armed bit 3), swap_no_or2 (V4: a swap does not OR 0x2 into +0x100; the
    cause bit and everything else unchanged), bit3_on_enable (integ7b, a SEPARATE experiment from bit3_once: the tick sends nothing except bit 3 exactly once, at the first display tick at which the guest's enable word has bit 3 set,
-   independent of any swap: the tick that follows the enable write, at most one 16.7 ms tick period after the poll sees it, not inside the MMIO write itself; bit3_once keeps its meaning: first tick after the first swap). "send 0x8 only" is deliberately NOT a mode: with the guest's enable mask 0xC the current tick (en & 9) is 0x8 already. An unrecognized value changes nothing and is said in the init line. */
-static const char *const vbl_exp_names[VBL_EXP_N] = {"0", "tick_none", "bit3_once", "swap_no_or2", "bit3_on_enable"};
+   independent of any swap: the tick that follows the enable write, at most one 16.7 ms tick period after the poll sees it, not inside the MMIO write itself; bit3_once keeps its meaning: first tick after the first swap). "send 0x8 only" is deliberately NOT a mode: with the guest's enable mask 0xC the current tick (en & 9) is 0x8 already. upstream (reproduces the ORIGINAL upstream Henge, commit 0fa98dbb: at the same ~60 Hz pacing, while display events are ON and the guest enable word has bit 3, OR 8 into +0x100 and pend the GPU interrupt, nothing else: tick_bits = en & 8, no display_cause()/+0x1014 update on the tick, and none in the swap path either, so this device never sets +0x1014; the swap's |= 2 stays. NOTE: upstream describes 8 (bit 3) as the display REFRESH event, while the older comment near the display-events block calls bit 3 "offline"; the two readings conflict and this mode does not decide between them). An unrecognized value changes nothing and is said in the init line. */
+static const char *const vbl_exp_names[VBL_EXP_N] = {"0", "tick_none", "bit3_once", "swap_no_or2", "bit3_on_enable", "upstream"};
 int hv_pvg_lite_vbl_exp_parse(const char *s) {
     if (!s || !*s) return VBL_EXP_NONE;
     for (int i = 0; i < VBL_EXP_N; i++) if (!strcmp(s, vbl_exp_names[i])) return i;
@@ -1730,7 +1730,7 @@ static void display_events_tick(HvPvgLite *p) {
     /* [2026-11-27, EXPERIMENT, unverified] The first experiment gated the tick on enable bit0 only; this guest armed 0xc (bits 2 and 3) for the whole run and never bit0, so that gate
        could never open (vbl_sent stayed 0). Which armed bit paces the display is not established from our own data, so a tick is now sent for each armed bit among {bit0, bit3}
        (the guest asked for it; nothing is forced for bits it did not arm). Bit2 (online) is the library's one-shot. Counters per bit are logged. */
-    uint32_t tick_bits = en & 9u;
+    uint32_t tick_bits = vbl_exp() == VBL_EXP_UPSTREAM ? (en & 8u) : (en & 9u);   /* upstream: bit 3 only */
     if (vbl_exp() != VBL_EXP_NONE) { struct timespec rs; clock_gettime(CLOCK_MONOTONIC, &rs); vbl_exp_report(p, (uint64_t)rs.tv_sec * 1000000000ull + (uint64_t)rs.tv_nsec); }
     if (!display_events_on() || !tick_bits) return;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -1753,7 +1753,7 @@ static void display_events_tick(HvPvgLite *p) {
     uint32_t before = __atomic_fetch_or((uint32_t *)(d + 0x100), tick_bits, __ATOMIC_RELEASE);
     if (before & tick_bits) __atomic_fetch_add(&c_vbl_unread, 1, __ATOMIC_RELAXED);
     vbl_diag_tick(p, d, en, tick_bits, before, now);   /* diagnostics only: the page word around our OR, before the cause bit and the interrupt */
-    display_cause(p, 1u);
+    if (vbl_exp() != VBL_EXP_UPSTREAM) display_cause(p, 1u);   /* upstream mode: no +0x1014 cause bit on the tick */
     hv_gicv3_pend(p->gic, p->gfx_irq);
     __atomic_fetch_add(&c_vbl, 1, __ATOMIC_RELAXED);
     if (tick_bits & 1u) __atomic_fetch_add(&c_vbl_b0, 1, __ATOMIC_RELAXED);

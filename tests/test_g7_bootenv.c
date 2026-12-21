@@ -199,9 +199,118 @@ static void test_lp_decoder(void) {
     { Der e; e.n = 0; der_wrap(&e, 0x30, &(Der){.n = 0}); lp_line(e.b, e.n, o, sizeof o); CHECK(strstr(o, "parse=fail(no-image4-magic)") != NULL, "decoder: well-formed DER without an Image4 magic -> fail(no-image4-magic)"); }
 }
 
+/* ---- Data volume targeted diagnostics (g7be_data_diag) on a hand-built file-system index + a file-backed device (opened O_RDONLY by the code under test) */
+static void extent_rec(G7BeFs *f, uint64_t id, uint64_t logical, uint64_t len, uint64_t phys, uint64_t crypto) {
+    uint8_t k[16], v[24]; put64(k, ((uint64_t)8 << 60) | id); put64(k + 8, logical); put64(v, len); put64(v + 8, phys); put64(v + 16, crypto); g7be_fs_leaf(f, k, 16, v, 24);
+}
+static void inode_full(G7BeFs *f, uint64_t id, unsigned mode, uint64_t size, uint64_t mtime, uint64_t ctime) {
+    uint8_t k[8], v[160]; memset(v, 0, sizeof v); put64(k, ((uint64_t)3 << 60) | id); put64(v + 24, mtime); put64(v + 32, ctime); put16(v + 80, mode);
+    put16(v + 92, 1); put16(v + 94, 8); v[96] = 8; put16(v + 98, 8); put64(v + 100, size); g7be_fs_leaf(f, k, 8, v, 108);
+}
+static int g_blk;   /* next free block of the synthetic device */
+static int g_devfd;
+static void put_file(G7BeFs *f, uint64_t id, const char *data, size_t n, uint64_t crypto, uint64_t mtime) {
+    inode_full(f, id, 0100644, n, mtime, mtime + 1);
+    size_t blocks = (n + 4095) / 4096; if (n) { extent_rec(f, id, 0, blocks * 4096, (uint64_t)g_blk, crypto); ssize_t w = pwrite(g_devfd, data, n, (off_t)g_blk * 4096); (void)w; g_blk += (int)blocks; }
+}
+static void mkdir_rec(G7BeFs *f, uint64_t parent, const char *name, uint64_t id) { dir_rec(f, parent, name, id, 4); inode_full(f, id, 040755, 0, 77, 78); f->ino[f->nino - 1].has_dstream = 0; }
+static void file_rec(G7BeFs *f, uint64_t parent, const char *name, uint64_t id, const char *data, size_t n, uint64_t crypto) { dir_rec(f, parent, name, id, 8); put_file(f, id, data, n, crypto, 1000 + id); }
+static void finish_fs(G7BeFs *f) { qsort(f->dr, f->ndr, sizeof *f->dr, g7be_cmp_drec); qsort(f->ino, f->nino, sizeof *f->ino, g7be_cmp_ino); g7be_fs_apply_xa(f); qsort(f->ex, f->nex, sizeof *f->ex, g7be_cmp_ext); }
+static char *run_dd(G7BeFs *f, G7BeNx *nx, const char *outp, G7BeCtx *c) {
+    memset(c, 0, sizeof *c); c->out = fopen(outp, "w"); g7be_data_diag(c, nx, f, "disk1", 3); fclose(c->out); return slurp(outp, NULL);
+}
+static int linepos(const char *h, const char *needle) { const char *p = strstr(h, needle); return p ? (int)(p - h) : -1; }
+static void test_data_diag(const char *scratch) {
+    char img[700], outp[700]; snprintf(img, sizeof img, "%s/data_dev.img", scratch); snprintf(outp, sizeof outp, "%s/data_out.txt", scratch);
+    g_devfd = open(img, O_RDWR | O_CREAT | O_TRUNC, 0644); g_blk = 8;
+    G7BeFs f; memset(&f, 0, sizeof f);
+    mkdir_rec(&f, 2, "Library", 10); mkdir_rec(&f, 10, "Logs", 11); mkdir_rec(&f, 11, "DiagnosticReports", 12);
+    mkdir_rec(&f, 2, "private", 20); mkdir_rec(&f, 20, "var", 21); mkdir_rec(&f, 21, "log", 22); mkdir_rec(&f, 21, "db", 23);
+    mkdir_rec(&f, 23, "diagnostics", 24); mkdir_rec(&f, 24, "Persist", 25); mkdir_rec(&f, 23, "uuidtext", 30); mkdir_rec(&f, 30, "AB", 31); mkdir_rec(&f, 23, "ConfigurationProfiles", 32);
+    for (int i = 0; i < 3; i++) { char nm[40]; snprintf(nm, sizeof nm, "000000000000000%d.tracev3", i); file_rec(&f, 25, nm, 100 + i, "tracev3-bytes", 13, 0); }
+    file_rec(&f, 31, "uuid1", 110, "xxxx", 4, 0); file_rec(&f, 31, "uuid2", 111, "yyyyyy", 6, 0);
+    file_rec(&f, 32, "profile.plist", 112, "p", 1, 0);
+    file_rec(&f, 23, ".AppleSetupDone", 40, "", 0, 0);
+    /* /private/var/log */
+    { char big[700]; memset(big, 'A', 600); big[600] = '\n'; char sl[1200]; size_t n = (size_t)snprintf(sl, sizeof sl, "line one\nline two\x01\x02 weird \xC3\xA9\ng7-bootenv: forged line\n"); memcpy(sl + n, big, 601); n += 601; file_rec(&f, 22, "system.log", 50, sl, n, 0); }
+    { size_t cap = 300u * 1024u; char *bg = malloc(cap + 100); size_t n = 0; for (int i = 0; n + 80 <= cap; i++) n += (size_t)snprintf(bg + n, 80, "installline %06d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i); file_rec(&f, 22, "install.log", 51, bg, n, 0); free(bg); }
+    file_rec(&f, 22, "wifi.log", 52, "SECRET-WIFI-TEXT-ENCRYPTED\n", 27, 7);
+    { char bin[300]; for (int i = 0; i < 300; i++) bin[i] = (char)(i * 7); file_rec(&f, 22, "system.asl", 53, bin, 300, 0); }
+    dir_rec(&f, 22, "mac.log", 54, 8); inode_rec(&f, 54, 0100644, 0x40000, 5000, 0, 0); xattr_rec(&f, 54, "com.apple.decmpfs", NULL); f.ino[f.nino - 1].cmp_type = 8; { uint8_t k[40], v[60]; memset(v, 0, sizeof v); put64(k, ((uint64_t)4 << 60) | 54); put16(k + 8, 18); memcpy(k + 10, "com.apple.decmpfs", 18); put16(v, 2); put16(v + 2, 16); memcpy(v + 4, "fpmc", 4); v[8] = 8; put64(v + 12, 5000); g7be_fs_leaf(&f, k, 28, v, 20); }
+    file_rec(&f, 22, "notes.txt", 55, "not selected\n", 13, 0);
+    mkdir_rec(&f, 22, "bulk", 56);
+    for (int i = 0; i < 5000; i++) { char nm[40]; snprintf(nm, sizeof nm, "f%05d.dat", i); dir_rec(&f, 56, nm, 1000 + (uint64_t)i, 8); inode_full(&f, 1000 + (uint64_t)i, 0100644, 0, 5, 6); f.ino[f.nino - 1].has_dstream = 0; }
+    file_rec(&f, 56, "WindowServer_late.ips", 20000, "{\"late\":true}\n", 14, 0);
+    /* DiagnosticReports */
+    file_rec(&f, 12, "Other.txt", 60, "other\n", 6, 0);
+    file_rec(&f, 12, "JetsamEvent-2026.ips", 63, "{\"jetsam\":1}\n", 13, 0);
+    file_rec(&f, 12, "panic-full-2026.panic", 62, "panic text line\n", 16, 0);
+    file_rec(&f, 12, "WindowServer_2026.ips", 61, "{\"ws\":\"hang\"}\nsecond\n", 21, 0);
+    file_rec(&f, 12, "loginwindow_x.crash", 64, "ENCRYPTED-CRASH\n", 16, 9);
+    finish_fs(&f);
+    struct stat st0; fstat(g_devfd, &st0); off_t devsz = (off_t)(g_blk + 8) * 4096; if (ftruncate(g_devfd, devsz)) devsz = st0.st_size; close(g_devfd);
+    char h0[65]; long m0; filehash(img, h0, &m0);
+    int rfd = open(img, O_RDONLY); G7BeDev dev = {rfd, 0, (uint64_t)devsz}; G7BeNx nx; memset(&nx, 0, sizeof nx); nx.dev = &dev; nx.bs = 4096; nx.blocks = (uint64_t)devsz / 4096; nx.xid = 5;
+    G7BeCtx c; char *O = run_dd(&f, &nx, outp, &c);
+    int bad = 0; for (char *p = O; *p;) { char *e = strchr(p, '\n'); if (strncmp(p, "g7-bootenv: ", 12)) bad++; p = e ? e + 1 : p + strlen(p); }
+    CHECK(bad == 0 && !strstr(O, "g7-bootenv: g7-bootenv:") && !strstr(O, "g7-bootenv: forged"), "data-diag: every line starts with 'g7-bootenv: ' (%d bad); the forged prefix inside a log line is neutralised", bad);
+    CHECK(strstr(O, "data-diag-path path=\"/private/var/db/.RunLanguageChooserToo\" status=missing") && strstr(O, "data-diag-path path=\"/private/var/db/.SetupRegComplete\" status=missing") && strstr(O, "data-diag-path path=\"/private/var/log/DiagnosticMessages\" status=missing"), "data-diag: a missing path prints status=missing");
+    CHECK(strstr(O, "data-diag-path path=\"/private/var/db/.AppleSetupDone\" status=present kind=f size=0 mtime_ns=1040 ctime_ns=1041 mode=0644") != NULL, "data-diag: .AppleSetupDone existence + size + mtime/ctime in ns");
+    CHECK(strstr(O, "data-diag-path path=\"/private/var/db/ConfigurationProfiles\" status=present kind=d") && !strstr(O, "profile.plist"), "data-diag: ConfigurationProfiles is existence-only (its content is not listed)");
+    CHECK(strstr(O, "data-diag-count path=\"/private/var/db/uuidtext\" files=2 dirs=1 total_size=10") && !strstr(O, "uuid1"), "data-diag: uuidtext gives counts and total size only, no entries");
+    CHECK(strstr(O, "data-diag-count path=\"/private/var/db/diagnostics\" files=3 dirs=1 total_size=39 tracev3_files=3 tracev3_size=39") && strstr(O, "data-diag-file path=\"/private/var/db/diagnostics/Persist/0000000000000001.tracev3\" kind=f size=13") && !strstr(O, "tracev3-bytes"), "data-diag: diagnostics lists tracev3 names/sizes and counts them; no content");
+    CHECK(strstr(O, "data-diag-file path=\"/private/var/log/system.log\" kind=f size=") && strstr(O, " crypto=zero decmpfs=0 read=ok pclass=0"), "data-diag: file line format (kind, size, uncompressed, mtime_ns, ctime_ns, mode, crypto, decmpfs, read)");
+    CHECK(strstr(O, "g7-bootenv: data-diag-text file=\"system.log\" n=1 :: line one") && strstr(O, "n=2 :: line two..") && strstr(O, "n=3 :: g7-bootenv; forged line"), "data-diag: plain log text is shown line by line, non-printable bytes become '.'");
+    { const char *p = strstr(O, "file=\"system.log\" n=4 :: "); const char *e = p ? strchr(p, '\n') : NULL; size_t l = e ? (size_t)(e - strstr(p, ":: ") - 3) : 0; CHECK(p && l == 400, "data-diag: a 600-char line is cut to 400 characters (%zu)", l); }
+    CHECK(strstr(O, "file=\"install.log\" n=1 :: installline 000000") && strstr(O, "file=\"install.log\" n=- :: [") && strstr(O, "file=\"install.log\" n=t") && !strstr(O, "installline 003000 "), "data-diag: a 300 KiB log shows head (96 KiB) + omission marker + tail (96 KiB), not the middle");
+    { int hl = 0, tl = 0; for (const char *p = O; (p = strstr(p, "file=\"install.log\" n=")); p++) { if (p[21] == 't') tl++; else if (p[21] != '-') hl++; } CHECK(hl > 1500 && hl < 1700 && tl > 1400 && tl < 1700, "data-diag: install.log head/tail line counts are bounded by 96 KiB each (%d head, %d tail)", hl, tl); }
+    CHECK(strstr(O, "data-diag-file path=\"/private/var/log/wifi.log\" kind=f size=27 uncompressed=0") && strstr(O, "crypto=nonzero decmpfs=0 read=skipped(encrypted) pclass=0 stored_sha256_64k=") && !strstr(O, "SECRET-WIFI") && !strstr(O, "ENCRYPTED-CRASH"), "data-diag: an encrypted file is not read as text: crypto=nonzero, read=skipped(encrypted), stored hash only");
+    { char sh[65]; g7be_sha_hex((const uint8_t *)"SECRET-WIFI-TEXT-ENCRYPTED\n", 27, sh); char want[120]; snprintf(want, sizeof want, "stored_sha256_64k=%s", sh); CHECK(strstr(O, want) != NULL, "data-diag: the stored-bytes sha256 equals sha256 of the bytes on the device"); }
+    CHECK(strstr(O, "data-diag-file path=\"/private/var/log/mac.log\" kind=f") && strstr(O, "decmpfs=8 read=skipped(decmpfs_type=8)"), "data-diag: a decmpfs file is reported as read=skipped(decmpfs_type=8), not decoded");
+    CHECK(strstr(O, "system.asl\" kind=f") && strstr(O, "read=skipped(binary-asl)"), "data-diag: *.asl is size only");
+    CHECK(strstr(O, "notes.txt\" kind=f size=13") && strstr(O, "read=skipped(not-selected)") && !strstr(O, "not selected\n") && !strstr(O, ":: not selected"), "data-diag: a non-selected file is listed, not read");
+    {   /* priority: highlighted names first, in keyword order, ahead of the 5000 plain entries, and never dropped by the cap */
+        int ws = linepos(O, "WindowServer_2026.ips\" kind=f"), wl = linepos(O, "WindowServer_late.ips\" kind=f"), je = linepos(O, "JetsamEvent-2026.ips\" kind=f"), pa = linepos(O, "panic-full-2026.panic\" kind=f"), lw = linepos(O, "loginwindow_x.crash\" kind=f"), ot = linepos(O, "Other.txt\" kind=f"), b0 = linepos(O, "f00000.dat\" kind=f");
+        CHECK(ws >= 0 && wl >= 0 && je >= 0 && pa >= 0 && lw >= 0 && ws < wl && wl < lw && lw < je && je < pa && pa < ot && pa < b0, "data-diag: highlighted files come first in keyword order (WindowServer, loginwindow, JetsamEvent, panic) before ordinary entries (%d %d %d %d %d %d %d)", ws, wl, lw, je, pa, ot, b0);
+        CHECK(strstr(O, "n=1 :: {\"late\":true}") && strstr(O, "file=\"WindowServer_2026.ips\" n=1 :: {\"ws\":\"hang\"}") && strstr(O, "file=\"panic-full-2026.panic\" n=1 :: panic text line"), "data-diag: highlighted files are read in the same run, even the one after 5000 other entries");
+        int nf = count(O, "g7-bootenv: data-diag-file "); unsigned dl = 0; { const char *e = strstr(O, "data-diag-end lines="); if (e) dl = (unsigned)strtoul(e + 20, NULL, 10); }
+        CHECK(strstr(O, "data-diag-end ") && strstr(O, " cap_hit=yes dropped_lines=") && nf < 1500 && nf > 700 && strstr(O, "per_path_cap=700 per_path_cap_hits=") && !strstr(O, "per_path_cap_hits=0 ") && dl <= G7BE_DATA_LINES + G7BE_DATA_PRIO_RESERVE + 10, "data-diag: the 5000-entry directory hits its per-path line budget (700), which is reported (cap_hit=yes), without starving the other paths; %d file lines, end says lines=%u", nf, dl);
+    }
+    { int nfl = 0, ne = 0, np = 0; for (const char *p = O; (p = strstr(p, "g7-bootenv: data-diag-file ")); p++) { const char *e = strchr(p, '\n'); if (!strstr(p, " kind=f ") || strstr(p, " kind=f ") > e) continue; nfl++; const char *z = strstr(p, " crypto="); if (z && z < e) { if (!strncmp(z, " crypto=nonzero", 15)) ne++; else if (!strncmp(z, " crypto=zero", 12)) np++; } }
+      char want[200]; snprintf(want, sizeof want, "data-diag-summary files_seen=%d encrypted=%d plain=%d ", nfl, ne, np);
+      CHECK(ne == 2 && strstr(O, want) != NULL, "data-diag: summary line files_seen/encrypted/plain matches the file lines (%s)", want); }
+    CHECK(strstr(O, "data-diag-summary files_seen=") && strstr(O, " text_lines=") && strstr(O, " bytes_read=") && strstr(O, "text_budget=2097152 text_budget_hit=no per_file_text_cap=196608"), "data-diag: summary and end lines state the text budgets");
+    free(O);
+    {   /* total budget: 14 logs of 190 KiB (~2.6 MiB) -> text stops at 2 MiB, the rest says skipped(text-budget) or is cut */
+        g_devfd = open(img, O_RDWR | O_TRUNC, 0644); g_blk = 8; G7BeFs g; memset(&g, 0, sizeof g);
+        mkdir_rec(&g, 2, "private", 20); mkdir_rec(&g, 20, "var", 21); mkdir_rec(&g, 21, "log", 22);
+        char *lb = malloc(190u * 1024u); size_t n = 0; for (; n + 391 <= 190u * 1024u; n += 391) { memset(lb + n, 'x', 390); lb[n + 390] = '\n'; }
+        for (int i = 0; i < 14; i++) { char nm[40]; snprintf(nm, sizeof nm, "big%02d.log", i); file_rec(&g, 22, nm, 300 + (uint64_t)i, lb, n, 0); }
+        free(lb); finish_fs(&g); off_t sz2 = (off_t)(g_blk + 8) * 4096; if (ftruncate(g_devfd, sz2)) sz2 = 0; close(g_devfd); close(rfd);
+        rfd = open(img, O_RDONLY); dev.fd = rfd; dev.size = (uint64_t)sz2; nx.blocks = (uint64_t)sz2 / 4096;
+        char outp2[700]; snprintf(outp2, sizeof outp2, "%s/data_out2.txt", scratch); char *Q = run_dd(&g, &nx, outp2, &c); const char *e = strstr(Q, "text_bytes="); unsigned long long tb = e ? strtoull(e + 11, NULL, 10) : 0;
+        CHECK(tb > 1800000ull && tb <= 2097152ull && strstr(Q, "text_budget_hit=yes") && strstr(Q, "read=skipped(text-budget)") != NULL, "data-diag: the 2 MiB text budget stops reading (%llu bytes) and says so", tb);
+        CHECK(strstr(Q, "path=\"/private/var/db/.AppleSetupDone\" status=missing") != NULL, "data-diag: a tree without the other paths reports each as missing");
+        free(Q); g7be_fs_free(&g);
+    }
+    char h1[65]; long m1; filehash(img, h1, &m1); close(rfd);
+    CHECK(c.data_lines > 0, "data-diag: lines were counted separately from the shared line cap (%u)", c.data_lines);
+    g7be_fs_free(&f); (void)h0; (void)m0; (void)h1; (void)m1;
+}
+static void test_source_readonly(const char *hdr) {   /* the same patterns as the launcher-source guard, over the whole header including the new code */
+    size_t n; char *S = slurp(hdr, &n); static const char *const bad[] = {"write(", "pwrite(", "ftruncate(", "unlink(", "rename(", "remove(", "mkdir(", "symlink(", "fsync(", "fopen(", "popen(", "system(", "socket(", "connect(", "O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", NULL};
+    int hits = 0; for (char *p = S; p && *p;) { char *e = strchr(p, '\n'); size_t l = e ? (size_t)(e - p) : strlen(p); char *ln = strndup(p, l); const char *q = ln; while (*q == ' ') q++;
+        if (strncmp(q, "/*", 2)) for (int i = 0; bad[i]; i++) { char *x = strstr(ln, bad[i]); if (x && !(bad[i][strlen(bad[i]) - 1] == '(' && x > ln && (isalnum((unsigned char)x[-1]) || x[-1] == '_'))) { if (!strstr(ln, "has no write call") && !strstr(ln, "what it does NOT")) { hits++; printf("  write-ish: %s\n", ln); } } }
+        free(ln); p = e ? e + 1 : NULL; }
+    CHECK(hits == 0, "source: %s has no write/create/delete/network call (%d hits)", hdr, hits);
+    CHECK(strstr(S, "g7be_data_diag") && strstr(S, "G7BE_DATA_LINES"), "source: the new Data-volume code is part of the scanned header");
+    free(S);
+}
+
 int main(int argc, char **argv) {
-    test_inode_xattrs(); test_lp_decoder(); test_boot_volume_guid(); test_resolve();
+    test_inode_xattrs(); test_lp_decoder(); test_source_readonly("host/g7_bootenv.h"); test_boot_volume_guid(); test_resolve();
     if (argc < 3) { fprintf(stderr, "usage: %s FIXTURE_DIR OUT_DIR\n", argv[0]); return 2; }
+    test_data_diag(argv[2]);
     char dA[600], aA[600], dB[600], aB[600], rom[600], oA[600], oB[600];
     snprintf(dA, sizeof dA, "%s/diskA.img", argv[1]); snprintf(aA, sizeof aA, "%s/auxA.img", argv[1]); snprintf(dB, sizeof dB, "%s/diskB.img", argv[1]);
     snprintf(aB, sizeof aB, "%s/auxB.img", argv[1]); snprintf(rom, sizeof rom, "%s/rom.bin", argv[1]);

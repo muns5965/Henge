@@ -51,7 +51,7 @@ typedef struct { char part[24]; unsigned vol; char dir[40]; unsigned nboot, lp_f
 #define G7BE_NVC 6
 typedef struct {
     FILE *out; unsigned lines; int line_cap_hit; uint64_t io_bytes; int io_cap_hit; uint64_t raw_emitted; uint64_t ecid;
-    unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail; int no_raw;
+    unsigned nodes; int walk_trunc; unsigned bad_cksum, read_fail; int no_raw; unsigned data_lines;
     char pguid[32][37], ptype[32][37]; int npg;   /* disk GPT partitions in GPT notation (for the boot-volume cross-check) */   /* no_raw: do not print the raw NVRAM bytes (the automatic before/after capture) */
     G7BeVs vs[32]; int nvs; G7BePb pb[16]; int npb; G7BeImg img[16]; int nimg; G7BeLnk lnk[16]; int nlnk;
     char bv[200]; size_t bv_len; int bv_set, bv_distinct;   /* the boot-volume NVRAM value (first seen) and whether another bank holds a different one */
@@ -761,6 +761,192 @@ static void g7be_preboot_scan(G7BeCtx *c, const G7BeFs *f, const char *tag, unsi
         c->npb++;
     }
 }
+/* ---- Data volume: TARGETED read-only diagnostics lookup (role 0x40). The volume is NOT enumerated: fixed paths are resolved by directory-record lookup from the root, a few directories are listed,
+   and the text of a few log/report files is shown. Own line budget (G7BE_DATA_LINES + a priority reserve + a text-line budget) so the system/preboot output cannot starve it and the reverse; the end lines say
+   what was cut. Only pread() on the O_RDONLY descriptors, same as everything in this file. File data is read as STORED (no decryption, no decompression): a file whose extents carry a crypto id is only
+   hashed (first 64 KiB), never shown. [I] crypto id 0 = not encrypted, as remembered from the APFS reference; whether this guest's Data volume is encrypted is UNKNOWN until the run (the begin line prints the volume flags). */
+#define G7BE_DATA_LINES 3000u
+#define G7BE_DATA_PRIO_RESERVE 1500u
+#define G7BE_DATA_TEXT_LINES 12000u
+#define G7BE_DATA_FILE_TEXT (192u << 10)
+#define G7BE_DATA_HALF (96u << 10)
+#define G7BE_DATA_TEXT_TOTAL (2u << 20)
+#define G7BE_DATA_LINE_LEN 400u
+#define G7BE_DATA_HASH_BYTES (64u << 10)
+#define G7BE_DATA_HASH_FILES 300u
+#define G7BE_DATA_ENTRIES 40000u
+#define G7BE_DATA_PER_PATH 700u   /* ordinary entry lines per listed top path: one huge directory cannot starve the others (highlighted names are exempt) */
+typedef struct { char *path; uint64_t id; uint8_t dtype; int rank; int plain_log; size_t ord; unsigned top; } G7BeDe;
+typedef struct {
+    G7BeCtx *c; const G7BeNx *nx; const G7BeFs *f; const char *tag; unsigned vol;
+    unsigned lines, text_lines, files_seen, enc, plain, dropped, hash_done, entries_dropped, cur_top, per_top[16], path_cap_hits; int cap_hit, text_cap_hit, text_budget_hit;
+    uint64_t bytes_read, text_bytes; G7BeDe *e; size_t ne, ce;
+} G7BeData;
+static const char *const g7be_hl_names[] = {"windowserver", "setup assistant", "setupassistant", "loginwindow", "watchdog", "jetsamevent", "panic", "kernel", ".ips", ".crash", ".diag", ".spin", ".hang", ".stackshot", NULL};
+static int g7be_hl_rank(const char *n, size_t nl) { for (int i = 0; g7be_hl_names[i]; i++) if (g7be_ci_has(n, nl, g7be_hl_names[i])) return i; return -1; }
+static void g7be_dd_line(G7BeData *D, int kind, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void g7be_dd_line(G7BeData *D, int kind, const char *fmt, ...) {   /* kind 0 = normal, 1 = priority (own reserve), 2 = text, 3 = always (begin/end/summary) */
+    if (kind == 0 && D->lines >= G7BE_DATA_LINES) { D->cap_hit = 1; D->dropped++; return; }
+    if (kind == 1 && D->lines >= G7BE_DATA_LINES + G7BE_DATA_PRIO_RESERVE) { D->cap_hit = 1; D->dropped++; return; }
+    if (kind == 2) { if (D->text_lines >= G7BE_DATA_TEXT_LINES) { D->text_cap_hit = 1; return; } D->text_lines++; } else D->lines++;
+    D->c->data_lines++;
+    fputs("g7-bootenv: ", D->c->out);
+    va_list ap; va_start(ap, fmt); vfprintf(D->c->out, fmt, ap); va_end(ap);
+    fputc('\n', D->c->out);
+}
+static int g7be_dd_push(G7BeData *D, const char *path, uint64_t id, uint8_t dtype, int rank, int plain) {
+    if (D->ne >= G7BE_DATA_ENTRIES) { D->entries_dropped++; return -1; }
+    if (g7be_grow((void **)&D->e, &D->ce, D->ne, sizeof *D->e, G7BE_DATA_ENTRIES)) { D->entries_dropped++; return -1; }
+    char *cp = strdup(path); if (!cp) { D->entries_dropped++; return -1; }
+    G7BeDe *e = &D->e[D->ne++]; e->path = cp; e->id = id; e->dtype = dtype; e->rank = rank; e->plain_log = plain; e->ord = D->ne - 1; e->top = D->cur_top; return 0;
+}
+static int g7be_name_has_suffix(const char *n, size_t nl, const char *suf) { size_t sl = strlen(suf); return nl >= sl && !strncasecmp(n + nl - sl, suf, sl); }
+/* the plain-text logs worth showing from /private/var/log: system.log, install.log, wifi.log, any *.log (and rotated *.log.N); *.asl is binary (size only) */
+static int g7be_is_plain_log(const char *n, size_t nl) {
+    if (g7be_name_has_suffix(n, nl, ".asl") || g7be_name_has_suffix(n, nl, ".gz") || g7be_name_has_suffix(n, nl, ".bz2") || g7be_name_has_suffix(n, nl, ".tracev3")) return 0;
+    if (g7be_name_has_suffix(n, nl, ".log")) return 1;
+    for (size_t i = 0; i + 5 <= nl; i++) if (!memcmp(n + i, ".log.", 5)) { for (size_t k = i + 5; k < nl; k++) if (n[k] < '0' || n[k] > '9') return 0; return 1; }
+    return 0;
+}
+/* collect the entries of dir (non-recursive down to maxdepth) */
+static void g7be_dd_collect(G7BeData *D, uint64_t dir, const char *path, unsigned depth, unsigned maxdepth, int logs_dir) {
+    const G7BeFs *f = D->f; size_t pl = strlen(path);
+    for (size_t i = g7be_first_child(f, dir); i < f->ndr && f->dr[i].parent == dir; i++) {
+        const G7BeDrec *d = &f->dr[i]; char cp[1000]; if (pl + d->nlen + 2 >= sizeof cp) continue;
+        memcpy(cp, path, pl); cp[pl] = '/'; memcpy(cp + pl + 1, f->names + d->noff, d->nlen); cp[pl + 1 + d->nlen] = 0;
+        int rank = g7be_hl_rank(f->names + d->noff, d->nlen), plain = logs_dir && depth == 0 && d->dtype != 4 && d->dtype != 10 && g7be_is_plain_log(f->names + d->noff, d->nlen);
+        g7be_dd_push(D, cp, d->child, d->dtype, rank, plain);
+        if (d->dtype == 4 && depth + 1 < maxdepth) g7be_dd_collect(D, d->child, cp, depth + 1, maxdepth, logs_dir);
+    }
+}
+typedef struct { uint64_t files, dirs, bytes, tfiles, tbytes; unsigned visits; int cut; } G7BeDdCount;
+static void g7be_dd_count(const G7BeFs *f, uint64_t dir, unsigned depth, G7BeDdCount *k) {
+    for (size_t i = g7be_first_child(f, dir); i < f->ndr && f->dr[i].parent == dir; i++) {
+        const G7BeDrec *d = &f->dr[i]; if (++k->visits > 400000u) { k->cut = 1; return; }
+        if (d->dtype == 4) { k->dirs++; if (depth < 6) g7be_dd_count(f, d->child, depth + 1, k); else k->cut = 1; }
+        else { const G7BeIno *in = g7be_ino(f, d->child); uint64_t sz = in ? (in->size ? in->size : in->uncompressed) : 0; k->files++; k->bytes += sz;
+               if (g7be_name_has_suffix(f->names + d->noff, d->nlen, ".tracev3")) { k->tfiles++; k->tbytes += sz; } }
+    }
+}
+static void g7be_dd_sanitize(const uint8_t *s, size_t n, char *o) {   /* printable ASCII only, '.' for the rest, tab = space, at most G7BE_DATA_LINE_LEN characters; the line prefix can never be forged */
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < G7BE_DATA_LINE_LEN; i++) { uint8_t ch = s[i]; if (ch == '\r') continue; o[k++] = ch == '\t' ? ' ' : (ch >= 0x20 && ch < 0x7F) ? (char)ch : '.'; }
+    o[k] = 0;
+    for (char *p = o; (p = strstr(p, "g7-bootenv:")); p += 11) p[10] = ';';
+}
+static void g7be_dd_text(G7BeData *D, const char *shortq, const uint8_t *b, size_t n, size_t first_line_no, const char *tagn) {
+    size_t ls = 0, ln = first_line_no; char t[G7BE_DATA_LINE_LEN + 4];
+    for (size_t i = 0; i <= n; i++) {
+        if (i == n || b[i] == '\n') {
+            size_t l = i - ls;
+            if (i == n && l == 0) break;
+            if (l) { g7be_dd_sanitize(b + ls, l, t); if (t[0]) { if (tagn) g7be_dd_line(D, 2, "data-diag-text file=%s n=%s%zu :: %s", shortq, tagn, ln, t); else g7be_dd_line(D, 2, "data-diag-text file=%s n=%zu :: %s", shortq, ln, t); } }
+            ln++; ls = i + 1;
+        }
+    }
+}
+/* read the stored bytes of a file's range; returns 0 and bytes_read updated, -1 on failure / incomplete extents */
+static int g7be_dd_range(G7BeData *D, uint64_t id, uint64_t off, size_t len, uint8_t *buf) {
+    size_t cov = 0; if (g7be_file_range(D->c, D->nx, D->f, id, off, len, buf, &cov) || cov < len) return -1;
+    D->bytes_read += len; return 0;
+}
+static void g7be_dd_emit(G7BeData *D, const G7BeDe *e, int prio) {
+    const G7BeFs *f = D->f; const G7BeIno *in = g7be_ino(f, e->id);
+    const char *bn = strrchr(e->path, '/'); bn = bn ? bn + 1 : e->path;
+    char pq[1100], sq[200]; g7be_q(pq, sizeof pq, (const uint8_t *)e->path, strlen(e->path)); g7be_q(sq, sizeof sq, (const uint8_t *)bn, strlen(bn) > 60 ? 60 : strlen(bn));
+    char kind = e->dtype == 4 ? 'd' : e->dtype == 10 ? 'l' : e->dtype == 8 ? 'f' : '?';
+    if (!in) { g7be_dd_line(D, prio ? 1 : 0, "data-diag-file path=%s kind=%c size=0 uncompressed=0 mtime_ns=0 ctime_ns=0 mode=0 crypto=n/a decmpfs=0 read=skipped(no-inode)", pq, kind); return; }
+    size_t ne = 0; int cr = 0; const char *crs = "n/a";
+    if (kind == 'f') { cr = g7be_ext_crypto(f, e->id, &ne); if (ne) crs = cr ? "nonzero" : "zero"; else if (in->xa_decmpfs && in->rsrc_oid) { cr = g7be_ext_crypto(f, in->rsrc_oid, &ne); if (ne) crs = cr ? "nonzero" : "zero"; } }
+    int selected = e->rank >= 0 || e->plain_log; char rd[96] = ""; uint8_t *buf = NULL; size_t bn_ = 0, tail_n = 0; uint8_t *tail = NULL; uint64_t omitted = 0; char hx[96] = "";
+    if (kind != 'f') snprintf(rd, sizeof rd, "skipped(%s)", kind == 'd' ? "directory" : kind == 'l' ? "symlink" : "special");
+    else {
+        D->files_seen++;
+        if (cr) { D->enc++; snprintf(rd, sizeof rd, "skipped(encrypted)");
+            if ((selected || D->hash_done < G7BE_DATA_HASH_FILES) && in->size && in->has_dstream) { size_t hl = in->size < G7BE_DATA_HASH_BYTES ? (size_t)in->size : G7BE_DATA_HASH_BYTES; uint8_t *hb = malloc(hl);
+                if (hb) { if (!g7be_dd_range(D, e->id, 0, hl, hb)) { char sh[65]; g7be_sha_hex(hb, hl, sh); snprintf(hx, sizeof hx, " stored_sha256_64k=%s", sh); D->hash_done++; } free(hb); } } }
+        else {
+            if (ne) D->plain++;
+            if (in->xa_decmpfs && !in->has_dstream) snprintf(rd, sizeof rd, "skipped(decmpfs_type=%u)", (unsigned)in->cmp_type);   /* no decompressor in this read-only exporter */
+            else if (g7be_name_has_suffix(bn, strlen(bn), ".asl")) snprintf(rd, sizeof rd, "skipped(binary-asl)");
+            else if (!selected) snprintf(rd, sizeof rd, "skipped(not-selected)");
+            else if (!in->has_dstream || !ne) snprintf(rd, sizeof rd, in->size ? "skipped(no-extents)" : "ok");
+            else if (!in->size) snprintf(rd, sizeof rd, "ok");
+            else {
+                uint64_t want = in->size <= G7BE_DATA_FILE_TEXT ? in->size : G7BE_DATA_FILE_TEXT, rem = G7BE_DATA_TEXT_TOTAL - D->text_bytes;
+                if (rem < 16384) { D->text_budget_hit = 1; snprintf(rd, sizeof rd, "skipped(text-budget)"); }
+                else {
+                    int cut = 0; if (want > rem) { want = rem; cut = 1; D->text_budget_hit = 1; }
+                    size_t head = (size_t)(in->size <= G7BE_DATA_FILE_TEXT || cut ? want : G7BE_DATA_HALF);
+                    if (head > in->size) head = (size_t)in->size;
+                    buf = malloc(head ? head : 1); bn_ = head;
+                    if (!buf || g7be_dd_range(D, e->id, 0, head, buf)) { snprintf(rd, sizeof rd, "skipped(read-failed)"); free(buf); buf = NULL; }
+                    else {
+                        size_t chk = head < 4096 ? head : 4096, bad = 0; int nul = 0; for (size_t i = 0; i < chk; i++) { uint8_t ch = buf[i]; if (!ch) nul = 1; if ((ch < 9) || (ch > 13 && ch < 32) || ch == 127) bad++; }
+                        if (nul || bad * 10 > chk * 3) { snprintf(rd, sizeof rd, "skipped(binary)"); free(buf); buf = NULL; }
+                        else {
+                            D->text_bytes += head;
+                            if (in->size > G7BE_DATA_FILE_TEXT && !cut) {
+                                tail_n = G7BE_DATA_HALF; tail = malloc(tail_n); omitted = in->size - head - tail_n;
+                                if (tail && g7be_dd_range(D, e->id, in->size - tail_n, tail_n, tail)) { free(tail); tail = NULL; tail_n = 0; omitted = in->size - head; } else if (tail) D->text_bytes += tail_n;
+                            } else if (in->size > head) omitted = in->size - head;
+                            snprintf(rd, sizeof rd, "ok");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g7be_dd_line(D, prio ? 1 : 0, "data-diag-file path=%s kind=%c size=%llu uncompressed=%llu mtime_ns=%llu ctime_ns=%llu mode=0%o crypto=%s decmpfs=%u read=%s pclass=%u%s", pq, kind, (unsigned long long)in->size, (unsigned long long)in->uncompressed,
+                (unsigned long long)in->mtime, (unsigned long long)in->ctime, (unsigned)in->mode & 07777u, crs, in->xa_decmpfs ? (unsigned)in->cmp_type : 0u, rd, in->pclass, hx);
+    if (buf) {
+        g7be_dd_text(D, sq, buf, bn_, 1, NULL);
+        if (omitted) g7be_dd_line(D, 2, "data-diag-text file=%s n=- :: [%llu stored bytes not shown (head %zu + tail %zu of %llu)]", sq, (unsigned long long)omitted, bn_, tail_n, (unsigned long long)in->size);
+        if (tail) { size_t s0 = 0; while (s0 < tail_n && tail[s0] != '\n') s0++; if (s0 < tail_n) s0++; g7be_dd_text(D, sq, tail + s0, tail_n - s0, 1, "t"); }
+    }
+    free(buf); free(tail);
+}
+static int g7be_dd_cmp(const void *a, const void *b) { const G7BeDe *x = a, *y = b; if (x->rank != y->rank) return x->rank < y->rank ? -1 : 1; return x->ord < y->ord ? -1 : x->ord > y->ord; }
+static void g7be_dd_path_line(G7BeData *D, const char *path, uint64_t id, uint8_t dt, int found) {
+    char pq[1100]; g7be_q(pq, sizeof pq, (const uint8_t *)path, strlen(path));
+    if (!found) { g7be_dd_line(D, 1, "data-diag-path path=%s status=missing", pq); return; }
+    const G7BeIno *in = g7be_ino(D->f, id);
+    g7be_dd_line(D, 1, "data-diag-path path=%s status=present kind=%c size=%llu mtime_ns=%llu ctime_ns=%llu mode=0%o", pq, dt == 4 ? 'd' : dt == 10 ? 'l' : 'f', (unsigned long long)(in ? in->size : 0),
+                 (unsigned long long)(in ? in->mtime : 0), (unsigned long long)(in ? in->ctime : 0), in ? (unsigned)in->mode & 07777u : 0u);
+}
+/* f = the already built index of the Data volume (fs tree of the volume's current xid). Prints everything; never fails the export. */
+static void g7be_data_diag(G7BeCtx *c, const G7BeNx *nx, const G7BeFs *f, const char *tag, unsigned vol) {
+    G7BeData D; memset(&D, 0, sizeof D); D.c = c; D.nx = nx; D.f = f; D.tag = tag; D.vol = vol;
+    static const struct { const char *path; unsigned depth; int mode; } P[] = {   /* mode: 0 list, 1 count only (+ tracev3 totals), 2 stat only, 3 count + list, 4 logs dir (list + plain-text logs) */
+        {"/Library/Logs/DiagnosticReports", 2, 0}, {"/private/var/log", 2, 4},
+        {"/private/var/db/diagnostics", 3, 3}, {"/private/var/db/uuidtext", 0, 1},
+        {"/private/var/db/.AppleSetupDone", 0, 2}, {"/private/var/db/.RunLanguageChooserToo", 0, 2}, {"/private/var/db/.SetupRegComplete", 0, 2},
+        {"/Library/Logs", 1, 0}, {"/private/var/log/DiagnosticMessages", 0, 2}, {"/private/var/db/ConfigurationProfiles", 0, 2}};
+    char ws[1100];
+    for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
+        uint8_t dt = 0; uint64_t id = g7be_resolve(f, 2, P[i].path, 0, &dt);
+        g7be_dd_path_line(&D, P[i].path, id, dt, id != 0);
+        if (!id || dt != 4) continue;
+        if (P[i].mode == 1 || P[i].mode == 3) {
+            G7BeDdCount k; memset(&k, 0, sizeof k); g7be_dd_count(f, id, 0, &k); char pq[1100]; g7be_q(pq, sizeof pq, (const uint8_t *)P[i].path, strlen(P[i].path));
+            g7be_dd_line(&D, 1, "data-diag-count path=%s files=%llu dirs=%llu total_size=%llu tracev3_files=%llu tracev3_size=%llu counted_all=%s", pq, (unsigned long long)k.files, (unsigned long long)k.dirs, (unsigned long long)k.bytes, (unsigned long long)k.tfiles, (unsigned long long)k.tbytes, k.cut ? "no(cut)" : "yes");
+        }
+        if (P[i].mode == 0 || P[i].mode == 3 || P[i].mode == 4) { snprintf(ws, sizeof ws, "%s", P[i].path); D.cur_top = (unsigned)i; g7be_dd_collect(&D, id, ws, 0, P[i].depth, P[i].mode == 4); }
+    }
+    size_t n = D.ne; G7BeDe *sorted = D.ne ? malloc(D.ne * sizeof *sorted) : NULL;
+    if (sorted) {
+        size_t k = 0; for (size_t i = 0; i < n; i++) if (D.e[i].rank >= 0) sorted[k++] = D.e[i];
+        size_t nh = k; qsort(sorted, nh, sizeof *sorted, g7be_dd_cmp);   /* highlighted names first, in the order of the keyword list; discovery order breaks ties */
+        for (size_t i = 0; i < nh; i++) g7be_dd_emit(&D, &sorted[i], 1);
+        for (size_t i = 0; i < n; i++) if (D.e[i].rank < 0) { unsigned t = D.e[i].top & 15u; if (D.per_top[t] >= G7BE_DATA_PER_PATH) { D.path_cap_hits++; D.cap_hit = 1; D.dropped++; continue; } D.per_top[t]++; g7be_dd_emit(&D, &D.e[i], 0); }
+        free(sorted);
+    }
+    g7be_dd_line(&D, 3, "data-diag-summary files_seen=%u encrypted=%u plain=%u text_lines=%u bytes_read=%llu", D.files_seen, D.enc, D.plain, D.text_lines, (unsigned long long)D.bytes_read);
+    g7be_dd_line(&D, 3, "data-diag-end lines=%u cap_hit=%s dropped_lines=%u per_path_cap=%u per_path_cap_hits=%u entries_collected=%zu entries_dropped=%u line_budget=%u priority_reserve=%u text_lines=%u text_cap_hit=%s text_bytes=%llu text_budget=%u text_budget_hit=%s per_file_text_cap=%u",
+                 D.lines + 1, D.cap_hit ? "yes" : "no", D.dropped, G7BE_DATA_PER_PATH, D.path_cap_hits, D.ne, D.entries_dropped, G7BE_DATA_LINES, G7BE_DATA_PRIO_RESERVE, D.text_lines, D.text_cap_hit ? "yes" : "no", (unsigned long long)D.text_bytes, G7BE_DATA_TEXT_TOTAL, D.text_budget_hit ? "yes" : "no", G7BE_DATA_FILE_TEXT);
+    for (size_t i = 0; i < D.ne; i++) free(D.e[i].path);
+    free(D.e);
+}
 static void g7be_volume(G7BeCtx *c, const G7BeNx *nx, const G7BeOmap *com, const char *tag, unsigned idx, uint64_t fsoid) {
     uint64_t pa; uint8_t *b = malloc(nx->bs);
     if (!b) return;
@@ -771,19 +957,26 @@ static void g7be_volume(G7BeCtx *c, const G7BeNx *nx, const G7BeOmap *com, const
     char uu[37], gu[37], q[1300]; uint16_t role = g7be_u16(b + 964);
     g7be_uuid(b + 240, uu); g7be_uuid(b + 1008, gu);
     size_t nl = strnlen((const char *)b + 704, 256); g7be_q(q, sizeof q, b + 704, nl);
-    uint64_t fsflags = g7be_u64(b + 264), vxid = g7be_u64(b + 16), omap_oid = g7be_u64(b + 128), root_oid = g7be_u64(b + 136);
+    uint64_t fsflags = g7be_u64(b + 264), vxid = g7be_u64(b + 16), omap_oid = g7be_u64(b + 128), root_oid = g7be_u64(b + 136), nsnap = g7be_u64(b + 216);
     if (c->nvs < 32) { G7BeVs *vs = &c->vs[c->nvs++]; memset(vs, 0, sizeof *vs); snprintf(vs->part, sizeof vs->part, "%s", tag); vs->idx = idx; snprintf(vs->uuid, sizeof vs->uuid, "%s", uu); snprintf(vs->group, sizeof vs->group, "%s", gu); vs->role = role; snprintf(vs->name, sizeof vs->name, "%.*s", (int)(nl < 63 ? nl : 63), (const char *)b + 704); }
-    int skip = role == 1 || role == 2 || role == 8 || role == 0x40;
+    int skip = role == 1 || role == 2 || role == 8, data = role == 0x40;   /* the Data volume is not enumerated: only the targeted lookup of g7be_data_diag() runs on it */
     g7be_emit(c, "apfs-volume part=%s idx=%u fs_oid=%llu name=%s uuid=%s role=0x%04x role_name=%s group_uuid=%s fs_flags=0x%llx features=0x%llx incompat=0x%llx files=%llu dirs=%llu snapshots=%llu xid=%llu cksum=%s listed=%s",
               tag, idx, (unsigned long long)fsoid, q, uu, role, g7be_role_name(role), gu, (unsigned long long)fsflags, (unsigned long long)g7be_u64(b + 40), (unsigned long long)g7be_u64(b + 56),
-              (unsigned long long)g7be_u64(b + 184), (unsigned long long)g7be_u64(b + 192), (unsigned long long)g7be_u64(b + 216), (unsigned long long)vxid, ck ? "ok" : "BAD", skip ? "no(system-data-user-vm-role-not-walked)" : "yes");
+              (unsigned long long)g7be_u64(b + 184), (unsigned long long)g7be_u64(b + 192), (unsigned long long)g7be_u64(b + 216), (unsigned long long)vxid, ck ? "ok" : "BAD", skip ? "no(system-user-vm-role-not-walked)" : data ? "no(data-role-targeted-diag-only)" : "yes");
     free(b);
     if (skip) return;
+    if (data) {   /* header of the targeted run: what is known about the volume BEFORE any file is read (encryption: the unencrypted flag 0x1 of fs_flags; the real answer is the per-extent crypto id printed per file) */
+        g7be_emit(c, "data-diag-begin part=%s vol=%u name=%s fs_flags=0x%llx volume_unencrypted_flag=%s volume_xid=%llu container_xid=%llu xid_match=%s snapshots=%llu cksum=%s mode=targeted-paths-only read_only=yes", tag, idx, q, (unsigned long long)fsflags,
+                  (fsflags & 1) ? "yes" : "no(file data is probably encrypted: only stored-byte hashes can be shown)", (unsigned long long)vxid, (unsigned long long)nx->xid, vxid <= nx->xid ? "ok" : "volume-xid-newer-than-container-xid", (unsigned long long)nsnap, ck ? "ok" : "BAD");
+        if (!ck) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=volume-superblock-checksum-bad(continuing with the tree anyway)", tag, idx);
+        if (vxid > nx->xid) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=container-xid-mismatch(volume xid %llu is newer than container xid %llu; the volume's own newest tree is read)", tag, idx, (unsigned long long)vxid, (unsigned long long)nx->xid);
+    }
     G7BeOmap vom;
-    if (g7be_omap_load(c, nx, omap_oid, &vom)) { g7be_emit(c, "apfs-vol-tree part=%s vol=%u status=volume-omap-unreadable", tag, idx); return; }
+    if (g7be_omap_load(c, nx, omap_oid, &vom)) { g7be_emit(c, "%s part=%s vol=%u status=volume-omap-unreadable", data ? "data-diag-limit" : "apfs-vol-tree", tag, idx); if (data) g7be_emit(c, "data-diag-end lines=1 cap_hit=no status=not-walked"); return; }
     G7BeFs f; memset(&f, 0, sizeof f); f.om = &vom; f.xid = vxid;
     uint64_t rpa;
-    if (!g7be_om_find(&vom, root_oid, vxid, &rpa)) { g7be_emit(c, "apfs-vol-tree part=%s vol=%u status=fs-root-unresolved omap_entries=%zu", tag, idx, vom.n); free(vom.e); return; }
+    if (!g7be_om_find(&vom, root_oid, vxid, &rpa)) { g7be_emit(c, "%s part=%s vol=%u status=fs-root-unresolved omap_entries=%zu", data ? "data-diag-limit" : "apfs-vol-tree", tag, idx, vom.n); if (data) g7be_emit(c, "data-diag-end lines=1 cap_hit=no status=not-walked"); free(vom.e); return; }
+    unsigned ck0 = c->bad_cksum, rf0 = c->read_fail;
     c->nodes = 0; c->walk_trunc = 0;
     g7be_bt(c, nx, rpa, g7be_fs_res, &f, g7be_fs_leaf, &f, 0, 0, 0);
     if (f.ndr > 1) qsort(f.dr, f.ndr, sizeof *f.dr, g7be_cmp_drec);
@@ -791,10 +984,18 @@ static void g7be_volume(G7BeCtx *c, const G7BeNx *nx, const G7BeOmap *com, const
     size_t xorphan = g7be_fs_apply_xa(&f);
     if (f.nex > 1) qsort(f.ex, f.nex, sizeof *f.ex, g7be_cmp_ext);
     G7BeWalk w = {.tag = tag, .vol = idx, .emit = 1, .nx = nx, .role = role}; char path[1024] = "";
-    g7be_dfs(c, &w, &f, 2, path, 0, 0);
+    if (data) {
+        if (c->bad_cksum != ck0) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=tree-node-checksum-bad count=%u(the lookup continues on what was read)", tag, idx, c->bad_cksum - ck0);
+        if (c->read_fail != rf0) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=tree-read-failures count=%u", tag, idx, c->read_fail - rf0);
+        if (c->walk_trunc || f.trunc) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=index-truncated(node/record/name caps; a path may be reported missing although it exists)", tag, idx);
+        if (c->io_cap_hit) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=io-budget-exhausted", tag, idx);
+        if (!f.ndr) g7be_emit(c, "data-diag-limit part=%s vol=%u reason=no-directory-records(tree empty or unreadable)", tag, idx);
+        g7be_data_diag(c, nx, &f, tag, idx);
+    } else g7be_dfs(c, &w, &f, 2, path, 0, 0);
     if (role == 0x10) g7be_preboot_scan(c, &f, tag, idx);
-    g7be_emit(c, "apfs-vol-tree part=%s vol=%u nodes=%u dir_records=%zu inodes=%zu extents=%zu xattrs=%zu xattr_orphans=%zu listed_lines=%u localpolicy_dirs=%u truncated=%s", tag, idx, c->nodes, f.ndr, f.nino, f.nex, f.nxa, xorphan, w.emitted,
+    if (!data) g7be_emit(c, "apfs-vol-tree part=%s vol=%u nodes=%u dir_records=%zu inodes=%zu extents=%zu xattrs=%zu xattr_orphans=%zu listed_lines=%u localpolicy_dirs=%u truncated=%s", tag, idx, c->nodes, f.ndr, f.nino, f.nex, f.nxa, xorphan, w.emitted,
               w.lp_dirs, (c->walk_trunc || f.trunc || w.trunc_lines) ? "yes" : "no");
+    else g7be_emit(c, "apfs-vol-tree part=%s vol=%u nodes=%u dir_records=%zu inodes=%zu extents=%zu xattrs=%zu xattr_orphans=%zu data_volume_not_enumerated=yes truncated=%s", tag, idx, c->nodes, f.ndr, f.nino, f.nex, f.nxa, xorphan, (c->walk_trunc || f.trunc) ? "yes" : "no");
     g7be_fs_free(&f); free(vom.e);
 }
 /* returns the container's size in bytes when it was parsed (0 otherwise); the aux probe skips over it so the checkpoint copies of the same container are not reported again */
@@ -984,7 +1185,7 @@ static int g7be_export(const G7BeIn *in) {
     }
     g7be_nvram(&c, &aux);
     g7be_recovery_report(&c); g7be_boot_volume_report(&c); g7be_nvram_plan(&c);
-    g7be_emit(&c, "end lines=%u io_bytes=%llu io_cap_hit=%s line_cap_hit=%s bad_checksums=%u read_failures=%u raw_bytes=%llu", c.lines + 1, (unsigned long long)c.io_bytes, c.io_cap_hit ? "yes" : "no", c.line_cap_hit ? "yes" : "no",
+    g7be_emit(&c, "end lines=%u io_bytes=%llu io_cap_hit=%s line_cap_hit=%s bad_checksums=%u read_failures=%u raw_bytes=%llu", c.lines + c.data_lines + 1, (unsigned long long)c.io_bytes, c.io_cap_hit ? "yes" : "no", c.line_cap_hit ? "yes" : "no",
               c.bad_cksum, c.read_fail, (unsigned long long)c.raw_emitted);
     fflush(in->out);
     return 0;

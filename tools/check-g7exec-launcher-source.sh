@@ -256,6 +256,9 @@ BE=host/g7_bootenv.h
 [ -f "$BE" ] || bad "$BE is missing"
 x=$(grep -nE '\b(write|pwrite|pwritev|writev|ftruncate|truncate|unlink|unlinkat|rename|renameat|remove|mkdir|symlink|link|fsync|fdatasync|fopen|freopen|popen|system|socket|connect)[[:space:]]*\(|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND' $BE | grep -v '^[0-9]*:[[:space:]]*/[*]' | grep -v 'what it does NOT\|has no write call'); [ -z "$x" ] || { bad "$BE has a write/create/delete/network call:"; echo "$x"; }
 grep -q 'open(in->rom_path, O_RDONLY' $BE || bad "$BE: the ROM must be opened read-only"
+x=$(grep -nE '\bopen[[:space:]]*\(' $BE | grep -v 'O_RDONLY' | grep -v '^[0-9]*:[[:space:]]*/[*]'); [ -z "$x" ] || { bad "$BE has an open() that is not O_RDONLY:"; echo "$x"; }
+grep -q 'g7be_data_diag(c, nx, &f, tag, idx)' $BE && grep -q '#define G7BE_DATA_LINES' $BE && grep -q 'data-diag-end lines=' $BE && grep -q 'g7be_lp_fields(c, w, f, d, fi++)' $BE || bad "$BE: the Data-volume targeted lookup (own line budget, end line) and the LocalPolicy field decoder must stay wired in"
+x=$(sed -n '/^#define G7BE_DATA_LINES/,/^static void g7be_volume/p' $BE | grep -nE 'g7be_dfs|g7be_dd_collect\(&D, 2,'); [ -z "$x" ] || { bad "$BE: the Data volume must not be enumerated from its root:"; echo "$x"; }
 x=$(grep -nE 'g7be_emit\([^;]*(ecid|ECID)[^;]*%' $BE | grep -v 'ecid_tag\|ecid_bytes_inside\|ecid_hex'); [ -z "$x" ] || { bad "$BE prints something named ecid:"; echo "$x"; }
 [ "$(grep -c 'g7be_export(&bin)' $R)" = 2 ] || bad "$R: exactly two g7be_export calls (the --boot-env-export branch and boot_env_auto_phase)"
 [ "$(grep -c 'boot_env_auto_phase(' $R)" = 3 ] || bad "$R: boot_env_auto_phase must be defined once and called twice (before the machine, after the confirmed stop)"

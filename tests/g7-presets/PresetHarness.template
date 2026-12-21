@@ -30,6 +30,7 @@ public final class PresetHarness {
         final Spinner usbSp = new Spinner(), limSp = new Spinner(), jitSp = new Spinner(), tub = new Spinner(), vblSp = new Spinner(), jpkSp = new Spinner();
         final RadioGroup gw = new RadioGroup();
         final CheckBox[] screen = {pat, de, fb0c, ffc, utc, poc, hlc, xic, gnc};
+        final CheckBox cpcRef = cpc, gdRef = gd;   // the launcher source now passes real references (not gpu[] indexes) to the regroup step
         final CheckBox[] gpu = {rbc, wvc, gac, mlc, cpc, suc, dmc, gd, cdc, fdc, nac, nrc, ldc, f9c};
         final CheckBox[] perf = {pcc, pac, pch, ssc, jrc, jex};
         final CheckBox[] log = {shc, nvc, nvp, dd, fcc};

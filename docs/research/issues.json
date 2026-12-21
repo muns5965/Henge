@@ -886,7 +886,7 @@
    "next": "사용자는 프리셋·초기화 버튼을 쓰지 않고 개별 설정 확인. 수정 879f366e는 다음 APK에 포함",
    "done": "",
    "impl": "Y",
-   "host": "Y (grep 가드 tools/check-g7exec-no-array-index.sh; 앱 UI 단위시험은 불가)",
+   "host": "Y (grep 가드 + 프리셋 하네스 tests/g7-presets 갱신 통과; 앱 UI 자체는 CI에서만 컴파일)",
    "ci": "미실행",
    "apk": "없음",
    "device": "N",

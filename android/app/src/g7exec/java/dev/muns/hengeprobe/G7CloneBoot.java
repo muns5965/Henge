@@ -233,6 +233,7 @@ public final class G7CloneBoot {
 
     /** integ7b T7: independent readback (LAGFX_GPU_READBACK=1) and write-back verify (LAGFX_WB_VERIFY=1) of the library. Default OFF, never remembered, only set when exactly asked (otherwise the variable is removed, never "0"); logged in g7-gpu-options. WB_VERIFY alone does not enable the readback sync. */
     static volatile boolean resLookupVerifyRootOff = false, renderPipeVerifyDepOff = false;   // render-cache fixes A and B are ON in the library by default; these two diagnostic switches (regression test only) set LAGFX_RES_LOOKUP_VERIFY_ROOT=0 / LAGFX_RENDER_PIPE_VERIFY_DEP=0. Default OFF (= library default, fixes stay on), never remembered
+    static volatile boolean dropTaskOperandTask = false;   // experiment (device-unverified): LAGFX_DROP_TASK_OPERAND=task reads the 0x20 drop-task-cache operand as the task id directly. Default OFF (= library default slot>>1, variable not set), never remembered
     static volatile boolean gpuReadback = false, wbVerify = false, gammaApply = false, msLocalReadForce = false;   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
     static volatile boolean noRasterOrder = false;   // noRasterOrder: LAGFX_VK_NO_RASTER_ORDER=1 (experiment: do not enable VK_EXT/ARM rasterization-order attachment access, so the framebuffer-fetch pipelines are built without the raster-order flag; default OFF, never remembered)
     /** Render path: 0 = automatic (the library picks Legacy VkRenderPass only when the device has dynamic rendering but no local read: default), 1 = keep Dynamic (LAGFX_VK_AUTO_LEGACY_NO_LOCAL_READ=0), 2 = force Legacy (LAGFX_VK_FORCE_LEGACY_RENDERPASS=1). Never remembered. */
@@ -394,6 +395,8 @@ public final class G7CloneBoot {
         env.remove("LAGFX_RES_LOOKUP_VERIFY_ROOT"); env.remove("LAGFX_RENDER_PIPE_VERIFY_DEP");   // inherited values must not switch the render-cache fixes off
         if (resLookupVerifyRootOff) env.put("LAGFX_RES_LOOKUP_VERIFY_ROOT", "0");
         if (renderPipeVerifyDepOff) env.put("LAGFX_RENDER_PIPE_VERIFY_DEP", "0");
+        env.remove("LAGFX_DROP_TASK_OPERAND");   // an inherited value must not switch the experiment on
+        if (dropTaskOperandTask) env.put("LAGFX_DROP_TASK_OPERAND", "task");
         if (msLocalReadForce) env.put("LAGFX_VK_FORCE_MS_LOCAL_READ", "1");
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
         env.remove("LAGFX_ARM64_COMPUTE");   // an inherited value must not switch the experiment on
@@ -445,6 +448,7 @@ public final class G7CloneBoot {
         if (spvSsa) { env.put("LAGFX_SPV_SSA", "3"); env.put("LAGFX_SPV_SSA_MAXPHI", "8"); }
         note.append("spv_ssa=" + (spvSsa ? "ON (LAGFX_SPV_SSA=3 LAGFX_SPV_SSA_MAXPHI=8; experiment, equivalence not proven for the large shader)" : "OFF (unset)") + "; ");
         note.append("render_cache_fix_a=" + (resLookupVerifyRootOff ? "OFF (LAGFX_RES_LOOKUP_VERIFY_ROOT=0; regression-test switch)" : "ON (library default)") + "; render_cache_fix_b=" + (renderPipeVerifyDepOff ? "OFF (LAGFX_RENDER_PIPE_VERIFY_DEP=0; regression-test switch)" : "ON (library default)") + "; ");
+        note.append("drop_task_operand=" + (dropTaskOperandTask ? "task" : "slot_shr1(default)") + "; ");
         note.append("gamma_apply=" + (gammaApply ? "ON (LAGFX_GAMMA_APPLY=1; plane order R,G,B and colour space ASSUMED)" : "OFF (unset)") + "; ms_local_read_force=" + (msLocalReadForce ? "ON (LAGFX_VK_FORCE_MS_LOCAL_READ=1; outside the Vulkan spec when the device reports 0)" : "OFF (unset)") + "; ");
         note.append("gpu_readback=" + (gpuReadback ? "ON (LAGFX_GPU_READBACK=1)" : "OFF (unset)") + "; " + WBV_MARK + "; ");   // the effective value is filled in at the end from the environment actually built (the write-back mode also sets it)
         if (fb0) env.put("G7_FB0", "1"); note.append("fb0=" + (fb0 ? "ON (G7_FB0=1" : "OFF (G7_FB0 unset") + ", early framebuffer observation, g7-fb0: lines; default OFF: enable only in the dedicated F0 run, keep OFF in J0/J1 timing comparisons); ");

@@ -38,7 +38,6 @@
 | GPU-011 | task drop 중 보류 목록 할당 실패 시 논리적 무효화 | 🟢 완료 | P0 | 총괄 | Y | Y | Y | Y | Y | - |
 | INPUT-001 | 클릭 좌표 불일치 (게스트 포인터 4,4 고정) | 🟠 검증대기 | P0 | 에이전트 A | Y | Y | 50637023639 성공 | 50637023639 (Henge 48f369aa + lagfx f758fb5) | N | 기기 시험(신규 APK): 거부 건수, 접수→DOWN 지연, frozen 건의 실제 도달 좌표, Get Started 반응; 별도 명령 DOWN/UP/KDOWN/KUP가 큐 포화 시 거부되는지 회귀시험(INPUT-002) |
 | INSTR-001 | 부팅·입력 계측 보강 (읽기 전용, 동작 변경 없음) | 🟢 완료 | P0 | 총괄(조정) / 에이전트 A(구현) | Y | Y | Y | Y | Y | - |
-| BOOT-004 | REDEFINE 직전 0x20(drop-task-cache) operand 해석: slot>>1 대 task id | 🟠 검증대기 | P1 | 총괄 | Y | Y | 50720712886 성공 | 50720712886 (Henge 5687c076 + lagfx 1773a7d) | N | 같은 설정 A/B 기기 시험(체크박스 OFF 기준 / ON), 판정표는 원장 650 |
 | DL-001 | IPSW 다운로드: 요청마다 Connection: close | 🟠 검증대기 | P1 | 에이전트 B | Y | Y | - | - | N | 기기에서 reused_reqs/reuse_fail·연결 수·시간 비교(옵션 기본 OFF); 후속: retries 직접 파싱 단언, HTTPS 부분 상태 줄 시험(에이전트 B 진행 중) ; DL-003(TLS 병렬+keep-alive handshake 간헐 실패) 해결 전 keep-alive는 기본 OFF 유지 |
 | DL-002 | 기존 IPSW 파일 직접 가져오기 | 🟣 부분해결 | P1 | 총괄(조정) / 에이전트 B(구현) | Y | Y | Y | Y | N | CI 컴파일 → 기기: /proc/<pid>/fd 접근(SELinux), 17GiB 복사·해시 시간, 취소 정리 |
 | DL-003 | IPSW TLS: 둘 이상의 스레드가 동시에 handshake할 때 PSA 전역 상태 경합 | 🔵 분석중 | P1 | 에이전트 E | N | N | - | - | - | 수정안 A(권장, 승인 필요): mbedtls_config.h의 MBEDTLS_THREADING_PTHREAD/THREADING_C 활성화 후 전체 재빌드(코드 변경 없음, 사본 시험 실패 0); 모든 빌드(안드로이드 워크플로·tools·iOS)에 같은 설정 적용 확인 필요. 대안 B(TLS1.2 제한)는 TLS1.3 포기라 비권장 선택지. 적용 후 시험의 RECONNECT 제외 규칙 제거. keep-alive가 비율을 높이는 이유는 미판별(ka1 24 vs ka0 15) |
@@ -54,6 +53,7 @@
 | TEST-002 | 0x38 REDEFINE 시험: 두 개의 유효한 주소 공간에서 다른 커널 선택 | 🟢 완료 | P1 | 총괄 | Y | Y | - | - | - | (후속, 비차단) 복귀 후 YCbCr 출력 픽셀 비교; 루트 스탬프 단독 효과 분리(라이브러리 동일·루트만 다른 구성) |
 | APP-001 | 개발자 설정 정리·정상 부팅 프로파일 단일화 | 🔴 미착수 | P2 | 총괄 | N | N | - | - | N | 정상 부팅 프로파일을 단일 출처로 정리(기본값 불일치 해소), fmt53 자동의 기본 승격은 GPU-014 기준 충족 후 |
 | APP-003 | 부팅 설정 프리셋·요약이 숫자 배열 인덱스(gpu[4]/[7])에 의존해 엉뚱한 체크박스를 가리킴 | 🟠 검증대기 | P2 |  | Y | Y (grep 가드 tools/check-g7exec-no-array-index.sh; 앱 UI 단위시험은 불가) | 미실행 | 없음 | N | 사용자는 프리셋·초기화 버튼을 쓰지 않고 개별 설정 확인. 수정 879f366e는 다음 APK에 포함 |
+| BOOT-004 | REDEFINE 직전 0x20(drop-task-cache) operand 해석: slot>>1 대 task id | 🟠 검증대기 | P2 | 총괄 | Y | Y | 50720712886 성공 | 50720712886 (Henge 5687c076 + lagfx 1773a7d) | N | 우선순위 하향(root 변경 호스트 시험에서 픽셀 동일). 기기 A/B는 병행하되 기본값 변경 없음. |
 | CI-001 | 앱 Java 컴파일을 Turnip 전체 빌드보다 먼저 검증하는 CI 단계 | 🔴 미착수 | P2 | 총괄 | N | N | - | - | N | CI에 앱 컴파일 선행 작업 추가(호스트 통과와 앱 컴파일 통과를 분리 관리) |
 | DEC-001 | 사용자 결정 대기 (게스트 커서 이미지 명령 채택 여부, Restore 서비스 미시작 시 경고 후 계속 정책) | ⚫ 보류 | P2 | 총괄 | N | N | - | - | - | 사용자 결정 받기(채택/미채택, 경고 후 계속/중단) |
 | GPU-012 | 422f 멀티플레인 원본 대조 잔여 (평면 번호 선택·평면별 동기·첫 보이는 픽셀·매핑 간 표면 공유) | ⚫ 보류 | P2 | 총괄 | N | Y | N | N | N | 기기 로그의 g7-mapdesc record plane index(0 아닌 값)와 g7-422f-planes 줄 확인(해당 줄은 lagfx 2e2e7d0 이후에만 있고 APK 포함 여부 미확인); 같은 게스트 페이지를 두 매핑 id로 쓰는 lagfx 쪽 확인(OIR-6) |
@@ -656,13 +656,13 @@
 | 항목 | 내용 |
 |---|---|
 | 진행 상태 | 검증대기 |
-| 우선순위 | P1 |
+| 우선순위 | P2 |
 | 발생 조건 | - |
 | 증상 | - |
 | 확정된 것 | 15개 런 REDEFINE 19건 전부에서 직전 0x20 operand가 REDEFINE task id와 같음(2,4,7); 현재 구현 slot>>1이면 일치 0/19. >>1의 출처는 원본 pvg_metal.m 같은 줄, 설계 문서 없음. 0x25·0x44·exec는 task id 직접 사용. 추정(상관 근거): operand는 task id 단위 → teardown이 "task 2 객체 제거→task 2 캐시 drop→task 2 재정의". 효과는 옛 root 객체 정리 문제에 한정, 검정 화면 해결 근거 없음. 상세: docs/research/redefine-timeout-source-audit.md / 외부 검토 반례(2026-12-21): 20261216-160735-521 런(g7_lagfx_1797404855521, clone-001, 공백 578.517 s)에서 #1062 0x20 slot=2(→task 1), #1063 0x20 slot=5(→task 2), #1065 task 2 REDEFINED — 직전 operand 5는 >>1 해석과 일치, 직접 해석과 불일치(단 slot=2가 먼저 나와 직접 해석을 기각하지는 못함); obj_rel.drop_task 0→3, 어느 drop이 객체 3개를 제거했는지 미구분. 이 런의 원본 로그는 현재 작업 환경에 없음(확인 불가, 재업로드 필요). 현재 보유 로그 17개의 REDEFINE 18건(e1aef4a0 포함 task 2·4·7)은 모두 직전 0x20 operand == task id. 따라서 "모든 런에서 성립하는 규칙"으로 일반화 불가, 직접 해석 확정 아님. 진단 g7-task-drop은 이미 >>1로 결정된 task의 결과만 기록하므로 operand 의미를 단독으로 확정할 수 없음 — A/B 대조시험(기본 OFF 스위치)이 판정 수단. / 구현: lagfx LAGFX_DROP_TASK_OPERAND(slot_shr1 기본·task), 0x20만 변경·진단 동일 헬퍼, 앱 체크박스(기본 OFF, 기억 안 함), 호스트 시험 전체 Ok 446/Fail 0, 기기 검증 없음. |
 | 추정 원인 | - |
 | 선행 작업 | - |
-| 다음 작업 | 같은 설정 A/B 기기 시험(체크박스 OFF 기준 / ON), 판정표는 원장 650 |
+| 다음 작업 | 우선순위 하향(root 변경 호스트 시험에서 픽셀 동일). 기기 A/B는 병행하되 기본값 변경 없음. |
 | 완료 기준 | - |
 
 ### APP-003 — 부팅 설정 프리셋·요약이 숫자 배열 인덱스(gpu[4]/[7])에 의존해 엉뚱한 체크박스를 가리킴

@@ -104,8 +104,8 @@ Line formats (every line starts with `g7-bootenv: `):
 - `data-diag-file path="..." kind=f|d|l size= uncompressed= mtime_ns= ctime_ns= mode=0.. crypto=zero|nonzero|n/a decmpfs=<type or 0> read=ok|skipped(<reason>) pclass=<protection class>[ stored_sha256_64k=<hex>]`
   - `read=` reasons: `encrypted`, `decmpfs_type=N` (no decompressor in this exporter: nothing is decoded), `not-selected`, `binary-asl`, `binary`, `no-extents`, `text-budget`, `read-failed`, `no-inode`, `directory`, `symlink`.
   - For a file with a non-zero crypto id only the sha256 of the first 64 KiB of the STORED (still encrypted) bytes is printed (at most for the selected files plus 300 others); nothing is decrypted.
-- `data-diag-text file="<basename>" n=<line> :: <text>`: only for selected files whose extents all have crypto id 0 and that are not decmpfs. Non-printable bytes become `.`, a line is cut at 400 characters, a `g7-bootenv:` inside the text is changed to `g7-bootenv;` so the line prefix cannot be forged. A file over 192 KiB shows its first 96 KiB (`n=1..`), one marker `n=- :: [... stored bytes not shown ...]` and its last 96 KiB (`n=t1..`, the first partial line dropped).
-- `data-diag-summary files_seen= encrypted= plain= text_lines= bytes_read=` (`files_seen` counts the regular-file lines that were printed; `plain` = crypto id 0 with extents).
+- `data-diag-text` / `data-diag-textsum`: lossless text of selected files; format, escaping and verification in section 7 (this replaces the earlier 400-character cut with `.` for non-printable bytes).
+- `data-diag-summary files_seen= encrypted= plain= text_lines= bytes_read= textsum_files= full_hash_bytes=` (`files_seen` counts the regular-file lines that were printed; `plain` = crypto id 0 with extents).
 - `data-diag-end lines= cap_hit=yes|no dropped_lines= per_path_cap= per_path_cap_hits= entries_collected= entries_dropped= line_budget= priority_reserve= text_lines= text_cap_hit= text_bytes= text_budget= text_budget_hit= per_file_text_cap=`
 
 Selection and priority: highlighted names (case-insensitive substring: WindowServer, Setup Assistant / SetupAssistant, loginwindow, watchdog, JetsamEvent, panic, kernel, `.ips`, `.crash`, `.diag`, `.spin`, `.hang`, `.stackshot`) are printed FIRST, in that keyword order, from a separate priority reserve (so the line cap never drops them), and are read as text. Plain-text logs directly under `/private/var/log` (`*.log`, `*.log.N`; `*.asl` is size only) are read after them. Budgets: `G7BE_DATA_LINES` 3000 lines (+1500 priority reserve), 700 ordinary entry lines per listed path (so one 5000-entry directory cannot starve the others), 12000 text lines, 192 KiB per file, 2 MiB of text in all. These are separate from `G7BE_DIR_LINES` and the shared 24000-line cap, which the Data lines do not consume (the `end` line adds them to its `lines=`).
@@ -122,3 +122,47 @@ Read-only guarantee: the new code only calls `g7be_file_range()` (a `pread()` on
 ### 6.4 Export-only runs never touch the NVRAM
 
 When the export checkbox is on, the start behaves as an export-only run whatever the boot-mode choices say: the dialog's choice is forced to "NVRAM as it is" (no backup, no Recovery edit, no clear), the opt-in pre-seed marker is left alone, and a usb mode that edits the NVRAM (E) is reduced to 0 for that run. `G7CloneBootTest` checks each boot-mode value (normal starts once with the export flag; Recovery and auto are refused before anything runs) and each dialog choice. The runner leaves before it creates a machine, so its own NVRAM pre-seed code is not reached either.
+
+## 7. Lossless Data-volume text extraction and its reassembly [구현][호스트시험]
+
+Why: a real run cut every extracted line to 400 characters and replaced non-printable bytes by `.`. Three macOS crash reports (`WindowServer-*.ips`, 40-45 KB, JSON whose `"threads"` array is ONE very long line) therefore lost their call-stack frames, and what was left could not be checked. The text lines are now lossless and every file carries an integrity line. Same export, same checkbox, same read-only descriptors (`pread()` only); no new option.
+
+### 7.1 Text lines
+
+For files read as text (highlighted names and `/private/var/log/*.log`), every source line (also an empty one) becomes one or more output lines:
+
+- one part (source line <= 360 bytes): `g7-bootenv: data-diag-text file=<short> n=<line> :: <escaped line>` (head lines `n=<line>`, tail lines `n=t<line>`; same layout as before);
+- longer: `g7-bootenv: data-diag-text file=<short> n=<line> part=<i>/<N> :: <escaped chunk>`, each chunk at most 360 RAW bytes (`N = ceil(bytes/360)`), all parts of a source line are written together and a line is written whole or not at all.
+- `<short>` is the quoted basename (`"` and `\` escaped, other bytes outside 0x20..0x7e as `\xNN`).
+
+Escape (reversible, byte level): `\` for byte 0x5C; `\xHH` (lowercase hex) for every byte below 0x20 (TAB and CR included) and from 0x7F up; every other byte stands for itself. The `\n` of the source is the line structure itself (a line never contains it). One more byte is escaped so that no content line can ever be taken for a log line of the exporter: the `:` that follows the text `g7-bootenv` is written `\x3a` (also when the text is split across two parts). Content always follows the ` :: ` marker, so a text line can neither start a `g7-bootenv:` line nor contain `g7-bootenv: `. An escaped chunk is at most 4 x 360 = 1440 characters.
+
+Behaviour change against the earlier format: a line of printable ASCII up to 360 bytes is byte-identical to before; a TAB was a space and is now `\x09`; CR was dropped and is now `\x0d`; other non-printable or >= 0x7F bytes were `.` and are now `\xHH`; `g7-bootenv:` in a log line was written `g7-bootenv;` and is now `g7-bootenv\x3a`; empty lines were skipped and now are lines (`n=<k> :: ` with nothing after the marker); lines over 360 bytes were cut at 400 characters and are now split.
+
+Files larger than the per-file cap (192 KiB) still show head (96 KiB) + a marker line `n=- :: [<omitted> stored bytes not shown (head .. + tail .. of ..)]` + tail (96 KiB, from the first line start inside the tail, `n=t..`). The head's last line may end in the middle of a source line.
+
+### 7.2 Integrity line after each extracted file
+
+`g7-bootenv: data-diag-textsum file=<short> path=<quoted full path> size=<bytes of the file> bytes_emitted=<source bytes covered by the emitted parts, line breaks included> lines=<source lines emitted> complete=yes|no(head+tail)|no(head)|no(budget) sha256=<hex> parts_total=<output text lines of this file, markers excluded> final_newline=yes|no|n/a`
+
+- `sha256` is over ALL stored bytes of the file read from the volume (no decryption, no decompression), also when only head+tail are shown. A complete file is hashed from the bytes already read; a larger one is read once more piece by piece (64 KiB buffer). Those reads count in `bytes_read` and in the shared 512 MiB read budget; the summary line prints `full_hash_bytes=`. Bounds: a file over 32 MiB, or more than 128 MiB of such hashing in one run, prints `sha256=skipped(file-larger-than-33554432)` / `skipped(hash-budget-134217728)`; a read failure prints `sha256=unavailable(read-failed)`. The reassembly tool then reports UNVERIFIED instead of PASS.
+- `complete=yes`: the whole file was shown, `bytes_emitted == size`, and `final_newline` says whether the last line ended with LF (so the file is `join(lines, LF)` plus a final LF when `yes`). `no(head+tail)`: file over 192 KiB. `no(head)`: same, the tail could not be read. `no(budget)`: the 2 MiB text-byte budget or the 12000 text-line budget stopped the file (whole source lines only; a later file can have `lines=0 bytes_emitted=0`). `final_newline=n/a` whenever `complete` is not `yes`.
+- The text-line budget (12000 lines, 192 KiB per file, 2 MiB in all) is unchanged; every output part counts as a line. A pathological single 10 MB line is bounded by the same caps (96 KiB of head = 274 parts, nothing from the tail because it holds no line start). The textsum line itself is never dropped (counted in `text_lines`, listed in `textsum_files=` of the summary line).
+- No textsum for files that were not read as text: encrypted, decmpfs, `.asl`, binary, not selected, read failed, empty (size 0), or skipped for the text budget (`read=skipped(...)`).
+
+### 7.3 Reassembly and verification
+
+`python3 -I tools/g7-diag-reassemble.py <cboot log> <out dir>` (the out folder must be empty or new; nothing is overwritten). It reads the `data-diag-text` / `data-diag-textsum` lines of the log (other log text is ignored; a prefix before `g7-bootenv:` is tolerated), un-escapes, joins the parts of each line, joins lines with LF, and writes each complete file under a safe name derived from the short name (a name with a path separator, empty or dot name is replaced by `rejected-name-N` with a note; a repeated name gets `.2`, `.3`). Per file it prints:
+
+- `PASS`: size, line count, part count, byte count and sha256 all equal the textsum;
+- `FAIL`: anything disagrees, a part or line is missing, a part appears twice, an escape is invalid, or the log ends before the textsum;
+- `UNVERIFIED`: complete, but the sha256 was not computed on the device;
+- `INCOMPLETE`: `complete=no(...)`: the recovered head/tail is written as `<name>.partial-head` / `<name>.partial-tail`, the tool says it cannot be verified as the whole file and prints the sha256 of the whole file for comparison with a copy.
+
+For `*.ips` files (complete, or the recovered head) it prints the faulting thread's frames when the JSON parses: line 1 is the small JSON header, the rest is one JSON object; the thread with `"triggered": true` (else `faultingThread`, else the first) with, per frame, index, image name (`usedImages[imageIndex]`), `imageOffset`, `symbol+symbolLocation`; missing keys are tolerated. A report that was only partly shown does not parse and the tool says so. Exit code 0 = no FAIL, 1 = a FAIL, 2 = usage / nothing found. The tool only reads the log as bytes and with regular expressions: nothing from it is executed, imported or used as a path.
+
+### 7.4 Verification status and limits
+
+- [호스트시험] `tools/g7-bootenv-test.sh <empty scratch dir>`: the C exporter on synthetic Data-volume fixtures (40 KB single-line JSON-like file with bytes > 0x7F, backslash, CR and TAB; lines of exactly 359/360/361/720/721/1080 bytes and an empty line; a 300 KiB file (head+tail); a 10 MB single line; no trailing newline; empty lines; text that imitates `g7-bootenv:` and a textsum; the 2 MiB and 12000-line budgets). The exported log is reassembled by the Python tool and compared byte for byte with the fixture files, and the sha256 of every textsum is compared with `hashlib` / the one-shot C hash. The Python tool has its own unit test (`tests/test_g7_diag_reassemble.py`, synthetic log text, damaged logs).
+- [기기] not run on a device. Unknown until a run: whether the real `.ips` files are readable here (a `crypto=nonzero` file is still only hashed over its first 64 KiB, never shown), and whether the `.ips` text matches the layout assumed by the frame printer (written from memory of the format).
+- Not covered: files over 192 KiB are only partly shown (head+tail); decmpfs-compressed files are not decoded; the hash is over stored bytes, which equals the file content only for uncompressed, unencrypted files.

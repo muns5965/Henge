@@ -1298,7 +1298,7 @@ public class G7ExecActivity extends Activity {
         });
         { int at = box.indexOfChild(cdcState); box.addView(diagSavedTv, at + 1); box.addView(diagResetBtn, at + 2); }   // same place as before (right after the capture state line); declared above because the views must exist first
         cdc.setOnCheckedChangeListener((b, c) -> cdcShow.run()); gx.setOnCheckedChangeListener((b, c) -> { gxShow.run(); cdcShow.run(); }); gd.setOnCheckedChangeListener((b, c) -> cdcShow.run()); cdcShow.run();
-        regroupBootDialog(box, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd,
+        regroupBootDialog(box, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd, cpc, gd,
                 new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic, gnc},
                 new CheckBox[]{rbc, wvc, gac, rca, rcb, dtc, mlc, cpc, suc, dmc, gd, cdc, fdc, nac, ndc, gwc, vcc, vkc, vmc, nrc, ldc, f9c},
                 new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
@@ -1468,7 +1468,7 @@ public class G7ExecActivity extends Activity {
      */
     private void regroupBootDialog(final LinearLayout box, final android.widget.Spinner cloneSp, final android.widget.Spinner usbSp, final android.widget.Spinner bmSp, final android.widget.Spinner limSp,
                                    final android.widget.Spinner jitSp, final android.widget.Spinner tub, final android.widget.Spinner vblSp, final android.widget.Spinner jpkSp,
-                                   final android.widget.RadioGroup gw, final CheckBox gx, final CheckBox dd,
+                                   final android.widget.RadioGroup gw, final CheckBox gx, final CheckBox dd, final CheckBox cpcRef, final CheckBox gdRef,
                                    CheckBox[] screen, CheckBox[] gpu, CheckBox[] perf, CheckBox[] log, CheckBox[] export, CheckBox[] devBoxes) {
         final CheckBox gncRef = screen[screen.length - 1];   // gnc (guest internet), the last entry of the always-visible screen group
         final G7BootDialogUi.Group gScreen = new G7BootDialogUi.Group(this, "화면·입력", true, false);
@@ -1520,7 +1520,7 @@ public class G7ExecActivity extends Activity {
         final int pd = (int) (8 * getResources().getDisplayMetrics().density); sumApplied.setPadding(pd, pd, pd, pd);
         final CheckBox dev = shortBox("개발자 고급 모드");
         boolean devInit = false;
-        for (CheckBox c : all) if (c.isChecked() && c != dd && c != gpu[4] && gm.get(c).advanced) devInit = true;   // gpu[4] = cpc, a default-ON option, must not open the advanced mode by itself
+        for (CheckBox c : all) if (c.isChecked() && c != dd && c != cpcRef && gm.get(c).advanced) devInit = true;   // cpcRef = cpc, a default-ON option, must not open the advanced mode by itself
         dev.setChecked(devInit);
         final Runnable refresh = () -> {
             boolean d = dev.isChecked();
@@ -1528,17 +1528,17 @@ public class G7ExecActivity extends Activity {
             for (G7BootDialogUi.Group g : new G7BootDialogUi.Group[]{gGpu, gPerf, gLog}) { if (!d) g.body.setVisibility(View.GONE); else g.refreshHeader(); }
             gScreen.refreshHeader(); gExp.refreshHeader(); gDev.refreshHeader();
             int n = gx.isChecked() ? 1 : 0, hidden = 0; StringBuilder names = new StringBuilder(gx.isChecked() ? "GPU 실제 실행" : "");
-            for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced && c != gpu[4]) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
+            for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced && c != cpcRef) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
             G7BootDialogUi.paint(gx);
             sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
             sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + (optRamSp != null ? optRamSp.getSelectedItem() : G7CloneBoot.RAM_MB + " MiB") + " · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
-                    + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · Compute " + (gpu[4].isChecked() && gx.isChecked() ? "켜짐" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
+                    + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · Compute " + (cpcRef.isChecked() && gx.isChecked() ? "켜짐" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
                     + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
         };
         final Runnable reset = () -> {
             for (CheckBox c : all) c.setChecked(false);
             screen[4].setChecked(true);   // utc: the USB tablet default is ON
-            gpu[4].setChecked(true);      // cpc: Compute is a default-ON GPU feature (gpu[4]; keep the array order in sync)
+            cpcRef.setChecked(true);      // cpc: Compute is a default-ON GPU feature (a real reference, not an array index)
             dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); if (optRamSp != null) optRamSp.setSelection(0); gw.check(3001);
             tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
             if (optCpuSp != null) optCpuSp.setSelection(0); if (optLogSp != null) optLogSp.setSelection(0); if (optWbdSp != null) optWbdSp.setSelection(0); if (optDvSp != null) optDvSp.setSelection(0); if (optLnSp != null) optLnSp.setSelection(0); if (optWaSp != null) optWaSp.setSelection(0);
@@ -1547,7 +1547,7 @@ public class G7ExecActivity extends Activity {
         final Runnable presetReset = () -> { boolean net = gncRef.isChecked(); reset.run(); gncRef.setChecked(net); };
         final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.VERTICAL);
         final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
-        final CheckBox[] gpuDiag = {gpu[7], log[0]};                          // gd, shc
+        final CheckBox[] gpuDiag = {gdRef, log[0]};                          // gd, shc
         presets.addView(G7BootDialogUi.presetCard(this, presets, "일반 실행용", "기본값으로 되돌림(게스트 인터넷 선택은 유지): GPU 실행·Compute·USB 태블릿·그리기별 진단 켜짐, 실행 15분", v -> { presetReset.run(); refresh.run(); }));
         presets.addView(G7BootDialogUi.presetCard(this, presets, "경량(진단 끔)", "일반 실행용과 같고 그리기별 진단만 꺼짐", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
         presets.addView(G7BootDialogUi.presetCard(this, presets, "화면·입력 시험용", "일반 실행용 + 화면·입력 항목 켜짐, USB 모드 포트 탐침, 실행 5분", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
@@ -1555,7 +1555,7 @@ public class G7ExecActivity extends Activity {
         // former label "macOS 설치용" (renamed on the card: it only sets option values, it never installs or restores anything; the values below are unchanged)
         presets.addView(G7BootDialogUi.presetCard(this, presets, "장시간 실행(제한 없음·게스트 인터넷 켜짐)", "설치·복원을 시작하지 않음. USB 태블릿·Compute·게스트 인터넷·GPU 실행 켜짐, 그리기별 진단 꺼짐, 실행 시간 제한 없음. 드라이버·JIT·RAM·복제본·USB 모드는 그대로", v -> {
             for (CheckBox c : all) c.setChecked(false);
-            screen[4].setChecked(true); gpu[4].setChecked(true); gncRef.setChecked(true);   // utc (USB tablet), cpc (Compute), gnc (guest internet)
+            screen[4].setChecked(true); cpcRef.setChecked(true); gncRef.setChecked(true);   // utc (USB tablet), cpc (Compute), gnc (guest internet)
             dd.setChecked(false); gx.setChecked(true);
             limSp.setSelection(indexOfSeconds(0));   // 0 = no limit
             if (optCpuSp != null) optCpuSp.setSelection(0);   // 2 vCPU

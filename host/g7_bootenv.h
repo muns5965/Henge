@@ -87,6 +87,37 @@ static void g7be_q(char *d, size_t cap, const uint8_t *s, size_t n) {
 }
 static void g7be_hex(char *d, const uint8_t *s, size_t n) { for (size_t i = 0; i < n; i++) sprintf(d + 2 * i, "%02x", s[i]); d[2 * n] = 0; }
 static void g7be_sha_hex(const uint8_t *p, size_t n, char out[65]) { uint8_t h[32]; hv_cd_sha256(p, n, h); g7be_hex(out, h, 32); }
+/* incremental SHA-256 (hv_cd_sha256 is one-shot over a contiguous buffer): used to hash a whole file of the volume piece by piece without holding it in memory */
+typedef struct { uint32_t h[8]; uint8_t b[64]; size_t nb; uint64_t len; } G7BeSha;
+static const uint32_t g7be_sha_k[64] = {
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2 };
+static void g7be_sha_init(G7BeSha *s) { static const uint32_t iv[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}; memcpy(s->h, iv, sizeof iv); s->nb = 0; s->len = 0; }
+static void g7be_sha_block(G7BeSha *s, const uint8_t *p) {
+    uint32_t w[64], a, bb, c, d, e, f, g, hh; size_t i;
+    for (i = 0; i < 16; i++) w[i] = (uint32_t)p[4*i] << 24 | (uint32_t)p[4*i+1] << 16 | (uint32_t)p[4*i+2] << 8 | p[4*i+3];
+    for (i = 16; i < 64; i++) { uint32_t s0 = hv_cd_ror(w[i-15],7) ^ hv_cd_ror(w[i-15],18) ^ (w[i-15] >> 3), s1 = hv_cd_ror(w[i-2],17) ^ hv_cd_ror(w[i-2],19) ^ (w[i-2] >> 10); w[i] = w[i-16] + s0 + w[i-7] + s1; }
+    a = s->h[0]; bb = s->h[1]; c = s->h[2]; d = s->h[3]; e = s->h[4]; f = s->h[5]; g = s->h[6]; hh = s->h[7];
+    for (i = 0; i < 64; i++) {
+        uint32_t t1 = hh + (hv_cd_ror(e,6) ^ hv_cd_ror(e,11) ^ hv_cd_ror(e,25)) + ((e & f) ^ (~e & g)) + g7be_sha_k[i] + w[i];
+        uint32_t t2 = (hv_cd_ror(a,2) ^ hv_cd_ror(a,13) ^ hv_cd_ror(a,22)) + ((a & bb) ^ (a & c) ^ (bb & c));
+        hh = g; g = f; f = e; e = d + t1; d = c; c = bb; bb = a; a = t1 + t2;
+    }
+    s->h[0] += a; s->h[1] += bb; s->h[2] += c; s->h[3] += d; s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += hh;
+}
+static void g7be_sha_add(G7BeSha *s, const uint8_t *p, size_t n) {
+    s->len += n;
+    while (n) { size_t t = 64 - s->nb < n ? 64 - s->nb : n; memcpy(s->b + s->nb, p, t); s->nb += t; p += t; n -= t; if (s->nb == 64) { g7be_sha_block(s, s->b); s->nb = 0; } }
+}
+static void g7be_sha_done(G7BeSha *s, char out[65]) {
+    uint64_t bits = s->len * 8; uint8_t pad[72]; size_t pl = (s->nb < 56 ? 56 : 120) - s->nb; memset(pad, 0, sizeof pad); pad[0] = 0x80;
+    for (int i = 0; i < 8; i++) pad[pl + (size_t)i] = (uint8_t)(bits >> (56 - 8 * i));
+    g7be_sha_add(s, pad, pl + 8);
+    uint8_t d[32]; for (int i = 0; i < 8; i++) { d[4*i] = (uint8_t)(s->h[i] >> 24); d[4*i+1] = (uint8_t)(s->h[i] >> 16); d[4*i+2] = (uint8_t)(s->h[i] >> 8); d[4*i+3] = (uint8_t)s->h[i]; }
+    g7be_hex(out, d, 32);
+}
 static void g7be_uuid(const uint8_t u[16], char o[37]) {   /* APFS: the bytes in order */
     snprintf(o, 37, "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X", u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
 }
@@ -771,7 +802,9 @@ static void g7be_preboot_scan(G7BeCtx *c, const G7BeFs *f, const char *tag, unsi
 #define G7BE_DATA_FILE_TEXT (192u << 10)
 #define G7BE_DATA_HALF (96u << 10)
 #define G7BE_DATA_TEXT_TOTAL (2u << 20)
-#define G7BE_DATA_LINE_LEN 400u
+#define G7BE_DATA_CHUNK 360u   /* raw bytes of one source line per text output line; the escaped chunk may be up to 4x as long */
+#define G7BE_DATA_FULL_HASH_MAX (32u << 20)    /* a file is hashed completely (all stored bytes) up to this size ... */
+#define G7BE_DATA_FULL_HASH_TOTAL (128u << 20) /* ... and up to this much in all, so the 512 MiB read budget is not eaten by hashing */
 #define G7BE_DATA_HASH_BYTES (64u << 10)
 #define G7BE_DATA_HASH_FILES 300u
 #define G7BE_DATA_ENTRIES 40000u
@@ -779,16 +812,16 @@ static void g7be_preboot_scan(G7BeCtx *c, const G7BeFs *f, const char *tag, unsi
 typedef struct { char *path; uint64_t id; uint8_t dtype; int rank; int plain_log; size_t ord; unsigned top; } G7BeDe;
 typedef struct {
     G7BeCtx *c; const G7BeNx *nx; const G7BeFs *f; const char *tag; unsigned vol;
-    unsigned lines, text_lines, files_seen, enc, plain, dropped, hash_done, entries_dropped, cur_top, per_top[16], path_cap_hits; int cap_hit, text_cap_hit, text_budget_hit;
-    uint64_t bytes_read, text_bytes; G7BeDe *e; size_t ne, ce;
+    unsigned lines, text_lines, textsums, files_seen, enc, plain, dropped, hash_done, entries_dropped, cur_top, per_top[16], path_cap_hits; int cap_hit, text_cap_hit, text_budget_hit;
+    uint64_t bytes_read, text_bytes, full_hash_bytes; G7BeDe *e; size_t ne, ce;
 } G7BeData;
 static const char *const g7be_hl_names[] = {"windowserver", "setup assistant", "setupassistant", "loginwindow", "watchdog", "jetsamevent", "panic", "kernel", ".ips", ".crash", ".diag", ".spin", ".hang", ".stackshot", NULL};
 static int g7be_hl_rank(const char *n, size_t nl) { for (int i = 0; g7be_hl_names[i]; i++) if (g7be_ci_has(n, nl, g7be_hl_names[i])) return i; return -1; }
 static void g7be_dd_line(G7BeData *D, int kind, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-static void g7be_dd_line(G7BeData *D, int kind, const char *fmt, ...) {   /* kind 0 = normal, 1 = priority (own reserve), 2 = text, 3 = always (begin/end/summary) */
+static void g7be_dd_line(G7BeData *D, int kind, const char *fmt, ...) {   /* kind 0 = normal, 1 = priority (own reserve), 2 = text, 3 = always (begin/end/summary), 4 = per-file text summary (never dropped, counted as a text line) */
     if (kind == 0 && D->lines >= G7BE_DATA_LINES) { D->cap_hit = 1; D->dropped++; return; }
     if (kind == 1 && D->lines >= G7BE_DATA_LINES + G7BE_DATA_PRIO_RESERVE) { D->cap_hit = 1; D->dropped++; return; }
-    if (kind == 2) { if (D->text_lines >= G7BE_DATA_TEXT_LINES) { D->text_cap_hit = 1; return; } D->text_lines++; } else D->lines++;
+    if (kind == 2) { if (D->text_lines >= G7BE_DATA_TEXT_LINES) { D->text_cap_hit = 1; return; } D->text_lines++; } else if (kind == 4) { D->text_lines++; D->textsums++; } else D->lines++;
     D->c->data_lines++;
     fputs("g7-bootenv: ", D->c->out);
     va_list ap; va_start(ap, fmt); vfprintf(D->c->out, fmt, ap); va_end(ap);
@@ -828,20 +861,36 @@ static void g7be_dd_count(const G7BeFs *f, uint64_t dir, unsigned depth, G7BeDdC
                if (g7be_name_has_suffix(f->names + d->noff, d->nlen, ".tracev3")) { k->tfiles++; k->tbytes += sz; } }
     }
 }
-static void g7be_dd_sanitize(const uint8_t *s, size_t n, char *o) {   /* printable ASCII only, '.' for the rest, tab = space, at most G7BE_DATA_LINE_LEN characters; the line prefix can never be forged */
+/* LOSSLESS text escape of ln[off, off+len): '\' -> \\, every byte < 0x20 or >= 0x7F -> \xHH (lowercase; CR and TAB included, the line break itself is implied by the line structure), and the ':' that would complete the text
+   "g7-bootenv:" -> \x3a, so no content line can ever contain the line prefix (and the content only ever follows the " :: " marker). o needs 4*len+1 bytes. Reversible by tools/g7-diag-reassemble.py. */
+static void g7be_dd_esc(const uint8_t *ln, size_t off, size_t len, char *o) {
     size_t k = 0;
-    for (size_t i = 0; i < n && k < G7BE_DATA_LINE_LEN; i++) { uint8_t ch = s[i]; if (ch == '\r') continue; o[k++] = ch == '\t' ? ' ' : (ch >= 0x20 && ch < 0x7F) ? (char)ch : '.'; }
+    for (size_t i = off; i < off + len; i++) {
+        uint8_t ch = ln[i];
+        if (ch == '\\') { o[k++] = '\\'; o[k++] = '\\'; }
+        else if (ch < 0x20 || ch >= 0x7F || (ch == ':' && i >= 10 && !memcmp(ln + i - 10, "g7-bootenv", 10))) { snprintf(o + k, 5, "\\x%02x", ch); k += 4; }
+        else o[k++] = (char)ch;
+    }
     o[k] = 0;
-    for (char *p = o; (p = strstr(p, "g7-bootenv:")); p += 11) p[10] = ';';
 }
-static void g7be_dd_text(G7BeData *D, const char *shortq, const uint8_t *b, size_t n, size_t first_line_no, const char *tagn) {
-    size_t ls = 0, ln = first_line_no; char t[G7BE_DATA_LINE_LEN + 4];
-    for (size_t i = 0; i <= n; i++) {
+typedef struct { size_t lines, parts, bytes; int stop, final_nl; } G7BeTx;   /* per file: source lines and output parts emitted, source bytes covered (line + its '\n'), budget stop, did the last line end in '\n' */
+/* every source line (also an empty one) becomes one output line, or N lines "part=i/N" when longer than G7BE_DATA_CHUNK; a line is emitted whole or not at all (the text-line budget stops the section, tx->stop) */
+static void g7be_dd_text(G7BeData *D, const char *shortq, const uint8_t *b, size_t n, const char *tagn, G7BeTx *tx) {
+    size_t ls = 0, ln = 1; char t[4 * G7BE_DATA_CHUNK + 1]; const char *tg = tagn ? tagn : "";
+    if (n) tx->final_nl = b[n - 1] == '\n';
+    for (size_t i = 0; i <= n && !tx->stop; i++) {
         if (i == n || b[i] == '\n') {
-            size_t l = i - ls;
-            if (i == n && l == 0) break;
-            if (l) { g7be_dd_sanitize(b + ls, l, t); if (t[0]) { if (tagn) g7be_dd_line(D, 2, "data-diag-text file=%s n=%s%zu :: %s", shortq, tagn, ln, t); else g7be_dd_line(D, 2, "data-diag-text file=%s n=%zu :: %s", shortq, ln, t); } }
-            ln++; ls = i + 1;
+            size_t l = i - ls; int term = i < n;
+            if (!term && l == 0) break;
+            unsigned np = l ? (unsigned)((l + G7BE_DATA_CHUNK - 1) / G7BE_DATA_CHUNK) : 1u;
+            if (D->text_lines + np > G7BE_DATA_TEXT_LINES) { D->text_cap_hit = 1; tx->stop = 1; break; }
+            for (unsigned p = 0; p < np; p++) {
+                size_t off = (size_t)p * G7BE_DATA_CHUNK, pl = l - off < G7BE_DATA_CHUNK ? l - off : G7BE_DATA_CHUNK;
+                g7be_dd_esc(b + ls, off, pl, t);
+                if (np == 1) g7be_dd_line(D, 2, "data-diag-text file=%s n=%s%zu :: %s", shortq, tg, ln, t);
+                else g7be_dd_line(D, 2, "data-diag-text file=%s n=%s%zu part=%u/%u :: %s", shortq, tg, ln, p + 1, np, t);
+            }
+            tx->lines++; tx->parts += np; tx->bytes += l + (term ? 1u : 0u); ln++; ls = i + 1;
         }
     }
 }
@@ -849,6 +898,17 @@ static void g7be_dd_text(G7BeData *D, const char *shortq, const uint8_t *b, size
 static int g7be_dd_range(G7BeData *D, uint64_t id, uint64_t off, size_t len, uint8_t *buf) {
     size_t cov = 0; if (g7be_file_range(D->c, D->nx, D->f, id, off, len, buf, &cov) || cov < len) return -1;
     D->bytes_read += len; return 0;
+}
+/* SHA-256 over ALL stored bytes of the file (not only what is shown), read piece by piece (64 KiB buffer); every byte read is counted in bytes_read and in the shared I/O budget (g7be_rd). Bounded: files over
+   G7BE_DATA_FULL_HASH_MAX, or beyond the G7BE_DATA_FULL_HASH_TOTAL of this run, are not hashed and the text says so. */
+static void g7be_dd_fullsha(G7BeData *D, uint64_t id, uint64_t size, char *out, size_t cap) {
+    if (size > G7BE_DATA_FULL_HASH_MAX) { snprintf(out, cap, "skipped(file-larger-than-%u)", G7BE_DATA_FULL_HASH_MAX); return; }
+    if (D->full_hash_bytes + size > G7BE_DATA_FULL_HASH_TOTAL) { snprintf(out, cap, "skipped(hash-budget-%u)", G7BE_DATA_FULL_HASH_TOTAL); return; }
+    uint8_t *pb = malloc(64u << 10); if (!pb) { snprintf(out, cap, "unavailable(no-memory)"); return; }
+    G7BeSha sh; g7be_sha_init(&sh); D->full_hash_bytes += size; int bad = 0;
+    for (uint64_t o = 0; o < size && !bad; ) { size_t t = size - o < (64u << 10) ? (size_t)(size - o) : (64u << 10); if (g7be_dd_range(D, id, o, t, pb)) bad = 1; else { g7be_sha_add(&sh, pb, t); o += t; } }
+    free(pb);
+    if (bad) snprintf(out, cap, "unavailable(read-failed)"); else g7be_sha_done(&sh, out);
 }
 static void g7be_dd_emit(G7BeData *D, const G7BeDe *e, int prio) {
     const G7BeFs *f = D->f; const G7BeIno *in = g7be_ino(f, e->id);
@@ -858,7 +918,7 @@ static void g7be_dd_emit(G7BeData *D, const G7BeDe *e, int prio) {
     if (!in) { g7be_dd_line(D, prio ? 1 : 0, "data-diag-file path=%s kind=%c size=0 uncompressed=0 mtime_ns=0 ctime_ns=0 mode=0 crypto=n/a decmpfs=0 read=skipped(no-inode)", pq, kind); return; }
     size_t ne = 0; int cr = 0; const char *crs = "n/a";
     if (kind == 'f') { cr = g7be_ext_crypto(f, e->id, &ne); if (ne) crs = cr ? "nonzero" : "zero"; else if (in->xa_decmpfs && in->rsrc_oid) { cr = g7be_ext_crypto(f, in->rsrc_oid, &ne); if (ne) crs = cr ? "nonzero" : "zero"; } }
-    int selected = e->rank >= 0 || e->plain_log; char rd[96] = ""; uint8_t *buf = NULL; size_t bn_ = 0, tail_n = 0; uint8_t *tail = NULL; uint64_t omitted = 0; char hx[96] = "";
+    int selected = e->rank >= 0 || e->plain_log; char rd[96] = ""; int budget_cut = 0; uint8_t *buf = NULL; size_t bn_ = 0, tail_n = 0; uint8_t *tail = NULL; uint64_t omitted = 0; char hx[96] = "";
     if (kind != 'f') snprintf(rd, sizeof rd, "skipped(%s)", kind == 'd' ? "directory" : kind == 'l' ? "symlink" : "special");
     else {
         D->files_seen++;
@@ -876,7 +936,7 @@ static void g7be_dd_emit(G7BeData *D, const G7BeDe *e, int prio) {
                 uint64_t want = in->size <= G7BE_DATA_FILE_TEXT ? in->size : G7BE_DATA_FILE_TEXT, rem = G7BE_DATA_TEXT_TOTAL - D->text_bytes;
                 if (rem < 16384) { D->text_budget_hit = 1; snprintf(rd, sizeof rd, "skipped(text-budget)"); }
                 else {
-                    int cut = 0; if (want > rem) { want = rem; cut = 1; D->text_budget_hit = 1; }
+                    int cut = 0; if (want > rem) { want = rem; cut = 1; budget_cut = 1; D->text_budget_hit = 1; }
                     size_t head = (size_t)(in->size <= G7BE_DATA_FILE_TEXT || cut ? want : G7BE_DATA_HALF);
                     if (head > in->size) head = (size_t)in->size;
                     buf = malloc(head ? head : 1); bn_ = head;
@@ -900,9 +960,15 @@ static void g7be_dd_emit(G7BeData *D, const G7BeDe *e, int prio) {
     g7be_dd_line(D, prio ? 1 : 0, "data-diag-file path=%s kind=%c size=%llu uncompressed=%llu mtime_ns=%llu ctime_ns=%llu mode=0%o crypto=%s decmpfs=%u read=%s pclass=%u%s", pq, kind, (unsigned long long)in->size, (unsigned long long)in->uncompressed,
                 (unsigned long long)in->mtime, (unsigned long long)in->ctime, (unsigned)in->mode & 07777u, crs, in->xa_decmpfs ? (unsigned)in->cmp_type : 0u, rd, in->pclass, hx);
     if (buf) {
-        g7be_dd_text(D, sq, buf, bn_, 1, NULL);
+        G7BeTx tx; memset(&tx, 0, sizeof tx); tx.final_nl = 1;
+        g7be_dd_text(D, sq, buf, bn_, NULL, &tx);
         if (omitted) g7be_dd_line(D, 2, "data-diag-text file=%s n=- :: [%llu stored bytes not shown (head %zu + tail %zu of %llu)]", sq, (unsigned long long)omitted, bn_, tail_n, (unsigned long long)in->size);
-        if (tail) { size_t s0 = 0; while (s0 < tail_n && tail[s0] != '\n') s0++; if (s0 < tail_n) s0++; g7be_dd_text(D, sq, tail + s0, tail_n - s0, 1, "t"); }
+        if (tail && !tx.stop) { size_t s0 = 0; while (s0 < tail_n && tail[s0] != '\n') s0++; if (s0 < tail_n) s0++; g7be_dd_text(D, sq, tail + s0, tail_n - s0, "t", &tx); }
+        char fsha[96];
+        if (!omitted) g7be_sha_hex(buf, bn_, fsha); else g7be_dd_fullsha(D, e->id, in->size, fsha, sizeof fsha);
+        const char *cs = (tx.stop || budget_cut) ? "no(budget)" : !omitted ? "yes" : tail_n ? "no(head+tail)" : "no(head)";
+        g7be_dd_line(D, 4, "data-diag-textsum file=%s path=%s size=%llu bytes_emitted=%zu lines=%zu complete=%s sha256=%s parts_total=%zu final_newline=%s", sq, pq, (unsigned long long)in->size, tx.bytes, tx.lines, cs, fsha, tx.parts,
+                     !strcmp(cs, "yes") ? (tx.final_nl ? "yes" : "no") : "n/a");
     }
     free(buf); free(tail);
 }
@@ -941,7 +1007,7 @@ static void g7be_data_diag(G7BeCtx *c, const G7BeNx *nx, const G7BeFs *f, const 
         for (size_t i = 0; i < n; i++) if (D.e[i].rank < 0) { unsigned t = D.e[i].top & 15u; if (D.per_top[t] >= G7BE_DATA_PER_PATH) { D.path_cap_hits++; D.cap_hit = 1; D.dropped++; continue; } D.per_top[t]++; g7be_dd_emit(&D, &D.e[i], 0); }
         free(sorted);
     }
-    g7be_dd_line(&D, 3, "data-diag-summary files_seen=%u encrypted=%u plain=%u text_lines=%u bytes_read=%llu", D.files_seen, D.enc, D.plain, D.text_lines, (unsigned long long)D.bytes_read);
+    g7be_dd_line(&D, 3, "data-diag-summary files_seen=%u encrypted=%u plain=%u text_lines=%u bytes_read=%llu textsum_files=%u full_hash_bytes=%llu", D.files_seen, D.enc, D.plain, D.text_lines, (unsigned long long)D.bytes_read, D.textsums, (unsigned long long)D.full_hash_bytes);
     g7be_dd_line(&D, 3, "data-diag-end lines=%u cap_hit=%s dropped_lines=%u per_path_cap=%u per_path_cap_hits=%u entries_collected=%zu entries_dropped=%u line_budget=%u priority_reserve=%u text_lines=%u text_cap_hit=%s text_bytes=%llu text_budget=%u text_budget_hit=%s per_file_text_cap=%u",
                  D.lines + 1, D.cap_hit ? "yes" : "no", D.dropped, G7BE_DATA_PER_PATH, D.path_cap_hits, D.ne, D.entries_dropped, G7BE_DATA_LINES, G7BE_DATA_PRIO_RESERVE, D.text_lines, D.text_cap_hit ? "yes" : "no", (unsigned long long)D.text_bytes, G7BE_DATA_TEXT_TOTAL, D.text_budget_hit ? "yes" : "no", G7BE_DATA_FILE_TEXT);
     for (size_t i = 0; i < D.ne; i++) free(D.e[i].path);

@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #endif
 #include "../host/g7_bootenv.h"
+#include <dirent.h>
 
 static int g_fail;
 #define CHECK(c, ...) do { if (c) printf("PASS "); else { printf("FAIL "); g_fail++; } printf(__VA_ARGS__); printf("\n"); } while (0)
@@ -219,6 +220,20 @@ static void finish_fs(G7BeFs *f) { qsort(f->dr, f->ndr, sizeof *f->dr, g7be_cmp_
 static char *run_dd(G7BeFs *f, G7BeNx *nx, const char *outp, G7BeCtx *c) {
     memset(c, 0, sizeof *c); c->out = fopen(outp, "w"); g7be_data_diag(c, nx, f, "disk1", 3); fclose(c->out); return slurp(outp, NULL);
 }
+static char g_expdir[700];   /* the exact bytes of every plain log of the first Data-volume scenario, for the Python reassembly cross-check (tools/g7-bootenv-test.sh) and the sha256 checks below */
+static void logfile(G7BeFs *f, uint64_t id, const char *name, const void *data, size_t n) {
+    file_rec(f, 22, name, id, data, n, 0);
+    if (g_expdir[0]) { char p[900]; snprintf(p, sizeof p, "%s/%s", g_expdir, name); FILE *o = fopen(p, "wb"); if (o) { fwrite(data, 1, n, o); fclose(o); } }
+}
+/* the physical text line(s) of one source line: "file=<q> n=<n>" followed by " part=i/N" or directly " :: " */
+static const char *dd_line(const char *O, const char *file, const char *n, const char *part) {
+    static char key[300]; snprintf(key, sizeof key, "data-diag-text file=\"%s\" n=%s%s%s :: ", file, n, part ? " part=" : "", part ? part : ""); return strstr(O, key);
+}
+static size_t dd_chunk_len(const char *p) { const char *m = strstr(p, " :: "); const char *e = strchr(p, '\n'); return m && e ? (size_t)(e - (m + 4)) : (size_t)-1; }
+static int dd_textsum(const char *O, const char *file, char *out, size_t cap) {   /* copies the textsum line of <file> (without the prefix) */
+    char key[300]; snprintf(key, sizeof key, "data-diag-textsum file=\"%s\" ", file); const char *p = strstr(O, key); if (!p) return 0;
+    const char *e = strchr(p, '\n'); size_t l = (size_t)(e - p); if (l >= cap) l = cap - 1; memcpy(out, p, l); out[l] = 0; return 1;
+}
 static int linepos(const char *h, const char *needle) { const char *p = strstr(h, needle); return p ? (int)(p - h) : -1; }
 static void test_data_diag(const char *scratch) {
     char img[700], outp[700]; snprintf(img, sizeof img, "%s/data_dev.img", scratch); snprintf(outp, sizeof outp, "%s/data_out.txt", scratch);
@@ -232,8 +247,21 @@ static void test_data_diag(const char *scratch) {
     file_rec(&f, 32, "profile.plist", 112, "p", 1, 0);
     file_rec(&f, 23, ".AppleSetupDone", 40, "", 0, 0);
     /* /private/var/log */
-    { char big[700]; memset(big, 'A', 600); big[600] = '\n'; char sl[1200]; size_t n = (size_t)snprintf(sl, sizeof sl, "line one\nline two\x01\x02 weird \xC3\xA9\ng7-bootenv: forged line\n"); memcpy(sl + n, big, 601); n += 601; file_rec(&f, 22, "system.log", 50, sl, n, 0); }
-    { size_t cap = 300u * 1024u; char *bg = malloc(cap + 100); size_t n = 0; for (int i = 0; n + 80 <= cap; i++) n += (size_t)snprintf(bg + n, 80, "installline %06d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i); file_rec(&f, 22, "install.log", 51, bg, n, 0); free(bg); }
+    snprintf(g_expdir, sizeof g_expdir, "%s/dd_expected", scratch); mkdir(g_expdir, 0755);
+    { char big[700]; memset(big, 'A', 600); big[600] = '\n'; char sl[1200]; size_t n = (size_t)snprintf(sl, sizeof sl, "line one\nline two\x01\x02 weird \xC3\xA9\ng7-bootenv: forged line\n"); memcpy(sl + n, big, 601); n += 601; logfile(&f, 50, "system.log", sl, n); }
+    { size_t cap = 300u * 1024u; char *bg = malloc(cap + 100); size_t n = 0; for (int i = 0; n + 80 <= cap; i++) n += (size_t)snprintf(bg + n, 80, "installline %06d xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", i); logfile(&f, 51, "install.log", bg, n); free(bg); }
+    {   /* lossless text extraction fixtures (each is a plain .log under /private/var/log) */
+        size_t cap = 41000, n = 0; char *j = malloc(cap); n += (size_t)snprintf(j + n, cap - n, "{\"threads\":[{\"threadState\":{\"x\":\"back\\\\slash\"},\"frames\":[");
+        for (int i = 0; n + 140 < 40000; i++) { n += (size_t)snprintf(j + n, cap - n, "{\"imageOffset\":%d,\"symbol\":\"sym\\\\%d\xC3\xA9\xFF\",\"imageIndex\":%d},", i * 4, i, i % 7); if (i == 100) j[n++] = '\r'; if (i == 200) j[n++] = '\t'; }
+        n += (size_t)snprintf(j + n, cap - n, "]}]}\n"); logfile(&f, 70, "json40k.log", j, n); free(j);
+        char *b = malloc(4000); size_t m = 0; static const unsigned lens[] = {360, 361, 720, 721, 359, 1, 0, 1080};
+        for (unsigned li = 0; li < sizeof lens / sizeof *lens; li++) { for (unsigned k = 0; k < lens[li]; k++) b[m++] = (char)('a' + (k + li) % 26); b[m++] = '\n'; }
+        logfile(&f, 71, "bound.log", b, m); free(b);
+        logfile(&f, 72, "nonl.log", "alpha\nbeta", 10);
+        logfile(&f, 73, "empty.log", "a\n\n\nb\n\n", 7);
+        { char fk[900]; size_t k = 0; k += (size_t)snprintf(fk + k, sizeof fk - k, "g7-bootenv: fake\nxx g7-bootenv: data-diag-textsum file=\"x\" size=1\n\\x41 g7-bootenv\\\n"); memset(fk + k, 'a', 350); k += 350; k += (size_t)snprintf(fk + k, sizeof fk - k, "g7-bootenv: fake line\n"); logfile(&f, 74, "fake.log", fk, k); }
+        size_t hs = 10u << 20; char *h = malloc(hs); memset(h, 'Z', hs); logfile(&f, 75, "huge.log", h, hs); free(h);
+    }
     file_rec(&f, 22, "wifi.log", 52, "SECRET-WIFI-TEXT-ENCRYPTED\n", 27, 7);
     { char bin[300]; for (int i = 0; i < 300; i++) bin[i] = (char)(i * 7); file_rec(&f, 22, "system.asl", 53, bin, 300, 0); }
     dir_rec(&f, 22, "mac.log", 54, 8); inode_rec(&f, 54, 0100644, 0x40000, 5000, 0, 0); xattr_rec(&f, 54, "com.apple.decmpfs", NULL); f.ino[f.nino - 1].cmp_type = 8; { uint8_t k[40], v[60]; memset(v, 0, sizeof v); put64(k, ((uint64_t)4 << 60) | 54); put16(k + 8, 18); memcpy(k + 10, "com.apple.decmpfs", 18); put16(v, 2); put16(v + 2, 16); memcpy(v + 4, "fpmc", 4); v[8] = 8; put64(v + 12, 5000); g7be_fs_leaf(&f, k, 28, v, 20); }
@@ -260,8 +288,45 @@ static void test_data_diag(const char *scratch) {
     CHECK(strstr(O, "data-diag-count path=\"/private/var/db/uuidtext\" files=2 dirs=1 total_size=10") && !strstr(O, "uuid1"), "data-diag: uuidtext gives counts and total size only, no entries");
     CHECK(strstr(O, "data-diag-count path=\"/private/var/db/diagnostics\" files=3 dirs=1 total_size=39 tracev3_files=3 tracev3_size=39") && strstr(O, "data-diag-file path=\"/private/var/db/diagnostics/Persist/0000000000000001.tracev3\" kind=f size=13") && !strstr(O, "tracev3-bytes"), "data-diag: diagnostics lists tracev3 names/sizes and counts them; no content");
     CHECK(strstr(O, "data-diag-file path=\"/private/var/log/system.log\" kind=f size=") && strstr(O, " crypto=zero decmpfs=0 read=ok pclass=0"), "data-diag: file line format (kind, size, uncompressed, mtime_ns, ctime_ns, mode, crypto, decmpfs, read)");
-    CHECK(strstr(O, "g7-bootenv: data-diag-text file=\"system.log\" n=1 :: line one") && strstr(O, "n=2 :: line two..") && strstr(O, "n=3 :: g7-bootenv; forged line"), "data-diag: plain log text is shown line by line, non-printable bytes become '.'");
-    { const char *p = strstr(O, "file=\"system.log\" n=4 :: "); const char *e = p ? strchr(p, '\n') : NULL; size_t l = e ? (size_t)(e - strstr(p, ":: ") - 3) : 0; CHECK(p && l == 400, "data-diag: a 600-char line is cut to 400 characters (%zu)", l); }
+    CHECK(strstr(O, "g7-bootenv: data-diag-text file=\"system.log\" n=1 :: line one\n") && strstr(O, "n=2 :: line two\\x01\\x02 weird \\xc3\\xa9\n") && strstr(O, "n=3 :: g7-bootenv\\x3a forged line\n"), "data-diag: plain log text is shown line by line; non-printable and >=0x7f bytes are \\xHH escaped (lossless), the 'g7-bootenv:' colon too");
+    { const char *p1 = dd_line(O, "system.log", "4", "1/2"), *p2 = dd_line(O, "system.log", "4", "2/2"); CHECK(p1 && p2 && dd_chunk_len(p1) == 360 && dd_chunk_len(p2) == 240 && !dd_line(O, "system.log", "4", NULL), "data-diag: a 600-byte line is split into parts 1/2 (360) and 2/2 (240), not cut (%zu, %zu)", p1 ? dd_chunk_len(p1) : 0, p2 ? dd_chunk_len(p2) : 0); }
+    {   /* every text line: only printable ASCII after the prefix, and no second "g7-bootenv: " inside (unforgeable) */
+        int badc = 0, forged = 0, nt = 0;
+        for (const char *p = O; *p;) { const char *e = strchr(p, '\n'); if (!e) e = p + strlen(p); if (!strncmp(p, "g7-bootenv: data-diag-text ", 27)) { nt++; for (const char *q = p; q < e; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q > 0x7e) badc++; }
+            for (const char *q = p + 12; q + 12 <= e; q++) { if (!strncmp(q, "g7-bootenv: ", 12)) forged++; }
+            p = *e ? e + 1 : e; }
+        CHECK(nt > 100 && badc == 0 && forged == 0, "data-diag: %d text lines hold only printable ASCII (%d bad bytes) and none contains the line prefix (%d)", nt, badc, forged); }
+    {   /* 40 KB single-line JSON-like file with bytes > 0x7f, a backslash, a CR and a TAB */
+        char ts[700]; int ok = dd_textsum(O, "json40k.log", ts, sizeof ts); size_t sz = 0; char *E = NULL; { char p[900]; snprintf(p, sizeof p, "%s/json40k.log", g_expdir); E = slurp(p, &sz); }
+        unsigned np = (unsigned)((sz - 1 + 359) / 360); char want[200]; snprintf(want, sizeof want, "size=%zu bytes_emitted=%zu lines=1 complete=yes ", sz, sz);
+        char wp[60]; snprintf(wp, sizeof wp, "parts_total=%u final_newline=yes", np);
+        CHECK(ok && strstr(ts, want) && strstr(ts, wp) && sz > 39000, "data-diag: the 40 KB single-line file is split into %u parts, complete=yes, bytes_emitted == size, final_newline=yes (%s)", np, ts);
+        CHECK(strstr(O, "\\xc3\\xa9\\xff") && strstr(O, "\\\\") && strstr(O, "\\x0d") && strstr(O, "\\x09"), "data-diag: bytes > 0x7f, backslash, CR and TAB are escaped losslessly");
+        { char lp[40]; snprintf(lp, sizeof lp, "%u/%u", np, np); CHECK(dd_line(O, "json40k.log", "1", lp) != NULL && !dd_line(O, "json40k.log", "1", NULL), "data-diag: the last part is %s", lp); }
+        free(E); }
+    {   /* part boundaries: 360 -> 1 line, 361 -> 2, 720 -> 2, 721 -> 3, 359 -> 1, 1 -> 1, 0 -> 1 empty, 1080 -> 3 */
+        const char *a = dd_line(O, "bound.log", "1", NULL), *b1 = dd_line(O, "bound.log", "2", "1/2"), *b2 = dd_line(O, "bound.log", "2", "2/2"), *c1 = dd_line(O, "bound.log", "3", "1/2"), *c2 = dd_line(O, "bound.log", "3", "2/2");
+        const char *d3 = dd_line(O, "bound.log", "4", "3/3"), *e0 = dd_line(O, "bound.log", "5", NULL), *f0 = dd_line(O, "bound.log", "6", NULL), *g0 = dd_line(O, "bound.log", "7", NULL), *h3 = dd_line(O, "bound.log", "8", "3/3");
+        CHECK(a && dd_chunk_len(a) == 360 && b1 && dd_chunk_len(b1) == 360 && b2 && dd_chunk_len(b2) == 1 && c1 && dd_chunk_len(c1) == 360 && c2 && dd_chunk_len(c2) == 360 && d3 && dd_chunk_len(d3) == 1 && e0 && dd_chunk_len(e0) == 359 && f0 && dd_chunk_len(f0) == 1 && g0 && dd_chunk_len(g0) == 0 && h3 && dd_chunk_len(h3) == 360,
+              "data-diag: lines of exactly 360/361/720/721/359/1/0/1080 bytes give 1/2/2/3/1/1/1/3 output lines with 360-byte chunks");
+        char ts[700]; CHECK(dd_textsum(O, "bound.log", ts, sizeof ts) && strstr(ts, " lines=8 complete=yes ") && strstr(ts, "parts_total=14 final_newline=yes"), "data-diag: bound.log textsum lines=8 parts_total=14 (%s)", ts); }
+    {   /* no trailing newline / empty lines / forged prefix */
+        char ts[700]; CHECK(dd_textsum(O, "nonl.log", ts, sizeof ts) && strstr(ts, "size=10 bytes_emitted=10 lines=2 complete=yes ") && strstr(ts, "final_newline=no") && strstr(O, "file=\"nonl.log\" n=2 :: beta\n"), "data-diag: a file without a trailing newline says final_newline=no and covers all 10 bytes (%s)", ts);
+        CHECK(dd_textsum(O, "empty.log", ts, sizeof ts) && strstr(ts, "size=7 bytes_emitted=7 lines=5 complete=yes ") && strstr(ts, "parts_total=5 final_newline=yes") && strstr(O, "file=\"empty.log\" n=2 :: \n") && strstr(O, "file=\"empty.log\" n=5 :: \n") && strstr(O, "file=\"empty.log\" n=4 :: b\n"), "data-diag: empty lines are lines (n=2, n=3, n=5 empty) (%s)", ts);
+        CHECK(strstr(O, "file=\"fake.log\" n=1 :: g7-bootenv\\x3a fake\n") && strstr(O, "file=\"fake.log\" n=2 :: xx g7-bootenv\\x3a data-diag-textsum file=\"x\" size=1\n") && strstr(O, "n=3 :: \\\\x41 g7-bootenv\\\\\n") && !strstr(O, "n=2 :: xx g7-bootenv: ") && !strstr(O, "g7-bootenv: data-diag-textsum file=\"x\""),
+              "data-diag: a log line that looks like a g7-bootenv line (also a textsum) is escaped and cannot be forged");
+        const char *c2 = dd_line(O, "fake.log", "4", "2/2"); CHECK(c2 && !strncmp(c2 + strlen("data-diag-text file=\"fake.log\" n=4 part=2/2 :: "), "\\x3a fake line", 14), "data-diag: the colon of 'g7-bootenv:' is escaped even when the text is split across two parts"); }
+    {   /* 10 MB single line: bounded, head+tail, hashed completely */
+        char ts[700]; int ok = dd_textsum(O, "huge.log", ts, sizeof ts); int hp = count(O, "data-diag-text file=\"huge.log\" n=1 part=");
+        CHECK(ok && strstr(ts, "size=10485760 ") && strstr(ts, "complete=no(head+tail)") && strstr(ts, "final_newline=n/a") && hp > 250 && hp < 300 && count(O, "file=\"huge.log\" n=t") == 0, "data-diag: a 10 MB single line is bounded to %d parts of the head (96 KiB), says complete=no(head+tail) (%s)", hp, ts); }
+    {   /* every textsum sha256/size equals sha256/size of the exact bytes of the fixture (hashed here with the one-shot function, over the WHOLE file, also when only head+tail are shown) */
+        DIR *dd = opendir(g_expdir); struct dirent *de; int nck = 0, nok = 0;
+        while (dd && (de = readdir(dd))) { if (de->d_name[0] == '.') continue; char p[1000]; snprintf(p, sizeof p, "%s/%.200s", g_expdir, de->d_name); size_t sz; char *E = slurp(p, &sz); char hx[65]; g7be_sha_hex((const uint8_t *)E, sz, hx);
+            char ts[700], want1[100], want2[100]; snprintf(want1, sizeof want1, " size=%zu ", sz); snprintf(want2, sizeof want2, " sha256=%s ", hx); nck++; if (dd_textsum(O, de->d_name, ts, sizeof ts) && strstr(ts, want1) && strstr(ts, want2)) nok++; else printf("  textsum mismatch for %s: %s\n", de->d_name, ts); free(E); }
+        if (dd) closedir(dd);
+        CHECK(nck >= 8 && nck == nok, "data-diag: the sha256 of every extracted file (%d, incl. the 300 KiB head+tail and the 10 MB file) equals the sha256 of its stored bytes", nck); }
+    { char ts[700]; CHECK(dd_textsum(O, "install.log", ts, sizeof ts) && strstr(ts, "complete=no(head+tail)") && strstr(ts, "final_newline=n/a"), "data-diag: the 300 KiB log says complete=no(head+tail) in its textsum (%s)", ts); }
+    { char ts[700]; CHECK(dd_textsum(O, "system.log", ts, sizeof ts) && strstr(ts, "complete=yes") && strstr(ts, "lines=4 ") && strstr(ts, "parts_total=5 ") && !dd_textsum(O, "wifi.log", ts, sizeof ts) && !dd_textsum(O, "system.asl", ts, sizeof ts) && !dd_textsum(O, "notes.txt", ts, sizeof ts), "data-diag: textsum for a read file; none for encrypted / binary / not-selected / skipped files"); }
     CHECK(strstr(O, "file=\"install.log\" n=1 :: installline 000000") && strstr(O, "file=\"install.log\" n=- :: [") && strstr(O, "file=\"install.log\" n=t") && !strstr(O, "installline 003000 "), "data-diag: a 300 KiB log shows head (96 KiB) + omission marker + tail (96 KiB), not the middle");
     { int hl = 0, tl = 0; for (const char *p = O; (p = strstr(p, "file=\"install.log\" n=")); p++) { if (p[21] == 't') tl++; else if (p[21] != '-') hl++; } CHECK(hl > 1500 && hl < 1700 && tl > 1400 && tl < 1700, "data-diag: install.log head/tail line counts are bounded by 96 KiB each (%d head, %d tail)", hl, tl); }
     CHECK(strstr(O, "data-diag-file path=\"/private/var/log/wifi.log\" kind=f size=27 uncompressed=0") && strstr(O, "crypto=nonzero decmpfs=0 read=skipped(encrypted) pclass=0 stored_sha256_64k=") && !strstr(O, "SECRET-WIFI") && !strstr(O, "ENCRYPTED-CRASH"), "data-diag: an encrypted file is not read as text: crypto=nonzero, read=skipped(encrypted), stored hash only");
@@ -291,7 +356,24 @@ static void test_data_diag(const char *scratch) {
         char outp2[700]; snprintf(outp2, sizeof outp2, "%s/data_out2.txt", scratch); char *Q = run_dd(&g, &nx, outp2, &c); const char *e = strstr(Q, "text_bytes="); unsigned long long tb = e ? strtoull(e + 11, NULL, 10) : 0;
         CHECK(tb > 1800000ull && tb <= 2097152ull && strstr(Q, "text_budget_hit=yes") && strstr(Q, "read=skipped(text-budget)") != NULL, "data-diag: the 2 MiB text budget stops reading (%llu bytes) and says so", tb);
         CHECK(strstr(Q, "path=\"/private/var/db/.AppleSetupDone\" status=missing") != NULL, "data-diag: a tree without the other paths reports each as missing");
+        { int nb = count(Q, " complete=no(budget) "), ny = count(Q, " complete=yes "); CHECK(nb >= 1 && count(Q, "data-diag-textsum ") >= 10 && ny >= 1 && !strstr(Q, "sha256=unavailable"), "data-diag: files cut by the 2 MiB budget say complete=no(budget) in textsum (%d), the others complete=yes (%d)", nb, ny); }
         free(Q); g7be_fs_free(&g);
+    }
+    {   /* text-LINE budget (12000 lines): a file that does not fit says complete=no(budget); a later file gets lines=0 + its sha; whole source lines only; the sha still covers the whole file */
+        g_devfd = open(img, O_RDWR | O_TRUNC, 0644); g_blk = 8; G7BeFs g; memset(&g, 0, sizeof g);
+        mkdir_rec(&g, 2, "private", 20); mkdir_rec(&g, 20, "var", 21); mkdir_rec(&g, 21, "log", 22);
+        size_t cnt = 15000, nn = 0; char *mb = malloc(cnt * 8 + 1); for (size_t i = 0; i < cnt; i++) nn += (size_t)snprintf(mb + nn, 9, "ln%05zu\n", i);
+        file_rec(&g, 22, "a-many.log", 400, mb, nn, 0); file_rec(&g, 22, "b-after.log", 401, "late\n", 5, 0);
+        char hm[65], hl[65]; g7be_sha_hex((const uint8_t *)mb, nn, hm); g7be_sha_hex((const uint8_t *)"late\n", 5, hl);
+        finish_fs(&g); off_t sz3 = (off_t)(g_blk + 8) * 4096; if (ftruncate(g_devfd, sz3)) sz3 = 0; close(g_devfd); close(rfd);
+        rfd = open(img, O_RDONLY); dev.fd = rfd; dev.size = (uint64_t)sz3; nx.blocks = (uint64_t)sz3 / 4096;
+        char outp3[700]; snprintf(outp3, sizeof outp3, "%s/data_out3.txt", scratch); char *Q = run_dd(&g, &nx, outp3, &c);
+        char ts[700], tl[700]; int o1 = dd_textsum(Q, "a-many.log", ts, sizeof ts), o2 = dd_textsum(Q, "b-after.log", tl, sizeof tl);
+        char w1[100], w2[100]; snprintf(w1, sizeof w1, " sha256=%s ", hm); snprintf(w2, sizeof w2, " sha256=%s ", hl);
+        int ntl = count(Q, "data-diag-text file=\"a-many.log\" n=");
+        CHECK(o1 && o2 && strstr(ts, "complete=no(budget)") && strstr(ts, w1) && strstr(ts, " lines=12000 ") && ntl == 12000 && strstr(tl, "complete=no(budget)") && strstr(tl, " lines=0 ") && strstr(tl, " bytes_emitted=0 ") && strstr(tl, w2) && strstr(Q, "text_cap_hit=yes"),
+              "data-diag: the 12000 text-line budget: a-many.log shows 12000 whole lines, complete=no(budget), sha of ALL bytes; b-after.log lines=0 complete=no(budget) (%d lines; %s | %s)", ntl, ts, tl);
+        free(mb); free(Q); g7be_fs_free(&g);
     }
     char h1[65]; long m1; filehash(img, h1, &m1); close(rfd);
     CHECK(c.data_lines > 0, "data-diag: lines were counted separately from the shared line cap (%u)", c.data_lines);

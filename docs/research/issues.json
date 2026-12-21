@@ -887,8 +887,8 @@
    "done": "",
    "impl": "Y",
    "host": "Y (grep 가드 + 프리셋 하네스 tests/g7-presets 갱신 통과; 앱 UI 자체는 CI에서만 컴파일)",
-   "ci": "미실행",
-   "apk": "없음",
+   "ci": "50737035933 성공",
+   "apk": "50737035933 (Henge dd7a35c8 + lagfx 1773a7d)",
    "device": "N",
    "attempts": []
   }

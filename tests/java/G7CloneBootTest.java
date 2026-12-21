@@ -197,10 +197,11 @@ public class G7CloneBootTest {
               check("raster order experiment sets LAGFX_VK_NO_RASTER_ORDER=1 and notes it", "1".equals(r1.get("LAGFX_VK_NO_RASTER_ORDER")) && G7CloneBoot.lastGpuNote.contains("raster_order=OFF"));
               G7CloneBoot.noRasterOrder = false;
               // fmt 53 view (3 states), render-cache regression switches, saved-diagnostics line: defaults unchanged, nothing inherited
-              check("defaults unchanged: fmt53 OFF, render-cache switches OFF, 541 RAW, raw-half and capture OFF", G7CloneBoot.fmt53Mode == G7CloneBoot.FMT53_OFF && !G7CloneBoot.resLookupVerifyRootOff && !G7CloneBoot.renderPipeVerifyDepOff && G7CloneBoot.rgb541Mode == G7CloneBoot.RGB541_RAW && !G7CloneBoot.fmt53RawHalf && !G7CloneBoot.captureData);
+              check("defaults unchanged: fmt53 OFF, render-cache switches OFF, 541 RAW, raw-half and capture OFF", G7CloneBoot.fmt53Mode == G7CloneBoot.FMT53_OFF && !G7CloneBoot.resLookupVerifyRootOff && !G7CloneBoot.renderPipeVerifyDepOff && !G7CloneBoot.dropTaskOperandTask && G7CloneBoot.rgb541Mode == G7CloneBoot.RGB541_RAW && !G7CloneBoot.fmt53RawHalf && !G7CloneBoot.captureData);
               G7CloneBoot.gpuExec = true;
-              { java.util.Map<String, String> w530 = new java.util.HashMap<>(); w530.put("LAGFX_FMT53_UINTVIEW", "1"); w530.put("LAGFX_FMT53_RAWHALF", "1"); w530.put("LAGFX_RES_LOOKUP_VERIFY_ROOT", "0"); w530.put("LAGFX_RENDER_PIPE_VERIFY_DEP", "0"); G7CloneBoot.lagfxEnv(w530, cmd);
-                check("fmt53 OFF + switches OFF remove inherited values and set none", !w530.containsKey("LAGFX_FMT53_UINTVIEW") && !w530.containsKey("LAGFX_FMT53_RAWHALF") && !w530.containsKey("LAGFX_RES_LOOKUP_VERIFY_ROOT") && !w530.containsKey("LAGFX_RENDER_PIPE_VERIFY_DEP"));
+              { java.util.Map<String, String> w530 = new java.util.HashMap<>(); w530.put("LAGFX_FMT53_UINTVIEW", "1"); w530.put("LAGFX_FMT53_RAWHALF", "1"); w530.put("LAGFX_RES_LOOKUP_VERIFY_ROOT", "0"); w530.put("LAGFX_RENDER_PIPE_VERIFY_DEP", "0"); w530.put("LAGFX_DROP_TASK_OPERAND", "task"); G7CloneBoot.lagfxEnv(w530, cmd);
+                check("fmt53 OFF + switches OFF remove inherited values and set none", !w530.containsKey("LAGFX_FMT53_UINTVIEW") && !w530.containsKey("LAGFX_FMT53_RAWHALF") && !w530.containsKey("LAGFX_RES_LOOKUP_VERIFY_ROOT") && !w530.containsKey("LAGFX_RENDER_PIPE_VERIFY_DEP") && !w530.containsKey("LAGFX_DROP_TASK_OPERAND"));
+                check("note: drop_task_operand names the default slot_shr1 when the experiment is OFF", G7CloneBoot.lastGpuNote.contains("drop_task_operand=slot_shr1(default)") && !G7CloneBoot.lastGpuNote.contains("drop_task_operand=task"));
                 check("note: fmt53 absent when OFF, render-cache fixes named ON (library default)", !G7CloneBoot.lastGpuNote.contains("fmt53_uintview") && G7CloneBoot.lastGpuNote.contains("render_cache_fix_a=ON (library default)") && G7CloneBoot.lastGpuNote.contains("render_cache_fix_b=ON (library default)")); }
               G7CloneBoot.fmt53Mode = G7CloneBoot.FMT53_FORCE; G7CloneBoot.fmt53RawHalf = true;
               { java.util.Map<String, String> w531 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(w531, cmd);
@@ -224,7 +225,13 @@ public class G7CloneBootTest {
               G7CloneBoot.resLookupVerifyRootOff = false; G7CloneBoot.renderPipeVerifyDepOff = true;
               { java.util.Map<String, String> wrb1 = new java.util.HashMap<>(); G7CloneBoot.lagfxEnv(wrb1, cmd);
                 check("switch B ON sets only LAGFX_RENDER_PIPE_VERIFY_DEP=0 and says OFF", "0".equals(wrb1.get("LAGFX_RENDER_PIPE_VERIFY_DEP")) && !wrb1.containsKey("LAGFX_RES_LOOKUP_VERIFY_ROOT") && G7CloneBoot.lastGpuNote.contains("render_cache_fix_b=OFF") && G7CloneBoot.lastGpuNote.contains("render_cache_fix_a=ON")); }
-              G7CloneBoot.renderPipeVerifyDepOff = false;
+              G7CloneBoot.renderPipeVerifyDepOff = false; G7CloneBoot.dropTaskOperandTask = true;
+              { java.util.Map<String, String> wdt1 = new java.util.HashMap<>(); wdt1.put("LAGFX_DROP_TASK_OPERAND", "slot_shr1"); G7CloneBoot.lagfxEnv(wdt1, cmd);
+                check("drop-task experiment ON sets only LAGFX_DROP_TASK_OPERAND=task (overrides an inherited value) and notes task", "task".equals(wdt1.get("LAGFX_DROP_TASK_OPERAND")) && !wdt1.containsKey("LAGFX_RES_LOOKUP_VERIFY_ROOT") && !wdt1.containsKey("LAGFX_RENDER_PIPE_VERIFY_DEP") && G7CloneBoot.lastGpuNote.contains("drop_task_operand=task") && !G7CloneBoot.lastGpuNote.contains("slot_shr1(default)") && G7CloneBoot.lastGpuNote.contains("render_cache_fix_a=ON")); }
+              check("drop-task experiment is not remembered: the saved diagnostics line stays empty while it is ON", G7CloneBoot.savedDiagText(false, 0, 0, 0, 0, 0, 0).isEmpty());
+              G7CloneBoot.dropTaskOperandTask = false;
+              { java.util.Map<String, String> wdt2 = new java.util.HashMap<>(); wdt2.put("LAGFX_DROP_TASK_OPERAND", "task"); G7CloneBoot.lagfxEnv(wdt2, cmd);
+                check("drop-task experiment OFF again: variable not passed (library default), inherited value removed", !wdt2.containsKey("LAGFX_DROP_TASK_OPERAND") && G7CloneBoot.lastGpuNote.contains("drop_task_operand=slot_shr1(default)")); }
               check("saved diagnostics line: empty at the normal-boot values", G7CloneBoot.savedDiagText(false, 0, 0, 0, 0, 0, 0).isEmpty());
               { String t = G7CloneBoot.savedDiagText(true, 250, 1, 2, 0, 3, 1);
                 check("saved diagnostics line names replay, window, log level, write-back range, device lock and audit", t.contains("Render Replay 캡처 켜짐") && t.contains("draw 250") && t.contains("trace") && t.contains("되쓰기 범위 2") && t.contains("장치 잠금 축소 3") && t.contains("되쓰기 감사") && !t.endsWith(",") && !t.endsWith(", ")); }

@@ -66,6 +66,40 @@ for v in 'AB':
     chk(e['end'].get('bad_checksums') == '0', v + ': no bad APFS checksum counted (%s)' % e['end'].get('bad_checksums'))
 sys.exit(1 if bad else 0)
 PY
+# lossless Data-volume text extraction: (1) unit test of the reassembly tool on synthetic log text, (2) the C output of the Data-volume scenario (o/data_out.txt) is reassembled by tools/g7-diag-reassemble.py and compared byte for byte with the fixture files
+python3 -I tests/test_g7_diag_reassemble.py > "$OUT/reasm-unit.txt" 2>&1 && echo "PASS reassembly tool unit test ($(grep -E '^Ran ' "$OUT/reasm-unit.txt"))" || { bad "reassembly tool unit test"; tail -20 "$OUT/reasm-unit.txt"; }
+python3 -I tools/g7-diag-reassemble.py "$OUT/o/data_out.txt" "$OUT/re" > "$OUT/re.txt" 2>&1; rc=$?
+[ $rc = 0 ] && echo "PASS reassembly tool exit 0 on the exporter's Data-volume log ($(tail -1 "$OUT/re.txt"))" || { bad "reassembly tool exit $rc on the exporter's log"; tail -20 "$OUT/re.txt"; }
+python3 -I - "$OUT" <<'PY' || fail=1
+import hashlib, importlib.util, os, sys
+out = sys.argv[1]
+spec = importlib.util.spec_from_file_location('reasm', 'tools/g7-diag-reassemble.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+exp = out + '/o/dd_expected'; re_ = out + '/re'
+txt = open(out + '/re.txt').read()
+recs, st = m.parse_log(open(out + '/o/data_out.txt', 'rb').read())
+sums = {m.unquote(r['sum']['file']).decode(): r['sum'] for r in recs if r['sum']}
+bad = 0
+def chk(c, msg):
+    global bad
+    print(('PASS ' if c else 'FAIL ') + msg)
+    if not c: bad += 1
+names = sorted(os.listdir(exp))
+chk(len(names) >= 8 and set(names) <= set(sums), 'every fixture file has a textsum line (%d files)' % len(names))
+for n in names:
+    want = open(exp + '/' + n, 'rb').read(); s = sums.get(n)
+    if s is None: continue
+    chk(hashlib.sha256(want).hexdigest() == s['sha'] and int(s['size']) == len(want), n + ': hashlib sha256/size of the fixture file equal the C textsum (%s)' % s['complete'])
+    if s['complete'] == 'yes':
+        got = open(re_ + '/' + n, 'rb').read() if os.path.exists(re_ + '/' + n) else None
+        chk(got == want, n + ': reassembled bytes equal the fixture file byte for byte (%d bytes)' % len(want))
+        chk(('PASS  ' + n + ' ') in txt, n + ': the tool prints PASS')
+    else:
+        hd = open(re_ + '/' + n + '.partial-head', 'rb').read() if os.path.exists(re_ + '/' + n + '.partial-head') else None
+        chk(hd is not None and want.startswith(hd) and len(hd) > 50000 and not os.path.exists(re_ + '/' + n), n + ': complete=%s -> only .partial-head is written and it is a prefix of the file (%d bytes recovered)' % (s['complete'], len(hd or b'')))
+        chk(('INCOMPLETE  ' + n + ' ') in txt and 'NOT verifiable' in txt, n + ': the tool says INCOMPLETE / not verifiable')
+sys.exit(1 if bad else 0)
+PY
+rm -rf "$OUT/re"
 python3 -I tools/g7-bootenv-compare.py "$OUT/o/outA.txt" "$OUT/o/outB.txt" --rp0 "rp0=file:///3D3287DE-1111-2222-3333-444444444444/boot/E019807B00AA11/usr/standalone/firmware/arm64eBaseSystem.dmg" > "$OUT/cmp.txt"; rc=$?
 [ $rc = 0 ] || bad "comparer exit $rc"
 for want in "DIFF \[NSIH\]" "DIFF \[BASESYSTEM\]" "DIFF \[RP0\]" "DIFF \[LOCALPOLICY\]" "DIFF \[NVRAM-VARS\] bank 0xa00000 system variable names" "DIFF \[APFS-CONTAINER\] auxnx@0x200000" "exact path present: True" "exact path present: False" "A has 2, B has 0 BaseSystem" "DIFF \[NVRAM-VALUES\] active bank variable boot-volume" "GPT partition 2 \"Container\"" "GPT partition 3 \"Recovery\""; do

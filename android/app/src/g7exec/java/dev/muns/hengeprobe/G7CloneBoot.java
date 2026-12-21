@@ -328,7 +328,7 @@ public final class G7CloneBoot {
     /** Early framebuffer observation (G7_FB0=1; host/g7_fb0.h: "g7-fb0:" lines, 250 ms x 60 s, at most 3 dumps). integ7b: default OFF (G7_FB0 is not set at all); the dialog checkbox, never remembered, turns it on for the dedicated F0 run. The runner logs the real cost (total_ms/max_ms) in its end line. */
     static volatile boolean fb0 = false;
     /** VBL experiment switch (research/g7-hjit2; env LAGFX_VBL_EXP read by devices/pvg_lite.c; only meaningful together with the display-events checkbox). "0" = off = the behaviour of every earlier build, and then the variable is NOT set at all. */
-    public static final String[] VBL_EXP_CHOICES = {"0", "tick_none", "bit3_once", "swap_no_or2", "bit3_on_enable"};
+    public static final String[] VBL_EXP_CHOICES = {"0", "tick_none", "bit3_once", "swap_no_or2", "bit3_on_enable", "upstream"};
     static boolean validVblExp(String v) { for (String c : VBL_EXP_CHOICES) if (c.equals(v)) return true; return false; }
     static volatile String vblExp = "0";
     /** fmt 53 (Metal R32Uint) view choice of a BGRA8 mapped surface, default FMT53_OFF (never remembered): FMT53_FORCE = LAGFX_FMT53_UINTVIEW=1 (every such surface bound as an R32_UINT view, for the integer VTMTS consumer texture2d<uint, read>); FMT53_AUTO = LAGFX_FMT53_UINTVIEW=auto (the library picks the view from the shader's sampled number type; needs a lagfx that knows "auto", 7256378 or newer, an older one ignores the value = same as OFF). Not valid with RAWHALF: RAWHALF is ignored for FORCE and AUTO. */

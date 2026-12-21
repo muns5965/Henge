@@ -67,3 +67,58 @@ ECID는 어떤 줄에도 출력하지 않는다(시험이 16진·10진 모두 �
 | 비교기, 픽스처 생성기, 시험 스크립트 | 구현, 호스트 시험 |
 | Recovery/자동 선택자 | **미구현·거부 유지**(증거 없음) |
 | orchard-ios의 `boot-command=recover`, `0x65` | 미검증(README에서 찾지 못함, 다른 파일·TECHNICAL.md는 못 읽음) |
+
+## 6. 추가: LocalPolicy 필드 해독과 Data 볼륨 표적 진단 (read-only, 같은 `--boot-env-export` 실행에 자동 포함)
+
+Why: the clone-006 run showed NVRAM `boot-args="-v serial=3"` but a kernel command line of `-v` only. Apple's LocalPolicy documentation says, in paraphrase, that when `sip3` is present and true iBoot stops applying its built-in allow list to the `boot-args` variable. So the question "does this policy carry sip3, and what else" and the question "does the Data volume hold a macOS-side log that says how far the guest got" can both be answered by ONE export run. No new UI option: the existing export checkbox prints the new lines. Nothing is written, decrypted or mounted; only `pread()` on the descriptors that were opened `O_RDONLY`.
+
+### 6.1 `localpolicy-fields` (decoded on the device)
+
+One line per file in every `LocalPolicy` directory found (the normal-boot policy and each `*.recovery.*` policy), right after that file's existing `localpolicy ...` line:
+
+`localpolicy-fields part=<disk/aux tag> vol=<n> idx=<n> file=normal|recovery|index size=<bytes> parse=ok|fail(<reason>) sip0=.. sip1=.. sip2=.. sip3=true|false|absent smb0=..smb4=.. lobo=.. hrlp=.. coih=present|absent auxi=.. auxp=.. auxr=.. auxu=present|absent keys=<comma list of 4CC names>`
+
+- `file=normal` is a `.img4` whose name has no `.recovery.`; `file=recovery` has it; `file=index` is anything else. `idx` is the order inside the directory (two recovery files differ by `size`).
+- Values are printed only for `sip0..sip3`, `smb0..smb4`, `lobo`, `hrlp` (booleans as `true/false`, integers as decimal below 10 and `0x..` above; `sip3`/`smb*` given as the integer 0/1 are shown as `false/true`). `coih` and `aux*` are presence only. `keys=` lists every 4CC property name that was seen (names only, at most 64, then `,...`). Raw bytes, ECID, vuid and digest values are never printed.
+- Decoder: bounded DER walk (depth <= 12, at most 20000 elements, every length checked against its parent, no allocation beyond the file, files > 1 MiB are not read). Accepts a bare IM4M, IMG4, or IM4P + IM4M; a property is a private-class element whose tag number is the 4CC (or a SEQUENCE of an IA5String 4CC and a value); an OCTET STRING that holds exactly one SEQUENCE is looked into. `parse=fail(reason)` reasons: `empty`, `not-der`, `truncated`, `length-overflow`, `indefinite-length`, `depth`, `too-many-elements`, `bad-tag`, `no-image4-magic`, `encrypted`, `unreadable`. Whatever was found before the failure is still printed.
+- Limits: the tag encoding is from memory of the public Image4 format and is verified only against synthetic DER built by the test, not against a real LocalPolicy of this guest. A `fail(...)` on the device therefore means "the decoder's picture of the format is wrong or the file is damaged", not "sip3 is off". `sip3=absent` with `parse=ok` is the meaningful negative.
+
+### 6.2 `data-diag-*` (Data volume, role 0x40, targeted lookup only)
+
+The Data volume used to be skipped (`listed=no(...)`); it now prints `listed=no(data-role-targeted-diag-only)` and a targeted run. It is NOT enumerated: its file-system index is built like for other volumes, then fixed paths are resolved by directory-record lookup from the root:
+
+| Group | Paths |
+|---|---|
+| listed (depth 2) | `/Library/Logs/DiagnosticReports`, `/private/var/log` |
+| names + sizes + counts (depth 3) | `/private/var/db/diagnostics` (+ `data-diag-count ... tracev3_files= tracev3_size=`) |
+| counts and total size only | `/private/var/db/uuidtext` |
+| listed (depth 1) | `/Library/Logs` |
+| existence + size + mtime/ctime | `/private/var/db/.AppleSetupDone`, `.RunLanguageChooserToo`, `.SetupRegComplete`, `/private/var/log/DiagnosticMessages`, `/private/var/db/ConfigurationProfiles` (existence only) |
+
+Line formats (every line starts with `g7-bootenv: `):
+
+- `data-diag-begin part= vol= name= fs_flags= volume_unencrypted_flag=yes|no(...) volume_xid= container_xid= xid_match= snapshots= cksum= mode=targeted-paths-only read_only=yes`
+- `data-diag-limit part= vol= reason=...` for every reason the tree could not be fully used (superblock/node checksum bad, container xid mismatch, read failures, index truncated, I/O budget, empty tree, volume omap or fs root unresolved). The run continues; the rest of the export is never aborted. If the tree cannot be walked at all the Data section ends with `data-diag-end ... status=not-walked`.
+- `data-diag-path path="..." status=missing` or `status=present kind=d|f|l size= mtime_ns= ctime_ns= mode=0..`
+- `data-diag-count path="..." files= dirs= total_size= tracev3_files= tracev3_size= counted_all=yes|no(cut)`
+- `data-diag-file path="..." kind=f|d|l size= uncompressed= mtime_ns= ctime_ns= mode=0.. crypto=zero|nonzero|n/a decmpfs=<type or 0> read=ok|skipped(<reason>) pclass=<protection class>[ stored_sha256_64k=<hex>]`
+  - `read=` reasons: `encrypted`, `decmpfs_type=N` (no decompressor in this exporter: nothing is decoded), `not-selected`, `binary-asl`, `binary`, `no-extents`, `text-budget`, `read-failed`, `no-inode`, `directory`, `symlink`.
+  - For a file with a non-zero crypto id only the sha256 of the first 64 KiB of the STORED (still encrypted) bytes is printed (at most for the selected files plus 300 others); nothing is decrypted.
+- `data-diag-text file="<basename>" n=<line> :: <text>`: only for selected files whose extents all have crypto id 0 and that are not decmpfs. Non-printable bytes become `.`, a line is cut at 400 characters, a `g7-bootenv:` inside the text is changed to `g7-bootenv;` so the line prefix cannot be forged. A file over 192 KiB shows its first 96 KiB (`n=1..`), one marker `n=- :: [... stored bytes not shown ...]` and its last 96 KiB (`n=t1..`, the first partial line dropped).
+- `data-diag-summary files_seen= encrypted= plain= text_lines= bytes_read=` (`files_seen` counts the regular-file lines that were printed; `plain` = crypto id 0 with extents).
+- `data-diag-end lines= cap_hit=yes|no dropped_lines= per_path_cap= per_path_cap_hits= entries_collected= entries_dropped= line_budget= priority_reserve= text_lines= text_cap_hit= text_bytes= text_budget= text_budget_hit= per_file_text_cap=`
+
+Selection and priority: highlighted names (case-insensitive substring: WindowServer, Setup Assistant / SetupAssistant, loginwindow, watchdog, JetsamEvent, panic, kernel, `.ips`, `.crash`, `.diag`, `.spin`, `.hang`, `.stackshot`) are printed FIRST, in that keyword order, from a separate priority reserve (so the line cap never drops them), and are read as text. Plain-text logs directly under `/private/var/log` (`*.log`, `*.log.N`; `*.asl` is size only) are read after them. Budgets: `G7BE_DATA_LINES` 3000 lines (+1500 priority reserve), 700 ordinary entry lines per listed path (so one 5000-entry directory cannot starve the others), 12000 text lines, 192 KiB per file, 2 MiB of text in all. These are separate from `G7BE_DIR_LINES` and the shared 24000-line cap, which the Data lines do not consume (the `end` line adds them to its `lines=`).
+
+Read-only guarantee: the new code only calls `g7be_file_range()` (a `pread()` on the existing `O_RDONLY` descriptors) and `fputs`/`vfprintf` to the output stream. `tools/check-g7exec-launcher-source.sh` greps the whole header for write/create/delete/network calls and for any `open()` that is not `O_RDONLY`, and checks that the Data volume is never enumerated from its root; the host test repeats the write-call scan over the header.
+
+### 6.3 What the Data-volume lines can and cannot prove
+
+- Can: whether `.AppleSetupDone` / `.SetupRegComplete` exist (the guest reached the end of Setup Assistant or not), their times, whether `DiagnosticReports`, `/private/var/log`, `diagnostics` hold anything and how new it is, and, ONLY for files whose extents have crypto id 0, their text.
+- Cannot: whether this guest's Data volume is encrypted is UNKNOWN until the run. Apple silicon normally encrypts file data per file, so `crypto=nonzero` for most files is the likely result; then only names, sizes, times and stored-byte hashes appear and no log text. `volume_unencrypted_flag=yes` (bit 0 of `fs_flags`) would be the first sign of the better case. The crypto-id reading (0 = not encrypted) is from memory of the APFS reference and is not checked against a real image; metadata (names, sizes, times) is not encrypted and is shown either way.
+- Cannot: a missing path is only "missing" when `data-diag-limit` shows no `index-truncated` / checksum / read problem. Logs of the latest boot may not be flushed to the disk yet when the clone is exported; an old export says nothing about a boot that was killed. The unified log (`tracev3`) is binary and is not decoded, only counted.
+- Verified: host test on synthetic data only (hand-built index plus a file-backed device); nothing of this was run on a device.
+
+### 6.4 Export-only runs never touch the NVRAM
+
+When the export checkbox is on, the start behaves as an export-only run whatever the boot-mode choices say: the dialog's choice is forced to "NVRAM as it is" (no backup, no Recovery edit, no clear), the opt-in pre-seed marker is left alone, and a usb mode that edits the NVRAM (E) is reduced to 0 for that run. `G7CloneBootTest` checks each boot-mode value (normal starts once with the export flag; Recovery and auto are refused before anything runs) and each dialog choice. The runner leaves before it creates a machine, so its own NVRAM pre-seed code is not reached either.

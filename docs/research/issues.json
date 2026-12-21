@@ -871,6 +871,26 @@
    "apk": "50720712886 (Henge 5687c076 + lagfx 1773a7d)",
    "device": "N",
    "attempts": []
+  },
+  {
+   "id": "APP-003",
+   "title": "부팅 설정 프리셋·요약이 숫자 배열 인덱스(gpu[4]/[7])에 의존해 엉뚱한 체크박스를 가리킴",
+   "state": "검증대기",
+   "pri": "P2",
+   "owner": "",
+   "cond": "",
+   "symptom": "프리셋 적용 시 Compute가 꺼지고 렌더 캐시 수정 B 끄기가 켜질 수 있음; 시작 요약의 Compute 표시가 실제와 다름; GPU 진단 프리셋이 셰이더 저장 대신 다른 항목을 켬",
+   "confirmed": "소스 확인(외부 검토 + 본인 재확인): 배열 {rbc,wvc,gac,rca,rcb,dtc,mlc,cpc,suc,dmc,gd…}에서 cpc=7, gd=10인데 코드는 gpu[4]/gpu[7] 사용. 최초 어긋남은 ce592c6c(rca/rcb 추가)로 cpc가 6이 되었을 때, dtc(83fdcb5e) 추가로 7. 따라서 그 이후 APK에서 프리셋·요약이 오염되었을 수 있음(개별 설정 직접 지정 시 영향 없음).",
+   "suspect": "",
+   "prereq": "",
+   "next": "사용자는 프리셋·초기화 버튼을 쓰지 않고 개별 설정 확인. 수정 879f366e는 다음 APK에 포함",
+   "done": "",
+   "impl": "Y",
+   "host": "Y (grep 가드 tools/check-g7exec-no-array-index.sh; 앱 UI 단위시험은 불가)",
+   "ci": "미실행",
+   "apk": "없음",
+   "device": "N",
+   "attempts": []
   }
  ],
  "legacy": {

@@ -288,5 +288,8 @@ ACT=$XJ/G7ExecActivity.java
 grep -q 'restart().register(' "$ACT" && grep -q 'restart().cancel()' "$ACT" || bad "the activity must register the person's start options with the controller and cancel through it"
 grep -q 'RESTART.tick()' $XJ/G7RunService.java && grep -q 'RESTART.waiting()' $XJ/G7RunService.java || bad "the run service must drive the controller and count a waiting restart as live"
 
+# the runner scrubs every HV_* variable, so an experiment switch put in the environment under an HV_ name never reaches the machine (2026-12-22: HV_TLBI_SYNC_SINGLE was removed); the launcher must use a G7_ name that the runner applies after the scrub
+! grep -nE 'env\.put\("HV_' $XJ/G7CloneBoot.java >/dev/null || bad "the launcher must not put an HV_* variable in the runner environment (the runner scrubs it); pass a G7_* name that the runner applies after its scrub"
+grep -q 'G7_TLBI_SYNC_SINGLE' host/ui_runner_vm_clone.c && grep -q 'g7-hv-knobs' host/ui_runner_vm_clone.c || bad "the runner must apply G7_TLBI_SYNC_SINGLE after its scrub and print g7-hv-knobs"
 [ $fail = 0 ] && echo "OK  G7 execution launcher source rules (switch off, one process creation, no ECID on a command line, no delete/move, not in the general source set)"
 exit $fail

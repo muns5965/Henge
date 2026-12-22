@@ -819,6 +819,16 @@ int main(int argc, char **argv) {
         hv_shm_set_state(g_shm, HV_SHM_STOPPED);
         return 1;
     }
+    /* HV_* experiment knobs requested by the app. The scrub above removes every HV_* variable (the 2026-12-22 15:25 run showed "1 HV_* variable(s) removed: HV_TLBI_SYNC_SINGLE" and the
+       switch never reached the machine), so the app passes names outside HV_* (G7_TLBI_SYNC_SINGLE, G7_JIT_RELEASE). They are read AFTER the scrub and set on the knob table directly, before
+       the vCPUs start; what is actually applied is printed (g7-hv-knobs) and the TLBI counter is printed every 10 s while the knob is on (g7-tlbi-sync). The scrub itself is unchanged. */
+    {
+        const char *rt = getenv("G7_TLBI_SYNC_SINGLE"), *rj = getenv("G7_JIT_RELEASE");
+        int wt = rt && *rt && *rt != '0', wj = rj && *rj && *rj != '0';
+        hv_knob[HV_K_TLBISYNC] = wt; hv_knob[HV_K_JITREL] = wj;
+        printf("g7-hv-knobs: tlbi_sync_single requested=%d applied=%d; jit_release requested=%d applied=%d%s\n", wt, hv_knob[HV_K_TLBISYNC] != 0, wj, hv_knob[HV_K_JITREL] != 0,
+               (wt == (hv_knob[HV_K_TLBISYNC] != 0) && wj == (hv_knob[HV_K_JITREL] != 0)) ? "" : "  WARNING: request and applied value differ");
+    }
     hv_vm_machine()->stats_interval = 10;   /* engine's own periodic "stats" lines (stderr: WFI idle %, how long the CPU thread ran, blocks chained, retranslation, JIT use); hv_vm_create clears it, so it is set here, before the vCPUs start */
     /* guest serial console -> "g7-serial:" lines with the run clock (host/g7_serial.h; read-only toward the guest, it only formats what the guest transmits; G7_SERIAL_LOG=0 keeps the old raw output) */
     {
@@ -1007,6 +1017,7 @@ int main(int argc, char **argv) {
                 static char il[HV_IDL_LINE_MAX]; int nc = hv_vm_machine()->ncpus; uint64_t ts_ = (uint64_t)(t - tstart), mn_ = hv_idl_mono_ns();
                 size_t iln = hv_idl_wfi_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);
                 iln = hv_idl_pc_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);
+                if (hv_knob[HV_K_TLBISYNC]) printf("g7-tlbi-sync: t=%llus knob=1 single_page_tlbi_posted_and_waited=%llu\n", (unsigned long long)ts_ / 1000ull, (unsigned long long)__atomic_load_n(&hv_vm_machine()->stats.tlbi_sync_single, __ATOMIC_RELAXED));
                 if (hv_idl_vmclk_on && hv_vm_machine()->cpus[0]) { iln = hv_idl_vtime_line(il, sizeof il, ts_, mn_, hv_counter(), hv_vm_machine()->cpus[0]->cntvoff); if (iln) fputs(il, stdout); }
             }
             {   /* read-only wait-site timing (core/waitdiag.h): why a stalled boot stalled. wd: one line per wait site, wd-cpu: one per vCPU (last pc / exit reason / which wait it is in), gfx-ch: the gfx channels' ring pointers */

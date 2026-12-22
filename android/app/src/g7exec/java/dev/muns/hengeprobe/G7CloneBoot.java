@@ -441,10 +441,10 @@ public final class G7CloneBoot {
         if (skipUber) env.put("LAGFX_SKIP_UBER", "1");
         if (dispatchCap256) env.put("LAGFX_DISPATCH_MAX_ITERS", "256");
         note.append("skip_uber=" + (skipUber ? "ON (LAGFX_SKIP_UBER=1; TEMPORARY compatibility path, not a fix: Uber draws are skipped and counted in g7-uber-skip)" : "OFF (unset)") + "; dispatch_max_iters=" + (dispatchCap256 ? "256 (LAGFX_DISPATCH_MAX_ITERS=256; diagnostic)" : "default 65536 (unset)") + "; ");
-        env.remove("HV_JIT_RELEASE"); if (jitRelease) env.put("HV_JIT_RELEASE", "1");   // an inherited value must not switch it on
-        env.remove("HV_TLBI_SYNC_SINGLE"); if (tlbiSyncSingle) env.put("HV_TLBI_SYNC_SINGLE", "1");   // an inherited value must not switch it on
-        note.append("tlbi_sync_single=" + (tlbiSyncSingle ? "ON (HV_TLBI_SYNC_SINGLE=1; experiment: single-page TLBI waits for other CPUs; host tests only, device effect not verified)" : "OFF (unset)") + "; ");
-        note.append("jit_release=" + (jitRelease ? "ON (HV_JIT_RELEASE=1; device effect not verified)" : "OFF (unset)") + "; ");
+        env.remove("HV_JIT_RELEASE"); env.remove("G7_JIT_RELEASE"); if (jitRelease) env.put("G7_JIT_RELEASE", "1");   // the runner scrubs every HV_* name, so it is passed as G7_*; an inherited value must not switch it on
+        env.remove("HV_TLBI_SYNC_SINGLE"); env.remove("G7_TLBI_SYNC_SINGLE"); if (tlbiSyncSingle) env.put("G7_TLBI_SYNC_SINGLE", "1");   // the runner scrubs every HV_* name (2026-12-22 15:25 run: the switch was removed), so it is passed as G7_* and applied by the runner after the scrub
+        note.append("tlbi_sync_single=" + (tlbiSyncSingle ? "ON (G7_TLBI_SYNC_SINGLE=1 -> HV_K_TLBISYNC, check g7-hv-knobs applied=1; experiment: single-page TLBI waits for other CPUs; host tests only, device effect not verified)" : "OFF (unset)") + "; ");
+        note.append("jit_release=" + (jitRelease ? "ON (G7_JIT_RELEASE=1 -> HV_K_JITREL, check g7-hv-knobs applied=1; device effect not verified)" : "OFF (unset)") + "; ");
         env.remove("LAGFX_PIPELINE_CACHE");   // an inherited value must not switch the experiment on
         { File pc = pipeCacheFile; if (pc != null) env.put("LAGFX_PIPELINE_CACHE", pc.getPath()); note.append("pipeline_cache=" + (pc != null ? "ON (LAGFX_PIPELINE_CACHE=" + pc.getPath() + "; experiment: whether the driver answers a repeat compile from it is not verified on a device; does not shorten the first compile and does not address DEVICE_LOST)" : "OFF (unset)") + "; "); }
         note.append("pipe_async=" + (pipeAsync ? "ON (LAGFX_PIPE_ASYNC=1; experiment, device behaviour not verified" + (captureData && gpuExec ? "; render_replay capture is ON, so the library compiles synchronously: the option has no effect" : "") + ")" : "OFF (unset)") + "; ");

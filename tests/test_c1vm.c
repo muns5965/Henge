@@ -383,6 +383,20 @@ static void test_env(void) {
     CHECK(n == 1 && strstr(names, "HV_PVG_DISPLAY_EVENTS") && !getenv("HV_PVG_DISPLAY_EVENTS"), "HV_PVG_DISPLAY_EVENTS is scrubbed (%d)", n);
     CHECK(getenv("G7_PVG_DISPLAY_EVENTS") && strcmp(getenv("G7_PVG_DISPLAY_EVENTS"), "1") == 0, "G7_PVG_DISPLAY_EVENTS survives the scrub, so the runner can read the request");
     unsetenv("G7_PVG_DISPLAY_EVENTS");
+    /* [2026-12-22] The TLBI-sync and JIT-release experiments: the 15:25 run showed the scrub removing HV_TLBI_SYNC_SINGLE, so the switch never reached the machine. The app now passes
+       G7_TLBI_SYNC_SINGLE / G7_JIT_RELEASE; the scrub leaves them and the clone runner sets the knob table from them after the scrub (g7-hv-knobs). Checked here with the runner's own scrub function; the
+       hand-off to the knob table is printed by the runner (g7-hv-knobs applied=) and checked on the device log. */
+    setenv("HV_TLBI_SYNC_SINGLE", "1", 1); setenv("G7_TLBI_SYNC_SINGLE", "1", 1); setenv("HV_JIT_RELEASE", "1", 1); setenv("G7_JIT_RELEASE", "1", 1);
+    n = hv_runner_scrub_env(names, sizeof names, left, sizeof left);
+    CHECK(n == 2 && strstr(names, "HV_TLBI_SYNC_SINGLE") && strstr(names, "HV_JIT_RELEASE"), "HV_TLBI_SYNC_SINGLE and HV_JIT_RELEASE are scrubbed (%d)", n);
+    CHECK(getenv("G7_TLBI_SYNC_SINGLE") && getenv("G7_JIT_RELEASE"), "G7_TLBI_SYNC_SINGLE and G7_JIT_RELEASE survive the scrub");
+    {   /* what the runner reads after the scrub (host/ui_runner_vm_clone.c: g7-hv-knobs; the knob table itself is the engine's and is not in this recorder-only test) */
+        const char *rt = getenv("G7_TLBI_SYNC_SINGLE"), *rj = getenv("G7_JIT_RELEASE");
+        CHECK((rt && *rt && *rt != '0') && (rj && *rj && *rj != '0'), "the runner sees both requests after the scrub");
+        unsetenv("G7_TLBI_SYNC_SINGLE"); unsetenv("G7_JIT_RELEASE");
+        rt = getenv("G7_TLBI_SYNC_SINGLE");
+        CHECK(!(rt && *rt && *rt != '0'), "no request: the runner sees none");
+    }
     for (int i = 0; i < 300; i++) { char nm[32]; snprintf(nm, sizeof nm, "HV_MANY_%d", i); setenv(nm, "1", 1); }
     CHECK(hv_runner_scrub_env(NULL, 0, NULL, 0) == 300, "300 variables all removed");
     CHECK(!getenv("HV_MANY_299") && !getenv("HV_MANY_0"), "the first and the last are gone");

@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define HV_WS_RING 4096u
 #define HV_WS_RECS 256u
@@ -45,7 +46,7 @@ enum { HV_WSF_RELEASED = 1, HV_WSF_REREG = 2, HV_WSF_INFLIGHT = 4, HV_WSF_CTX = 
 
 typedef struct { uint32_t seq; uint32_t map, mgen; uint64_t t_ns, gen_at_rel, maps_at_rel; uint32_t npages, nranges, rereg; uint64_t rlo[HV_WS_RANGES], rn[HV_WS_RANGES]; } HvWsRec;   /* rn: pages in the run */
 typedef struct { uint64_t t_ns, lo, hi, bytes; uint32_t nwr, map, mgen, task, ref, ev, flags, rec; uint64_t gen, execs, wgen; uint64_t rel_chunks; HvWsTag tag; } HvWsEntry;
-typedef struct { uint64_t t_ns, gpa, rel_t_ns, page, maps_since_rel; uint32_t len, map, mgen, task, ref, rec, inflight, ctx, writer, page_hits, rec_lost; uint64_t gen, execs, gen_at_rel; HvWsTag tag; uint32_t cv, dst_zero; uint64_t cmp_len, ndiff, first_diff, last_diff, h_dst, h_src; int head_n; uint8_t head[32]; } HvWsViol;   /* cv: the content probe ran (hv_ws_viol_content); cmp_len/ndiff/first_diff/last_diff/h_dst/h_src: the guest bytes BEFORE the store vs the bytes about to be stored */
+typedef struct { uint64_t t_ns, gpa, rel_t_ns, page, maps_since_rel; uint32_t len, map, mgen, task, ref, rec, inflight, ctx, writer, page_hits, rec_lost; uint64_t gen, execs, gen_at_rel; HvWsTag tag; uint32_t cv, dst_zero, pend; uint64_t cmp_off, probe_ns; uint64_t cmp_len, ndiff, first_diff, last_diff, h_dst, h_src; int head_n; uint8_t head[32]; } HvWsViol;   /* cv: the content probe ran (hv_ws_viol_content); pend: 1 = the probe of this violation is still to come (the report does not print it yet), 2 = done, 3 = skipped; cmp_off/cmp_len: the part of the store that lies on the VIOLATING page; ndiff/first_diff/last_diff/h_dst/h_src: the guest bytes BEFORE the store vs the bytes about to be stored */
 typedef struct { uint32_t key, seq; } HvWsSlot;               /* key = page number + 1 (0 = empty), seq = the newest release record that listed the page */
 typedef struct { uint32_t key, seq; } HvWsFifo;               /* an insertion: evicts the page only while the slot still carries this seq (a page released again is younger) */
 typedef struct { uint32_t id, gen; } HvWsIdGen;
@@ -62,6 +63,7 @@ typedef struct {
     HvWsIdGen idg[HV_WS_IDS];
     HvWsViol viol[HV_WS_VIOL]; uint32_t nviol, viol_printed;
     uint32_t rec_printed;                      /* release records printed so far (by seq) */
+    int probe_on;                              /* the glue runs hv_ws_viol_content after every new violation: until it has, the report holds that violation back (pend) */
     /* counters */
     uint64_t writes, bytes, ctx_writes, noctx_writes, ring_wraps, hash_resets;   /* hash_resets: kept for the line format, always 0 since the table evicts instead of resetting */
     uint64_t hash_evictions, evicted_unflagged, evicted_rereg, page_out_of_range, hits_rec_lost; uint32_t evicted_up_to_rec;
@@ -242,9 +244,11 @@ static inline uint32_t hv_ws_write2(HvWShadow *w, uint64_t now_ns, uint64_t gpa,
         if (first_susp && w->nviol < HV_WS_VIOL) {
             HvWsViol *v = &w->viol[w->nviol++]; new_viol = w->nviol;
             memset(v, 0, sizeof *v);
-            v->t_ns = now_ns, v->gpa = gpa, v->len = (uint32_t)len, v->rel_t_ns = hit->t_ns, v->rec = recseq, v->gen_at_rel = hit->gen_at_rel, v->inflight = (flags & HV_WSF_INFLIGHT) != 0, v->ctx = c != NULL;
+            v->t_ns = now_ns, v->gpa = gpa, v->len = (uint32_t)len, v->pend = w->probe_on ? 1u : 0u, v->rel_t_ns = hit->t_ns, v->rec = recseq, v->gen_at_rel = hit->gen_at_rel, v->inflight = (flags & HV_WSF_INFLIGHT) != 0, v->ctx = c != NULL;
             v->writer = tg.writer, v->tag = tg, v->page = hit_page, v->page_hits = page_hits, v->rec_lost = rec_lost, v->maps_since_rel = rec_lost ? ~0ull : w->map_events >= hit->maps_at_rel ? w->map_events - hit->maps_at_rel : 0;   /* ~0 = unknown (the record is gone) */
             if (c) v->map = c->mapping, v->mgen = c->mgen, v->task = c->task, v->ref = c->ref, v->gen = c->gen, v->execs = c->execs;
+            { uint64_t pa = hit_page << HV_WS_PAGE_SHIFT, pb = pa + ((uint64_t)1 << HV_WS_PAGE_SHIFT), lo = gpa > pa ? gpa : pa, hi = gpa + len < pb ? gpa + len : pb;
+              v->cmp_off = lo >= gpa ? lo - gpa : 0, v->cmp_len = hi > lo ? hi - lo : 0; }   /* only the bytes of this store that lie on the released page: a multi-page store must not charge the other pages' differences to it */
         }
     }
     hv_ws_unlock(w);
@@ -253,18 +257,26 @@ static inline uint32_t hv_ws_write2(HvWShadow *w, uint64_t now_ns, uint64_t gpa,
 /* The content probe for one violation (the id hv_ws_write2 returned): the guest bytes `cur` as they are BEFORE the store, against the bytes `src` about to be stored. Read-only. The guest may write the page at
    the same time, so the numbers are a snapshot (no claim of consistency); `dump` (LAGFX_ARM64_WRITE_SHADOW_DUMP=1, diagnostics only) also keeps the first 32 bytes of the guest page. */
 static inline uint64_t hv_ws_fnv(const uint8_t *p, uint64_t n) { uint64_t h = 1469598103934665603ull; for (uint64_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull; return h; }
-static inline void hv_ws_viol_content(HvWShadow *w, uint32_t viol_id, const void *cur, const void *src, uint64_t len, int dump) {
-    if (!w || !viol_id || !cur || !src) return;
-    const uint8_t *a = (const uint8_t *)cur, *b = (const uint8_t *)src;
-    uint64_t nd = 0, fd = ~0ull, ld = 0, zero = 1;
-    for (uint64_t i = 0; i < len; i++) { if (a[i]) zero = 0; if (a[i] != b[i]) { nd++; if (fd == ~0ull) fd = i; ld = i; } }
-    uint64_t hd = hv_ws_fnv(a, len), hs = hv_ws_fnv(b, len);
+static inline void hv_ws_viol_content(HvWShadow *w, uint32_t viol_id, const void *cur, const void *src, uint64_t wlen, int dump) {
+    if (!w || !viol_id) return;
+    struct timespec ts0, ts1; clock_gettime(CLOCK_MONOTONIC, &ts0);
     hv_ws_lock(w);
-    if (viol_id <= w->nviol) {
-        HvWsViol *v = &w->viol[viol_id - 1u];
-        v->cv = 1, v->dst_zero = (uint32_t)zero, v->cmp_len = len, v->ndiff = nd, v->first_diff = fd == ~0ull ? 0 : fd, v->last_diff = ld, v->h_dst = hd, v->h_src = hs;
-        if (dump) { v->head_n = len < 32 ? (int)len : 32; memcpy(v->head, a, (size_t)v->head_n); }
+    HvWsViol *v = viol_id <= w->nviol ? &w->viol[viol_id - 1u] : NULL;
+    uint64_t off = v ? v->cmp_off : 0, len = v ? v->cmp_len : 0;
+    hv_ws_unlock(w);
+    if (!v) return;
+    uint64_t nd = 0, fd = ~0ull, ld = 0, zero = 1, hd = 0, hs = 0; int ok = cur && src && off + len <= wlen && len;
+    if (ok) {
+        const uint8_t *a = (const uint8_t *)cur + off, *b = (const uint8_t *)src + off;
+        for (uint64_t i = 0; i < len; i++) { if (a[i]) zero = 0; if (a[i] != b[i]) { nd++; if (fd == ~0ull) fd = i; ld = i; } }
+        hd = hv_ws_fnv(a, len), hs = hv_ws_fnv(b, len);
     }
+    clock_gettime(CLOCK_MONOTONIC, &ts1);
+    uint64_t probe_ns = (uint64_t)(ts1.tv_sec - ts0.tv_sec) * 1000000000ull + (uint64_t)(ts1.tv_nsec - ts0.tv_nsec);
+    hv_ws_lock(w);
+    v->cv = ok ? 1u : 0u, v->dst_zero = (uint32_t)zero, v->ndiff = nd, v->first_diff = fd == ~0ull ? 0 : fd, v->last_diff = ld, v->h_dst = hd, v->h_src = hs, v->probe_ns = probe_ns;
+    if (ok && dump) { v->head_n = len < 32 ? (int)len : 32; memcpy(v->head, (const uint8_t *)cur + off, (size_t)v->head_n); }
+    v->pend = ok ? 2u : 3u;   /* READY, or SKIPPED (no readable range): the report may print it now */
     hv_ws_unlock(w);
 }
 static inline void hv_ws_write(HvWShadow *w, uint64_t now_ns, uint64_t gpa, uint64_t len, const HvWsCtx *c) { hv_ws_write2(w, now_ns, gpa, len, c, NULL); }
@@ -331,17 +343,18 @@ static inline size_t hv_ws_report(HvWShadow *w, uint64_t now_ns, char *out, size
     for (uint32_t s = w->rec_printed + 1u; s <= w->rec_seq && s <= 24u; s++) { HvWsRec *r = hv_ws_rec_of(w, s); if (r) hv_ws_rec_line(w, out, cap, &len, r); w->rec_printed = s; }
     for (; w->viol_printed < w->nviol; w->viol_printed++) {
         const HvWsViol *v = &w->viol[w->viol_printed];
+        if (v->pend == 1u && !final) break;   /* its probe has not finished: held back for the next report (the final report prints it as probe=0 pending=1) */
         if (v->rec > 24u) { HvWsRec *r = hv_ws_rec_of(w, v->rec); if (r) hv_ws_rec_line(w, out, cap, &len, r); }
         char headhex[72]; headhex[0] = 0; if (v->head_n) { for (int hi = 0; hi < v->head_n && hi < 32; hi++) snprintf(headhex + hi * 2, 3, "%02x", v->head[hi]); } else snprintf(headhex, sizeof headhex, "-");
         int later = -1;   /* the page is still in the released set: 1 registered again since (op 1), 0 not; -1 evicted (unknown) */
         { HvWsSlot *sl = v->page || v->gpa ? hv_ws_find(w, v->page, 0) : NULL; if (sl) later = w->hflag[sl - w->hash] & 1u; }
         hv_ws_emit(w, out, cap, &len, "g7-wshadow-violation: n=%u kind=write_after_release_no_reregistration t=+%.3fs after_release_ms=%.3f gpa=0x%llx len=%u map=%u gen=%u task=%u ref=%u exec=%llu wb_gen=%llu gen_at_release=%llu in_flight=%d ctx=%d rec=%u "
-                   "writer=%s w_task=%u w_ref=%u w_kind=%s w_obj=0x%llx w_len=%llu w_off=%llu page=0x%llx page_hits=%u maps_since_release=%lld page_reregistered_later=%d rec_lost=%u mono_ms=%.3f probe=%u cur_zero=%u cmp_len=%llu ndiff=%llu first_diff=%llu last_diff=%llu cur_fnv=%016llx src_fnv=%016llx cur_head=%s\n",
+                   "writer=%s w_task=%u w_ref=%u w_kind=%s w_obj=0x%llx w_len=%llu w_off=%llu page=0x%llx page_hits=%u maps_since_release=%lld page_reregistered_later=%d rec_lost=%u mono_ms=%.3f probe=%u pending=%u probe_ns=%llu cur_zero=%u cmp_off=%llu cmp_len=%llu ndiff=%llu first_diff=%llu last_diff=%llu cur_fnv=%016llx src_fnv=%016llx cur_head=%s\n",
                    w->viol_printed + 1u, hv_ws_s(w, v->t_ns), v->rec_lost ? -1.0 : v->t_ns >= v->rel_t_ns ? (double)(v->t_ns - v->rel_t_ns) / 1e6 : 0.0, (unsigned long long)v->gpa, v->len, v->map, v->mgen, v->task, v->ref,
                    (unsigned long long)v->execs, (unsigned long long)v->gen, (unsigned long long)v->gen_at_rel, v->inflight, v->ctx, v->rec,
                    hv_ws_writer_name[v->writer < HV_WR_N ? v->writer : HV_WR_OTHER], v->tag.task, v->tag.ref, hv_ws_kind_name[v->tag.kind & 3u], (unsigned long long)v->tag.obj, (unsigned long long)v->tag.length, (unsigned long long)v->tag.off,
                    (unsigned long long)(v->page << HV_WS_PAGE_SHIFT), v->page_hits, v->rec_lost ? -1ll : (long long)v->maps_since_rel, later, v->rec_lost,
-                   (double)v->t_ns / 1e6, v->cv, v->dst_zero, (unsigned long long)v->cmp_len, (unsigned long long)v->ndiff, (unsigned long long)v->first_diff, (unsigned long long)v->last_diff, (unsigned long long)v->h_dst, (unsigned long long)v->h_src, headhex);
+                   (double)v->t_ns / 1e6, v->cv, v->pend == 1u, (unsigned long long)v->probe_ns, v->dst_zero, (unsigned long long)v->cmp_off, (unsigned long long)v->cmp_len, (unsigned long long)v->ndiff, (unsigned long long)v->first_diff, (unsigned long long)v->last_diff, (unsigned long long)v->h_dst, (unsigned long long)v->h_src, headhex);
     }
     if (w->ring_n && ((w->nviol && w->ring_dumped == 0) || (final && w->ring_dumped < 2))) {   /* the last 24 ring entries: once at the first violation, once at the end */
         uint64_t n = w->ring_n < 24u ? w->ring_n : 24u;

@@ -35,14 +35,37 @@ int main(void) {
         surface_wb(w, 9000000, 7, 1, 9, 100, 4);   /* gen 9 > 6: an exec started after the release */
         CHECK(w->war_chunks == 8 && w->war_late == 4 && w->war_groups == 2 && w->nviol == 2, "later exec: late (worse)");
         CHECK(w->viol[0].inflight == 1 && w->viol[1].inflight == 0 && w->viol[1].rel_t_ns == 1000000, "details");
-        /* the content probe: the guest bytes before the store vs the bytes about to be stored (hv_ws_viol_content) */
-        { uint8_t cur[64], src[64]; memset(cur, 0, sizeof cur); memset(src, 0, sizeof src); cur[5] = 0xaa; src[5] = 0xbb; src[40] = 1;
-          hv_ws_viol_content(w, 1, cur, src, sizeof cur, 1); hv_ws_viol_content(w, 99, cur, src, sizeof cur, 1);   /* a stale id is ignored */
-          CHECK(w->viol[0].cv == 1 && w->viol[0].ndiff == 2 && w->viol[0].first_diff == 5 && w->viol[0].last_diff == 40 && !w->viol[0].dst_zero && w->viol[0].h_dst != w->viol[0].h_src, "probe stats"); }
         char b[8192]; hv_ws_report(w, 10000000, b, sizeof b, 0);
         CHECK(strstr(b, "g7-wshadow-violation: n=1 kind=write_after_release_no_reregistration") && strstr(b, "after_release_ms=2.000") && strstr(b, "in_flight=1") && strstr(b, "g7-wshadow-release: rec=1") && strstr(b, "g7-wshadow-ring:"), "report names the violation, the release, the ring");
-        { CHECK(strstr(b, "probe=1 cur_zero=0 cmp_len=64 ndiff=2 first_diff=5 last_diff=40") && strstr(b, "mono_ms=3.000") && strstr(b, "cur_head=0000000000aa"), "probe fields in the violation line");
-          CHECK(strstr(b, "probe=0"), "a violation without a probe says probe=0"); }
+        hv_ws_free(w);
+    }
+    /* 2b. the content probe (hv_ws_viol_content): held-back report, range = the violating page only, final report, a stale id */
+    {
+        HvWShadow *w = hv_ws_new(0); w->probe_on = 1;
+        hv_ws_map(w, 10, 7, pages, 4);
+        hv_ws_release(w, 1000000, 7, 6, &pages[1], 1);   /* only the SECOND page of a two-page store is released */
+        HvWsCtx c = ctx(7, 1, 9, 9);
+        uint32_t id = hv_ws_write2(w, 3000000, PG(100), 0x8000, &c, NULL);   /* pages 100 (live) + 101 (released): one store of 32 KiB */
+        CHECK(id == 1 && w->viol[0].cmp_off == 0x4000 && w->viol[0].cmp_len == 0x4000 && w->viol[0].pend == 1, "violation on the 2nd page: compare range = that page, pending");
+        char b[8192]; hv_ws_report(w, 4000000, b, sizeof b, 0);
+        CHECK(!strstr(b, "g7-wshadow-violation"), "pending violation is held back by a periodic report (no probe=0 line)");
+        static uint8_t cur[0x8000], src[0x8000]; memset(cur, 0, sizeof cur); memset(src, 0, sizeof src);
+        cur[5] = 1; src[5] = 2;                       /* a difference on the LIVE page only */
+        hv_ws_viol_content(w, id, cur, src, sizeof cur, 1); hv_ws_viol_content(w, 99, cur, src, sizeof cur, 1);   /* a stale id is ignored */
+        CHECK(w->viol[0].pend == 2 && w->viol[0].ndiff == 0 && w->viol[0].cv == 1 && w->viol[0].dst_zero == 1, "the live page's difference is not charged to the released page");
+        cur[0x4000 + 7] = 0xaa; src[0x4000 + 7] = 0xbb; src[0x4000 + 40] = 1;
+        hv_ws_viol_content(w, id, cur, src, sizeof cur, 1);
+        CHECK(w->viol[0].ndiff == 2 && w->viol[0].first_diff == 7 && w->viol[0].last_diff == 40 && !w->viol[0].dst_zero && w->viol[0].h_dst != w->viol[0].h_src, "probe stats on the violating page");
+        hv_ws_report(w, 5000000, b, sizeof b, 0);
+        CHECK(strstr(b, "probe=1 pending=0 ") && strstr(b, "cmp_off=16384 cmp_len=16384 ndiff=2 first_diff=7 last_diff=40") && strstr(b, "mono_ms=3.000") && strstr(b, "cur_head=00000000000000aa"), "READY violation printed once, with the range");
+        /* a second violation that is never probed: the periodic report holds it, the final one prints it as pending */
+        hv_ws_release(w, 6000000, 7, 6, &pages[2], 1);
+        uint32_t id2 = hv_ws_write2(w, 7000000, PG(102), 0x4000, &c, NULL);
+        CHECK(id2 == 2, "second violation id");
+        hv_ws_report(w, 8000000, b, sizeof b, 0);
+        CHECK(!strstr(b, "g7-wshadow-violation: n=2 "), "periodic report: pending #2 held back");
+        hv_ws_report(w, 9000000, b, sizeof b, 1);
+        CHECK(strstr(b, "g7-wshadow-violation: n=2 ") && strstr(b, "probe=0 pending=1 "), "final report prints a never-probed violation as pending");
         hv_ws_free(w);
     }
     /* 3. re-registration: the same pages registered again (new surface / same id): normal from then on */

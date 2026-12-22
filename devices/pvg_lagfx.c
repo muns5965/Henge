@@ -257,13 +257,13 @@ static void wb_diff_copy(HvPvgLagfx *g, void *dst_, const void *src_, uint64_t u
 
 /* ---- LAGFX_ARM64_WRITE_SHADOW=1 (default off): the write-shadow ledger, and the mapper events (op 1 / op 2) that feed it and the library's release switch. See devices/pvg_wshadow.h. ---- */
 static int env_exact_one(const char *name) { const char *e = getenv(name); return e && e[0] == '1' && e[1] == 0; }
-static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length, const void *cur, const void *src, uint64_t cur_ok) {
+static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length, const void *cur, const void *src) {
     HvWsCtx c; lagfx_arm64_write_ctx_t lc; int have = 0;
     if (lagfx_arm64_write_context && lagfx_arm64_write_context(&lc)) { c.mapping = lc.mapping, c.mgen = lc.mgen, c.task = lc.task, c.ref = lc.ref, c.ev = lc.ev, c.wgen = lc.wgen, c.gen = lc.gen, c.execs = lc.execs; have = 1; }
     HvWsTag tg; lagfx_arm64_write_tag_t lt; int tagged = 0;
     if (lagfx_arm64_write_tag && lagfx_arm64_write_tag(&lt)) { tg.writer = lt.writer, tg.task = lt.task, tg.ref = lt.ref, tg.kind = lt.kind, tg.obj = lt.obj, tg.length = lt.length, tg.off = lt.off; tagged = 1; }
     uint32_t vid = hv_ws_write2(g->ws, g_now(), gpa, length, have ? &c : NULL, tagged ? &tg : NULL);
-    if (vid) { static int dump = -1; if (dump < 0) dump = env_exact_one("LAGFX_ARM64_WRITE_SHADOW_DUMP"); hv_ws_viol_content(g->ws, vid, cur, src, cur_ok < length ? cur_ok : length, dump); }   /* only a new violation: a few reads of one chunk, before the store below */
+    if (vid) { static int dump = -1; if (dump < 0) dump = env_exact_one("LAGFX_ARM64_WRITE_SHADOW_DUMP"); hv_ws_viol_content(g->ws, vid, cur, src, length, dump); }   /* only a new violation: one page of the store is read before the store below; hv_phys_ptr has checked the whole [gpa, gpa+length) */
 }
 uint32_t hv_pvg_lagfx_mapper_wanted(HvPvgLagfx *g) { return g ? (g->ws ? 1u : 0u) | (g->rel_on ? 2u : 0u) : 0u; }
 /* A mapper ring entry of pvg_lite.c's do_mapper: op 1 (map) / op 2 (unmap) of `id`; list_gpa / alloc / first_offset come from the guest's descriptor slot as it reads NOW (list_gpa 0 = not readable / not present). With the release switch
@@ -302,7 +302,7 @@ static bool cb_write_memory(void *opaque, uint64_t gpa, uint64_t length, const v
     uint64_t used;
     void *dst = lagfx_ptr(g, gpa, length, &used);
     if (!dst) return false;
-    if (g->ws) ws_note_write(g, gpa, length, dst, srcbuf, used);   /* read-only ledger (default off): observes the store, changes nothing */
+    if (g->ws) ws_note_write(g, gpa, length, dst, srcbuf);   /* read-only ledger (default off): observes the store, changes nothing */
     if (length >= HV_WBD_CHUNK && pvg_wb_diff()) { wb_diff_copy(g, dst, srcbuf, used, length); return true; }
     hv_wbg_write(g->wbg, length);   /* opens a write-back group for a bulk write (only with the frame pump's narrow path on; NULL otherwise) */
     if (length == 4 && ((uintptr_t)dst & 3u) == 0) {
@@ -408,7 +408,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     if (!g) { if (why) *why = "out of memory"; return NULL; }
     g->m = m; g->gic = gic; g->gfx_irq = gfx_irq;
     g->rel_on = env_exact_one("LAGFX_ARM64_MAPPED_RELEASE");          /* default off */
-    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) { g->ws = hv_ws_new(g_now()); if (g->ws && lagfx_arm64_write_tag_enable) lagfx_arm64_write_tag_enable(1); }   /* default off; NULL on a failed allocation = off. The library labels its write sites only while this is on */
+    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) { g->ws = hv_ws_new(g_now()); if (g->ws) g->ws->probe_on = 1; if (g->ws && lagfx_arm64_write_tag_enable) lagfx_arm64_write_tag_enable(1); }   /* default off; NULL on a failed allocation = off. The library labels its write sites only while this is on */
     {
         pthread_mutexattr_t ra;
         pthread_mutexattr_init(&ra);

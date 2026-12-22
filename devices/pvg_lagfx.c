@@ -30,9 +30,17 @@ extern int lagfx_arm64_mapping_released(lagfx_device_t *device, uint32_t mapping
 extern int lagfx_arm64_write_context(lagfx_arm64_write_ctx_t *out);
 extern uint64_t lagfx_arm64_down_gen(lagfx_device_t *device);
 #endif
+/* lagfx_arm64_write_tag() / lagfx_arm64_write_tag_enable(): WHICH library code path is inside write_memory (task_write, sync_to_guest, info_reply, stamp, display, mapped_wb, ring, other), for the ledger's writer field. Weak, absent = "untagged". */
+#ifndef LAGFX_HAVE_WRITE_TAG
+typedef struct lagfx_arm64_write_tag { uint32_t writer, task, ref, kind; uint64_t obj, length, off; } lagfx_arm64_write_tag_t;
+extern int lagfx_arm64_write_tag(lagfx_arm64_write_tag_t *out);
+extern void lagfx_arm64_write_tag_enable(int on);
+#endif
 #pragma weak lagfx_arm64_mapping_released
 #pragma weak lagfx_arm64_write_context
 #pragma weak lagfx_arm64_down_gen
+#pragma weak lagfx_arm64_write_tag
+#pragma weak lagfx_arm64_write_tag_enable
 /* lagfx_device_gpu_lost(): 1 once the library's Vulkan device is latched lost (VK_ERROR_DEVICE_LOST or a fence that never signals). Newer libraries only: weak, absent = never lost as far as the display policy knows. */
 extern int lagfx_device_gpu_lost(lagfx_device_t *device) __attribute__((weak));
 
@@ -252,7 +260,9 @@ static int env_exact_one(const char *name) { const char *e = getenv(name); retur
 static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length) {
     HvWsCtx c; lagfx_arm64_write_ctx_t lc; int have = 0;
     if (lagfx_arm64_write_context && lagfx_arm64_write_context(&lc)) { c.mapping = lc.mapping, c.mgen = lc.mgen, c.task = lc.task, c.ref = lc.ref, c.ev = lc.ev, c.wgen = lc.wgen, c.gen = lc.gen, c.execs = lc.execs; have = 1; }
-    hv_ws_write(g->ws, g_now(), gpa, length, have ? &c : NULL);
+    HvWsTag tg; lagfx_arm64_write_tag_t lt; int tagged = 0;
+    if (lagfx_arm64_write_tag && lagfx_arm64_write_tag(&lt)) { tg.writer = lt.writer, tg.task = lt.task, tg.ref = lt.ref, tg.kind = lt.kind, tg.obj = lt.obj, tg.length = lt.length, tg.off = lt.off; tagged = 1; }
+    hv_ws_write2(g->ws, g_now(), gpa, length, have ? &c : NULL, tagged ? &tg : NULL);
 }
 uint32_t hv_pvg_lagfx_mapper_wanted(HvPvgLagfx *g) { return g ? (g->ws ? 1u : 0u) | (g->rel_on ? 2u : 0u) : 0u; }
 /* A mapper ring entry of pvg_lite.c's do_mapper: op 1 (map) / op 2 (unmap) of `id`; list_gpa / alloc / first_offset come from the guest's descriptor slot as it reads NOW (list_gpa 0 = not readable / not present). With the release switch
@@ -397,7 +407,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     if (!g) { if (why) *why = "out of memory"; return NULL; }
     g->m = m; g->gic = gic; g->gfx_irq = gfx_irq;
     g->rel_on = env_exact_one("LAGFX_ARM64_MAPPED_RELEASE");          /* default off */
-    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) g->ws = hv_ws_new(g_now());   /* default off; NULL on a failed allocation = off */
+    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) { g->ws = hv_ws_new(g_now()); if (g->ws && lagfx_arm64_write_tag_enable) lagfx_arm64_write_tag_enable(1); }   /* default off; NULL on a failed allocation = off. The library labels its write sites only while this is on */
     {
         pthread_mutexattr_t ra;
         pthread_mutexattr_init(&ra);

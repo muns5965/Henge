@@ -8,8 +8,11 @@
  *   R5 switch ON, a proper re-registration afterwards: normal write-back continues
  *   D  write-shadow ledger on the real library contexts (lagfx_a64_res_write_context): switch OFF + write after the unmap = flagged write_after_release (mapping, generation, ref, in-flight or late); a normal run and a switch-ON run report zero
  *   R6 switch ON, =swap mode: an owed (deferred) write-back is discarded by the unmap and not paid at the display command
+ *   W  write tags (lagfx_arm64_write_tag): a task-VA download after the surface was released is flagged writer=task_write (exec finish) / sync_to_guest (synchronize), with task, ref, kind, page; a mapped write-back after the
+ *      release is flagged writer=mapped_wb; stamps / ring pointers are counted under their own writers; with the tag switch off every writer is "untagged" (and mapped_wb through its context)
  * SPDX-License-Identifier: MIT */
 #include "pvg_wshadow.h"
+#include "common/write_tag.h"
 #define main mapped_unit_main
 #include "arm64-mapped-unit.c"
 #undef main
@@ -62,7 +65,9 @@ static bool wr_ws(void *o, uint64_t gpa, uint64_t len, const void *src) {
     lagfx_a64_write_ctx_t lc; HvWsCtx c;
     bool have = lagfx_a64_res_write_context(&lc);
     if (have) c.mapping = lc.mapping, c.mgen = lc.mgen, c.task = lc.task, c.ref = lc.ref, c.ev = lc.ev, c.wgen = lc.wgen, c.gen = lc.gen, c.execs = lc.execs;
-    if (g_ws) hv_ws_write(g_ws, ++g_tns * 1000000ull, gpa, len, have ? &c : NULL);
+    lagfx_wtag_t lt; HvWsTag tg; const int tagged = lagfx_wtag_get(&lt);   /* the library's write tag, read exactly as the glue does (lagfx_arm64_write_tag) */
+    if (tagged) tg.writer = lt.writer, tg.task = lt.task, tg.ref = lt.ref, tg.kind = lt.kind, tg.obj = lt.obj, tg.length = lt.length, tg.off = lt.off;
+    if (g_ws) hv_ws_write2(g_ws, ++g_tns * 1000000ull, gpa, len, have ? &c : NULL, tagged ? &tg : NULL);
     return g_wr_orig(o, gpa, len, src);
 }
 static void henge_sees_op2(lagfx_protocol_t *p) {   /* what pvg_lite.c / the glue do at mapper op 2: the pages of the mapping go to the ledger (always), the library gets the event only with the switch on */
@@ -217,6 +222,54 @@ int main(void) {
         guest_reuses_pages(PFN_SURF0); lagfx_a64_test_hook = 20;
         exec2(p, 2, REF_M1, true, blue);
         CHECK(canary_diff_bytes(PFN_SURF0) == 0 && g_ws->war_chunks == 0, "D4: in flight, switch on: library drops it, ledger zero");
+        stop(p); hv_ws_free(g_ws);
+    }
+    /* ---- W: writer tags ---- */
+    lagfx_wtag_on = 1;   /* what lagfx_arm64_write_tag_enable(1) does */
+    {   /* W1 mapped write-back after the unmap (switch off): writer = mapped_wb with the mapping as object */
+        g_ws = hv_ws_new(0); lagfx_protocol_t *p = start("1", false);
+        surf_fill(SENT); exec2(p, 1, REF_M1, true, green);
+        henge_sees_op2(p); guest_reuses_pages(PFN_SURF0);
+        exec2(p, 2, REF_M1, true, blue);
+        CHECK(g_ws->nviol == 1 && g_ws->viol[0].writer == HV_WR_MAPPED_WB && g_ws->viol[0].tag.kind == LAGFX_WK_MAPPED && g_ws->viol[0].tag.obj == MAP_OK && g_ws->viol[0].tag.ref == REF_M1 && g_ws->viol[0].tag.task == 1 && g_ws->viol[0].ctx == 1, "W1: mapped write-back after release: writer=mapped_wb, mapping, task, ref");
+        CHECK(g_ws->war_wr[HV_WR_MAPPED_WB] == g_ws->war_chunks && g_ws->war_chunks > 0, "W1: every violation counted under mapped_wb");
+        CHECK(g_ws->wr_n[HV_WR_STAMP] > 0, "W1: stamp cells are counted under their own writer");
+        char b[8192]; hv_ws_report(g_ws, 99e6, b, sizeof b, 0);
+        CHECK(strstr(b, "writer=mapped_wb w_task=1 w_ref=10 w_kind=mapped w_obj=0x") != NULL, "W1: the violation line names the writer");
+        printf("RESULT W1: mapped write-back after unmap: writer=mapped_wb; writes_by_writer: stamp=%llu ring=%llu mapped_wb=%llu\n", (unsigned long long)g_ws->wr_n[HV_WR_STAMP], (unsigned long long)g_ws->wr_n[HV_WR_RING], (unsigned long long)g_ws->wr_n[HV_WR_MAPPED_WB]);
+        stop(p); hv_ws_free(g_ws);
+    }
+    for (int via = 0; via < 2; via++) {   /* W2 / W3 a task buffer's pages (REF_VB: task VA page VPN_VB) were a released surface's pages; the buffer is written back by the exec finish (flag 4) / by a synchronize */
+        g_ws = hv_ws_new(0); lagfx_protocol_t *p = start("1", false);
+        const uint32_t res[1][2] = { { REF_M1, 2 } };
+        exec2(p, 1, REF_M1, true, green);   /* the buffer exists and is host valid */
+        uint64_t pg[1] = { (uint64_t)(DATA_PFN0 + VPN_VB) << 14 };
+        hv_ws_release(g_ws, ++g_tns * 1000000ull, 77, lagfx_a64_res_down_gen(p), pg, 1);   /* a surface (mapping 77) that owned the page the buffer now lives on */
+        uint64_t before = g_ws->war_chunks;
+        if (via == 0) { const uint32_t rv[1][2] = { { REF_VB, 4 } }; run_exec(p, 3, REF_M1, 2, green, false, rv, 1, true); }
+        else { synchronize(p, 3, REF_VB); }
+        (void)res;
+        const uint32_t want = via == 0 ? HV_WR_TASK_WRITE : HV_WR_SYNC_TO_GUEST;
+        CHECK(g_ws->war_chunks == before + 1 && g_ws->war_wr[want] == 1 && g_ws->war_noctx >= 1, via == 0 ? "W2: exec-finish download after release: one violation, writer=task_write" : "W3: synchronize download after release: one violation, writer=sync_to_guest");
+        uint32_t k = g_ws->nviol; CHECK(k >= 1, "W2/3: a detail line");
+        if (k >= 1) {
+            const HvWsViol *v = &g_ws->viol[k - 1];
+            CHECK(v->writer == want && v->ctx == 0 && v->len == 0x4000 && v->tag.task == 1 && v->tag.ref == REF_VB && v->tag.kind == LAGFX_WK_BUFFER && v->tag.obj == VPN_VB && v->tag.length == 0x4000 && v->tag.off == 0, "W2/3: writer, task, ref, kind, object page, length, offset, no mapped context");
+            char b[16384]; hv_ws_report(g_ws, 99e6, b, sizeof b, 0);
+            CHECK(strstr(b, via == 0 ? "writer=task_write w_task=1 w_ref=2 w_kind=buffer w_obj=0xa w_len=16384 w_off=0" : "writer=sync_to_guest w_task=1 w_ref=2 w_kind=buffer w_obj=0xa w_len=16384 w_off=0") != NULL, "W2/3: the violation line");
+            printf("RESULT W%d: task-VA %s after the surface was released: writer=%s task=%u ref=%u kind=%s page=0x%llx len=%llu\n", 2 + via, via == 0 ? "exec-finish download" : "synchronize download", hv_ws_writer_name[v->writer], v->tag.task, v->tag.ref, hv_ws_kind_name[v->tag.kind & 3u], (unsigned long long)v->tag.obj, (unsigned long long)v->tag.length);
+        }
+        stop(p); hv_ws_free(g_ws);
+    }
+    lagfx_wtag_on = 0;
+    {   /* W4 tags off (the default): a no-context violation is "untagged", a mapped one still says mapped_wb through the context */
+        g_ws = hv_ws_new(0); lagfx_protocol_t *p = start("1", false);
+        exec2(p, 1, REF_M1, true, green);
+        uint64_t pg[1] = { (uint64_t)(DATA_PFN0 + VPN_VB) << 14 };
+        hv_ws_release(g_ws, ++g_tns * 1000000ull, 77, lagfx_a64_res_down_gen(p), pg, 1);
+        synchronize(p, 3, REF_VB);
+        CHECK(g_ws->nviol >= 1 && g_ws->viol[g_ws->nviol - 1].writer == HV_WR_NONE && g_ws->war_wr[HV_WR_NONE] >= 1 && g_ws->wr_n[HV_WR_STAMP] == 0, "W4: tag switch off: untagged, nothing counted under the other writers");
+        printf("RESULT W4: tag switch off: writer=untagged (default behaviour of the library unchanged)\n");
         stop(p); hv_ws_free(g_ws);
     }
     g_dev->desc.shell.write_memory = g_wr_orig;

@@ -1017,7 +1017,7 @@ int main(int argc, char **argv) {
                 static char il[HV_IDL_LINE_MAX]; int nc = hv_vm_machine()->ncpus; uint64_t ts_ = (uint64_t)(t - tstart), mn_ = hv_idl_mono_ns();
                 size_t iln = hv_idl_wfi_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);
                 iln = hv_idl_pc_report(il, sizeof il, ts_, mn_ / 1000000ull, nc); if (iln) fputs(il, stdout);
-                if (hv_knob[HV_K_TLBISYNC]) printf("g7-tlbi-sync: t=%llus knob=1 single_page_tlbi_posted_and_waited=%llu\n", (unsigned long long)ts_ / 1000ull, (unsigned long long)__atomic_load_n(&hv_vm_machine()->stats.tlbi_sync_single, __ATOMIC_RELAXED));
+                if (hv_knob[HV_K_TLBISYNC]) printf("g7-tlbi-sync: t=%llus knob=1 single_page_tlbi_posted_and_waited=%llu\n", (unsigned long long)ts_, (unsigned long long)__atomic_load_n(&hv_vm_machine()->stats.tlbi_sync_single, __ATOMIC_RELAXED));
                 if (hv_idl_vmclk_on && hv_vm_machine()->cpus[0]) { iln = hv_idl_vtime_line(il, sizeof il, ts_, mn_, hv_counter(), hv_vm_machine()->cpus[0]->cntvoff); if (iln) fputs(il, stdout); }
             }
             {   /* read-only wait-site timing (core/waitdiag.h): why a stalled boot stalled. wd: one line per wait site, wd-cpu: one per vCPU (last pc / exit reason / which wait it is in), gfx-ch: the gfx channels' ring pointers */

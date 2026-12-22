@@ -288,16 +288,17 @@ int hv_sysreg_mrs(HvCpu *cpu, uint32_t insn, uint64_t pc) {
     uint64_t v;
     if (is_pauth_key(reg)) v = 0;
     else if (read_reg(cpu, reg, &v) != 0) return undefined(cpu, pc);
-    /* Diagnostic only: the first few guest reads of the generic counters, so the guest's absolute-time
-       origin (the kernel rebases its clock at its first physical-counter read) can be placed on the
-       host's g7-vtime axis. Logging only; the value returned to the guest is unchanged. */
-    if (reg == R(3, 3, 14, 0, 1) || reg == R(3, 3, 14, 0, 2) || reg == R(3, 3, 14, 0, 5) || reg == R(3, 3, 14, 0, 6)) {
-        static int n_first;
-        int idx = __atomic_load_n(&n_first, __ATOMIC_RELAXED) < 8 ? __atomic_fetch_add(&n_first, 1, __ATOMIC_RELAXED) + 1 : 99;
-        if (idx <= 8) {
+    /* Diagnostic only: the first guest reads of the generic counters made by the macOS KERNEL (pc in the kernel's upper-half addresses), so the guest's absolute-time origin (XNU rebases its clock at
+       its first physical-counter read) can be placed on the host's g7-vtime axis. The 2026-12-22 22:16 run logged only the first 8 reads of any kind: all were firmware (iBoot) CNTVCT reads, so the
+       kernel's own were never reached. Now 6 reads per register kind (CNTPCT/CNTVCT, with the SS variants counted with theirs), kernel addresses only. Logging only; the value returned is unchanged. */
+    if ((reg == R(3, 3, 14, 0, 1) || reg == R(3, 3, 14, 0, 2) || reg == R(3, 3, 14, 0, 5) || reg == R(3, 3, 14, 0, 6)) && pc >= 0xfffffe0000000000ull) {
+        int is_pct = reg == R(3, 3, 14, 0, 1) || reg == R(3, 3, 14, 0, 5);
+        static int n_first[2];
+        int *np = &n_first[is_pct];
+        int idx = __atomic_load_n(np, __ATOMIC_RELAXED) < 6 ? __atomic_fetch_add(np, 1, __ATOMIC_RELAXED) + 1 : 99;
+        if (idx <= 6) {
             uint64_t vct = counter() - cpu->cntvoff;
-            fprintf(stderr, "hengevm: g7-counter-first: n=%d reg=%s el=%u pc=0x%llx value=%llu vct_ms=%llu.%03llu\n", idx,
-                    (reg == R(3, 3, 14, 0, 1) || reg == R(3, 3, 14, 0, 5)) ? "CNTPCT" : "CNTVCT", cpu->el, (unsigned long long)pc,
+            fprintf(stderr, "hengevm: g7-counter-first: n=%d reg=%s el=%u pc=0x%llx value=%llu vct_ms=%llu.%03llu\n", idx, is_pct ? "CNTPCT" : "CNTVCT", cpu->el, (unsigned long long)pc,
                     (unsigned long long)v, (unsigned long long)(vct / 24000), (unsigned long long)(vct / 24 % 1000));
         }
     }

@@ -80,7 +80,7 @@ int main(void) {
         CHECK(w->rel_events == 301 && hv_ws_rec_of(w, 1) == NULL && hv_ws_rec_of(w, 301) != NULL, "release records: 256 newest kept");
         uint64_t big[4096]; for (uint32_t i = 0; i < 4096; i++) big[i] = PG(100000 + i);
         for (int k = 0; k < 4; k++) hv_ws_release(w, 9000 + k, 700 + k, 0, big, 4096);
-        CHECK(w->hash_resets >= 1 && w->hash_n <= HV_WS_HASH / 2u + 4096u, "hash reset when more than half full (counted)");
+        CHECK(w->hash_resets == 0 && w->hash_n <= HV_WS_MAXPAGES && w->hash_evictions == 0, "16k + 100 pages: no reset any more, nothing evicted (the table holds 64k pages)");
         char *b = malloc(65536); unsigned total = 0; size_t n = hv_ws_report(w, 99999, b, 65536, 1);
         for (size_t i = 0; i < n; i++) total += b[i] == '\n';
         CHECK(total <= HV_WS_LINES + 1u, "one report never exceeds the line budget");
@@ -94,6 +94,106 @@ int main(void) {
         hv_ws_write(w, 1, PG(1), 16, &c);
         CHECK(w->ev_forgot == 1 && w->ev_dropped == 1 && w->ev_redef == 1, "0x25 / task drop / REDEFINE bits");
         hv_ws_free(w);
+    }
+    /* 7. writer tags: noctx stores carry the library's tag; ctx stores without a tag are mapped_wb; per-writer counters; the violation line names writer and ids */
+    {
+        HvWShadow *w = hv_ws_new(0);
+        hv_ws_release(w, 100, 7, 3, pages, 4);
+        HvWsTag t1 = { HV_WR_TASK_WRITE, 3, 7, 1 /* buffer */, 0x2a, 32768, 16384 };
+        HvWsTag t2 = { HV_WR_SYNC_TO_GUEST, 3, 9, 2 /* texture */, 0x30, 65536, 0 };
+        hv_ws_write2(w, 500, PG(100), 0x4000, NULL, &t1);
+        hv_ws_write2(w, 600, PG(101), 0x4000, NULL, &t2);
+        hv_ws_write2(w, 700, PG(900), 4, NULL, &(HvWsTag){ HV_WR_STAMP, 0, 2, 0, 0, 4, 0 });   /* elsewhere: counted, no violation */
+        HvWsCtx c = ctx(7, 1, 20, 20);
+        hv_ws_write2(w, 800, PG(102), 0x4000, &c, NULL);                                      /* a mapped write-back without the tag API: mapped_wb */
+        hv_ws_write(w, 900, PG(103), 0x4000, NULL);                                           /* nothing known: untagged */
+        CHECK(w->wr_n[HV_WR_TASK_WRITE] == 1 && w->wr_n[HV_WR_SYNC_TO_GUEST] == 1 && w->wr_n[HV_WR_STAMP] == 1 && w->wr_n[HV_WR_MAPPED_WB] == 1 && w->wr_n[HV_WR_NONE] == 1, "writes counted per writer");
+        CHECK(w->war_wr[HV_WR_TASK_WRITE] == 1 && w->war_wr[HV_WR_SYNC_TO_GUEST] == 1 && w->war_wr[HV_WR_MAPPED_WB] == 1 && w->war_wr[HV_WR_NONE] == 1 && w->war_wr[HV_WR_STAMP] == 0 && w->war_chunks == 4, "violations counted per writer");
+        CHECK(w->nviol == 4 && w->viol[0].writer == HV_WR_TASK_WRITE && w->viol[0].tag.task == 3 && w->viol[0].tag.ref == 7 && w->viol[0].tag.obj == 0x2a && w->viol[0].tag.off == 16384 && w->viol[0].ctx == 0, "violation 1 carries writer and ids");
+        CHECK(w->viol[1].writer == HV_WR_SYNC_TO_GUEST && w->viol[2].writer == HV_WR_MAPPED_WB && w->viol[2].ctx == 1 && w->viol[3].writer == HV_WR_NONE, "violation writers");
+        char b[16384]; hv_ws_report(w, 5000, b, sizeof b, 1);
+        CHECK(strstr(b, "writer=task_write w_task=3 w_ref=7 w_kind=buffer w_obj=0x2a w_len=32768 w_off=16384 page=0x190000 page_hits=1 maps_since_release=0 page_reregistered_later=0 rec_lost=0"), "violation line: writer, ids, page");
+        CHECK(strstr(b, "writer=sync_to_guest w_task=3 w_ref=9 w_kind=texture") && strstr(b, "writer=mapped_wb") && strstr(b, "writer=untagged"), "violation lines name the other writers");
+        CHECK(strstr(b, "writes_by_writer=untagged:1,task_write:1,sync_to_guest:1,info_reply:0,stamp:1,display:0,mapped_wb:1,ring:0,other:0 ") && strstr(b, "war_by_writer=untagged:1,task_write:1,sync_to_guest:1,info_reply:0,stamp:0,display:0,mapped_wb:1,ring:0,other:0"), "summary line: per-writer counters");
+        CHECK(strstr(b, "g7-wshadow-ring:") && strstr(b, "writer=task_write w_task=3"), "ring entries of a no-context hit carry the writer");
+        hv_ws_free(w);
+    }
+    /* 8. eviction instead of reset: 18 releases of 4096 pages = 73,728 pages (> 70k): the oldest 8,192 go, counted; nothing else changes */
+    {
+        HvWShadow *w = hv_ws_new(0);
+        uint64_t *big = malloc(4096 * sizeof *big);
+        for (uint32_t r = 0; r < 18; r++) {
+            for (uint32_t i = 0; i < 4096; i++) big[i] = PG(1000000ull + (uint64_t)r * 4096u + i);
+            hv_ws_release(w, 10 + r, 100 + r, 0, big, 4096);
+        }
+        CHECK(w->hash_resets == 0 && w->hash_n == HV_WS_MAXPAGES && w->hash_evictions == 73728u - HV_WS_MAXPAGES && w->evicted_unflagged == w->hash_evictions && w->evicted_up_to_rec == 2u, "73,728 pages: exactly 8,192 evicted (oldest = records 1 and 2), counted as unflagged, no reset");
+        CHECK(w->rel_pages == 73728u && w->rel_events == 18, "release counters unaffected by eviction");
+        HvWsTag t = { HV_WR_TASK_WRITE, 1, 2, 1, 0, 0x4000, 0 };
+        hv_ws_write2(w, 1000, PG(1000000ull + 8192u), 0x4000, NULL, &t);   /* the first page that survived (record 3) */
+        CHECK(w->war_chunks == 1 && w->nviol == 1 && w->viol[0].rec == 3 && w->viol[0].writer == HV_WR_TASK_WRITE, "a surviving old page is still flagged");
+        hv_ws_write2(w, 1001, PG(1000000ull + 8191u), 0x4000, NULL, &t);   /* the newest evicted page: no longer known (counted risk, not a silent reset) */
+        CHECK(w->war_chunks == 1 && w->hash_evictions == 8192u, "an evicted page is not flagged: that is what hash_evictions / evicted_unflagged / evicted_up_to_rec tell");
+        hv_ws_write2(w, 1002, PG(1000000ull + 73727u), 0x4000, NULL, &t);   /* the newest page */
+        CHECK(w->war_chunks == 2 && w->war_groups == 2, "the newest page is flagged");
+        /* a page that was already flagged before it is evicted is not counted as an unflagged eviction */
+        for (uint32_t r = 0; r < 3; r++) {
+            for (uint32_t i = 0; i < 4096; i++) big[i] = PG(5000000ull + (uint64_t)r * 4096u + i);
+            hv_ws_release(w, 2000 + r, 200 + r, 0, big, 4096);
+        }
+        CHECK(w->hash_evictions == 8192u + 3u * 4096u && w->evicted_unflagged == w->hash_evictions - 1u, "the flagged page evicted in the second wave is not 'unflagged'");   /* page of record 3 (index 0): evicted by the second wave, flagged before */
+        { uint32_t live = 0, bad = 0;   /* every occupied slot is reachable by its own probe sequence (backward-shift deletion kept the chains intact) */
+          for (uint32_t i = 0; i < HV_WS_HASH; i++) if (w->hash[i].key) { live++; if (hv_ws_find(w, (uint64_t)w->hash[i].key - 1u, 0) != &w->hash[i]) bad++; }
+          CHECK(live == w->hash_n && bad == 0, "hash chains intact after 23,000+ evictions"); }
+        char *rb = malloc(65536); size_t n = hv_ws_report(w, 99999, rb, 65536, 1); (void)n;
+        CHECK(strstr(rb, "hash_live=65536 hash_cap=65536 hash_evictions=20480 evicted_unflagged=20479 ") != NULL, "summary line: eviction counters");
+        free(rb); free(big); hv_ws_free(w);
+    }
+    /* 9. a page released twice is younger the second time: its stale queue entry evicts nothing */
+    {
+        HvWShadow *w = hv_ws_new(0);
+        uint64_t one[1] = { PG(7777777) };
+        hv_ws_release(w, 1, 1, 0, one, 1); hv_ws_release(w, 2, 2, 0, one, 1);
+        uint64_t *many = malloc((HV_WS_MAXPAGES - 2u) * sizeof *many);
+        for (uint32_t i = 0; i < HV_WS_MAXPAGES - 2u; i++) many[i] = PG(9000000ull + i);
+        hv_ws_release(w, 3, 3, 0, many, HV_WS_MAXPAGES - 2u);   /* queue now holds MAXPAGES entries, MAXPAGES - 1 live pages */
+        uint64_t y[1] = { PG(8000001) }, z[1] = { PG(8000002) };
+        hv_ws_release(w, 4, 4, 0, y, 1);   /* pops the stale entry of the first release of 7777777: nothing is evicted */
+        CHECK(w->hash_evictions == 0 && w->hash_n == HV_WS_MAXPAGES && hv_ws_find(w, 7777777, 0) != NULL, "stale queue entry: nothing evicted, the twice-released page stays");
+        hv_ws_release(w, 5, 5, 0, z, 1);   /* pops the live entry (record 2): the page goes, counted */
+        CHECK(w->hash_evictions == 1 && w->evicted_unflagged == 1 && hv_ws_find(w, 7777777, 0) == NULL && w->hash_n == HV_WS_MAXPAGES, "then the live entry is evicted and counted");
+        free(many); hv_ws_free(w);
+    }
+    /* 10. release record overwritten (256 kept) but the page still hashed: still a violation, flagged rec_lost, never ignored; page_hits; maps_since_release; later re-registration */
+    {
+        HvWShadow *w = hv_ws_new(0);
+        uint64_t old1[1] = { PG(50000) };
+        hv_ws_release(w, 100, 7, 0, old1, 1);
+        hv_ws_map(w, 110, 8, pages, 4); hv_ws_map(w, 120, 9, pages, 4);   /* two registrations of other pages since the release */
+        for (uint32_t i = 0; i < 300; i++) { uint64_t o[1] = { PG(60000 + i) }; hv_ws_release(w, 200 + i, 50 + i, 0, o, 1); }
+        HvWsTag t = { HV_WR_TASK_WRITE, 1, 5, 1, 0x7, 0x4000, 0 };
+        hv_ws_write2(w, 9000, PG(50000), 0x4000, NULL, &t);
+        hv_ws_write2(w, 9100, PG(50000), 0x4000, NULL, &t);
+        CHECK(w->war_chunks == 2 && w->hits_rec_lost == 2 && w->nviol == 2 && w->viol[0].rec_lost == 1 && w->viol[0].page_hits == 1 && w->viol[1].page_hits == 2, "record gone: still flagged, rec_lost, page_hits counts the repeats");
+        hv_ws_write2(w, 9200, PG(60299), 0x4000, NULL, &t);   /* the newest release: its record is there */
+        CHECK(w->nviol == 3 && w->viol[2].rec_lost == 0 && w->viol[2].maps_since_rel == 0, "a page of a kept record: details intact");
+        uint64_t again[1] = { PG(50000) };
+        hv_ws_map(w, 9300, 11, again, 1);   /* the guest registers the page again after the violations */
+        char b[16384]; hv_ws_report(w, 99999, b, sizeof b, 0);
+        CHECK(strstr(b, "page=0x30d40000 page_hits=1 maps_since_release=-1") && strstr(b, "page_reregistered_later=1 rec_lost=1") && strstr(b, "page_reregistered_later=0 rec_lost=0"), "report: page_reregistered_later per violation, rec_lost");
+        CHECK(strstr(b, "hits_rec_lost=2") != NULL, "summary names hits_rec_lost");
+        hv_ws_free(w);
+        HvWShadow *v = hv_ws_new(0); uint64_t p1[1] = { PG(70000) };
+        hv_ws_release(v, 1, 1, 0, p1, 1); hv_ws_map(v, 2, 2, pages, 4); hv_ws_map(v, 3, 3, pages, 4);
+        hv_ws_write2(v, 4, PG(70000), 0x4000, NULL, &t);
+        hv_ws_report(v, 5, b, sizeof b, 0);
+        CHECK(strstr(b, "maps_since_release=2 page_reregistered_later=0 rec_lost=0") != NULL, "maps_since_release counts the registrations between the release and the store");
+        hv_ws_free(v);
+    }
+    /* 11. memory of the page set stays small */
+    {
+        const size_t bytes = (size_t)HV_WS_HASH * (sizeof(HvWsSlot) + 1u) + (size_t)HV_WS_MAXPAGES * sizeof(HvWsFifo);
+        printf("RESULT: released-page set = %zu bytes (%u pages live, load <= 0.5); whole ledger %zu bytes\n", bytes, HV_WS_MAXPAGES, bytes + (size_t)HV_WS_RING * sizeof(HvWsEntry) + (size_t)HV_WS_RECS * sizeof(HvWsRec) + sizeof(HvWShadow));
+        CHECK(bytes < 2u * 1024u * 1024u, "page set < 2 MB");
     }
     puts(g_fail ? "FAILED" : "ALL PASS test_wshadow");
     return g_fail != 0;

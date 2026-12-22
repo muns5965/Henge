@@ -27,7 +27,7 @@ Counters in `g7-gpu-run`'s neighbour line (printed only if an event arrived): `g
 
 ## 2. Write-shadow ledger (`devices/pvg_wshadow.h`, glue `devices/pvg_lagfx.c`)
 
-At the top of `cb_write_memory` (both exits) one store = one call. Library context from `lagfx_arm64_write_context()` (thread-local, set around the stores of `ms_finish_down`): mapping, per-mapping generation, mirror creation generation, task / ref of the exec's object, write-back generation (`gen`), exec counter, `ev` bits (1 object removed by 0x25, 2 task dropped, 4 rebuilt after REDEFINE; informational, counted only). Ring: 4096 entries; stores of one write-back are ONE entry (span, bytes, store count), stores with no context only if they touch a released page. Released set: hash on 16 KiB page numbers from op 2 (`pages` read from the descriptor's page list at that moment), 256 release records (8 page runs each), reset (counted) when half full. Op 1 marks pages of a new registration RE-REGISTERED. A store on a released page that is not re-registered = `write_after_release`; split by `after_release_inflight` (context `gen` <= the library's last write-back generation read at the release = submitted before the unmap, completed after) and `after_release_late` (a later exec). `after_reregistration` counts the normal case. First 32 groups keep details.
+At the top of `cb_write_memory` (both exits) one store = one call. Library context from `lagfx_arm64_write_context()` (thread-local, set around the stores of `ms_finish_down`): mapping, per-mapping generation, mirror creation generation, task / ref of the exec's object, write-back generation (`gen`), exec counter, `ev` bits (1 object removed by 0x25, 2 task dropped, 4 rebuilt after REDEFINE; informational, counted only). Ring: 4096 entries; stores of one write-back are ONE entry (span, bytes, store count), stores with no context only if they touch a released page. Released set: hash on 16 KiB page numbers from op 2 (`pages` read from the descriptor's page list at that moment), 256 release records (8 page runs each); since section 5 up to 65,536 live pages with oldest-first eviction (counted), no longer a reset when half full. Op 1 marks pages of a new registration RE-REGISTERED. A store on a released page that is not re-registered = `write_after_release`; split by `after_release_inflight` (context `gen` <= the library's last write-back generation read at the release = submitted before the unmap, completed after) and `after_release_late` (a later exec). `after_reregistration` counts the normal case. First 32 groups keep details.
 
 Output (stdout of the runner = cboot log; every 10 s from `hv_pvg_lite_chan_diag`, final at `hv_pvg_lagfx_destroy`), at most 190 lines per run, a summary line only when a counter changed (<= 100): `g7-wshadow: t= final= writes= bytes= ctx_writes= ring=n/4096 wraps= releases= release_nodesc= release_pages= maps= write_after_release= write_after_release_bytes= write_after_release_groups= after_release_inflight= after_release_late= after_release_noctx= after_reregistration= ... sent_release= sent_queued= sent_ignored= sent_full=`, `g7-wshadow-release: rec= t= map= gen= down_gen= pages= runs= ranges_16k=0xGPA+n,..`, `g7-wshadow-violation: n= kind=write_after_release_no_reregistration t= after_release_ms= gpa= len= map= gen= task= ref= exec= wb_gen= gen_at_release= in_flight= ctx= rec=`, `g7-wshadow-ring: i= t= gpa=lo-hi bytes= stores= map= gen= task= ref= exec= wb_gen= ev= released= rereg= inflight= rel_chunks= rec=` (last 24 entries at the first violation and at the end). Overhead: off = one pointer test; on = one thread-local read, one clock read, a spin flag and a hash probe per store.
 
@@ -44,3 +44,46 @@ Output (stdout of the runner = cboot log; every 10 s from `hv_pvg_lite_chan_diag
 - The live frame pump keeps reading through the cached `p->last_mapping` descriptor after an unmap: read-only hazard (a read of reused pages shows garbage, nothing is written); not changed.
 - Reads (pull) of a released surface are unchanged; the first exec after a re-registration writes nothing (dropped) and the second one writes.
 - Android build (CI) and device behaviour not run. The APK still uses the pinned lagfx without the API: the glue's weak references then forward nothing and the ledger has no context (all stores are "no context").
+
+## 5. Writer tag and ledger v2 (agentAZ; lagfx `agentAZ-lagfx` on top of 571058c, Henge `agentAZ`; read-only, nothing here changes what the library writes)
+
+Why: in run 20261222-102106-616 (APK = Henge 78599d6b + lagfx 571058c, `LAGFX_ARM64_WRITE_SHADOW=1`, release switch off, immediate write-back) the ledger flagged 9 stores of exactly 16 KiB with no library context (`ctx=0 map=0 task=0 ref=0`) on pages of the four initial 960x24 surfaces released at 20.473 s, and could not say which code wrote them; and the page set was reset once (`hash_resets=1`, 216 -> 12,740 released pages) so later violations could have been missed.
+
+### 5.1 Writer tag (library: `src/common/write_tag.[ch]`, public `lagfx_arm64_write_tag()` / `lagfx_arm64_write_tag_enable()`, `LAGFX_HAVE_WRITE_TAG`)
+
+A thread-local label, set around every `shell.write_memory` site of the library and read by the glue (weak symbols: an older library = `writer=untagged`, mapped write-backs still `mapped_wb` through their context). Off until the glue calls `lagfx_arm64_write_tag_enable(1)` (only when `LAGFX_ARM64_WRITE_SHADOW=1`); off = one load of an int per site. No library decision reads it.
+
+| writer | sites |
+|---|---|
+| `task_write` | `guest_download` from `exec_finish` (a GPU-written task buffer / texture back into its pages through `lagfx_arm64_task_write`; the page table is walked at WRITE time) |
+| `sync_to_guest` | `guest_download` from the synchronize commands 0x35 / 0x3e (`lagfx_a64_res_sync_to_guest`) |
+| `info_reply` | information-segment replies (arm64 `lagfx_info_dispatch_a64`, x86 `lagfx_info_reply`), 4..32 bytes |
+| `stamp` | stamp cell advance (`stamp.c`), 4 bytes |
+| `display` | scanout write-back (`display.c` clear / rendered frame, `display_blit.c`, legacy `lagfx_vk_render_target_to_guest_surface`), shared-state blob (`handlers/display`), vblank mailbox (`timer.c`) |
+| `mapped_wb` | `ms_finish_down` (the library's write context is set too) |
+| `ring` | read-pointer publish (`ring_common.c`) |
+| `other` | CmdGetDeviceInfo / CmdGetDeviceInfo2 |
+| `untagged` | no tag and no context |
+
+Tag fields: `task`, `ref`, `kind` (buffer / texture / mapped), `obj` (16 KiB page number of a task object = task address >> 14, mapping id of a mapped surface, gpa >> 14 for display / other), `length` (bytes of the object), `off` (byte offset of this store inside the object; the loop of `guest_download` updates it per page).
+
+### 5.2 New line fields
+
+`g7-wshadow-violation:` keeps every old field and appends: `writer=<name> w_task= w_ref= w_kind=<buffer|texture|mapped|none> w_obj=0x.. w_len= w_off= page=0x<gpa of the hit page> page_hits=<violating stores on that page so far> maps_since_release=<mapper op 1 events between the release and the store; -1 unknown> page_reregistered_later=<1 the page was registered again (op 1) before this line was printed, 0 not, -1 evicted> rec_lost=<1 the 256-record ring no longer holds the release>` (`after_release_ms=-1.000` when `rec_lost=1`). `g7-wshadow-ring:` appends `writer= w_task= w_ref= w_kind= w_obj= w_len= w_off=`.
+
+`g7-wshadow:` appends `hash_live= hash_cap=65536 hash_evictions= evicted_unflagged= evicted_reregistered= evicted_up_to_rec= page_out_of_range= hits_rec_lost= writes_by_writer=untagged:N,task_write:N,sync_to_guest:N,info_reply:N,stamp:N,display:N,mapped_wb:N,ring:N,other:N war_by_writer=<same names: violations>`. `hash_resets` stays in the line and is always 0.
+
+### 5.3 Released-page set without a reset
+
+Open-addressed table of 131,072 slots (8 B: page + 1, newest record) + 1 B flags (re-registered, violation count) + a FIFO of 65,536 insertions (8 B) = 1.70 MB (`RESULT` line of tests/test_wshadow.c); whole ledger 2.35 MB (ring and records included). More than 65,536 live pages: the OLDEST insertion is evicted (backward-shift delete, no tombstones), `hash_evictions` counts it, `evicted_unflagged` counts the evicted pages that never took a violation and were never re-registered (those are the ones a later store could have hit unseen), `evicted_up_to_rec` is the highest release record that lost a page. A page released again is younger (its older queue entry is stale and evicts nothing). Residual risk, now measured instead of hidden: a store on an evicted page is not flagged (`evicted_unflagged` > 0 and a store count to those pages unknown); pages above 2^32 - 2 are not tracked (`page_out_of_range`). A hit whose release record was overwritten (256 kept) is no longer ignored: it is a violation with `rec_lost=1`.
+
+### 5.4 Tests
+
+`tests/test_wshadow.c` cases 7..11 (writer tags per writer, report fields, 73,728 pages = exactly 8,192 evictions with chains intact, stale queue entry, rec_lost / page_hits / maps_since_release / page_reregistered_later, memory < 2 MB) and `tests/test_lagfx_mapped_release.c` cases W1..W4 on the real library (mapped write-back after the unmap = `mapped_wb`; a task buffer on a released page written by exec finish = `task_write`; by a synchronize = `sync_to_guest`, with task / ref / kind / page / length; tag switch off = `untagged`). `tools/lagfx-mapped-release-test.sh` runs them with the unchanged O / R / D cases and `test_lagfx_immediate_wb_reuse`.
+
+### 5.5 Reading of run 20261222-102106-616 (what the logs show; DEMONSTRATED / CONSISTENT / UNKNOWN)
+
+- The only library code that stores exactly 16,384 bytes at a 16 KiB-aligned address without the mapped write-back context is `guest_download` through `lagfx_arm64_task_write` (DEMONSTRATED by reading every `write_memory` site: stamps 4 B, ring 4 B, info replies <= 32 B, device info <= 4 KB, shared state 0x220 B, scanout frames are the whole frame, and every `to_guest` surface transfer is inside `ms_finish_down` which sets the context). Which of its two callers (exec finish, synchronize) is UNKNOWN from the ledger alone; the lagfx log times point to the synchronize commands (below).
+- Clock: the ledger's `t=` is the glue's; the lagfx log's `t=+ms` (diag cmd lines, `g7-cmdring`) is the library's. Ledger ring entries carry the library's exec number, and the diag lines carry op 0x43's counter n, so exec 1024 / 1049 / 1051 / 1052 / 1053 / 1054 give ledger - library = 1.355 .. 1.43 s (1.36 s typical, the rest completion lag). CONSISTENT, not exact: +-0.07 s.
+- The 9 violations fall into 5 clusters at library time 35.67 / 41.34 / 48.35 / 49.64 / 49.89 s; each lies inside a burst of synchronize commands (op 0x3e: n15-17 at 35.676-35.689, n21-23 at 41.342-41.350, n27 at 48.345 (n28-36 follow at 48.353-48.359), n37-43 at 49.631-49.660, n44-48 at 49.890-49.900), of 52 synchronize commands in the whole run (CONSISTENT: five of five clusters, no violation at the other bursts at 47.8 s and 54.3-55.1 s, 15 execs per second do not explain the pairing).
+

@@ -1221,6 +1221,7 @@ public class G7ExecActivity extends Activity {
         final CheckBox suc = shortBox("Uber 건너뛰기 (임시 호환 경로, LAGFX_SKIP_UBER=1, 기본 꺼짐, 기억 안 함; VfxXgh/A2Xghfc 파이프라인을 만들지 않고 해당 draw를 건너뜀. 정식 해결이 아님; 건너뛴 draw 수는 g7-uber-skip 줄에 기록; Qualcomm 시동 디스크 화면과 비교용)"); suc.setChecked(false);
         final CheckBox dmc = shortBox("Dispatch 루프 상한 256 진단 (LAGFX_DISPATCH_MAX_ITERS=256, 기본 꺼짐, 기억 안 함; 번역된 Uber의 dispatch 루프 종료 조건을 65536에서 256으로 낮춤; 렌더 결과가 달라질 수 있는 진단 전용)"); dmc.setChecked(false);
         final CheckBox pcc = shortBox("파이프라인 캐시 파일 실험 (LAGFX_PIPELINE_CACHE=<앱 외부 파일 폴더>/g7_pipeline_cache.bin, 기본 꺼짐, 기억 안 함; 17~54초 컴파일의 결과를 파일에 저장해 다음 실행에서 드라이버가 재사용할 수 있게 함. 첫 컴파일은 줄이지 않고 DEVICE_LOST와 무관하며, Turnip이 실제로 재사용하는지는 기기 검증 안 됨)"); pcc.setChecked(false);
+        final CheckBox tsc = shortBox("실험: TLB 무효화 동기화 (HV_TLBI_SYNC_SINGLE=1, 기본 꺼짐, 기억 안 함; 한 페이지·소범위 TLB 무효화가 다른 CPU의 진행 중인 접근이 끝날 때까지 기다림. 호스트 시험만 했고 기기 검증 안 됨; 성능이 낮아질 수 있음)"); tsc.setChecked(false);
         final CheckBox jrc = shortBox("JIT 죽은 코드 메모리 반환 (HV_JIT_RELEASE=1, 기본 꺼짐, 기억 안 함; 전체 비우기마다 죽은 코드 영역의 페이지를 시스템에 돌려줌. 256 MB 한도는 그대로. 효과는 기기 검증 안 됨; g7-jit-release 줄에 횟수 기록)"); jrc.setChecked(false);
         final CheckBox pac = shortBox("파이프라인 컴파일 비동기 실험 (LAGFX_PIPE_ASYNC=1, 기본 꺼짐, 기억 안 함; Turnip에서 20~30초 걸리는 컴파일 동안 장치 전체가 멈추지 않게 명령을 링에 보류함; Render Replay 캡처가 켜져 있으면 이 옵션은 동작하지 않고 동기로 컴파일함; 기기 검증 안 됨)"); pac.setChecked(false);
         final CheckBox pch = shortBox("파이프라인 채널별 보류 실험 (LAGFX_PIPE_CHAN_HOLD=1, 비동기 컴파일을 켠 경우에만 의미 있음, 기본 꺼짐, 기억 안 함; 컴파일을 기다리는 채널만 보류하고 다른 채널의 exec는 계속 실행. 가짜 느린 컴파일로 호스트 시험만 했고 기기 검증 안 됨)"); pch.setChecked(false);
@@ -1276,7 +1277,7 @@ public class G7ExecActivity extends Activity {
         box.addView(sectionLabel("GPU")); box.addView(gx); box.addView(gxState);
         box.addView(labelRow("화면 되쓰기", gw));
         box.addView(aau); box.addView(dmm); box.addView(injFast); box.addView(injTap); box.addView(gnc); box.addView(f9c); box.addView(y541); box.addView(f53u); box.addView(f53); box.addView(alg); box.addView(shc); box.addView(fcc); box.addView(nrc); box.addView(ldc); box.addView(pcc); box.addView(suc); box.addView(qrc); box.addView(qac); box.addView(qxc); box.addView(prc); box.addView(pra); box.addView(dlc); box.addView(dcc); box.addView(umo); box.addView(dmc); box.addView(hlc); box.addView(poc); box.addView(nvc); box.addView(xic); box.addView(utc); box.addView(ffc); box.addView(bec); box.addView(bea); box.addView(sectionLabel("Vulkan 드라이버")); box.addView(labelRow("Vulkan 드라이버 (Turnip 선택 시 실패해도 기본으로 바꾸지 않음)", tub)); box.addView(sectionLabel("실험 및 진단")); box.addView(pat); box.addView(nvp); box.addView(de); box.addView(labelRow("VBL 실험 (LAGFX_VBL_EXP; upstream = 원본 방식(bit 3만·원인 비트 없음), 기본 끔, 기억 안 함)", vblSp)); box.addView(fb0c); box.addView(rbc); box.addView(wvc); box.addView(gac); box.addView(rca); box.addView(rcb); box.addView(dtc); box.addView(mlc); box.addView(mrc); box.addView(wsc); box.addView(ssc); box.addView(pac); box.addView(pch); box.addView(cpc); box.addView(jex); box.addView(labelRow("정확 통계 메모리 한도", jpkSp)); box.addView(jpkNote); box.addView(gd); box.addView(dd); box.addView(ddState); box.addView(cdc); box.addView(fdc); box.addView(nac); box.addView(ndc); box.addView(gwc); box.addView(vcc); box.addView(vkc); box.addView(vmc); box.addView(cdcState); box.addView(cdcFrom); box.addView(cdcPass); box.addView(cdcAsync); box.addView(dispMode);
-        box.addView(jrc);
+        box.addView(jrc); box.addView(tsc);
         box.addView(sectionLabel("GPU 기능 프로필 (실험, 기본값, 기억 안 함)"));
         final android.widget.Spinner gpSp = new android.widget.Spinner(this); gpSp.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, G7CloneBoot.GPU_PROFILE_LABEL)); gpSp.setSelection(0); box.addView(gpSp);
         box.addView(sectionLabel("macOS에 알리는 GPU 기능만 바꿉니다(호스트 GPU·Vulkan·셰이더는 그대로). 대체 렌더링 경로를 고르는지는 기기에서 확인해야 하며, 화면이 깨지거나 부팅이 멈추면 성공이 아닙니다."));
@@ -1303,7 +1304,7 @@ public class G7ExecActivity extends Activity {
         regroupBootDialog(box, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd, cpc, gd,
                 new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic, gnc},
                 new CheckBox[]{rbc, wvc, gac, rca, rcb, dtc, mlc, mrc, wsc, cpc, suc, dmc, gd, cdc, fdc, nac, ndc, gwc, vcc, vkc, vmc, nrc, ldc, f9c},
-                new CheckBox[]{pcc, pac, pch, ssc, jrc, jex},
+                new CheckBox[]{pcc, pac, pch, ssc, jrc, tsc, jex},
                 new CheckBox[]{shc, nvc, nvp, dd, fcc},
                 new CheckBox[]{bec, bea},
                 new CheckBox[]{aau, dmm, injFast, injTap});
@@ -1342,7 +1343,7 @@ public class G7ExecActivity extends Activity {
                         G7CloneBoot.externalDriverName = extDrv[tubPos - G7CloneBoot.VK_DRIVER_LABELS.length].getName(); G7CloneBoot.externalDriverDir = externalDriverStore(); G7CloneBoot.vkDriver = G7CloneBoot.VK_EXTERNAL;
                     } else G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tubPos));
                     G7CloneBoot.statsExact = jex.isChecked();
-                    G7CloneBoot.jitRelease = jrc.isChecked();
+                    G7CloneBoot.jitRelease = jrc.isChecked(); G7CloneBoot.tlbiSyncSingle = tsc.isChecked();
                     G7CloneBoot.statsExactPeakMib = G7CloneBoot.STATS_EXACT_PEAK_CHOICES[Math.max(0, Math.min(G7CloneBoot.STATS_EXACT_PEAK_CHOICES.length - 1, jpkSp.getSelectedItemPosition()))];
                     G7CloneBoot.vblExp = G7CloneBoot.VBL_EXP_CHOICES[Math.max(0, Math.min(G7CloneBoot.VBL_EXP_CHOICES.length - 1, vblSp.getSelectedItemPosition()))];
                     G7CloneBoot.displayEvents = de.isChecked(); G7CloneBoot.fmt53RawHalf = f53.isChecked(); G7CloneBoot.fmt53Mode = Math.max(0, Math.min(G7CloneBoot.FMT53_LABELS.length - 1, f53Sp.getSelectedItemPosition()));

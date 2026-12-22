@@ -35,8 +35,14 @@ int main(void) {
         surface_wb(w, 9000000, 7, 1, 9, 100, 4);   /* gen 9 > 6: an exec started after the release */
         CHECK(w->war_chunks == 8 && w->war_late == 4 && w->war_groups == 2 && w->nviol == 2, "later exec: late (worse)");
         CHECK(w->viol[0].inflight == 1 && w->viol[1].inflight == 0 && w->viol[1].rel_t_ns == 1000000, "details");
+        /* the content probe: the guest bytes before the store vs the bytes about to be stored (hv_ws_viol_content) */
+        { uint8_t cur[64], src[64]; memset(cur, 0, sizeof cur); memset(src, 0, sizeof src); cur[5] = 0xaa; src[5] = 0xbb; src[40] = 1;
+          hv_ws_viol_content(w, 1, cur, src, sizeof cur, 1); hv_ws_viol_content(w, 99, cur, src, sizeof cur, 1);   /* a stale id is ignored */
+          CHECK(w->viol[0].cv == 1 && w->viol[0].ndiff == 2 && w->viol[0].first_diff == 5 && w->viol[0].last_diff == 40 && !w->viol[0].dst_zero && w->viol[0].h_dst != w->viol[0].h_src, "probe stats"); }
         char b[8192]; hv_ws_report(w, 10000000, b, sizeof b, 0);
         CHECK(strstr(b, "g7-wshadow-violation: n=1 kind=write_after_release_no_reregistration") && strstr(b, "after_release_ms=2.000") && strstr(b, "in_flight=1") && strstr(b, "g7-wshadow-release: rec=1") && strstr(b, "g7-wshadow-ring:"), "report names the violation, the release, the ring");
+        { CHECK(strstr(b, "probe=1 cur_zero=0 cmp_len=64 ndiff=2 first_diff=5 last_diff=40") && strstr(b, "mono_ms=3.000") && strstr(b, "cur_head=0000000000aa"), "probe fields in the violation line");
+          CHECK(strstr(b, "probe=0"), "a violation without a probe says probe=0"); }
         hv_ws_free(w);
     }
     /* 3. re-registration: the same pages registered again (new surface / same id): normal from then on */

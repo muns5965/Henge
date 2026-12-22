@@ -288,6 +288,19 @@ int hv_sysreg_mrs(HvCpu *cpu, uint32_t insn, uint64_t pc) {
     uint64_t v;
     if (is_pauth_key(reg)) v = 0;
     else if (read_reg(cpu, reg, &v) != 0) return undefined(cpu, pc);
+    /* Diagnostic only: the first few guest reads of the generic counters, so the guest's absolute-time
+       origin (the kernel rebases its clock at its first physical-counter read) can be placed on the
+       host's g7-vtime axis. Logging only; the value returned to the guest is unchanged. */
+    if (reg == R(3, 3, 14, 0, 1) || reg == R(3, 3, 14, 0, 2) || reg == R(3, 3, 14, 0, 5) || reg == R(3, 3, 14, 0, 6)) {
+        static int n_first;
+        int idx = __atomic_load_n(&n_first, __ATOMIC_RELAXED) < 8 ? __atomic_fetch_add(&n_first, 1, __ATOMIC_RELAXED) + 1 : 99;
+        if (idx <= 8) {
+            uint64_t vct = counter() - cpu->cntvoff;
+            fprintf(stderr, "hengevm: g7-counter-first: n=%d reg=%s el=%u pc=0x%llx value=%llu vct_ms=%llu.%03llu\n", idx,
+                    (reg == R(3, 3, 14, 0, 1) || reg == R(3, 3, 14, 0, 5)) ? "CNTPCT" : "CNTVCT", cpu->el, (unsigned long long)pc,
+                    (unsigned long long)v, (unsigned long long)(vct / 24000), (unsigned long long)(vct / 24 % 1000));
+        }
+    }
     if (cpu->m->log >= 3)
         fprintf(stderr, "mrs S%u_%u_C%u_C%u_%u = %llx pc %llx el%u\n", reg >> 14, (reg >> 11) & 7, (reg >> 7) & 15,
                 (reg >> 3) & 15, reg & 7, (unsigned long long)v, (unsigned long long)pc, cpu->el);

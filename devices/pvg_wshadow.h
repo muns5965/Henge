@@ -1,0 +1,261 @@
+/* devices/pvg_wshadow.h - READ-ONLY write-shadow ledger of the lagfx glue (LAGFX_ARM64_WRITE_SHADOW=1, default OFF; docs/research/mapped-release-switch.md).
+ *
+ * Question it answers on a device: does the host ever store into guest pages AFTER the guest unmapped the IOSurface that owned them (mapper ring op 2), and was that a late completion
+ * of an exec submitted before the release, a write after a proper re-registration (normal), or a write to pages nobody re-registered (suspicious)?
+ * Header-only, C11, no platform and no library headers: the glue (devices/pvg_lagfx.c) feeds it, tests/test_wshadow.c drives it with synthetic time and pages.
+ * It changes nothing: it only observes the stores cb_write_memory makes (one call per store, before it) and the mapper events pvg_lite.c sees.
+ *
+ *   hv_ws_release  mapper op 2: the pages of the released mapping (16 KiB each, guest physical) enter the "released" set (open-addressed hash on gpa>>14, newest record wins) and a release record
+ *                  {time, mapping id, mapping generation, the library's write-back generation at that moment, at most HV_WS_RANGES page runs} is kept (256 newest).
+ *   hv_ws_map      mapper op 1: the mapping id's generation + 1; every page of the new registration that is in the released set is marked RE-REGISTERED (a write there is normal from now on).
+ *   hv_ws_write    one store [gpa, gpa+len): counted; stores made inside a mapped write-back (the library's context, `c`) or that touch a released page enter the 4096-entry ring, consecutive stores of the
+ *                  same write-back (same mapping, generation, exec) are ONE entry (a surface write-back is ~1300 chunks of 16 KiB: one entry, not 1300). A store that touches a released, not re-registered
+ *                  page is a write_after_release; the first HV_WS_VIOL of them keep their details (time since the release, mapping, generation, exec, task, ref, in-flight or not).
+ *   hv_ws_report   at most HV_WS_LINES lines in all, parseable "key=value": g7-wshadow (summary), g7-wshadow-release, g7-wshadow-violation, g7-wshadow-ring.
+ * One spin flag guards everything (diagnostic only; the writers are the library thread and the vCPU thread that handles a mapper doorbell).
+ * SPDX-License-Identifier: MIT */
+#ifndef HENGEVM_PVG_WSHADOW_H
+#define HENGEVM_PVG_WSHADOW_H
+
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define HV_WS_RING 4096u
+#define HV_WS_RECS 256u
+#define HV_WS_RANGES 8u
+#define HV_WS_HASH 16384u        /* power of two; reset (counted) when more than half full */
+#define HV_WS_VIOL 32u
+#define HV_WS_LINES 190u         /* hard bound of the lines one run prints (the task asks for <= 200) */
+#define HV_WS_IDS 4096u
+#define HV_WS_PAGE_SHIFT 14
+
+enum { HV_WSF_RELEASED = 1, HV_WSF_REREG = 2, HV_WSF_INFLIGHT = 4, HV_WSF_CTX = 8, HV_WSF_LATE = 16, HV_WSF_SUSP = 32 };
+
+typedef struct { uint32_t seq; uint32_t map, mgen; uint64_t t_ns, gen_at_rel; uint32_t npages, nranges, rereg; uint64_t rlo[HV_WS_RANGES], rn[HV_WS_RANGES]; } HvWsRec;   /* rn: pages in the run */
+typedef struct { uint64_t t_ns, lo, hi, bytes; uint32_t nwr, map, mgen, task, ref, ev, flags, rec; uint64_t gen, execs, wgen; uint64_t rel_chunks; } HvWsEntry;
+typedef struct { uint64_t t_ns, gpa, rel_t_ns; uint32_t len, map, mgen, task, ref, rec, inflight, ctx; uint64_t gen, execs, gen_at_rel; } HvWsViol;
+typedef struct { uint64_t key; uint32_t seq; uint32_t rereg; } HvWsSlot;
+typedef struct { uint32_t id, gen; } HvWsIdGen;
+
+typedef struct {
+    atomic_flag lk;
+    uint64_t t0_ns;
+    HvWsEntry *ring; uint64_t ring_n;          /* total entries ever opened; ring[i % HV_WS_RING] */
+    int64_t cur;                               /* index (ring_n based) of the open entry, -1 none */
+    HvWsRec *recs; uint32_t rec_seq;
+    HvWsSlot *hash; uint32_t hash_n;
+    HvWsIdGen idg[HV_WS_IDS];
+    HvWsViol viol[HV_WS_VIOL]; uint32_t nviol, viol_printed;
+    uint32_t rec_printed;                      /* release records printed so far (by seq) */
+    /* counters */
+    uint64_t writes, bytes, ctx_writes, noctx_writes, ring_wraps, hash_resets;
+    uint64_t rel_events, rel_nodesc, rel_pages, map_events, map_pages_rereg;
+    uint64_t war_groups, war_chunks, war_bytes, war_inflight, war_late, war_noctx;   /* write after release, no re-registration (suspicious) */
+    uint64_t rereg_chunks, rereg_bytes;                                              /* write after re-registration (normal) */
+    uint64_t ev_forgot, ev_dropped, ev_redef;
+    uint64_t sent, sent_queued, sent_ignored, sent_full;                             /* filled by the glue: op 2 forwarded to the library (switch on) and its answers */
+    /* report state */
+    uint32_t lines, sum_lines; uint64_t last_sum_key; int ring_dumped, truncated_said;
+} HvWShadow;
+
+static inline void hv_ws_lock(HvWShadow *w) { while (atomic_flag_test_and_set_explicit(&w->lk, memory_order_acquire)) {} }
+static inline void hv_ws_unlock(HvWShadow *w) { atomic_flag_clear_explicit(&w->lk, memory_order_release); }
+
+static inline HvWShadow *hv_ws_new(uint64_t now_ns) {
+    HvWShadow *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    w->ring = calloc(HV_WS_RING, sizeof *w->ring); w->recs = calloc(HV_WS_RECS, sizeof *w->recs); w->hash = calloc(HV_WS_HASH, sizeof *w->hash);
+    if (!w->ring || !w->recs || !w->hash) { free(w->ring); free(w->recs); free(w->hash); free(w); return NULL; }
+    w->t0_ns = now_ns; w->cur = -1;
+    return w;
+}
+static inline void hv_ws_free(HvWShadow *w) { if (!w) return; free(w->ring); free(w->recs); free(w->hash); free(w); }
+
+static inline HvWsSlot *hv_ws_find(HvWShadow *w, uint64_t page, int insert) {
+    uint64_t key = page + 1u;
+    uint32_t i = (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 40) & (HV_WS_HASH - 1u);
+    for (uint32_t n = 0; n < HV_WS_HASH; n++, i = (i + 1u) & (HV_WS_HASH - 1u)) {
+        if (w->hash[i].key == key) return &w->hash[i];
+        if (!w->hash[i].key) { if (!insert) return NULL; w->hash[i].key = key; w->hash_n++; return &w->hash[i]; }
+    }
+    return NULL;
+}
+static inline HvWsRec *hv_ws_rec_of(HvWShadow *w, uint32_t seq) { HvWsRec *r = &w->recs[seq % HV_WS_RECS]; return r->seq == seq ? r : NULL; }
+static inline uint32_t *hv_ws_gen_slot(HvWShadow *w, uint32_t id) {
+    HvWsIdGen *g = &w->idg[id & (HV_WS_IDS - 1u)];
+    if (g->id != id) g->id = id, g->gen = 0;
+    return &g->gen;
+}
+
+/* mapper op 2. pages: guest physical addresses of the mapping's present 16 KiB pages (may be NULL with n == 0 when the descriptor was not readable: counted rel_nodesc). down_gen: the library's last
+   write-back generation now (0 unknown). */
+static inline void hv_ws_release(HvWShadow *w, uint64_t now_ns, uint32_t map, uint64_t down_gen, const uint64_t *pages, uint32_t n) {
+    hv_ws_lock(w);
+    w->rel_events++;
+    if (!n) w->rel_nodesc++;
+    if (w->hash_n > HV_WS_HASH / 2u - n) { memset(w->hash, 0, HV_WS_HASH * sizeof *w->hash); w->hash_n = 0; w->hash_resets++; }
+    HvWsRec *r = &w->recs[(w->rec_seq + 1u) % HV_WS_RECS];
+    memset(r, 0, sizeof *r);
+    r->seq = ++w->rec_seq, r->map = map, r->mgen = *hv_ws_gen_slot(w, map), r->t_ns = now_ns, r->gen_at_rel = down_gen, r->npages = n;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t pg = pages[i] >> HV_WS_PAGE_SHIFT;
+        if (r->nranges && r->rlo[r->nranges - 1u] + r->rn[r->nranges - 1u] == pg) r->rn[r->nranges - 1u]++;
+        else if (r->nranges < HV_WS_RANGES) r->rlo[r->nranges] = pg, r->rn[r->nranges] = 1, r->nranges++;
+        HvWsSlot *s = hv_ws_find(w, pg, 1);
+        if (s) s->seq = r->seq, s->rereg = 0;
+    }
+    w->rel_pages += n;
+    w->cur = -1;   /* a store that follows is not part of the entry that was open before the release */
+    hv_ws_unlock(w);
+}
+
+/* mapper op 1: a (re-)registration. */
+static inline void hv_ws_map(HvWShadow *w, uint64_t now_ns, uint32_t map, const uint64_t *pages, uint32_t n) {
+    (void)now_ns;
+    hv_ws_lock(w);
+    w->map_events++;
+    (*hv_ws_gen_slot(w, map))++;
+    for (uint32_t i = 0; i < n; i++) {
+        HvWsSlot *s = hv_ws_find(w, pages[i] >> HV_WS_PAGE_SHIFT, 0);
+        if (s && s->seq && !s->rereg) { s->rereg = 1; w->map_pages_rereg++; HvWsRec *r = hv_ws_rec_of(w, s->seq); if (r) r->rereg = 1; }
+    }
+    hv_ws_unlock(w);
+}
+
+/* the library's context of a store made inside a mapped write-back (NULL: none) */
+typedef struct { uint32_t mapping, mgen, task, ref, ev; uint64_t wgen, gen, execs; } HvWsCtx;
+
+static inline void hv_ws_write(HvWShadow *w, uint64_t now_ns, uint64_t gpa, uint64_t len, const HvWsCtx *c) {
+    hv_ws_lock(w);
+    w->writes++, w->bytes += len;
+    uint32_t flags = c ? HV_WSF_CTX : 0, recseq = 0, rerg = 0;
+    HvWsRec *hit = NULL;
+    if (len) {
+        uint64_t p0 = gpa >> HV_WS_PAGE_SHIFT, p1 = (gpa + len - 1u) >> HV_WS_PAGE_SHIFT;
+        if (p1 - p0 > 4u) p1 = p0 + 4u;
+        if (w->hash_n)
+            for (uint64_t pg = p0; pg <= p1; pg++) {
+                HvWsSlot *s = hv_ws_find(w, pg, 0);
+                HvWsRec *r = s && s->seq ? hv_ws_rec_of(w, s->seq) : NULL;
+                if (!r) continue;
+                if (!s->rereg) { hit = r, recseq = r->seq, rerg = 0; break; }   /* a not re-registered page wins over a re-registered one of the same store */
+                if (!hit) hit = r, recseq = r->seq, rerg = 1;
+            }
+    }
+    if (c) w->ctx_writes++; else w->noctx_writes++;
+    if (c) { if (c->ev & 1u) w->ev_forgot++; if (c->ev & 2u) w->ev_dropped++; if (c->ev & 4u) w->ev_redef++; }
+    int suspicious = 0;
+    if (hit) {
+        flags |= HV_WSF_RELEASED;
+        if (rerg) { flags |= HV_WSF_REREG; w->rereg_chunks++, w->rereg_bytes += len; }
+        else {
+            suspicious = 1;
+            w->war_chunks++, w->war_bytes += len;
+            if (c && c->gen && hit->gen_at_rel && c->gen <= hit->gen_at_rel) flags |= HV_WSF_INFLIGHT, w->war_inflight++;
+            else if (c) flags |= HV_WSF_LATE, w->war_late++;
+            else w->war_noctx++;
+        }
+    }
+    /* ring: only stores inside a mapped write-back or touching a released page */
+    if (c || hit) {
+        HvWsEntry *e = w->cur >= 0 ? &w->ring[(uint64_t)w->cur % HV_WS_RING] : NULL;
+        if (e && (!c || e->map != c->mapping || e->mgen != c->mgen || e->gen != c->gen || e->execs != c->execs || e->task != c->task || e->ref != c->ref || !(e->flags & HV_WSF_CTX))) e = NULL;
+        if (e && !c) e = NULL;
+        if (!e) {
+            uint64_t idx = w->ring_n++;
+            if (idx >= HV_WS_RING) w->ring_wraps++;
+            e = &w->ring[idx % HV_WS_RING];
+            memset(e, 0, sizeof *e);
+            e->t_ns = now_ns, e->lo = gpa, e->hi = gpa + len;
+            if (c) e->map = c->mapping, e->mgen = c->mgen, e->task = c->task, e->ref = c->ref, e->ev = c->ev, e->gen = c->gen, e->execs = c->execs, e->wgen = c->wgen;
+            w->cur = c ? (int64_t)idx : -1;
+        }
+        if (gpa < e->lo) e->lo = gpa;
+        if (gpa + len > e->hi) e->hi = gpa + len;
+        e->bytes += len, e->nwr++;
+        e->flags |= flags & ~HV_WSF_RELEASED;
+        if (hit) { e->flags |= HV_WSF_RELEASED; e->rec = recseq; if (suspicious) e->rel_chunks++; }
+        const int first_susp = suspicious && !(e->flags & HV_WSF_SUSP);
+        if (suspicious) e->flags |= HV_WSF_SUSP;
+        if (first_susp) w->war_groups++;
+        if (first_susp && w->nviol < HV_WS_VIOL) {
+            HvWsViol *v = &w->viol[w->nviol++];
+            v->t_ns = now_ns, v->gpa = gpa, v->len = (uint32_t)len, v->rel_t_ns = hit->t_ns, v->rec = recseq, v->gen_at_rel = hit->gen_at_rel, v->inflight = (flags & HV_WSF_INFLIGHT) != 0, v->ctx = c != NULL;
+            if (c) v->map = c->mapping, v->mgen = c->mgen, v->task = c->task, v->ref = c->ref, v->gen = c->gen, v->execs = c->execs;
+        }
+    }
+    hv_ws_unlock(w);
+}
+
+/* ---- report ---- */
+static inline int hv_ws_emit(HvWShadow *w, char *out, size_t cap, size_t *len, const char *fmt, ...) __attribute__((format(printf, 5, 6)));
+static inline int hv_ws_emit(HvWShadow *w, char *out, size_t cap, size_t *len, const char *fmt, ...) {
+    if (w->lines >= HV_WS_LINES) {
+        if (!w->truncated_said && *len + 60 < cap) { w->truncated_said = 1; *len += (size_t)snprintf(out + *len, cap - *len, "g7-wshadow-truncated: line budget %u reached\n", (unsigned)HV_WS_LINES); }
+        return 0;
+    }
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(out + *len, cap - *len, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap - *len) { out[*len] = 0; return 0; }   /* does not fit: dropped whole, never cut */
+    *len += (size_t)n; w->lines++;
+    return 1;
+}
+static inline double hv_ws_s(const HvWShadow *w, uint64_t t) { return t >= w->t0_ns ? (double)(t - w->t0_ns) / 1e9 : 0.0; }
+
+static inline void hv_ws_rec_line(HvWShadow *w, char *out, size_t cap, size_t *len, const HvWsRec *r) {
+    char rg[240]; size_t o = 0; rg[0] = 0;
+    for (uint32_t i = 0; i < r->nranges && o + 40 < sizeof rg; i++)
+        o += (size_t)snprintf(rg + o, sizeof rg - o, "%s0x%llx+%llu", i ? "," : "", (unsigned long long)(r->rlo[i] << HV_WS_PAGE_SHIFT), (unsigned long long)r->rn[i]);
+    hv_ws_emit(w, out, cap, len, "g7-wshadow-release: rec=%u t=+%.3fs map=%u gen=%u down_gen=%llu pages=%u runs=%u%s ranges_16k=%s reregistered=%u\n", r->seq, hv_ws_s(w, r->t_ns), r->map, r->mgen, (unsigned long long)r->gen_at_rel,
+               r->npages, r->nranges, r->nranges >= HV_WS_RANGES ? "+" : "", rg[0] ? rg : "none", r->rereg);
+}
+static inline void hv_ws_ent_line(HvWShadow *w, char *out, size_t cap, size_t *len, const HvWsEntry *e, uint64_t idx) {
+    hv_ws_emit(w, out, cap, len, "g7-wshadow-ring: i=%llu t=+%.3fs gpa=0x%llx-0x%llx bytes=%llu stores=%u map=%u gen=%u task=%u ref=%u exec=%llu wb_gen=%llu ev=%u released=%d rereg=%d inflight=%d rel_chunks=%llu rec=%u\n", (unsigned long long)idx,
+               hv_ws_s(w, e->t_ns), (unsigned long long)e->lo, (unsigned long long)e->hi, (unsigned long long)e->bytes, e->nwr, e->map, e->mgen, e->task, e->ref, (unsigned long long)e->execs, (unsigned long long)e->gen, e->ev,
+               !!(e->flags & HV_WSF_RELEASED), !!(e->flags & HV_WSF_REREG), !!(e->flags & HV_WSF_INFLIGHT), (unsigned long long)e->rel_chunks, e->rec);
+}
+
+/* Appends the new lines since the last call (a summary line when the counters changed, new release records, new violations, and the last 24 ring entries once at the first violation and once at `final`) to out.
+   Returns the number of bytes appended (out stays NUL terminated). */
+static inline size_t hv_ws_report(HvWShadow *w, uint64_t now_ns, char *out, size_t cap, int final) {
+    size_t len = 0;
+    if (!w || !out || cap < 256) return 0;
+    out[0] = 0;
+    hv_ws_lock(w);
+    uint64_t key = w->writes ^ (w->rel_events << 40) ^ (w->map_events << 48) ^ (w->war_chunks << 20) ^ w->rereg_chunks;
+    if ((key != w->last_sum_key || final) && (w->sum_lines < 100u || final)) {
+        w->last_sum_key = key; w->sum_lines++;
+        hv_ws_emit(w, out, cap, &len, "g7-wshadow: t=+%.3fs final=%d writes=%llu bytes=%llu ctx_writes=%llu noctx_writes=%llu ring=%llu/%u wraps=%llu releases=%llu release_nodesc=%llu release_pages=%llu maps=%llu "
+                   "write_after_release=%llu write_after_release_bytes=%llu write_after_release_groups=%llu after_release_inflight=%llu after_release_late=%llu after_release_noctx=%llu after_reregistration=%llu after_reregistration_bytes=%llu "
+                   "pages_reregistered=%llu ev_obj_removed=%llu ev_task_dropped=%llu ev_redefined=%llu hash_resets=%llu sent_release=%llu sent_queued=%llu sent_ignored=%llu sent_full=%llu\n",
+                   hv_ws_s(w, now_ns), final ? 1 : 0, (unsigned long long)w->writes, (unsigned long long)w->bytes, (unsigned long long)w->ctx_writes, (unsigned long long)w->noctx_writes,
+                   (unsigned long long)(w->ring_n < HV_WS_RING ? w->ring_n : HV_WS_RING), HV_WS_RING, (unsigned long long)w->ring_wraps, (unsigned long long)w->rel_events, (unsigned long long)w->rel_nodesc,
+                   (unsigned long long)w->rel_pages, (unsigned long long)w->map_events, (unsigned long long)w->war_chunks, (unsigned long long)w->war_bytes, (unsigned long long)w->war_groups,
+                   (unsigned long long)w->war_inflight, (unsigned long long)w->war_late, (unsigned long long)w->war_noctx, (unsigned long long)w->rereg_chunks, (unsigned long long)w->rereg_bytes,
+                   (unsigned long long)w->map_pages_rereg, (unsigned long long)w->ev_forgot, (unsigned long long)w->ev_dropped, (unsigned long long)w->ev_redef, (unsigned long long)w->hash_resets,
+                   (unsigned long long)w->sent, (unsigned long long)w->sent_queued, (unsigned long long)w->sent_ignored, (unsigned long long)w->sent_full);
+    }
+    /* release records: the first 24 as they appear, and any record a violation names */
+    for (uint32_t s = w->rec_printed + 1u; s <= w->rec_seq && s <= 24u; s++) { HvWsRec *r = hv_ws_rec_of(w, s); if (r) hv_ws_rec_line(w, out, cap, &len, r); w->rec_printed = s; }
+    for (; w->viol_printed < w->nviol; w->viol_printed++) {
+        const HvWsViol *v = &w->viol[w->viol_printed];
+        if (v->rec > 24u) { HvWsRec *r = hv_ws_rec_of(w, v->rec); if (r) hv_ws_rec_line(w, out, cap, &len, r); }
+        hv_ws_emit(w, out, cap, &len, "g7-wshadow-violation: n=%u kind=write_after_release_no_reregistration t=+%.3fs after_release_ms=%.3f gpa=0x%llx len=%u map=%u gen=%u task=%u ref=%u exec=%llu wb_gen=%llu gen_at_release=%llu in_flight=%d ctx=%d rec=%u\n",
+                   w->viol_printed + 1u, hv_ws_s(w, v->t_ns), v->t_ns >= v->rel_t_ns ? (double)(v->t_ns - v->rel_t_ns) / 1e6 : 0.0, (unsigned long long)v->gpa, v->len, v->map, v->mgen, v->task, v->ref,
+                   (unsigned long long)v->execs, (unsigned long long)v->gen, (unsigned long long)v->gen_at_rel, v->inflight, v->ctx, v->rec);
+    }
+    if (w->ring_n && ((w->nviol && w->ring_dumped == 0) || (final && w->ring_dumped < 2))) {   /* the last 24 ring entries: once at the first violation, once at the end */
+        uint64_t n = w->ring_n < 24u ? w->ring_n : 24u;
+        for (uint64_t i = w->ring_n - n; i < w->ring_n; i++) hv_ws_ent_line(w, out, cap, &len, &w->ring[i % HV_WS_RING], i);
+        w->ring_dumped = final ? 2 : 1;
+    }
+    hv_ws_unlock(w);
+    return len;
+}
+
+#endif

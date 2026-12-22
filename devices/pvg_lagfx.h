@@ -43,5 +43,11 @@ size_t hv_pvg_lagfx_lockstat(HvPvgLagfx *g, char *out, size_t cap);
 int hv_pvg_lagfx_perf(HvPvgLagfx *g, HvPvgLagfxPerf *out);
 /* The write-back audit summary (one JSON object) into buf: bytes written (without the NUL), 0 when unavailable (older library, no ARM64 protocol, cap too small). After the device is destroyed: the summary captured at teardown. Lock-free. */
 size_t hv_pvg_lagfx_wb_audit_json(HvPvgLagfx *g, char *buf, size_t cap);
+/* Mapper ring events (pvg_lite.c do_mapper). hv_pvg_lagfx_mapper_wanted: bit 0 = the write-shadow ledger is on (LAGFX_ARM64_WRITE_SHADOW=1), bit 1 = op 2 is forwarded to the library
+   (LAGFX_ARM64_MAPPED_RELEASE=1); both default off = 0, and pvg_lite.c then reads nothing. hv_pvg_lagfx_mapper_event: op 1 (map) / op 2 (unmap) of mapping `id`; list_gpa / alloc / first_offset: the descriptor
+   slot as it reads now (list_gpa 0: not readable). wshadow_print: new ledger lines to stdout (the runner's log), `final` at the end; nothing with the ledger off. */
+uint32_t hv_pvg_lagfx_mapper_wanted(HvPvgLagfx *g);
+void hv_pvg_lagfx_mapper_event(HvPvgLagfx *g, int op, uint32_t id, uint64_t list_gpa, uint64_t alloc, uint32_t first_offset);
+void hv_pvg_lagfx_wshadow_print(HvPvgLagfx *g, int final);
 
 #endif

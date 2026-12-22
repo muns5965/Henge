@@ -278,6 +278,7 @@ public final class G7CloneBoot {
     static final String[] GPU_PROFILE_ENV = { null, "no_tile", "no_imageblock", "no_tile_imageblock" };
     static final String[] GPU_PROFILE_LABEL = { "기본값 (Tile Shader·Imageblock 지원이라고 보고)", "Tile Shader 미지원 보고", "Imageblock 미지원 보고", "Tile Shader + Imageblock 미지원 보고" };
     static volatile int gpuProfile = 0;
+    static volatile boolean mappedRelease = false, writeShadow = false;   // mappedRelease: LAGFX_ARM64_MAPPED_RELEASE=1 (the guest's IOSurface unmap reaches the library, which then stops writing that surface back); writeShadow: LAGFX_ARM64_WRITE_SHADOW=1 (read-only ledger of guest-memory writes after an unmap). Both default OFF, never remembered, set only to 1.
     static volatile boolean spvSsa = false;   // spvSsa: LAGFX_SPV_SSA=3 + LAGFX_SPV_SSA_MAXPHI=8 (experiment: promote the shader's Function variables to SSA values; default OFF, never remembered)   // gammaApply: LAGFX_GAMMA_APPLY=1; msLocalReadForce: LAGFX_VK_FORCE_MS_LOCAL_READ=1 (device property says no, run it anyway). Both default OFF, never remembered.
     static volatile int captureDrawFrom = 0;   // LAGFX_ARM64_DUMP_DATA_DRAWS="<n>-" (capture only from draw n on, 256 MiB total); 0 = off (library default: the first 256 draws)
     /** LAGFX_ARM64_DUMP_FINAL=1 (final-composite dump: the last display-mapped passes, written when a display swap names their surface; size-capped, own budget). Default OFF, not remembered; needs GPU execution and the shader/pipeline dump (the dump folder). */
@@ -390,6 +391,7 @@ public final class G7CloneBoot {
         { String vx = vblExp; if (validVblExp(vx) && !"0".equals(vx)) { env.put("LAGFX_VBL_EXP", vx); note.append("vbl_exp=" + vx + " (LAGFX_VBL_EXP, device experiment; needs display events ON to matter except swap_no_or2); "); } else note.append("vbl_exp=off; "); }
         if (gpuReadback) env.put("LAGFX_GPU_READBACK", "1");
         if (wbVerify) env.put("LAGFX_WB_VERIFY", "1");
+        env.remove("LAGFX_ARM64_MAPPED_RELEASE"); env.remove("LAGFX_ARM64_WRITE_SHADOW");   // inherited values must not switch these on
         env.remove("LAGFX_GAMMA_APPLY"); env.remove("LAGFX_VK_FORCE_MS_LOCAL_READ");   // a value inherited from the launching environment must not switch an experiment on
         if (gammaApply) env.put("LAGFX_GAMMA_APPLY", "1");
         env.remove("LAGFX_RES_LOOKUP_VERIFY_ROOT"); env.remove("LAGFX_RENDER_PIPE_VERIFY_DEP");   // inherited values must not switch the render-cache fixes off
@@ -398,6 +400,8 @@ public final class G7CloneBoot {
         env.remove("LAGFX_DROP_TASK_OPERAND");   // an inherited value must not switch the experiment on
         if (dropTaskOperandTask) env.put("LAGFX_DROP_TASK_OPERAND", "task");
         if (msLocalReadForce) env.put("LAGFX_VK_FORCE_MS_LOCAL_READ", "1");
+        if (mappedRelease) env.put("LAGFX_ARM64_MAPPED_RELEASE", "1");
+        if (writeShadow) env.put("LAGFX_ARM64_WRITE_SHADOW", "1");
         env.remove("LAGFX_SPV_SSA"); env.remove("LAGFX_SPV_SSA_MAXPHI");   // an inherited value must not switch the experiment on
         env.remove("LAGFX_ARM64_COMPUTE");   // an inherited value must not switch the experiment on
         if (computeExp && gpuExec) env.put("LAGFX_ARM64_COMPUTE", "1");
@@ -446,6 +450,7 @@ public final class G7CloneBoot {
         { int gp = gpuProfile; if (gp > 0 && gp < GPU_PROFILE_ENV.length) env.put("LAGFX_ARM64_GPU_PROFILE", GPU_PROFILE_ENV[gp]);
           note.append("gpu_profile=" + (gp > 0 && gp < GPU_PROFILE_ENV.length ? GPU_PROFILE_ENV[gp] + " (LAGFX_ARM64_GPU_PROFILE; experiment: only what the guest is told about key 0x17 / 0x18 changes; the effect on the guest's rendering path is not verified; the values the library really sent are in the lagfx log line 'CmdGetDeviceInfo2: gpu_profile=')" : "default (unset)") + "; "); }
         if (spvSsa) { env.put("LAGFX_SPV_SSA", "3"); env.put("LAGFX_SPV_SSA_MAXPHI", "8"); }
+        note.append("mapped_release=" + (mappedRelease ? "ON (LAGFX_ARM64_MAPPED_RELEASE=1; experiment: the guest's IOSurface unmap stops the write-back of that surface; not verified on a device)" : "OFF (unset)") + "; write_shadow=" + (writeShadow ? "ON (LAGFX_ARM64_WRITE_SHADOW=1; read-only ledger, g7-wshadow lines)" : "OFF (unset)") + "; ");
         note.append("spv_ssa=" + (spvSsa ? "ON (LAGFX_SPV_SSA=3 LAGFX_SPV_SSA_MAXPHI=8; experiment, equivalence not proven for the large shader)" : "OFF (unset)") + "; ");
         note.append("render_cache_fix_a=" + (resLookupVerifyRootOff ? "OFF (LAGFX_RES_LOOKUP_VERIFY_ROOT=0; regression-test switch)" : "ON (library default)") + "; render_cache_fix_b=" + (renderPipeVerifyDepOff ? "OFF (LAGFX_RENDER_PIPE_VERIFY_DEP=0; regression-test switch)" : "ON (library default)") + "; ");
         note.append("drop_task_operand=" + (dropTaskOperandTask ? "task" : "slot_shr1(default)") + "; ");

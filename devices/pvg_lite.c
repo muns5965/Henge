@@ -203,6 +203,7 @@ size_t hv_pvg_lite_chan_diag(HvPvgLite *p, char *out, size_t cap) {
     CHD_APPEND("\n");
 #ifdef HV_WITH_LAGFX
     if (p->lagfx && len + 1 < cap) len += hv_pvg_lagfx_lockstat(p->lagfx, out + len, cap - len);   /* g7-lagfx-mu: lagfx_mu acquisitions / waits, the tick's trylock skips */
+    if (p->lagfx) hv_pvg_lagfx_wshadow_print(p->lagfx, 0);   /* LAGFX_ARM64_WRITE_SHADOW=1 only (default off: returns at once): the ledger's new lines go to stdout, not into `out` (its buffer is sized for the other lines) */
 #endif
     {
         uint64_t so = 0, st = 0, ok = hv_pvg_lite_snap_stats(p, &so, &st);
@@ -1562,6 +1563,29 @@ static void do_channel(HvPvgLite *p, uint32_t ch) {
     }
 }
 
+#ifdef HV_WITH_LAGFX
+/* LAGFX_ARM64_MAPPED_RELEASE=1 (op 2 -> the library) and LAGFX_ARM64_WRITE_SHADOW=1 (op 1 / op 2 -> the read-only ledger), both default off: with neither, hv_pvg_lagfx_mapper_wanted() is 0 and nothing below runs.
+   The descriptor slot is read as it is NOW (at op 2 it may or may not still be there: unverified); the macOS 14 compact layout is converted as lagfx_surface_hook does. */
+static void lagfx_mapper_events(HvPvgLite *p) {
+    if (!p->lagfx || !hv_pvg_lagfx_mapper_wanted(p->lagfx)) return;
+    uint64_t ring = p->io_regs[0], size = p->io_regs[0x8 / 8], want = p->io_regs[0x18 / 8];
+    for (uint64_t i = p->io_regs[0x20 / 8]; i < want && size; i++) {
+        uint32_t *e = hv_phys_ptr(p->m, ring + (i % size) * 16, 16);
+        if (!e || (e[0] != 1 && e[0] != 2)) continue;
+        uint64_t list = 0, alloc = 0; uint32_t first = 0;
+        const uint8_t *d = hv_pvg_lite_surface(p, e[1]);
+        if (d) {
+            uint8_t snap[0x400], conv[0x400]; uint32_t n = hv_pvg_lite_surface_size(p);
+            memset(snap, 0, sizeof snap); memcpy(snap, d, n < sizeof snap ? n : sizeof snap);
+            if (hv_pvg_lite_desc_is_compact(snap)) { hv_pvg_lite_desc_from_compact(snap, conv); memcpy(snap, conv, sizeof snap); }
+            uint32_t l; uint64_t a; memcpy(&l, snap, 4); memcpy(&a, snap + 0x18, 8); memcpy(&first, snap + 0x60, 4);
+            if (l & 1u) list = (uint64_t)(l & ~1u) << 12, alloc = a;
+        }
+        hv_pvg_lagfx_mapper_event(p->lagfx, (int)e[0], e[1], list, alloc, first);
+    }
+}
+#endif
+
 /* The mapper's ring: surfaces coming and going. The guest waits for its interrupt. */
 static void do_mapper(HvPvgLite *p) {
     if (p->tally) {
@@ -1588,6 +1612,9 @@ static void do_mapper(HvPvgLite *p) {
             if (e && e[0] == 2 && p->be->unmap) p->be->unmap(p->metal, e[1]);
         }
     }
+#ifdef HV_WITH_LAGFX
+    lagfx_mapper_events(p);
+#endif
     p->io_regs[0x20 / 8] = p->io_regs[0x18 / 8];
     hv_gicv3_pend(p->gic, p->iosfc_irq);
 }

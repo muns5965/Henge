@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "libapplegfx-vulkan.h"
+#include "pvg_wshadow.h"
 #include "poll_limit.h"
 #include "hv_wbguard.h"
 #include "hv_lockstat.h"
@@ -21,6 +22,17 @@
    also links (and then refuses at run time) against such a library. */
 #pragma weak lagfx_abi_version
 #pragma weak lagfx_device_new_v2
+/* lagfx_arm64_mapping_released() / lagfx_arm64_write_context() / lagfx_arm64_down_gen(): the mapped-surface release switch (LAGFX_ARM64_MAPPED_RELEASE=1) and the write-shadow ledger's context
+   (LAGFX_ARM64_WRITE_SHADOW=1). Newer libraries only (LAGFX_HAVE_MAPPING_RELEASED in the header): weak, absent = nothing is forwarded / the ledger has no context. */
+#ifndef LAGFX_HAVE_MAPPING_RELEASED   /* the library header predates the functions (the CI pin): declared here, weak */
+typedef struct lagfx_arm64_write_ctx { uint32_t mapping, mgen, task, ref, ev; uint64_t wgen, gen, execs; } lagfx_arm64_write_ctx_t;
+extern int lagfx_arm64_mapping_released(lagfx_device_t *device, uint32_t mapping_id);
+extern int lagfx_arm64_write_context(lagfx_arm64_write_ctx_t *out);
+extern uint64_t lagfx_arm64_down_gen(lagfx_device_t *device);
+#endif
+#pragma weak lagfx_arm64_mapping_released
+#pragma weak lagfx_arm64_write_context
+#pragma weak lagfx_arm64_down_gen
 /* lagfx_device_gpu_lost(): 1 once the library's Vulkan device is latched lost (VK_ERROR_DEVICE_LOST or a fence that never signals). Newer libraries only: weak, absent = never lost as far as the display policy knows. */
 extern int lagfx_device_gpu_lost(lagfx_device_t *device) __attribute__((weak));
 
@@ -77,6 +89,8 @@ struct HvPvgLagfx {
     void (*lost_hook)(void *opaque);   /* the GPU was latched lost (once, from the first tick that sees it) */
     void *lost_opaque;
     atomic_int lost_seen;
+    HvWShadow *ws;          /* LAGFX_ARM64_WRITE_SHADOW=1 only (read-only ledger, devices/pvg_wshadow.h); NULL otherwise: cb_write_memory then pays one pointer test */
+    int rel_on;             /* LAGFX_ARM64_MAPPED_RELEASE=1 (read once at create): mapper op 2 is forwarded to the library */
     atomic_int poll_owed;   /* a tick could not take mu: a poll is owed (the next tick or the next lock holder pays it) */
     /* Redrive worker (only with G7_LOCK_NARROW bit 2 and a library that has lagfx_device_poll_completions_ex): the tick retires FINISHED work only and, when a held ring command is left,
        hands the redrive (submit + bounded fence wait + write-back + stamp) to this thread, which takes lagfx_mu BLOCKING and never holds dev_mu. See design doc section 10. */
@@ -233,12 +247,51 @@ static void wb_diff_copy(HvPvgLagfx *g, void *dst_, const void *src_, uint64_t u
     atomic_fetch_add_explicit(&g->st_wbd_skipped, skipped, memory_order_relaxed);
 }
 
+/* ---- LAGFX_ARM64_WRITE_SHADOW=1 (default off): the write-shadow ledger, and the mapper events (op 1 / op 2) that feed it and the library's release switch. See devices/pvg_wshadow.h. ---- */
+static int env_exact_one(const char *name) { const char *e = getenv(name); return e && e[0] == '1' && e[1] == 0; }
+static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length) {
+    HvWsCtx c; lagfx_arm64_write_ctx_t lc; int have = 0;
+    if (lagfx_arm64_write_context && lagfx_arm64_write_context(&lc)) { c.mapping = lc.mapping, c.mgen = lc.mgen, c.task = lc.task, c.ref = lc.ref, c.ev = lc.ev, c.wgen = lc.wgen, c.gen = lc.gen, c.execs = lc.execs; have = 1; }
+    hv_ws_write(g->ws, g_now(), gpa, length, have ? &c : NULL);
+}
+uint32_t hv_pvg_lagfx_mapper_wanted(HvPvgLagfx *g) { return g ? (g->ws ? 1u : 0u) | (g->rel_on ? 2u : 0u) : 0u; }
+/* A mapper ring entry of pvg_lite.c's do_mapper: op 1 (map) / op 2 (unmap) of `id`; list_gpa / alloc / first_offset come from the guest's descriptor slot as it reads NOW (list_gpa 0 = not readable / not present). With the release switch
+   on, op 2 goes to the library (it takes no lock: see lagfx_arm64_mapping_released); with the ledger on, both feed it, whether or not the switch is on. */
+void hv_pvg_lagfx_mapper_event(HvPvgLagfx *g, int op, uint32_t id, uint64_t list_gpa, uint64_t alloc, uint32_t first_offset) {
+    if (!g || atomic_load(&g->closing) || (op != 1 && op != 2)) return;
+    uint64_t pages[4096]; uint32_t n = 0;
+    if (g->ws && list_gpa && alloc <= 64ull * 1024 * 1024) {
+        uint64_t np = (alloc + first_offset + 0x3fffull) >> 14;
+        const uint32_t *ent = np && np <= 4096 ? hv_phys_ptr(g->m, list_gpa, np * 4u) : NULL;
+        for (uint64_t i = 0; ent && i < np; i++) { uint32_t v = ent[i]; if (v & 1u) pages[n++] = (uint64_t)(v & ~1u) << 12; }
+    }
+    if (op == 2) {
+        uint64_t dg = g->ws && lagfx_arm64_down_gen ? lagfx_arm64_down_gen(g->dev) : 0;
+        if (g->rel_on && lagfx_arm64_mapping_released) {
+            int r = lagfx_arm64_mapping_released(g->dev, id);
+            if (g->ws) { g->ws->sent++; if (r == 1) g->ws->sent_queued++; else if (r == 0) g->ws->sent_ignored++; else g->ws->sent_full++; }
+        }
+        if (g->ws) hv_ws_release(g->ws, g_now(), id, dg, pages, n);
+    } else if (g->ws) hv_ws_map(g->ws, g_now(), id, pages, n);
+}
+/* New lines of the ledger to stdout (the runner's log): the summary when it changed, new release records / violations, the last ring entries at the first violation and at the end. */
+void hv_pvg_lagfx_wshadow_print(HvPvgLagfx *g, int final) {
+    if (!g || !g->ws) return;
+    static char buf[24576];   /* only the runner's 10 s tick and destroy call this; guarded by the ledger's own flag below */
+    static atomic_flag busy = ATOMIC_FLAG_INIT;
+    if (atomic_flag_test_and_set(&busy)) return;
+    size_t n = hv_ws_report(g->ws, g_now(), buf, sizeof buf, final);
+    if (n) { fputs(buf, stdout); fflush(stdout); }
+    atomic_flag_clear(&busy);
+}
+
 static bool cb_write_memory(void *opaque, uint64_t gpa, uint64_t length, const void *srcbuf) {
     HvPvgLagfx *g = opaque;
     if (!srcbuf || length == 0) return length == 0;
     uint64_t used;
     void *dst = lagfx_ptr(g, gpa, length, &used);
     if (!dst) return false;
+    if (g->ws) ws_note_write(g, gpa, length);   /* read-only ledger (default off): observes the store, changes nothing */
     if (length >= HV_WBD_CHUNK && pvg_wb_diff()) { wb_diff_copy(g, dst, srcbuf, used, length); return true; }
     hv_wbg_write(g->wbg, length);   /* opens a write-back group for a bulk write (only with the frame pump's narrow path on; NULL otherwise) */
     if (length == 4 && ((uintptr_t)dst & 3u) == 0) {
@@ -343,6 +396,8 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     HvPvgLagfx *g = calloc(1, sizeof *g);
     if (!g) { if (why) *why = "out of memory"; return NULL; }
     g->m = m; g->gic = gic; g->gfx_irq = gfx_irq;
+    g->rel_on = env_exact_one("LAGFX_ARM64_MAPPED_RELEASE");          /* default off */
+    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) g->ws = hv_ws_new(g_now());   /* default off; NULL on a failed allocation = off */
     {
         pthread_mutexattr_t ra;
         pthread_mutexattr_init(&ra);
@@ -468,6 +523,7 @@ void hv_pvg_lagfx_destroy(HvPvgLagfx *g) {
         lagfx_perf_snapshot_t ps; memset(&ps, 0, sizeof ps); ps.struct_size = sizeof ps;
         if (lagfx_device_perf_snapshot(g->dev, &ps) == 0) { perf_map(&ps, &s_perf_final.v); s_perf_final.v.is_final = 1; s_perf_final.g = g; atomic_store_explicit(&s_perf_final_ok, 1, memory_order_release); }
     }
+    hv_pvg_lagfx_wshadow_print(g, 1);   /* the ledger's final lines (nothing with the ledger off) */
     rd_stop(g);   /* the worker is not inside the library (inflight == 0): wake it, it sees closing, join */
     if (lagfx_device_wb_audit_json) {   /* the last audit summary for the runner's final file (lock-free; the counters are always kept, only the file is opt-in) */
         size_t n = lagfx_device_wb_audit_json(g->dev, s_wba_final, sizeof s_wba_final);

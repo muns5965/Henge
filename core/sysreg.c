@@ -519,6 +519,15 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
                    A drop that raced a page walk or cache fill of c's (they are
                    short) is tried again a few times first. */
                 int done = npages > 0, why = !npages ? (by_range ? 1 : 2) : 0;
+                /* HV_TLBI_SYNC_SINGLE=1 (default OFF): no "dropped remotely, nobody waited" shortcut. c is asked to do the TLBI at its
+                   next block boundary and we wait for that (hv_cpu_sync), so when the guest's DSB completes no access of c that began
+                   before the invalidation is still running (blocks run forward to their exit; a store that passed its tag check is
+                   performed before c acknowledges). */
+                int forced = 0;
+                if (done && hv_knob[HV_K_TLBISYNC]) {
+                    done = 0, forced = 1;
+                    if (m->stats_interval) m->stats.tlbi_sync_single++;
+                }
                 if (done && npages > 1 && hv_knob[HV_K_RANGEDROP] > 0) {
                     int r = 0;
                     for (int t = 0; t < 4 && (r = hv_tlbi_drop_remote_range(c, va, npages, asid)) == 0; t++)
@@ -535,7 +544,7 @@ int hv_sysreg_sys(HvCpu *cpu, uint32_t insn, uint64_t pc) {
                     if (r < 0) why = 3;
                 }
                 if (done) continue;
-                if (m->stats_interval) m->stats.posted_kind[why]++;
+                if (m->stats_interval && !forced) m->stats.posted_kind[why]++;
                 seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
             }
             for (int i = 0; i < m->ncpus; i++)

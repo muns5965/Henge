@@ -222,6 +222,11 @@ test-input-inject: tests/test_input_inject.c host/input_inject.c host/input_inje
 	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wno-unused-parameter tests/test_input_inject.c host/input_inject.c host/touch_input.c -o $(B)/test_input_inject -lpthread -lm
 	$(B)/test_input_inject
 .PHONY: test-input-inject
+# INPUT-002: separate down/up/keydown/keyup against a full queue; recorded gaps do not fail unless GAP_STRICT=1
+test-input-queue-sat: tests/test_input_queue_sat.c host/input_inject.c host/input_inject.h host/touch_input.c | $(B)
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wno-unused-parameter tests/test_input_queue_sat.c host/input_inject.c host/touch_input.c -o $(B)/test_input_queue_sat -lm
+	$(B)/test_input_queue_sat
+.PHONY: test-input-queue-sat
 
 test-jit-reserve: tests/test_jit_reserve.c host/jit_region.c host/jit_region.h | $(B)
 	$(CC) $(CFLAGS) -Ihost tests/test_jit_reserve.c host/jit_region.c -o $(B)/test_jit_reserve -lpthread

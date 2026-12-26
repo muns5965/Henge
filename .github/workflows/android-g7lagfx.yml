@@ -64,9 +64,40 @@ env:
   ADRENOTOOLS_SHA: 8fae8ce254dfc1344527e05301e43f37dea2df80
 
 jobs:
+  # CI-001: the cheap compile checks run BEFORE the two Turnip builds, so a Java or probe compile error stops the run here (50620204902 Java declaration order; 51074508729 and 51076075790 litmus stub signature). Compile and host tests only: no APK, no secrets.
+  early-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: ARM64 litmus probe against the extracted glue (host compile, with negative control)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libvulkan-dev > /dev/null
+          git init -q "$RUNNER_TEMP/lagfx" && git -C "$RUNNER_TEMP/lagfx" fetch -q --depth 1 "$LAGFX_REPO" "$LAGFX_SHA" && git -C "$RUNNER_TEMP/lagfx" checkout -q FETCH_HEAD
+          LAGFX_SRC="$RUNNER_TEMP/lagfx" tools/arm64-litmus-compile-check.sh "$RUNNER_TEMP/litmus-check"
+      - name: Input injector host tests (plain and sanitized)
+        run: tools/g7-input-test.sh "$RUNNER_TEMP/input-test" | tee "$RUNNER_TEMP/input.txt"; grep -q '^G7 INPUT TEST OK$' "$RUNNER_TEMP/input.txt"
+      - name: Install the SDK platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Compile the app's Java (g7start; no native build, no packaging)
+        run: |
+          export HENGE_VERSION_CODE="$(tools/ci-version-code.sh)"
+          gradle -p android compileG7startJavaWithJavac --no-daemon --stacktrace
   turnip:
+    needs: early-compile
     uses: ./.github/workflows/android-turnip-build.yml
   turnip-a8xx:
+    needs: early-compile
     uses: ./.github/workflows/android-turnip-a8xx-build.yml
   apk:
     needs: [turnip, turnip-a8xx]

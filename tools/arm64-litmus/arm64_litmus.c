@@ -215,7 +215,7 @@ static void run_slot_test(const lit_t *l, double secs) {
 #include "hv_lockstat.h"   /* the real hv_lk_env_flag() the extracted pvg_wb_diff() reads (G7_LAGFX_WB_DIFF, default OFF: the probe measures the plain store path) */
 typedef struct HvMachine { uint8_t *ram; uint64_t size; } HvMachine;
 typedef struct HvPvgLagfx { HvMachine *m; HvWbGuard *wbg; atomic_ullong st_wbd_calls, st_wbd_bytes, st_wbd_skipped; void *ws; } HvPvgLagfx;   /* ws: the read-only write ledger of the real glue (default off; NULL here, so the extracted code never calls it) */
-static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length) { (void)g; (void)gpa; (void)length; }   /* stub: never reached with ws == NULL */
+static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length, const void *cur, const void *src) { (void)g; (void)gpa; (void)length; (void)cur; (void)src; }   /* stub: never reached with ws == NULL */
 static uint64_t g_dma_calls;
 void *hv_phys_ptr(HvMachine *m, uint64_t pa, uint64_t len) { return (m->ram && pa + len <= m->size) ? m->ram + pa : NULL; }
 __attribute__((noinline)) void hv_dma_written(HvMachine *m, uint64_t pa, uint64_t len) { (void)m; (void)pa; (void)len; __atomic_fetch_add(&g_dma_calls, 1, __ATOMIC_RELAXED); }

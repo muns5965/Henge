@@ -1289,9 +1289,9 @@ public class G7ExecActivity extends Activity {
         };
         final TextView diagSavedTv = new TextView(this); diagSavedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         { final String sd = G7CloneBoot.savedDiagText(cdcWas, opts.getInt(KEY_REPLAY_FROM, 0), opts.getInt(KEY_PERF_LOG, 0), opts.getInt(KEY_PERF_WBD, 0), opts.getInt(KEY_PERF_DV, 0), opts.getInt(KEY_PERF_LN, 0), opts.getInt(KEY_PERF_WA, 0));
-          diagSavedTv.setText(sd.isEmpty() ? "지난 실행에서 기억된 진단 설정: 없음 (정상 부팅 값)" : "지난 실행에서 기억되어 이번에도 적용되는 진단 설정: " + sd + ". 필요 없으면 아래 '정상 부팅 프로파일로 초기화'를 누른 뒤 시작하세요.");
+          diagSavedTv.setText(sd.isEmpty() ? "지난 실행에서 기억된 진단 설정: 없음 (정상 부팅 값)" : "지난 실행에서 기억되어 이번에도 적용되는 진단 설정: " + sd + ". 필요 없으면 아래 '기본 설정으로 초기화'를 누른 뒤 시작하세요.");
           diagSavedTv.setTextColor(sd.isEmpty() ? 0xFF555555 : 0xFF9A6700); }
-        final android.widget.Button diagResetBtn = new android.widget.Button(this); diagResetBtn.setText("정상 부팅 프로파일로 초기화 (진단·실험 선택을 모두 기본으로; 부팅을 시작할 때 저장됨)");
+        final android.widget.Button diagResetBtn = new android.widget.Button(this); diagResetBtn.setText("기본 설정으로 초기화 (진단·실험 선택을 모두 기본으로; 부팅을 시작할 때 저장됨)");
         diagResetBtn.setOnClickListener(v -> {   // controls only: nothing is saved until a start (a cancelled dialog saves nothing); GPU exec, Compute, 541 raw, write-back immediate = the normal-boot profile
             gx.setChecked(true); cpc.setChecked(true); dd.setChecked(true); cdc.setChecked(false); gd.setChecked(false); cdcFrom.setSelection(0); cdcPass.setSelection(0); cdcAsync.setChecked(false);
             for (CheckBox c : new CheckBox[]{fdc, nac, ndc, gwc, vcc, vkc, vmc, rbc, wvc, gac, rca, rcb, dtc, mlc, mrc, wsc, ssc, pac, pch, nrc, ldc, f9c, suc, dmc, de, f53}) c.setChecked(false);

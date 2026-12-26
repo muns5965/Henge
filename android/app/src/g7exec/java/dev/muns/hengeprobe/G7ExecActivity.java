@@ -22,6 +22,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
@@ -98,6 +99,11 @@ public class G7ExecActivity extends Activity {
         int p = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16, getResources().getDisplayMetrics());
         root.setPadding(p, p, p, p);
         final TextView titleV = add(root, "Henge G7 — macOS 설치", 20);
+        quickInfo = add(root, "", 14);   // filled by onResume
+        Button quickBoot = new Button(this); quickBoot.setText("▶ 부팅 시작"); root.addView(quickBoot);
+        quickBoot.setOnClickListener(v -> { if (G7CloneBoot.hasLive() || !cbtn.isEnabled()) { status.setText("이미 실행 중이거나 재시작이 예약되어 있습니다."); return; } quickStart = true; confirmCloneBoot(); });
+        Button quickExport = new Button(this); quickExport.setText("로그 내보내기 (실행이 끝난 뒤)"); root.addView(quickExport);
+        quickExport.setOnClickListener(v -> chooseDumpExport());
         final TextView buildV = add(root, G7BuildInfo.line(BuildConfig.G7_HENGE_SHA, BuildConfig.G7_BUILD_TIME, BuildConfig.VERSION_CODE, BuildConfig.G7_LAGFX_SHA) + "  (눌러서 상세·복사)", 12);
         buildV.setOnClickListener(v -> {
             final String det = G7BuildInfo.detail(BuildConfig.G7_HENGE_SHA, BuildConfig.G7_LAGFX_SHA, BuildConfig.G7_BUILD_TIME, BuildConfig.G7_RUN_ID, BuildConfig.G7_BUILD_KIND, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, getPackageName());
@@ -191,7 +197,7 @@ public class G7ExecActivity extends Activity {
         Button recRestoreBtn = new Button(this); recRestoreBtn.setText("기존 부팅 설정 복원(백업에서 · 이 복제본의 NVRAM만)"); root.addView(recRestoreBtn);
         recRestoreBtn.setOnClickListener(v -> chooseRecoveryRestore());
         add(root, "[복제본 부팅] 검증된 복제본(vm/clones/)을 설치 단계가 아닌 일반 부팅으로 시험합니다. 이 복제본의 디스크·AUX만 쓰며 원본 설치 쌍은 사용하지 않습니다(최대 15분, 취소 가능). 화면이 나왔는지는 이 앱에서 '화면 프레임 수'와 부팅 단계 추정으로만 보입니다(실측 아님).", 13);
-        cbtn = new Button(this); cbtn.setText("복제본 실행"); root.addView(cbtn);
+        cbtn = new Button(this); cbtn.setText("복제본 실행 (설정 보기·바꾸기)"); root.addView(cbtn);
         directBtn = new Button(this); directBtn.setText("원본 macOS 실행 (복제 없음 · 원본에 기록)"); root.addView(directBtn);
         cbStop = new Button(this); cbStop.setText("복제본 실행 중지"); cbStop.setEnabled(false); root.addView(cbStop);
         cbShare = new Button(this); cbShare.setText("복제본 부팅 로그 내보내기(전체 파일, ZIP/TXT)"); root.addView(cbShare);
@@ -648,6 +654,7 @@ public class G7ExecActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         try { android.hardware.input.InputManager im = (android.hardware.input.InputManager) getSystemService(INPUT_SERVICE); if (im != null) im.registerInputDeviceListener(devListener, null); } catch (RuntimeException ignored) { }
+        refreshQuickInfo();
         refreshIpswLog();   // a failed IPSW download from an earlier run of the app (or an earlier screen) keeps its log buttons
     }
 
@@ -1096,7 +1103,7 @@ public class G7ExecActivity extends Activity {
         final List<File> clones = G7CloneBoot.listBootable(privDir);
         if (clones.isEmpty()) {
             List<String> all = G7CloneBoot.describeAll(privDir);
-            recoveryBootFlow = false;
+            recoveryBootFlow = false; quickStart = false;
             status.setText("부팅할 수 있는 검증된 복제본이 없습니다." + (all.isEmpty() ? "(복제본을 먼저 만드세요)" : "\n" + android.text.TextUtils.join("\n", all)));
             return;
         }
@@ -1104,6 +1111,7 @@ public class G7ExecActivity extends Activity {
         for (int i = 0; i < names.length; i++) names[i] = clones.get(i).getName();   // the spinner is only the value holder now; the person sees the picker below
         final int[] pick = {0};
         final Runnable[] ramSync = {null};   // set below: reloads the guest-RAM choice when another clone is picked
+        pick[0] = defaultClone(clones);   // the clone of the last start; none remembered = the one used most recently
         { String want = cloneToBoot; if (want != null) for (int i = 0; i < clones.size(); i++) if (clones.get(i).getName().equals(want)) pick[0] = i; }   // preselect the clone a Recovery preparation just edited
         final int pad = (int) (8 * getResources().getDisplayMetrics().density);
         final String[] um = {"A. USB 없음", "B. USB 포트만", "C. 포트 + 초기 열거", "D. C + getenv 조회", "E. D + auto-boot 저장"};
@@ -1144,7 +1152,11 @@ public class G7ExecActivity extends Activity {
                     + "\n이 복제본에만 기억되고 다음 시작에 적용됩니다. 디스크·NVRAM은 바뀌지 않으며 설치된 macOS는 지워지지 않습니다. 복원(DFU) 단계에는 적용되지 않습니다(복원은 항상 2048 MiB).");
             ramNote.setTextColor(why != null ? 0xFFB00020 : mb != G7GuestRam.DEFAULT_MB ? 0xFF9A6700 : 0xFF555555);
         };
-        ramSync[0] = () -> { ramSp.setSelection(G7GuestRam.indexOf(G7GuestRam.load(privDir, names[Math.max(0, Math.min(names.length - 1, pick[0]))]))); ramShow.run(); };
+        final android.content.SharedPreferences prof = getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE);
+        final G7BootProfile.Plan plan = profilePlan(names[pick[0]]);
+        final boolean[] own = {plan.custom};   // true = the person's own values are on the screen: only then a clone's remembered RAM is loaded
+        final java.util.function.IntSupplier ownRam = () -> { String nm = names[Math.max(0, Math.min(names.length - 1, pick[0]))]; return prof.getInt("ram_custom_" + nm, G7GuestRam.load(privDir, nm)); };
+        ramSync[0] = () -> { if (own[0]) ramSp.setSelection(G7GuestRam.indexOf(ownRam.getAsInt())); ramShow.run(); };
         ramSp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() { @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int i, long id) { ramShow.run(); } @Override public void onNothingSelected(android.widget.AdapterView<?> p) { } });
         ramSp.setSelection(G7GuestRam.indexOf(G7GuestRam.load(privDir, names[Math.max(0, Math.min(names.length - 1, pick[0]))])));
         final android.widget.RadioGroup gw = new android.widget.RadioGroup(this); gw.setOrientation(android.widget.RadioGroup.HORIZONTAL);
@@ -1289,111 +1301,199 @@ public class G7ExecActivity extends Activity {
         };
         final TextView diagSavedTv = new TextView(this); diagSavedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         { final String sd = G7CloneBoot.savedDiagText(cdcWas, opts.getInt(KEY_REPLAY_FROM, 0), opts.getInt(KEY_PERF_LOG, 0), opts.getInt(KEY_PERF_WBD, 0), opts.getInt(KEY_PERF_DV, 0), opts.getInt(KEY_PERF_LN, 0), opts.getInt(KEY_PERF_WA, 0));
-          diagSavedTv.setText(sd.isEmpty() ? "지난 실행에서 기억된 진단 설정: 없음 (정상 부팅 값)" : "지난 실행에서 기억되어 이번에도 적용되는 진단 설정: " + sd + ". 필요 없으면 아래 '기본 설정으로 초기화'를 누른 뒤 시작하세요.");
+          diagSavedTv.setText(sd.isEmpty() ? "지난 실행에서 기억된 진단 설정: 없음 (정상 부팅 값)" : "지난 실행에서 쓴 진단 설정: " + sd + " ('사용자 지정'에 보존됨).");
           diagSavedTv.setTextColor(sd.isEmpty() ? 0xFF555555 : 0xFF9A6700); }
-        final android.widget.Button diagResetBtn = new android.widget.Button(this); diagResetBtn.setText("기본 설정으로 초기화 (진단·실험 선택을 모두 기본으로; 부팅을 시작할 때 저장됨)");
-        diagResetBtn.setOnClickListener(v -> {   // controls only: nothing is saved until a start (a cancelled dialog saves nothing); GPU exec, Compute, 541 raw, write-back immediate = the normal-boot profile
-            gx.setChecked(true); cpc.setChecked(true); dd.setChecked(true); cdc.setChecked(false); gd.setChecked(false); cdcFrom.setSelection(0); cdcPass.setSelection(0); cdcAsync.setChecked(false);
-            for (CheckBox c : new CheckBox[]{fdc, nac, ndc, gwc, vcc, vkc, vmc, rbc, wvc, gac, rca, rcb, dtc, mlc, mrc, wsc, ssc, pac, pch, nrc, ldc, f9c, suc, dmc, de, f53}) c.setChecked(false);
-            f53Sp.setSelection(G7CloneBoot.FMT53_OFF); y541Sp.setSelection(G7CloneBoot.RGB541_RAW); algSp.setSelection(0); vblSp.setSelection(0); gw.check(3001);
-            logSp.setSelection(0); wbdSp.setSelection(0); dvSp.setSelection(0); lnSp.setSelection(0); waSp.setSelection(0);
-            diagSavedTv.setText("진단·실험 선택을 정상 부팅 값으로 되돌렸습니다. '부팅 시작'을 누르면 이 값이 저장됩니다(취소하면 저장 안 됨).");
-        });
-        { int at = box.indexOfChild(cdcState); box.addView(diagSavedTv, at + 1); box.addView(diagResetBtn, at + 2); }   // same place as before (right after the capture state line); declared above because the views must exist first
+        { int at = box.indexOfChild(cdcState); box.addView(diagSavedTv, at + 1); }   // same place as before (right after the capture state line); declared above because the views must exist first
         cdc.setOnCheckedChangeListener((b, c) -> cdcShow.run()); gx.setOnCheckedChangeListener((b, c) -> { gxShow.run(); cdcShow.run(); }); gd.setOnCheckedChangeListener((b, c) -> cdcShow.run()); cdcShow.run();
-        regroupBootDialog(box, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd, cpc, gd,
+        // every setting of G7BootProfile bound to its control: the ONE place where a name meets a view. The profile, the reset, the presets, the summary, the comparison and the log use only this map.
+        final LinkedHashMap<String, G7BootProfile.Field> pf = new LinkedHashMap<>();
+        pf.put("gx", boxField(gx)); pf.put("cpc", boxField(cpc)); pf.put("gd", boxField(gd)); pf.put("dd", boxField(dd)); pf.put("wsc", boxField(wsc)); pf.put("tsc", boxField(tsc)); pf.put("mrc", boxField(mrc)); pf.put("jrc", boxField(jrc));
+        pf.put("de", boxField(de)); pf.put("f53", boxField(f53)); pf.put("utc", boxField(utc)); pf.put("gnc", boxField(gnc)); pf.put("bea", boxField(bea)); pf.put("bec", boxField(bec)); pf.put("cdc", boxField(cdc)); pf.put("fdc", boxField(fdc));
+        pf.put("nac", boxField(nac)); pf.put("ndc", boxField(ndc)); pf.put("gwc", boxField(gwc)); pf.put("vcc", boxField(vcc)); pf.put("vkc", boxField(vkc)); pf.put("vmc", boxField(vmc)); pf.put("rbc", boxField(rbc)); pf.put("wvc", boxField(wvc));
+        pf.put("gac", boxField(gac)); pf.put("rca", boxField(rca)); pf.put("rcb", boxField(rcb)); pf.put("dtc", boxField(dtc)); pf.put("mlc", boxField(mlc)); pf.put("nrc", boxField(nrc)); pf.put("ldc", boxField(ldc)); pf.put("f9c", boxField(f9c));
+        pf.put("suc", boxField(suc)); pf.put("dmc", boxField(dmc)); pf.put("qrc", boxField(qrc)); pf.put("qac", boxField(qac)); pf.put("qxc", boxField(qxc)); pf.put("prc", boxField(prc)); pf.put("pra", boxField(pra)); pf.put("umo", boxField(umo));
+        pf.put("dlc", boxField(dlc)); pf.put("dcc", boxField(dcc)); pf.put("pcc", boxField(pcc)); pf.put("pac", boxField(pac)); pf.put("pch", boxField(pch)); pf.put("ssc", boxField(ssc)); pf.put("jex", boxField(jex)); pf.put("pat", boxField(pat));
+        pf.put("nvp", boxField(nvp)); pf.put("nvc", boxField(nvc)); pf.put("fb0c", boxField(fb0c)); pf.put("ffc", boxField(ffc)); pf.put("shc", boxField(shc)); pf.put("fcc", boxField(fcc)); pf.put("hlc", boxField(hlc)); pf.put("poc", boxField(poc));
+        pf.put("xic", boxField(xic)); pf.put("aau", boxField(aau)); pf.put("dmm", boxField(dmm)); pf.put("cdcasync", boxField(cdcAsync)); pf.put("injfast", boxField(injFast)); pf.put("injtap", boxField(injTap));
+        pf.put("wb", new G7BootProfile.Field() { @Override public String get() { return String.valueOf(gw.getCheckedRadioButtonId() - 3000); } @Override public void set(String v) { gw.check(3000 + Integer.parseInt(v)); } });
+        pf.put("f53m", choiceField(f53Sp, null)); pf.put("y541", choiceField(y541Sp, null)); pf.put("usb", choiceField(usbSp, null)); pf.put("disp", choiceField(dispMode, null)); pf.put("fps", choiceField(fpsSp, null)); pf.put("alg", choiceField(algSp, null)); pf.put("gp", choiceField(gpSp, null)); pf.put("cdcpass", choiceField(cdcPass, null));   // these are numbered choices: the value is the number
+        pf.put("ram", choiceField(ramSp, strings(G7GuestRam.CHOICES))); pf.put("cpu", choiceField(cpuSp, strings(G7CloneBoot.CPU_CHOICES))); pf.put("jit", choiceField(jitSp, strings(G7CloneBoot.JIT_MB_CHOICES))); pf.put("limit", choiceField(limSp, strings(G7CloneBoot.RUN_SECONDS_CHOICES)));
+        pf.put("jpk", choiceField(jpkSp, strings(G7CloneBoot.STATS_EXACT_PEAK_CHOICES))); pf.put("cdcfrom", choiceField(cdcFrom, strings(cdcFromChoices))); pf.put("vbl", choiceField(vblSp, G7CloneBoot.VBL_EXP_CHOICES)); pf.put("loglvl", choiceField(logSp, G7CloneBoot.LOG_LEVEL_CHOICES));
+        pf.put("wbd", choiceField(wbdSp, G7CloneBoot.WB_DIRTY_CHOICES)); pf.put("wa", choiceField(waSp, G7CloneBoot.WB_AUDIT_CHOICES)); pf.put("ln", choiceField(lnSp, G7CloneBoot.LOCK_NARROW_CHOICES)); pf.put("dv", choiceField(dvSp, G7CloneBoot.DISK_VEC_CHOICES));
+        { final String[] dv = new String[drvLabels.length]; for (int i = 0; i < dv.length; i++) dv[i] = i < G7CloneBoot.VK_DRIVER_LABELS.length ? String.valueOf(i) : "ext:" + extDrv[i - G7CloneBoot.VK_DRIVER_LABELS.length].getName(); pf.put("vk", choiceField(tub, dv)); }
+        final boolean recBoot = recoveryBootFlow;
+        final java.util.function.Consumer<Boolean> load = custom -> {   // true = the person's own values, false = the recommendation
+            LinkedHashMap<String, String> v = custom ? G7BootProfile.unpack(plan.customPack) : G7BootProfile.recommended();
+            if (recBoot) v.put("limit", "600");
+            own[0] = custom; if (custom) v.put("ram", String.valueOf(ownRam.getAsInt()));
+            List<String> bad = G7BootProfile.apply(v, pf);
+            if (!bad.isEmpty()) status.setText("적용하지 못한 설정: " + bad);
+        };
+        load.accept(plan.custom);
+        { final int mj = G7CloneBoot.readJitMarker(privDir); if (mj != G7CloneBoot.JIT_MB_DEFAULT) jitSp.setSelection(jitIndexFor(mj)); if (G7CloneBoot.readStatsExactMarker(privDir)) jex.setChecked(true); }   // the test marker files still preselect; the start then reports them as a difference
+        regroupBootDialog(box, pf, load, plan, cloneView.root, ramSp, ramNote, gxState, cloneSp, usbSp, bmSp, limSp, jitSp, tub, vblSp, jpkSp, gw, gx, dd, cpc, gd,
                 new CheckBox[]{pat, de, fb0c, ffc, utc, poc, hlc, xic, gnc},
                 new CheckBox[]{rbc, wvc, gac, rca, rcb, dtc, mlc, mrc, wsc, cpc, suc, dmc, gd, cdc, fdc, nac, ndc, gwc, vcc, vkc, vmc, nrc, ldc, f9c},
                 new CheckBox[]{pcc, pac, pch, ssc, jrc, tsc, jex},
                 new CheckBox[]{shc, nvc, nvp, dd, fcc},
                 new CheckBox[]{bec, bea},
                 new CheckBox[]{aau, dmm, injFast, injTap});
-        box.addView(sectionLabel("동의")); box.addView(ok);
+        box.addView(sectionLabel("동의 (체크하지 않으면 '부팅 시작'을 누른 뒤 한 번 묻습니다)")); box.addView(ok);
         final android.widget.ScrollView sv = new android.widget.ScrollView(this); sv.addView(box);   // the dialog's own buttons stay at the bottom; only the options scroll
         final boolean recFlow = recoveryBootFlow; recoveryBootFlow = false;
+        final boolean quick = quickStart; quickStart = false;
+        final boolean[] agreed = {false};   // the write consent given in the question before THIS start; never stored
+        final Runnable startBody = () -> {
+            G7CrashLog.step("BOOT-STEP-01", "boot start button pressed");
+            int mode = Math.max(0, Math.min(4, usbSp.getSelectedItemPosition()));
+            int limIdx = Math.max(0, Math.min(G7CloneBoot.RUN_SECONDS_CHOICES.length - 1, limSp.getSelectedItemPosition()));
+            final int seconds = G7CloneBoot.RUN_SECONDS_CHOICES[limIdx];
+            G7Storage.setPatternMarker(privDir, pat.isChecked());
+            if (G7BootMode.mayTouchPreseedMarker(bec.isChecked())) G7Storage.setPreseedMarker(privDir, nvp.isChecked());   // "0" when unchecked, so an old marker can never carry over; an export-only run (no machine) leaves the marker alone
+            G7CloneBoot.bootMode = G7BootMode.NORMAL;   /* the NVRAM change is applied by the app (applyBootChoice) before the start, never by the runner */   // an unconfirmed mode is refused by G7CloneBoot.start with the reason
+            G7CloneBoot.gpuExec = gx.isChecked();
+            opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
+            { final int ci = Math.max(0, Math.min(G7CloneBoot.CPU_CHOICES.length - 1, cpuSp.getSelectedItemPosition())), li = Math.max(0, Math.min(G7CloneBoot.LOG_LEVEL_CHOICES.length - 1, logSp.getSelectedItemPosition())), wi = Math.max(0, Math.min(G7CloneBoot.WB_DIRTY_CHOICES.length - 1, wbdSp.getSelectedItemPosition()));
+              G7CloneBoot.cpus = G7CloneBoot.CPU_CHOICES[ci]; G7CloneBoot.logLevel = G7CloneBoot.LOG_LEVEL_CHOICES[li]; G7CloneBoot.wbDirty = G7CloneBoot.WB_DIRTY_CHOICES[wi];
+              final int di = Math.max(0, Math.min(G7CloneBoot.DISK_VEC_CHOICES.length - 1, dvSp.getSelectedItemPosition())); G7CloneBoot.diskVectored = G7CloneBoot.DISK_VEC_CHOICES[di];
+              final int ni = Math.max(0, Math.min(G7CloneBoot.LOCK_NARROW_CHOICES.length - 1, lnSp.getSelectedItemPosition())); G7CloneBoot.lockNarrow = G7CloneBoot.LOCK_NARROW_CHOICES[ni];
+              final int ai = Math.max(0, Math.min(G7CloneBoot.WB_AUDIT_CHOICES.length - 1, waSp.getSelectedItemPosition())); G7CloneBoot.wbAudit = G7CloneBoot.WB_AUDIT_CHOICES[ai];
+              opts.edit().putInt(KEY_PERF_CPU, ci).putInt(KEY_PERF_LOG, li).putInt(KEY_PERF_WBD, wi).putInt(KEY_PERF_DV, di).putInt(KEY_PERF_LN, ni).putInt(KEY_PERF_WA, ai).apply(); }
+            G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
+            final int ramSel = G7GuestRam.CHOICES[Math.max(0, Math.min(G7GuestRam.CHOICES.length - 1, ramSp.getSelectedItemPosition()))];
+            { final LinkedHashMap<String, String> now = G7BootProfile.collect(pf); G7CloneBoot.profileValues = now;   // logged with the run and compared with the environment and arguments really built
+              final boolean rec = G7BootProfile.diff(now).isEmpty(); final String cn = clones.get(pick[0]).getName(); final int had = G7GuestRam.load(privDir, cn);
+              final android.content.SharedPreferences.Editor pe = prof.edit().putString("last_clone", cn);
+              if (!recFlow) { pe.putBoolean("custom", !rec); if (!rec) pe.putString("custom_values", G7BootProfile.pack(G7BootProfile.forStorage(now))).putInt("ram_custom_" + cn, Integer.parseInt(now.get("ram"))); else if (had != G7GuestRam.DEFAULT_MB) pe.putInt("ram_custom_" + cn, had); }   // the clone's own RAM choice survives a run with the recommendation
+              pe.apply(); }
+            { final boolean ramSaved = G7GuestRam.save(privDir, clones.get(pick[0]).getName(), ramSel);   // this clone's own setting; the start reads it back, so a restart uses the same value
+              if (!ramSaved) { status.setText("게스트 RAM 설정을 저장하지 못해 시작하지 않았습니다."); return; } }
+            final int fpsSel = Math.max(0, Math.min(FPS_MS.length - 1, fpsSp.getSelectedItemPosition()));   // 10/20/30/60 fps = the runner's shared-memory publish interval 100/50/33/16 ms; 10 fps = the runner's own default (nothing on the command line)
+            G7CloneBoot.quarantineFile = (qrc.isChecked() || qac.isChecked()) ? new java.io.File(getFilesDir(), "g7_lagfx_quarantine.txt").getPath() : null; G7CloneBoot.quarantineApply = qac.isChecked(); G7CloneBoot.quarantineReset = qxc.isChecked(); G7CloneBoot.pipeRetry = !prc.isChecked() ? 0 : pra.isChecked() ? 2 : 1; G7CloneBoot.dontCareMode = dcc.isChecked() ? 2 : dlc.isChecked() ? 1 : 0; G7CloneBoot.unwrittenMaskOff = umo.isChecked(); G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = (ffc.isChecked() || fpsSel > 0) ? (G7ShmFrame.LOADED ? 500 : 250) : 1000;
+            G7CloneBoot.gpuProfile = Math.max(0, Math.min(G7CloneBoot.GPU_PROFILE_ENV.length - 1, gpSp.getSelectedItemPosition()));
+            G7CloneBoot.rgb541Mode = y541Sp.getSelectedItemPosition(); G7CloneBoot.renderPath = algSp.getSelectedItemPosition(); G7CloneBoot.shmFrameMs = fpsSel > 0 ? FPS_MS[fpsSel] : ffc.isChecked() ? 33 : 0; G7CloneBoot.screenHistory = shc.isChecked(); G7CloneBoot.frameCapture = fcc.isChecked(); G7CloneBoot.guestNet = gnc.isChecked(); G7CloneBoot.fmt9Rgba = f9c.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.bootEnvAuto = bea.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.resLookupVerifyRootOff = rca.isChecked(); G7CloneBoot.renderPipeVerifyDepOff = rcb.isChecked(); G7CloneBoot.dropTaskOperandTask = dtc.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.mappedRelease = mrc.isChecked(); G7CloneBoot.writeShadow = wsc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); G7CloneBoot.oldDispatch = ldc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
+            final int tubPos = tub.getSelectedItemPosition();
+            if (tubPos >= G7CloneBoot.VK_DRIVER_LABELS.length && tubPos - G7CloneBoot.VK_DRIVER_LABELS.length < extDrv.length) {
+                G7CloneBoot.externalDriverName = extDrv[tubPos - G7CloneBoot.VK_DRIVER_LABELS.length].getName(); G7CloneBoot.externalDriverDir = externalDriverStore(); G7CloneBoot.vkDriver = G7CloneBoot.VK_EXTERNAL;
+            } else G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tubPos));
+            G7CloneBoot.statsExact = jex.isChecked();
+            G7CloneBoot.jitRelease = jrc.isChecked(); G7CloneBoot.tlbiSyncSingle = tsc.isChecked();
+            G7CloneBoot.statsExactPeakMib = G7CloneBoot.STATS_EXACT_PEAK_CHOICES[Math.max(0, Math.min(G7CloneBoot.STATS_EXACT_PEAK_CHOICES.length - 1, jpkSp.getSelectedItemPosition()))];
+            G7CloneBoot.vblExp = G7CloneBoot.VBL_EXP_CHOICES[Math.max(0, Math.min(G7CloneBoot.VBL_EXP_CHOICES.length - 1, vblSp.getSelectedItemPosition()))];
+            G7CloneBoot.displayEvents = de.isChecked(); G7CloneBoot.fmt53RawHalf = f53.isChecked(); G7CloneBoot.fmt53Mode = Math.max(0, Math.min(G7CloneBoot.FMT53_LABELS.length - 1, f53Sp.getSelectedItemPosition()));
+            G7CloneBoot.captureData = cdc.isChecked();
+            G7CloneBoot.nanAttr = nac.isChecked() && gx.isChecked() && gd.isChecked();
+            G7CloneBoot.nanAttrDraws = ndc.isChecked() && G7CloneBoot.nanAttr;
+            G7CloneBoot.gapWatch = gwc.isChecked(); G7CloneBoot.vtmtsCapture = vcc.isChecked(); G7CloneBoot.vtmtsSkip = vkc.isChecked(); G7CloneBoot.vtmtsMargin = vmc.isChecked() && vcc.isChecked();
+            G7CloneBoot.captureFinal = fdc.isChecked() && gx.isChecked() && gd.isChecked();
+            int cdcFromVal = cdcFromChoices[Math.max(0, Math.min(cdcFromChoices.length - 1, cdcFrom.getSelectedItemPosition()))];
+            G7CloneBoot.captureDrawFrom = cdcFromVal;
+            G7CloneBoot.capturePassPreset = Math.max(0, Math.min(G7CloneBoot.CAPTURE_PASS_RANGES.length - 1, cdcPass.getSelectedItemPosition()));
+            G7CloneBoot.displayModeIdx = Math.max(0, Math.min(G7CloneBoot.DISPLAY_MODE_VALUES.length - 1, dispMode.getSelectedItemPosition()));
+            G7CloneBoot.captureAsync = cdcAsync.isChecked(); G7CloneBoot.injectFast = injFast.isChecked(); G7CloneBoot.aaudio = aau.isChecked(); G7CloneBoot.displayMm = dmm.isChecked(); G7CloneBoot.injectTap = injTap.isChecked();
+            G7CloneBoot.drawDiag = dd.isChecked();
+            opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
+            opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).putBoolean(KEY_GUEST_NET, gnc.isChecked()).putBoolean(KEY_COMPUTE_V2, cpc.isChecked()).apply();
+            opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).putInt(KEY_REPLAY_FROM, G7CloneBoot.captureDrawFrom).apply();
+            G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
+            File xd = getExternalFilesDir(null);
+            G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
+            G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
+            G7CrashLog.step("BOOT-STEP-02", "dialog settings read");
+            G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
+            final File bootClone = clones.get(pick[0]);
+            final int bootChoice = G7BootMode.effectiveDialogChoice(Math.max(0, Math.min(2, bmSp.getSelectedItemPosition())), bec.isChecked());   // 0 normal / 1 Recovery / 2 NVRAM as is; an export-only run (boot-env export checked) is always 2: it never writes the NVRAM
+            final Runnable startNow = () -> {
+            try {
+            G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), bootClone, ok.isChecked() || agreed[0] || recFlow, runnerSt(), mode, seconds);
+            { final List<String> mm = G7CloneBoot.profileMismatch; status.setText(st.message + (st.started && mm != null && !mm.isEmpty() ? "\n⚠ 고른 설정과 실제 실행 인수가 다릅니다. 이 실행은 기준 시험으로 쓰지 마세요:\n" + android.text.TextUtils.join("\n", mm) : "")); }
+            showStartRefused(st, bootClone);
+            if (st.started) {
+                G7RunService.restart().register(new G7RestartController.Params(bootClone, mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode, seconds), G7RunService.starterFor(nativeDirRef, extDirRef, privDir, getFilesDir()));
+                cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll();
+            }
+            } catch (RuntimeException | Error ex) {   // the start must show its reason, not close the app
+                G7CrashLog.record(Thread.currentThread().getName(), ex);
+                status.setText("부팅 시작 중 오류가 나 시작하지 않았습니다: " + ex + "\n(자세한 내용: 앱 안 g7_app_crash.txt, 아래 '직전 앱 오류'에도 표시됩니다)");
+            }
+            };
+            // Every start of a clone asks how to boot it (normal / Recovery / as the NVRAM is): leftover Recovery variables make even a "normal" start enter Recovery, and a normal start must not close the Recovery way for good.
+            if (!recFlow) {
+                G7CrashLog.step("BOOT-STEP-03", "boot-mode choice from the dialog=" + bootChoice + " clone=" + bootClone.getName());
+                applyBootChoice(bootClone, bootChoice, G7RecoveryExp.hasRecoverySettings(bootClone), startNow);
+            } else startNow.run();
+        };
+        final Runnable onStart = () -> {   // compares the screen with the recommendation, shows what differs and asks for the write consent when it was not ticked: one question at most
+            if (recFlow) { startBody.run(); return; }
+            final LinkedHashMap<String, String> cur = G7BootProfile.collect(pf);
+            final List<String> diff = G7BootProfile.diff(cur);
+            if (diff.isEmpty() && ok.isChecked()) { startBody.run(); return; }
+            final AlertDialog.Builder q = new AlertDialog.Builder(this).setTitle(diff.isEmpty() ? "부팅 시작 확인" : "⚠ 권장 설정과 " + diff.size() + "개 다릅니다")
+                    .setMessage(clones.get(pick[0]).getName() + " · " + (diff.isEmpty() ? G7BootProfile.NAME + " v" + G7BootProfile.VERSION : G7BootProfile.CUSTOM_NAME + "\n\n" + android.text.TextUtils.join("\n", diff))
+                            + "\n\n부팅 모드: " + bmSp.getSelectedItem() + "\n시작하면 이 복제본의 디스크·AUX에 기록합니다(원본은 쓰지 않음).").setNegativeButton("취소", null);
+            if (diff.isEmpty()) q.setPositiveButton("동의하고 시작", (d, w) -> { agreed[0] = true; startBody.run(); });
+            else q.setPositiveButton("권장값으로 시작", (d, w) -> { agreed[0] = true; load.accept(false); startBody.run(); })
+                  .setNeutralButton("현재 값으로 시작", (d, w) -> { agreed[0] = true; startBody.run(); });
+            q.show();
+        };
+        if (quick) { onStart.run(); return; }   // the button on the main screen: the same values and the same question, without the settings window
         final AlertDialog dlg = new AlertDialog.Builder(this).setTitle(recFlow ? "Recovery 부팅 시작(설정 적용 완료: " + clones.get(pick[0]).getName() + ")" : "복제본 부팅").setView(sv)
                 .setNegativeButton("취소", null)
                 .setNeutralButton("도움말", null)
-                .setPositiveButton(recFlow ? "Recovery 부팅 시작" : "부팅 시작", (d, w) -> {
-                    G7CrashLog.step("BOOT-STEP-01", "boot start button pressed");
-                    int mode = Math.max(0, Math.min(4, usbSp.getSelectedItemPosition()));
-                    int limIdx = Math.max(0, Math.min(G7CloneBoot.RUN_SECONDS_CHOICES.length - 1, limSp.getSelectedItemPosition()));
-                    final int seconds = G7CloneBoot.RUN_SECONDS_CHOICES[limIdx];
-                    G7Storage.setPatternMarker(privDir, pat.isChecked());
-                    if (G7BootMode.mayTouchPreseedMarker(bec.isChecked())) G7Storage.setPreseedMarker(privDir, nvp.isChecked());   // "0" when unchecked, so an old marker can never carry over; an export-only run (no machine) leaves the marker alone
-                    G7CloneBoot.bootMode = G7BootMode.NORMAL;   /* the NVRAM change is applied by the app (applyBootChoice) before the start, never by the runner */   // an unconfirmed mode is refused by G7CloneBoot.start with the reason
-                    G7CloneBoot.gpuExec = gx.isChecked();
-                    opts.edit().putBoolean(KEY_GPU_EXEC_V2, gx.isChecked()).apply();   // remembered for the next dialog (a cancelled dialog saves nothing)
-                    { final int ci = Math.max(0, Math.min(G7CloneBoot.CPU_CHOICES.length - 1, cpuSp.getSelectedItemPosition())), li = Math.max(0, Math.min(G7CloneBoot.LOG_LEVEL_CHOICES.length - 1, logSp.getSelectedItemPosition())), wi = Math.max(0, Math.min(G7CloneBoot.WB_DIRTY_CHOICES.length - 1, wbdSp.getSelectedItemPosition()));
-                      G7CloneBoot.cpus = G7CloneBoot.CPU_CHOICES[ci]; G7CloneBoot.logLevel = G7CloneBoot.LOG_LEVEL_CHOICES[li]; G7CloneBoot.wbDirty = G7CloneBoot.WB_DIRTY_CHOICES[wi];
-                      final int di = Math.max(0, Math.min(G7CloneBoot.DISK_VEC_CHOICES.length - 1, dvSp.getSelectedItemPosition())); G7CloneBoot.diskVectored = G7CloneBoot.DISK_VEC_CHOICES[di];
-                      final int ni = Math.max(0, Math.min(G7CloneBoot.LOCK_NARROW_CHOICES.length - 1, lnSp.getSelectedItemPosition())); G7CloneBoot.lockNarrow = G7CloneBoot.LOCK_NARROW_CHOICES[ni];
-                      final int ai = Math.max(0, Math.min(G7CloneBoot.WB_AUDIT_CHOICES.length - 1, waSp.getSelectedItemPosition())); G7CloneBoot.wbAudit = G7CloneBoot.WB_AUDIT_CHOICES[ai];
-                      opts.edit().putInt(KEY_PERF_CPU, ci).putInt(KEY_PERF_LOG, li).putInt(KEY_PERF_WBD, wi).putInt(KEY_PERF_DV, di).putInt(KEY_PERF_LN, ni).putInt(KEY_PERF_WA, ai).apply(); }
-                    G7CloneBoot.jitMb = G7CloneBoot.JIT_MB_CHOICES[Math.max(0, Math.min(G7CloneBoot.JIT_MB_CHOICES.length - 1, jitSp.getSelectedItemPosition()))];
-                    final int ramSel = G7GuestRam.CHOICES[Math.max(0, Math.min(G7GuestRam.CHOICES.length - 1, ramSp.getSelectedItemPosition()))];
-                    { final boolean ramSaved = G7GuestRam.save(privDir, clones.get(pick[0]).getName(), ramSel);   // this clone's own setting; the start reads it back, so a restart uses the same value
-                      if (!ramSaved) { status.setText("게스트 RAM 설정을 저장하지 못해 시작하지 않았습니다."); return; } }
-                    final int fpsSel = Math.max(0, Math.min(FPS_MS.length - 1, fpsSp.getSelectedItemPosition()));   // 10/20/30/60 fps = the runner's shared-memory publish interval 100/50/33/16 ms; 10 fps = the runner's own default (nothing on the command line)
-                    G7CloneBoot.quarantineFile = (qrc.isChecked() || qac.isChecked()) ? new java.io.File(getFilesDir(), "g7_lagfx_quarantine.txt").getPath() : null; G7CloneBoot.quarantineApply = qac.isChecked(); G7CloneBoot.quarantineReset = qxc.isChecked(); G7CloneBoot.pipeRetry = !prc.isChecked() ? 0 : pra.isChecked() ? 2 : 1; G7CloneBoot.dontCareMode = dcc.isChecked() ? 2 : dlc.isChecked() ? 1 : 0; G7CloneBoot.unwrittenMaskOff = umo.isChecked(); G7CloneBoot.holdLastSurface = hlc.isChecked(); G7CloneBoot.pointerOverlay = poc.isChecked(); G7CloneBoot.nvramCapture = nvc.isChecked(); G7CloneBoot.xhciIntrZero = xic.isChecked(); G7CloneBoot.usbTablet = utc.isChecked(); G7CloneBoot.frameFileAutoMs = (ffc.isChecked() || fpsSel > 0) ? (G7ShmFrame.LOADED ? 500 : 250) : 1000;
-                    G7CloneBoot.gpuProfile = Math.max(0, Math.min(G7CloneBoot.GPU_PROFILE_ENV.length - 1, gpSp.getSelectedItemPosition()));
-                    G7CloneBoot.rgb541Mode = y541Sp.getSelectedItemPosition(); G7CloneBoot.renderPath = algSp.getSelectedItemPosition(); G7CloneBoot.shmFrameMs = fpsSel > 0 ? FPS_MS[fpsSel] : ffc.isChecked() ? 33 : 0; G7CloneBoot.screenHistory = shc.isChecked(); G7CloneBoot.frameCapture = fcc.isChecked(); G7CloneBoot.guestNet = gnc.isChecked(); G7CloneBoot.fmt9Rgba = f9c.isChecked(); G7CloneBoot.bootEnvExport = bec.isChecked(); G7CloneBoot.bootEnvAuto = bea.isChecked(); G7CloneBoot.skipUber = suc.isChecked(); G7CloneBoot.dispatchCap256 = dmc.isChecked(); G7CloneBoot.fb0 = fb0c.isChecked(); G7CloneBoot.gpuReadback = rbc.isChecked(); G7CloneBoot.wbVerify = wvc.isChecked(); G7CloneBoot.gammaApply = gac.isChecked(); G7CloneBoot.resLookupVerifyRootOff = rca.isChecked(); G7CloneBoot.renderPipeVerifyDepOff = rcb.isChecked(); G7CloneBoot.dropTaskOperandTask = dtc.isChecked(); G7CloneBoot.msLocalReadForce = mlc.isChecked(); G7CloneBoot.mappedRelease = mrc.isChecked(); G7CloneBoot.writeShadow = wsc.isChecked(); G7CloneBoot.spvSsa = ssc.isChecked(); G7CloneBoot.pipeAsync = pac.isChecked(); G7CloneBoot.pipeChanHold = pch.isChecked(); G7CloneBoot.computeExp = cpc.isChecked(); G7CloneBoot.noRasterOrder = nrc.isChecked(); G7CloneBoot.oldDispatch = ldc.isChecked(); { File pxd = getExternalFilesDir(null); G7CloneBoot.pipeCacheFile = pcc.isChecked() ? new File(pxd != null ? pxd : getFilesDir(), "g7_pipeline_cache.bin") : null; }
-                    final int tubPos = tub.getSelectedItemPosition();
-                    if (tubPos >= G7CloneBoot.VK_DRIVER_LABELS.length && tubPos - G7CloneBoot.VK_DRIVER_LABELS.length < extDrv.length) {
-                        G7CloneBoot.externalDriverName = extDrv[tubPos - G7CloneBoot.VK_DRIVER_LABELS.length].getName(); G7CloneBoot.externalDriverDir = externalDriverStore(); G7CloneBoot.vkDriver = G7CloneBoot.VK_EXTERNAL;
-                    } else G7CloneBoot.vkDriver = Math.max(0, Math.min(G7CloneBoot.VK_DRIVER_FILES.length - 1, tubPos));
-                    G7CloneBoot.statsExact = jex.isChecked();
-                    G7CloneBoot.jitRelease = jrc.isChecked(); G7CloneBoot.tlbiSyncSingle = tsc.isChecked();
-                    G7CloneBoot.statsExactPeakMib = G7CloneBoot.STATS_EXACT_PEAK_CHOICES[Math.max(0, Math.min(G7CloneBoot.STATS_EXACT_PEAK_CHOICES.length - 1, jpkSp.getSelectedItemPosition()))];
-                    G7CloneBoot.vblExp = G7CloneBoot.VBL_EXP_CHOICES[Math.max(0, Math.min(G7CloneBoot.VBL_EXP_CHOICES.length - 1, vblSp.getSelectedItemPosition()))];
-                    G7CloneBoot.displayEvents = de.isChecked(); G7CloneBoot.fmt53RawHalf = f53.isChecked(); G7CloneBoot.fmt53Mode = Math.max(0, Math.min(G7CloneBoot.FMT53_LABELS.length - 1, f53Sp.getSelectedItemPosition()));
-                    G7CloneBoot.captureData = cdc.isChecked();
-                    G7CloneBoot.nanAttr = nac.isChecked() && gx.isChecked() && gd.isChecked();
-                    G7CloneBoot.nanAttrDraws = ndc.isChecked() && G7CloneBoot.nanAttr;
-                    G7CloneBoot.gapWatch = gwc.isChecked(); G7CloneBoot.vtmtsCapture = vcc.isChecked(); G7CloneBoot.vtmtsSkip = vkc.isChecked(); G7CloneBoot.vtmtsMargin = vmc.isChecked() && vcc.isChecked();
-                    G7CloneBoot.captureFinal = fdc.isChecked() && gx.isChecked() && gd.isChecked();
-                    int cdcFromVal = cdcFromChoices[Math.max(0, Math.min(cdcFromChoices.length - 1, cdcFrom.getSelectedItemPosition()))];
-                    G7CloneBoot.captureDrawFrom = cdcFromVal;
-                    G7CloneBoot.capturePassPreset = Math.max(0, Math.min(G7CloneBoot.CAPTURE_PASS_RANGES.length - 1, cdcPass.getSelectedItemPosition()));
-                    G7CloneBoot.displayModeIdx = Math.max(0, Math.min(G7CloneBoot.DISPLAY_MODE_VALUES.length - 1, dispMode.getSelectedItemPosition()));
-                    G7CloneBoot.captureAsync = cdcAsync.isChecked(); G7CloneBoot.injectFast = injFast.isChecked(); G7CloneBoot.aaudio = aau.isChecked(); G7CloneBoot.displayMm = dmm.isChecked(); G7CloneBoot.injectTap = injTap.isChecked();
-                    G7CloneBoot.drawDiag = dd.isChecked();
-                    opts.edit().putBoolean(KEY_DRAW_DIAG, dd.isChecked()).putInt(KEY_FPS, fpsSel).apply();
-                    opts.edit().putBoolean(KEY_USB_TABLET, utc.isChecked()).putBoolean(KEY_GUEST_NET, gnc.isChecked()).putBoolean(KEY_COMPUTE_V2, cpc.isChecked()).apply();
-                    opts.edit().putBoolean(KEY_REPLAY, cdc.isChecked()).putInt(KEY_REPLAY_FROM, G7CloneBoot.captureDrawFrom).apply();
-                    G7CloneBoot.gpuWritebackMode = Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000));
-                    File xd = getExternalFilesDir(null);
-                    G7CloneBoot.airCaptureBase = new File(xd != null ? xd : getFilesDir(), "g7_aircapture");
-                    G7CloneBoot.gpuDumpDir = gd.isChecked() ? new File(xd != null ? xd : getFilesDir(), "g7_gpudump") : null;
-                    G7CrashLog.step("BOOT-STEP-02", "dialog settings read");
-                    G7CrashLog.mark("boot start pressed clone=" + clones.get(pick[0]).getName() + " usb=" + mode + " seconds=" + seconds);
-                    final File bootClone = clones.get(pick[0]);
-                    final int bootChoice = G7BootMode.effectiveDialogChoice(Math.max(0, Math.min(2, bmSp.getSelectedItemPosition())), bec.isChecked());   // 0 normal / 1 Recovery / 2 NVRAM as is; an export-only run (boot-env export checked) is always 2: it never writes the NVRAM
-                    final Runnable startNow = () -> {
-                    try {
-                    G7CloneBoot.Start st = G7CloneBoot.start(nativeDirRef, extDirRef, privDir, getFilesDir(), bootClone, ok.isChecked() || recFlow, runnerSt(), mode, seconds);
-                    status.setText(st.message);
-                    showStartRefused(st, bootClone);
-                    if (st.started) {
-                        G7RunService.restart().register(new G7RestartController.Params(bootClone, mode == G7CloneBoot.USB_AUTOBOOT_FIX ? G7CloneBoot.USB_PORT_GETENV : mode, seconds), G7RunService.starterFor(nativeDirRef, extDirRef, privDir, getFilesDir()));
-                        cbtn.setEnabled(false); cbStop.setEnabled(true); startRunService(); cbootPoll();
-                    }
-                    } catch (RuntimeException | Error ex) {   // the start must show its reason, not close the app
-                        G7CrashLog.record(Thread.currentThread().getName(), ex);
-                        status.setText("부팅 시작 중 오류가 나 시작하지 않았습니다: " + ex + "\n(자세한 내용: 앱 안 g7_app_crash.txt, 아래 '직전 앱 오류'에도 표시됩니다)");
-                    }
-                    };
-                    // Every start of a clone asks how to boot it (normal / Recovery / as the NVRAM is): leftover Recovery variables make even a "normal" start enter Recovery, and a normal start must not close the Recovery way for good.
-                    if (!recFlow) {
-                        G7CrashLog.step("BOOT-STEP-03", "boot-mode choice from the dialog=" + bootChoice + " clone=" + bootClone.getName());
-                        applyBootChoice(bootClone, bootChoice, G7RecoveryExp.hasRecoverySettings(bootClone), startNow);
-                    } else startNow.run();
-                }).create();
+                .setPositiveButton(recFlow ? "Recovery 부팅 시작" : "부팅 시작", (d, w) -> onStart.run()).create();
         wireHelp(dlg);
         dlg.show();
         fitFullScreen(dlg);
         if (recFlow) dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick();   // one flow: the Recovery dialog already chose the clone and said what is written; the boot dialog's remembered options apply and it starts
     }
+
+    /** Which profile applies now (G7BootProfile.planFor) and remembers that this recommendation was seen. Settings only: no clone, disk or NVRAM file is opened for writing. */
+    private G7BootProfile.Plan profilePlan(String clone) {
+        final android.content.SharedPreferences p = getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE), o = getSharedPreferences(OPTS_PREFS, MODE_PRIVATE);
+        final LinkedHashMap<String, String> old = new LinkedHashMap<>();   // what an app without profiles remembered
+        final String[][] flags = {{KEY_GPU_EXEC_V2, "gx"}, {KEY_COMPUTE_V2, "cpc"}, {KEY_USB_TABLET, "utc"}, {KEY_GUEST_NET, "gnc"}, {KEY_DRAW_DIAG, "dd"}, {KEY_REPLAY, "cdc"}};
+        for (String[] f : flags) if (o.contains(f[0])) old.put(f[1], o.getBoolean(f[0], false) ? "1" : "0");
+        final Object[][] nums = {{KEY_PERF_CPU, "cpu", strings(G7CloneBoot.CPU_CHOICES)}, {KEY_PERF_LOG, "loglvl", G7CloneBoot.LOG_LEVEL_CHOICES}, {KEY_PERF_WBD, "wbd", G7CloneBoot.WB_DIRTY_CHOICES}, {KEY_PERF_DV, "dv", G7CloneBoot.DISK_VEC_CHOICES},
+                {KEY_PERF_LN, "ln", G7CloneBoot.LOCK_NARROW_CHOICES}, {KEY_PERF_WA, "wa", G7CloneBoot.WB_AUDIT_CHOICES}};
+        for (Object[] n : nums) if (o.contains((String) n[0])) { final String[] c = (String[]) n[2]; final int i = o.getInt((String) n[0], 0); if (i >= 0 && i < c.length) old.put((String) n[1], c[i]); }
+        if (o.contains(KEY_REPLAY_FROM)) old.put("cdcfrom", String.valueOf(o.getInt(KEY_REPLAY_FROM, 0)));
+        if (o.contains(KEY_FPS)) old.put("fps", String.valueOf(o.getInt(KEY_FPS, 0)));
+        if (clone != null) { final int r = G7GuestRam.load(privDir, clone); if (!old.isEmpty() || r != G7GuestRam.DEFAULT_MB) old.put("ram", String.valueOf(r)); }
+        final G7BootProfile.Plan plan = G7BootProfile.planFor(p.getString("seen_id", null), p.getInt("seen_version", 0), p.getBoolean("custom", false), p.getString("custom_values", null), old);
+        if (plan.updated) {
+            final android.content.SharedPreferences.Editor e = p.edit().putString("seen_id", G7BootProfile.ID).putInt("seen_version", G7BootProfile.VERSION).putBoolean("custom", false);
+            if (plan.customPack != null) e.putString("custom_values", plan.customPack);
+            e.apply();
+        }
+        if (!plan.note.isEmpty()) profileNote = plan.note;
+        return plan;
+    }
+    /** The clone a start uses unless another is picked: the one of the last start, else the one whose AUX changed last. */
+    private int defaultClone(List<File> clones) {
+        final String last = getSharedPreferences(PROFILE_PREFS, MODE_PRIVATE).getString("last_clone", null); int best = 0; long t = -1;
+        for (int i = 0; i < clones.size(); i++) { if (clones.get(i).getName().equals(last)) return i; final long m = new File(clones.get(i), "macos_aux.img").lastModified(); if (m > t) { t = m; best = i; } }
+        return best;
+    }
+    private void refreshQuickInfo() {
+        bg.execute(() -> {
+            final List<File> cl = G7CloneBoot.listBootable(privDir); final String name = cl.isEmpty() ? null : cl.get(defaultClone(cl)).getName();
+            final G7BootProfile.Plan plan = profilePlan(name); final java.util.Map<String, String> v = plan.values;
+            runOnUiThread(() -> quickInfo.setText("가상 머신: " + (name == null ? "없음 (복제본을 먼저 만드세요)" : name) + "\n실행 프로필: " + plan.title() + "\n메모리 " + v.get("ram") + " MiB · GPU 가속 " + ("1".equals(v.get("gx")) ? "켜짐" : "꺼짐")
+                    + (profileNote.isEmpty() ? "" : "\n" + profileNote)));
+        });
+    }
+    private static String[] strings(int[] a) { String[] s = new String[a.length]; for (int i = 0; i < a.length; i++) s[i] = String.valueOf(a[i]); return s; }
+    private static G7BootProfile.Field boxField(final CheckBox c) { return new G7BootProfile.Field() { @Override public String get() { return c.isChecked() ? "1" : "0"; } @Override public void set(String v) { c.setChecked("1".equals(v)); } }; }
+    /** values == null: the value is the position itself. */
+    private static G7BootProfile.Field choiceField(final android.widget.Spinner s, final String[] values) {
+        return new G7BootProfile.Field() {
+            @Override public String get() { int i = Math.max(0, s.getSelectedItemPosition()); return values == null ? String.valueOf(i) : values[Math.min(i, values.length - 1)]; }
+            @Override public void set(String v) { int i = values == null ? Integer.parseInt(v) : java.util.Arrays.asList(values).indexOf(v); if (i < 0 || i >= s.getCount()) throw new IllegalArgumentException(v); s.setSelection(i); }
+        };
+    }
+    static final String PROFILE_PREFS = "g7exec_boot_profile";
+    private volatile String profileNote = "";   // kept while the screen lives: the message of the one open that applied a new recommendation
+    private TextView quickInfo; private boolean quickStart;   // quickStart: the next confirmCloneBoot() starts from the main-screen button
 
     /** The boot dialog uses the whole window (portrait, landscape, split screen): the options scroll in the middle and the dialog's own buttons (cancel / help / start) stay in the bar at the bottom, always visible. Layout only. */
     private static void fitFullScreen(AlertDialog dlg) {
@@ -1469,11 +1569,10 @@ public class G7ExecActivity extends Activity {
      * groups (basic and screen/input open, the advanced ones folded), presets, reset, developer-mode switch and a live summary of what
      * the start button will apply. Every option keeps its own view object and default; nothing is added or removed here.
      */
-    private void regroupBootDialog(final LinearLayout box, final android.widget.Spinner cloneSp, final android.widget.Spinner usbSp, final android.widget.Spinner bmSp, final android.widget.Spinner limSp,
+    private void regroupBootDialog(final LinearLayout box, final java.util.Map<String, G7BootProfile.Field> pf, final java.util.function.Consumer<Boolean> load, final G7BootProfile.Plan plan, final View cloneRoot, final View ramField, final View ramNote, final View gxState, final android.widget.Spinner cloneSp, final android.widget.Spinner usbSp, final android.widget.Spinner bmSp, final android.widget.Spinner limSp,
                                    final android.widget.Spinner jitSp, final android.widget.Spinner tub, final android.widget.Spinner vblSp, final android.widget.Spinner jpkSp,
                                    final android.widget.RadioGroup gw, final CheckBox gx, final CheckBox dd, final CheckBox cpcRef, final CheckBox gdRef,
                                    CheckBox[] screen, CheckBox[] gpu, CheckBox[] perf, CheckBox[] log, CheckBox[] export, CheckBox[] devBoxes) {
-        final CheckBox gncRef = screen[screen.length - 1];   // gnc (guest internet), the last entry of the always-visible screen group
         final G7BootDialogUi.Group gScreen = new G7BootDialogUi.Group(this, "화면·입력", true, false);
         final G7BootDialogUi.Group gGpu = new G7BootDialogUi.Group(this, "GPU 고급", false, true);
         final G7BootDialogUi.Group gPerf = new G7BootDialogUi.Group(this, "성능 실험", false, true);
@@ -1494,8 +1593,13 @@ public class G7ExecActivity extends Activity {
         final LinearLayout top = new LinearLayout(this); top.setOrientation(LinearLayout.VERTICAL);
         final LinearLayout vk = new LinearLayout(this); vk.setOrientation(LinearLayout.VERTICAL);
         G7BootDialogUi.Group last = null; boolean seenGrouped = false;
+        final LinearLayout simple = new LinearLayout(this); simple.setOrientation(LinearLayout.VERTICAL);   // the everyday part: machine, profile, memory, GPU
+        final LinearLayout profBox = new LinearLayout(this); profBox.setOrientation(LinearLayout.VERTICAL);
         for (View v : kids) {
-            if (v instanceof CheckBox && gm.containsKey(v)) {
+            final boolean ramRow = v instanceof LinearLayout && ((LinearLayout) v).getChildCount() == 2 && ((LinearLayout) v).getChildAt(1) == ramField;
+            if (v == cloneRoot || ramRow || v == ramNote || v == gx || v == gxState) {
+                simple.addView(v); if (v == cloneRoot) simple.addView(profBox);
+            } else if (v instanceof CheckBox && gm.containsKey(v)) {
                 seenGrouped = true; last = gm.get(v);
                 last.body.addView(G7BootDialogUi.optionRow(this, (CheckBox) v));
             } else if (!seenGrouped && isDevField(v, devFields, devBoxes)) {
@@ -1521,70 +1625,44 @@ public class G7ExecActivity extends Activity {
         final TextView sumTop = new TextView(this); sumTop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); sumTop.setTypeface(null, android.graphics.Typeface.BOLD);
         final TextView sumApplied = new TextView(this); sumApplied.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); sumApplied.setBackgroundColor(0x14000000);
         final int pd = (int) (8 * getResources().getDisplayMetrics().density); sumApplied.setPadding(pd, pd, pd, pd);
+        final TextView profTv = new TextView(this); profTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15); profTv.setTypeface(null, android.graphics.Typeface.BOLD);
         final CheckBox dev = shortBox("개발자 고급 모드");
-        boolean devInit = false;
-        for (CheckBox c : all) if (c.isChecked() && c != dd && c != cpcRef && gm.get(c).advanced) devInit = true;   // cpcRef = cpc, a default-ON option, must not open the advanced mode by itself
-        dev.setChecked(devInit);
-        final Runnable refresh = () -> {
+        dev.setChecked(plan.custom);
+        final Runnable refresh = () -> {   // names every applied value from the same table (G7BootProfile)
             boolean d = dev.isChecked();
             gGpu.header.setVisibility(d ? View.VISIBLE : View.GONE); gPerf.header.setVisibility(d ? View.VISIBLE : View.GONE); gLog.header.setVisibility(d ? View.VISIBLE : View.GONE);
             for (G7BootDialogUi.Group g : new G7BootDialogUi.Group[]{gGpu, gPerf, gLog}) { if (!d) g.body.setVisibility(View.GONE); else g.refreshHeader(); }
             gScreen.refreshHeader(); gExp.refreshHeader(); gDev.refreshHeader();
-            int n = gx.isChecked() ? 1 : 0, hidden = 0; StringBuilder names = new StringBuilder(gx.isChecked() ? "GPU 실제 실행" : "");
-            for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) { n++; if (!d && gm.get(c).advanced && c != cpcRef) hidden++; names.append(names.length() > 0 ? ", " : "").append(c.getText()); } }
+            int n = gx.isChecked() ? 1 : 0; for (CheckBox c : all) { G7BootDialogUi.paint(c); if (c.isChecked()) n++; }
             G7BootDialogUi.paint(gx);
             sumTop.setText("선택된 기능: " + n + "개"); sumTop.setTextColor(n > 0 ? G7BootDialogUi.OK_GREEN : 0xFF222222);
-            sumApplied.setText("시작 시 적용:\n복제본 " + cloneSp.getSelectedItem() + " · USB " + usbSp.getSelectedItem() + " · 화면 되쓰기 " + new String[]{"끔", "즉시", "지연"}[Math.max(0, Math.min(2, gw.getCheckedRadioButtonId() - 3000))] + " · 부팅 모드 " + bmSp.getSelectedItem() + " · 실행 " + limSp.getSelectedItem() + " · RAM " + (optRamSp != null ? optRamSp.getSelectedItem() : G7CloneBoot.RAM_MB + " MiB") + " · CPU " + G7CloneBoot.CPUS + " · JIT " + jitSp.getSelectedItem()
-                    + " · Vulkan " + tub.getSelectedItem() + "\n게스트 인터넷 " + (gncRef.isChecked() ? "켜짐(NAT)" : "꺼짐") + " · Compute " + (cpcRef.isChecked() && gx.isChecked() ? "켜짐" : "꺼짐") + " · GPU 실제 실행 " + (gx.isChecked() ? "켜짐" : "꺼짐") + (names.length() > 0 ? "\n선택: " + names : "\n선택한 추가 기능 없음")
-                    + (hidden > 0 ? "\n(숨겨진 고급 항목 " + hidden + "개 포함)" : ""));
+            final LinkedHashMap<String, String> now = G7BootProfile.collect(pf); final List<String> df = G7BootProfile.diff(now);
+            profTv.setText("실행 프로필: " + (df.isEmpty() ? G7BootProfile.NAME + " v" + G7BootProfile.VERSION : "⚠ " + G7BootProfile.CUSTOM_NAME + " (권장값과 " + df.size() + "개 다름)")); profTv.setTextColor(df.isEmpty() ? G7BootDialogUi.OK_GREEN : 0xFF9A6700);
+            StringBuilder all1 = new StringBuilder("시작 시 적용: 복제본 " + cloneSp.getSelectedItem() + " · 부팅 모드 " + bmSp.getSelectedItem());
+            for (java.util.Map.Entry<String, String> e : now.entrySet()) if (!"0".equals(e.getValue())) all1.append("\n").append(G7BootProfile.label(e.getKey())).append(": ").append("1".equals(e.getValue()) ? "켜짐(1)" : e.getValue());
+            sumApplied.setText(all1 + "\n그 밖의 항목은 모두 꺼짐(0)" + (df.isEmpty() ? "" : "\n\n권장값과 다른 항목:\n" + android.text.TextUtils.join("\n", df)));
         };
-        final Runnable reset = () -> {
-            for (CheckBox c : all) c.setChecked(false);
-            screen[4].setChecked(true);   // utc: the USB tablet default is ON
-            cpcRef.setChecked(true);      // cpc: Compute is a default-ON GPU feature (a real reference, not an array index)
-            dd.setChecked(true); gx.setChecked(true); limSp.setSelection(indexOfSeconds(recoveryBootFlow ? 600 : 900)); jitSp.setSelection(jitIndexFor(G7CloneBoot.JIT_MB_DEFAULT)); if (optRamSp != null) optRamSp.setSelection(0); gw.check(3001);
-            tub.setSelection(0); vblSp.setSelection(0); jpkSp.setSelection(0); usbSp.setSelection(0);
-            if (optCpuSp != null) optCpuSp.setSelection(0); if (optLogSp != null) optLogSp.setSelection(0); if (optWbdSp != null) optWbdSp.setSelection(0); if (optDvSp != null) optDvSp.setSelection(0); if (optLnSp != null) optLnSp.setSelection(0); if (optWaSp != null) optWaSp.setSelection(0);
-        };
-        // the presets are about screen / GPU diagnostics: they keep the user's guest-internet choice (only "기본값으로 되돌리기" turns it off)
-        final Runnable presetReset = () -> { boolean net = gncRef.isChecked(); reset.run(); gncRef.setChecked(net); };
         final LinearLayout presets = new LinearLayout(this); presets.setOrientation(LinearLayout.VERTICAL);
-        final CheckBox[] scrIn = {screen[3], screen[4], screen[7], log[0]};   // ffc, utc, xic, shc (host pointer overlay stays OFF: it is a host drawing, not the guest pointer)
-        final CheckBox[] gpuDiag = {gdRef, log[0]};                          // gd, shc
-        presets.addView(G7BootDialogUi.presetCard(this, presets, "일반 실행용", "기본값으로 되돌림(게스트 인터넷 선택은 유지): GPU 실행·Compute·USB 태블릿·그리기별 진단 켜짐, 실행 15분", v -> { presetReset.run(); refresh.run(); }));
-        presets.addView(G7BootDialogUi.presetCard(this, presets, "경량(진단 끔)", "일반 실행용과 같고 그리기별 진단만 꺼짐", v -> { presetReset.run(); dd.setChecked(false); refresh.run(); }));   // like "일반 실행용" but the draw diagnostics are off too: for an A/B of what the diagnostics cost in memory and speed; GPU execution stays on
-        presets.addView(G7BootDialogUi.presetCard(this, presets, "화면·입력 시험용", "일반 실행용 + 화면·입력 항목 켜짐, USB 모드 포트 탐침, 실행 5분", v -> { presetReset.run(); for (CheckBox c : scrIn) c.setChecked(true); usbSp.setSelection(G7CloneBoot.USB_PORT_PROBE); for (int q = 0; q < G7CloneBoot.RUN_SECONDS_CHOICES.length; q++) if (G7CloneBoot.RUN_SECONDS_CHOICES[q] == 300) limSp.setSelection(q); refresh.run(); }));
-        // macOS install: the installer runs for hours, so no run-time limit; guest internet, GPU exec and Compute ON; every diagnostic / capture OFF. Vulkan driver, JIT size, RAM, clone and USB mode are NOT touched (the user's choices).
-        // former label "macOS 설치용" (renamed on the card: it only sets option values, it never installs or restores anything; the values below are unchanged)
-        presets.addView(G7BootDialogUi.presetCard(this, presets, "장시간 실행(제한 없음·게스트 인터넷 켜짐)", "설치·복원을 시작하지 않음. USB 태블릿·Compute·게스트 인터넷·GPU 실행 켜짐, 그리기별 진단 꺼짐, 실행 시간 제한 없음. 드라이버·JIT·RAM·복제본·USB 모드는 그대로", v -> {
-            for (CheckBox c : all) c.setChecked(false);
-            screen[4].setChecked(true); cpcRef.setChecked(true); gncRef.setChecked(true);   // utc (USB tablet), cpc (Compute), gnc (guest internet)
-            dd.setChecked(false); gx.setChecked(true);
-            limSp.setSelection(indexOfSeconds(0));   // 0 = no limit
-            if (optCpuSp != null) optCpuSp.setSelection(0);   // 2 vCPU
-            if (optLogSp != null) optLogSp.setSelection(0);   // info
-            if (optWbdSp != null) optWbdSp.setSelection(0);   // whole-surface write-back
-            if (optDvSp != null) optDvSp.setSelection(0);   // per-segment disk I/O (earlier path)
-            if (optLnSp != null) optLnSp.setSelection(0);   // device lock not narrowed
-            if (optWaSp != null) optWaSp.setSelection(0);   // write-back audit OFF (diagnostic: it hashes every write-back and slows the install)
-            if (optFpsSp != null) optFpsSp.setSelection(0);   // 10 fps publish rate (the pump only: it does not limit guest CPU, GPU execution or write-back)
-            refresh.run();
-        }));
-        presets.addView(G7BootDialogUi.presetCard(this, presets, "GPU 진단용", "일반 실행용 + GPU 진단·셰이더 로그 켜짐, 개발자 모드 켜짐", v -> { presetReset.run(); for (CheckBox c : gpuDiag) c.setChecked(true); dev.setChecked(true); refresh.run(); }));
+        for (final G7BootProfile.Preset p : G7BootProfile.presets()) presets.addView(G7BootDialogUi.presetCard(this, presets, p.name, p.text, v -> {
+            final List<String> bad = G7BootProfile.apply(p.set, pf); if (!bad.isEmpty()) status.setText("적용하지 못한 설정: " + bad); refresh.run(); }));
         final LinearLayout ps = new LinearLayout(this); ps.setOrientation(LinearLayout.VERTICAL);
         { TextView pl = new TextView(this); pl.setText("프리셋 (아래 설정값만 바꿉니다. 복원·디스크 초기화·복제본 선택·부팅 모드는 바뀌지 않습니다)"); pl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); pl.setTextColor(0xFF555555); ps.addView(pl); }
         ps.addView(presets);
-        final Button resetBtn = G7BootDialogUi.button(this, "기본값으로 되돌리기", v -> { reset.run(); refresh.run(); });
-        resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11); resetBtn.setMinHeight(0); resetBtn.setMinimumHeight(0);
+        profBox.addView(profTv);
+        if (!profileNote.isEmpty()) { TextView pn = new TextView(this); pn.setText(profileNote); pn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12); profBox.addView(pn); }
+        profBox.addView(G7BootDialogUi.button(this, "권장 설정으로", v -> { load.accept(false); refresh.run(); }));   // the only reset
+        if (plan.customPack != null) profBox.addView(G7BootDialogUi.button(this, "사용자 지정 불러오기", v -> { load.accept(true); refresh.run(); }));
         dev.setOnClickListener(v -> refresh.run());
-        box.addView(sumTop); box.addView(ps); box.addView(resetBtn); box.addView(dev);
-        box.addView(sectionLabel("기본 실행 설정")); box.addView(top);
-        box.addView(gDev.header); box.addView(gDev.body);
-        box.addView(gScreen.header); box.addView(gScreen.body);
-        box.addView(vk);
-        box.addView(gGpu.header); box.addView(gGpu.body); box.addView(gPerf.header); box.addView(gPerf.body); box.addView(gLog.header); box.addView(gLog.body);
-        box.addView(gExp.header); box.addView(gExp.body);
-        box.addView(sumApplied);
+        final G7BootDialogUi.Group adv = new G7BootDialogUi.Group(this, "고급 설정", false, false);
+        box.addView(simple); box.addView(adv.header); box.addView(adv.body);
+        final LinearLayout adv_box = adv.body; adv_box.addView(sumTop); adv_box.addView(ps); adv_box.addView(dev);
+        adv_box.addView(sectionLabel("기본 실행 설정")); adv_box.addView(top);
+        adv_box.addView(gDev.header); adv_box.addView(gDev.body);
+        adv_box.addView(gScreen.header); adv_box.addView(gScreen.body);
+        adv_box.addView(vk);
+        adv_box.addView(gGpu.header); adv_box.addView(gGpu.body); adv_box.addView(gPerf.header); adv_box.addView(gPerf.body); adv_box.addView(gLog.header); adv_box.addView(gLog.body);
+        adv_box.addView(gExp.header); adv_box.addView(gExp.body);
+        adv_box.addView(sumApplied);
         refresh.run();
         final Runnable[] tick = new Runnable[1];
         tick[0] = () -> { refresh.run(); if (box.isAttachedToWindow()) box.postDelayed(tick[0], 400); };

@@ -146,8 +146,11 @@ javac -encoding UTF-8 -d "$O9" $X/G7StartRefusal.java tests/java/G7StartRefusalT
 jrun -cp "$O9" dev.muns.hengeprobe.G7StartRefusalTest || R10=1
 javac -encoding UTF-8 -d "$O9" $X/G7RunServicePolicy.java tests/java/G7RunServicePolicyTest.java 2>> "$O9/javac.log" || { echo "FAILED javac (runservicepolicy)"; head -30 "$O9/javac.log"; exit 1; }
 jrun -cp "$O9" dev.muns.hengeprobe.G7RunServicePolicyTest || R10=1
-# the boot-settings presets: every option value each preset sets equals the snapshot taken before the UI step 2 changes (the preset block of the launcher source on stand-in widgets; no Android SDK)
-bash tests/g7-presets/run.sh "$W/presets" 2>&1 | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ] || R10=1
+# the single definition of the boot settings (APP-001): new installation, update from an app without profiles, update to a newer recommendation, presets, comparison runs, and the recommended values against the environment lagfxEnv really builds.
+# It replaces the preset snapshot of the launcher source (tests/g7-presets): the presets are now rows of that table, not code in the dialog; the table-to-control binding is a rule of check-g7exec-launcher-source.sh
+O12="$W/profile"; mkdir -p "$O12"
+javac -encoding UTF-8 -sourcepath "android/app/src/g7exec/java:android/app/src/main/java" -d "$O12" tests/java/G7BootProfileTest.java tests/java/dev/muns/hengeprobe/BuildConfig.java 2>> "$O12/javac.log" || { echo "FAILED javac (bootprofile)"; head -30 "$O12/javac.log"; exit 1; }
+jrun -cp "$O12" dev.muns.hengeprobe.G7BootProfileTest || R10=1
 # the PASS/ALL PASS lines of a test can be printed although a check failed: a FAIL line anywhere is a failure
 NF=$(grep -c '^FAIL' "$LOG"); [ "$NF" = 0 ] || echo "g7-exec-launcher-test: $NF FAIL line(s) in $LOG"
 mkdir -p "$OUT" 2>/dev/null; cp "$LOG" "$OUT/test-output.log" 2>/dev/null

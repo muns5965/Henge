@@ -208,6 +208,7 @@ public final class G7CloneBoot {
             int vd = vkDriver; if (vd >= 1 && vd < VK_DRIVER_FILES.length) pb.environment().put("G7_TURNIP_DRIVER", VK_DRIVER_FILES[vd]);
             else if (vd == VK_EXTERNAL && G7ExternalDriver.isStoredName(externalDriverName) && externalDriverDir != null) { pb.environment().put("G7_TURNIP_DRIVER", externalDriverName); pb.environment().put("G7_TURNIP_EXT_DIR", externalDriverDir.getPath()); }   // a fixed name from the list above; the runner validates it again
         }
+        { java.util.Map<String, String> pv = G7CloneBoot.profileValues; G7CloneBoot.profileMismatch = pv == null ? null : G7BootProfile.verify(pv, pb.environment(), c); }   // the last look before the process starts: what was chosen against what it really gets
         return pb.start();
     };
 
@@ -540,6 +541,8 @@ public final class G7CloneBoot {
     /** What lagfxEnv decided about the GPU switches, written at the top of the run log so a missing dump can be explained. */
     static volatile String lastGpuNote = "";
     static volatile String lastRunConfig = "";
+    /** The values the boot settings applied for this start (G7BootProfile keys; null = the start did not come from them) and what verify() found (null = not checked). Text for the log and the screen only. */
+    static volatile java.util.Map<String, String> profileValues; static volatile List<String> profileMismatch;
     /** Android model / SoC line (G7GpuIdentity.deviceTag), set by the activity from android.os.Build; written to g7-run-config as "device=" so a raw VM log alone says which tablet ran it. Empty = not set (a test, or an older caller). */
     static volatile String deviceTag = "";
     static volatile String lastLagfxLogName = "";
@@ -980,6 +983,7 @@ public final class G7CloneBoot {
             cmd.add("--boot-mode"); cmd.add(G7BootMode.runnerName(bm));   // only "normal" can get here (G7BootMode.refuse above); the runner refuses the others as well
             lastRunConfig = (direct ? "direct=original" : "clone=" + cloneDir.getName()) + "; " + rid.configText() + "; usb_mode=" + usbMode + (exportNow ? "; boot_env_export=ON(read-only export, no machine)" : "") + "; boot_env_auto=" + (autoNow ? "ON(read-only record before and after the run)" : bootEnvAuto ? "skipped(" + (direct ? "original boot" : cow ? "COW clone" : "export-only run") + ")" : "OFF") + "; xhci_intr_zero=" + (xhciIntrZero ? "on" : "off") + "; usb_tablet=" + (usbTablet ? "on" : "off") + "; boot_mode=" + G7BootMode.runnerName(bm) + "; vk_driver=" + vkDriverName(vkd) + "; rom_sha256=" + sha256Of(rom) + "; rom_bytes=" + rom.length() + (deviceTag.isEmpty() ? "" : "; device=" + deviceTag);   // log text only: lets the export read the run's own options
             Process p;
+            profileMismatch = null; if (direct) profileValues = null;
             spawningRun = rid;
             G7CrashLog.step("BOOT-STEP-04", "command and environment built, spawning the runner");
             try { p = sp.spawn(cmd); }
@@ -1010,6 +1014,7 @@ public final class G7CloneBoot {
                 run.put("g7-cboot-start: " + System.currentTimeMillis() + "\n", true);
                 run.put("g7-gpu-options: " + lastGpuNote + "\n", true);
                 run.put("g7-run-config: " + lastRunConfig + "\n", true);
+                for (String pl : G7BootProfile.logLines(profileValues, profileMismatch)) run.put(pl + "\n", true);
                 run.put("g7-lagfx-log: " + (lastLagfxLogName.isEmpty() ? "(none: this runner build gets no LAGFX_LOG_FILE)" : lastLagfxLogName) + " (the GPU log of this run)\n", true);
                 run.put("g7-perf-config: vcpus=" + (validCpus(cpus) ? cpus : CPUS) + " lagfx_log_level=" + (validLogLevel(logLevel) ? logLevel : "info") + " wb_dirty=" + (validWbDirty(wbDirty) ? wbDirty : "0") + " disk_vectored=" + (validDiskVectored(diskVectored) ? diskVectored : "0") + " lock_narrow=" + (validLockNarrow(lockNarrow) ? lockNarrow : "0") + " wb_audit=" + (validWbAudit(wbAudit) ? wbAudit : "0") + "\n", true);
                 run.put("g7-jit-config: jit_mb=" + jit + (jit == JIT_MB_DEFAULT ? " (default)" : " (chosen on the start dialog; runner --jit-mb " + jit + ")") + " jit_exact=" + (exact ? "ON" : "OFF") + " jit_exact_peak_mib=" + (exact ? statsExactPeakName(peakNow) : "n/a") + "\n", true);

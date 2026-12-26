@@ -423,6 +423,7 @@ public class G7CloneBootTest {
         { String first = lt.substring(0, lt.indexOf('\n')), ln = s.run.logName();
           check("run id: the FIRST line of the VM log is g7-run-id; its id and ms are the stamp of the log's own name; it names the clone and where it came from at the start", first.startsWith("g7-run-id: ") && G7RunId.nameMatchesId(ln, G7RunId.idOfLine(first)) && G7RunId.msOfLine(first) == Long.parseLong(ln.substring(9, 22)) && first.contains(" clone=" + clone.getName() + " ") && first.contains("clone_origin_at_start=install-pair/"));
           check("run id: g7-run-config carries it too, the stamp of the GPU log of this run is the same", lt.contains("run_id=" + G7RunId.idOfLine(first)) && lt.contains("g7-run-config: clone=" + clone.getName() + "; run_id=")); }
+        check("run log header: a start that did not come from the boot settings says so (g7-profile)", lt.contains("g7-profile: none"));
         { String cfgLine = lt.substring(lt.indexOf("g7-run-config: "), lt.indexOf('\n', lt.indexOf("g7-run-config: ")));
           check("device tag set by the Activity: g7-run-config ends with the device= option, and the other options still parse", cfgLine.endsWith("; device=samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450") && cfgLine.contains("; rom_bytes=")
               && "samsung SM-X906B, SDK 33, device gts8, hardware qcom, soc QTI SM8450".equals(G7GpuIdentity.deviceFromCboot(lt))); }

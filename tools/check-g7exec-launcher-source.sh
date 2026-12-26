@@ -277,9 +277,14 @@ l1=$(grep -n 'if (g_boot_env_export) {' $R | head -1 | cut -d: -f1); l2=$(grep -
 grep -q 'g_boot_env_export && direct' $R || bad "$R: --boot-env-export must be refused together with --direct"
 grep -q '.disk_fd = cl.disk_fd, .aux_fd = cl.aux_fd' $R || bad "$R: the export must read the descriptors that hv_clone_open checked (cl.disk_fd, cl.aux_fd)"
 
-# the macOS-install preset must switch every diagnostic spinner OFF (the write-back audit once stayed on from a saved choice and cost ~470 s of hashing per run)
-PRE=$(sed -n '/"macOS 설치용"/,/refresh.run();/p' $XJ/G7ExecActivity.java)
-for sp in optCpuSp optLogSp optWbdSp optDvSp optLnSp optWaSp optFpsSp; do echo "$PRE" | grep -q "$sp.setSelection(0)" || bad "the install preset does not reset $sp"; done
+# the long-run (macOS install) preset must switch every diagnostic spinner OFF (the write-back audit once stayed on from a saved choice and cost ~470 s of hashing per run). Since APP-001 the presets are rows of the
+# settings table G7BootProfile: each of the seven must have the OFF / default value there, must not be overridden by the preset and must not be in its "keep the person's choice" list (the values it leaves are run in G7BootProfileTest)
+BP=$XJ/G7BootProfile.java; PRE=$(grep 'preset("장시간 실행(제한 없음·게스트 인터넷 켜짐)"' $BP); [ -n "$PRE" ] || bad "the long-run preset is missing from the settings table"
+for kv in cpu=2 loglvl=info wbd=0 dv=0 ln=0 wa=0 fps=0; do k=${kv%%=*}; grep -qE "\{\"$k\", \"[^\"]*\", \"${kv#*=}\"," $BP || bad "the settings table does not default $k to ${kv#*=}"
+  echo "$PRE" | grep -qE "[\" ]$k(=|[ \"])" && bad "the long-run preset overrides or keeps $k"; done
+# the single settings table: every key is bound to a control in the activity, exactly once, and the presets / reset / log come from the table
+for k in $(sed -n '/String\[\]\[\] SPEC = {/,/^    };/p' $BP | grep -oE '\{"[a-z0-9]+", "' | cut -d'"' -f2); do [ "$(grep -o "pf.put(\"$k\"," "$A" | wc -l)" = 1 ] || bad "setting $k of G7BootProfile must be bound to one control in the activity"; done
+grep -q 'G7BootProfile.presets()' "$A" && grep -q 'G7BootProfile.apply(p.set, pf)' "$A" && grep -q 'G7BootProfile.verify(pv, pb.environment(), c)' $XJ/G7CloneBoot.java && grep -q 'G7BootProfile.logLines(profileValues, profileMismatch)' $XJ/G7CloneBoot.java || bad "presets, the check before the process starts and the log lines must come from G7BootProfile"
 
 # the guest-reboot auto-restart belongs to the run service's controller: the screen registers the person's options and shows state, it never decides or starts a restart
 ACT=$XJ/G7ExecActivity.java

@@ -10,6 +10,9 @@ TC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"; API=${API:-30}; TRIPLE=aar
 export CC="$TC/bin/${TRIPLE}${API}-clang" AR="$TC/bin/llvm-ar" RANLIB="$TC/bin/llvm-ranlib" STRIP="$TC/bin/llvm-strip" CFLAGS="-O2 -fPIC" 
 mkdir -p "$W" "$P/lib/pkgconfig"; cd "$W"
 export PKG_CONFIG_LIBDIR="$P/lib/pkgconfig" PKG_CONFIG_PATH=
+# The SAME release as a .tar.bz2, second accepted hash of libslirp only: since 2026-12-26 15:09 UTC the server answers the .tar.gz address with the bz2 archive (CI run 51964979913, twice). The value is not taken from that download:
+# it is the one Buildroot published for libslirp-v4.9.1.tar.bz2 (package/slirp, 2025-10, lists.buildroot.org/pipermail/buildroot/2025-October/788612.html). tar detects the compression itself.
+SLIRP_SHA256_BZ2=3caff6e2de445f4995629d4929c55419f661b2b1d14f12481e155a71c1e8f811
 LIBFFI_URL=https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz
 LIBFFI_SHA256=${LIBFFI_SHA256:-b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e}
 PCRE2_URL=https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.42/pcre2-10.42.tar.gz
@@ -22,11 +25,11 @@ fetch() {  # name url expected-sha -> prints "src <name> <sha> <PINNED|UNPINNED>
   local n=$1 u=$2 want=$3 f; f=$(basename "$u")
   curl -fsSL --retry 3 -o "$f" "$u"
   local got; got=$(sha256sum "$f" | cut -d' ' -f1)
-  if [ -n "$want" ]; then [ "$got" = "$want" ] || { echo "FAILED  $n sha256 $got != pinned $want"; exit 1; }; echo "src $n $got PINNED"
+  if [ -n "$want" ]; then [ "$got" = "$want" ] || { [ -n "${4:-}" ] && [ "$got" = "$4" ]; } || { echo "FAILED  $n sha256 $got != pinned $want"; exit 1; }; echo "src $n $got PINNED"
   else echo "src $n $got UNPINNED"; fi
   tar xf "$f"
 }
-fetch libffi "$LIBFFI_URL" "$LIBFFI_SHA256"; fetch pcre2 "$PCRE2_URL" "$PCRE2_SHA256"; fetch glib "$GLIB_URL" "$GLIB_SHA256"; fetch libslirp "$SLIRP_URL" "$SLIRP_SHA256"
+fetch libffi "$LIBFFI_URL" "$LIBFFI_SHA256"; fetch pcre2 "$PCRE2_URL" "$PCRE2_SHA256"; fetch glib "$GLIB_URL" "$GLIB_SHA256"; fetch libslirp "$SLIRP_URL" "$SLIRP_SHA256" "$SLIRP_SHA256_BZ2"
 # Henge patch on the EXTRACTED libslirp (the tarball pin above is unchanged): an incoming RST on a tuple with no socket is no longer answered with RST|ACK (docs/research/rst-mechanism-analysis.md). No fuzz; the build fails if it does not apply.
 SLIRP_PATCH="$SELF_DIR/patches/libslirp-4.9.1-no-reset-for-reset.patch"
 ( cd libslirp-v4.9.1 && patch -p1 -F0 < "$SLIRP_PATCH" ) || { echo "FAILED  libslirp patch does not apply: $SLIRP_PATCH"; exit 1; }

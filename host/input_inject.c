@@ -252,6 +252,24 @@ static int drop_oldest_move(HvInject *j) {
     return 0;
 }
 
+/* A release that is applied at once because the queue is full: a press of the same key / the button that still waits in the queue WITHOUT its own release behind it is cancelled, so it cannot go down after the
+   release was answered. Complete waiting pairs (press, release), other keys, clicks and moves keep their places. press/release: J_KDOWN/J_KUP or J_DOWN/J_UP; code 0 = any key ("keyup all") or the button. */
+static int same_press(const HvInjectJob *rel, const HvInjectJob *press) { return rel->kind == J_UP || rel->count || rel->codes[0] == press->codes[0]; }
+static int cancel_waiting(HvInject *j, int press, int release, int code) {
+    int n = 0; unsigned drop = 0;   /* bit k = the k-th waiting job (HV_INJECT_QUEUE = 16 of them at most) */
+    for (int i = j->qhead; i != j->qtail; i++) {
+        const HvInjectJob *q = &j->q[i % HV_INJECT_QUEUE];
+        if (q->kind != press || (code && q->codes[0] != code)) continue;
+        int paired = 0;
+        for (int k = i + 1; k != j->qtail && !paired; k++) { const HvInjectJob *r = &j->q[k % HV_INJECT_QUEUE]; paired = r->kind == release && same_press(r, q); }
+        if (!paired) drop |= 1u << (i - j->qhead);
+    }
+    int w = j->qhead, base = j->qhead;
+    for (int i = j->qhead; i != j->qtail; i++) { HvInjectJob q = j->q[i % HV_INJECT_QUEUE]; if (drop >> (i - base) & 1u) { job_end(j, &q, HV_JE_DROPPED, 0); n++; continue; } j->q[w++ % HV_INJECT_QUEUE] = q; }
+    j->qtail = w; return n;
+}
+static int waiting_kind(const HvInject *j, int kind) { for (int i = j->qhead; i != j->qtail; i++) if (j->q[i % HV_INJECT_QUEUE].kind == kind) return 1; return 0; }
+
 static int push(HvInject *j, const HvInjectJob *job) {
     if (j->qtail - j->qhead >= HV_INJECT_QUEUE) return -1;
     j->q[j->qtail++ % HV_INJECT_QUEUE] = *job;
@@ -316,8 +334,8 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
         else { uint16_t c = hv_inject_key_code(a); if (!c) REFUSE("unknown key name '%s'", a); job.codes[0] = c; job.ncodes = 1; }
         job.kind = up ? J_KUP : J_KDOWN; snprintf(job.text, sizeof job.text, "%.7s %.30s", w, a);
         if (up && (j->qtail - j->qhead >= HV_INJECT_QUEUE || (!j->active && j->qhead == j->qtail))) {   /* a release is never refused for a full queue, and an idle injector releases at once */
-            int cnt = hold_release(j, job.count ? 0 : job.codes[0]);
-            say(j, "%s: %d held key(s) released at once", job.text, cnt); if (msg && cap) snprintf(msg, cap, "%s done", job.text); j->jobs_done++;
+            int waiting = cancel_waiting(j, J_KDOWN, J_KUP, job.count ? 0 : job.codes[0]), cnt = hold_release(j, job.count ? 0 : job.codes[0]);
+            say(j, "%s: %d held key(s) released at once, %d waiting keydown(s) cancelled", job.text, cnt, waiting); if (msg && cap) snprintf(msg, cap, "%s done", job.text); j->jobs_done++;
             return 0;
         }
     } else if (!strcmp(w, "click") || !strcmp(w, "dclick")) {
@@ -344,12 +362,10 @@ int hv_inject_command(HvInject *j, const char *line, int64_t now_ms, char *msg, 
                 j->qtail--; dropped = 1; say(j, "queue full: an older move was dropped to make room for the release");
             }
             if (!dropped) {
-                if (j->held_btn) { if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; j->jobs_done++; say(j, "queue full: button left UP at once (the queued jobs stay)"); if (msg && cap) snprintf(msg, cap, "up done"); return 0; }
+                if (j->held_btn) { cancel_waiting(j, J_DOWN, J_UP, 0); if (j->sink.mouse_button) j->sink.mouse_button(0, 0); j->held_btn = 0; j->btn_up++; j->jobs_done++; say(j, "queue full: button left UP at once (the queued jobs stay)"); if (msg && cap) snprintf(msg, cap, "up done"); return 0; }
                 /* nothing is held yet, but a "down" may still be waiting (queued or being positioned): cancel it, so the release cannot be lost and the button never goes down after it */
-                int cancelled = 0, w2 = j->qhead;
-                for (int i = j->qhead; i != j->qtail; i++) { HvInjectJob q = j->q[i % HV_INJECT_QUEUE]; if (q.kind == J_DOWN) { cancelled++; continue; } j->q[w2++ % HV_INJECT_QUEUE] = q; }
-                j->qtail = w2;
-                if (j->active && j->cur.kind == J_DOWN && !j->held_btn) { j->active = 0; cancelled++; }
+                int cancelled = cancel_waiting(j, J_DOWN, J_UP, 0);
+                if (j->active && j->cur.kind == J_DOWN && !j->held_btn && !waiting_kind(j, J_UP)) { job_end(j, &j->cur, HV_JE_DROPPED, j->abs_retry); j->active = 0; cancelled++; }
                 say(j, "queue full: %d waiting down command(s) cancelled instead of the release", cancelled);
                 if (msg && cap) snprintf(msg, cap, "up: %d pending down cancelled", cancelled);
                 return 0;

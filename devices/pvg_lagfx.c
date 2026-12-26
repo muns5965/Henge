@@ -36,6 +36,14 @@ typedef struct lagfx_arm64_write_tag { uint32_t writer, task, ref, kind; uint64_
 extern int lagfx_arm64_write_tag(lagfx_arm64_write_tag_t *out);
 extern void lagfx_arm64_write_tag_enable(int on);
 #endif
+/* lagfx_arm64_write_origin() / _enable(): where the bytes of a task object's store came from (last upload: physical page, time, hash; class of the comparison), for the g7-wshadow-origin line. Weak, absent = no line. */
+#ifndef LAGFX_HAVE_WRITE_ORIGIN
+typedef struct lagfx_arm64_write_origin { uint32_t cls, up_n, recreated, page_moved; uint64_t obj_gen, root_pfn, va, up_gpa, wb_gpa, up_ns, now_ns, gpu_wr, up_hash, cur_hash, src_hash; } lagfx_arm64_write_origin_t;
+extern int lagfx_arm64_write_origin(lagfx_arm64_write_origin_t *out);
+extern void lagfx_arm64_write_origin_enable(int on);
+#endif
+#pragma weak lagfx_arm64_write_origin
+#pragma weak lagfx_arm64_write_origin_enable
 #pragma weak lagfx_arm64_mapping_released
 #pragma weak lagfx_arm64_write_context
 #pragma weak lagfx_arm64_down_gen
@@ -263,6 +271,13 @@ static void ws_note_write(HvPvgLagfx *g, uint64_t gpa, uint64_t length, const vo
     HvWsTag tg; lagfx_arm64_write_tag_t lt; int tagged = 0;
     if (lagfx_arm64_write_tag && lagfx_arm64_write_tag(&lt)) { tg.writer = lt.writer, tg.task = lt.task, tg.ref = lt.ref, tg.kind = lt.kind, tg.obj = lt.obj, tg.length = lt.length, tg.off = lt.off; tagged = 1; }
     uint32_t vid = hv_ws_write2(g->ws, g_now(), gpa, length, have ? &c : NULL, tagged ? &tg : NULL);
+    if (vid && lagfx_arm64_write_origin) {
+        lagfx_arm64_write_origin_t lo;
+        if (lagfx_arm64_write_origin(&lo)) {
+            HvWsOrigin wo = { .cls = lo.cls, .up_n = lo.up_n, .recreated = lo.recreated, .page_moved = lo.page_moved, .obj_gen = lo.obj_gen, .root_pfn = lo.root_pfn, .va = lo.va, .up_gpa = lo.up_gpa, .wb_gpa = lo.wb_gpa, .up_ns = lo.up_ns, .gpu_wr = lo.gpu_wr, .up_hash = lo.up_hash, .cur_hash = lo.cur_hash, .src_hash = lo.src_hash };
+            hv_ws_viol_origin(g->ws, vid, &wo);
+        }
+    }
     if (vid) { static int dump = -1; if (dump < 0) dump = env_exact_one("LAGFX_ARM64_WRITE_SHADOW_DUMP"); hv_ws_viol_content(g->ws, vid, cur, src, length, dump); }   /* only a new violation: one page of the store is read before the store below; hv_phys_ptr has checked the whole [gpa, gpa+length) */
 }
 uint32_t hv_pvg_lagfx_mapper_wanted(HvPvgLagfx *g) { return g ? (g->ws ? 1u : 0u) | (g->rel_on ? 2u : 0u) : 0u; }
@@ -288,7 +303,7 @@ void hv_pvg_lagfx_mapper_event(HvPvgLagfx *g, int op, uint32_t id, uint64_t list
 /* New lines of the ledger to stdout (the runner's log): the summary when it changed, new release records / violations, the last ring entries at the first violation and at the end. */
 void hv_pvg_lagfx_wshadow_print(HvPvgLagfx *g, int final) {
     if (!g || !g->ws) return;
-    static char buf[24576];   /* only the runner's 10 s tick and destroy call this; guarded by the ledger's own flag below */
+    static char buf[65536];   /* 32 violations with their origin lines in one report must fit: a line that does not fit is dropped whole; only the runner's 10 s tick and destroy call this; guarded by the ledger's own flag below */
     static atomic_flag busy = ATOMIC_FLAG_INIT;
     if (atomic_flag_test_and_set(&busy)) return;
     size_t n = hv_ws_report(g->ws, g_now(), buf, sizeof buf, final);
@@ -408,7 +423,7 @@ HvPvgLagfx *hv_pvg_lagfx_create(HvMachine *m, HvGic *gic, int gfx_irq, const cha
     if (!g) { if (why) *why = "out of memory"; return NULL; }
     g->m = m; g->gic = gic; g->gfx_irq = gfx_irq;
     g->rel_on = env_exact_one("LAGFX_ARM64_MAPPED_RELEASE");          /* default off */
-    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) { g->ws = hv_ws_new(g_now()); if (g->ws) g->ws->probe_on = 1; if (g->ws && lagfx_arm64_write_tag_enable) lagfx_arm64_write_tag_enable(1); }   /* default off; NULL on a failed allocation = off. The library labels its write sites only while this is on */
+    if (env_exact_one("LAGFX_ARM64_WRITE_SHADOW")) { g->ws = hv_ws_new(g_now()); if (g->ws) g->ws->probe_on = 1; if (g->ws && lagfx_arm64_write_tag_enable) lagfx_arm64_write_tag_enable(1); if (g->ws && lagfx_arm64_write_origin_enable) lagfx_arm64_write_origin_enable(1); }   /* default off; NULL on a failed allocation = off. The library labels its write sites only while this is on */
     {
         pthread_mutexattr_t ra;
         pthread_mutexattr_init(&ra);

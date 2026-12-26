@@ -14,6 +14,8 @@
  *                  same write-back (same mapping, generation, exec) are ONE entry (a surface write-back is ~1300 chunks of 16 KiB: one entry, not 1300). A store that touches a released, not re-registered
  *                  page is a write_after_release; the first HV_WS_VIOL of them keep their details (time since the release, mapping, generation, exec, task, ref, in-flight or not).
  *   hv_ws_report   at most HV_WS_LINES lines in all, parseable "key=value": g7-wshadow (summary), g7-wshadow-release, g7-wshadow-violation, g7-wshadow-ring.
+ * READING IT: write_after_release is an OBSERVATION, not an error. The released mark is only cleared by mapper op 1; a page the guest reuses as the backing of a TASK BUFFER / TEXTURE never comes back through op 1, so its
+ * normal write-backs (task_write, sync_to_guest: translated through the guest's page table at the moment of the store) are counted here too and page_reregistered_later stays 0. The g7-wshadow-origin line tells the cases apart.
  * One spin flag guards everything (diagnostic only; the writers are the library thread and the vCPU thread that handles a mapper doorbell).
  * SPDX-License-Identifier: MIT */
 #ifndef HENGEVM_PVG_WSHADOW_H
@@ -33,7 +35,7 @@
 #define HV_WS_MAXPAGES 65536u    /* released pages kept live (16 KiB each = 1 GiB of guest memory); when more arrive the oldest are evicted (counted) */
 #define HV_WS_HASH 131072u       /* power of two = 2 x HV_WS_MAXPAGES (load <= 0.5): 8 B slot + 1 B flags + 8 B fifo entry per page = about 1.65 MB */
 #define HV_WS_VIOL 32u
-#define HV_WS_LINES 190u         /* hard bound of the lines one run prints (the task asks for <= 200) */
+#define HV_WS_LINES 230u         /* hard bound of the lines one run prints (190 + one g7-wshadow-origin line per kept violation, 32 at most, + headroom) */
 #define HV_WS_IDS 4096u
 #define HV_WS_PAGE_SHIFT 14
 
@@ -46,7 +48,10 @@ enum { HV_WSF_RELEASED = 1, HV_WSF_REREG = 2, HV_WSF_INFLIGHT = 4, HV_WSF_CTX = 
 
 typedef struct { uint32_t seq; uint32_t map, mgen; uint64_t t_ns, gen_at_rel, maps_at_rel; uint32_t npages, nranges, rereg; uint64_t rlo[HV_WS_RANGES], rn[HV_WS_RANGES]; } HvWsRec;   /* rn: pages in the run */
 typedef struct { uint64_t t_ns, lo, hi, bytes; uint32_t nwr, map, mgen, task, ref, ev, flags, rec; uint64_t gen, execs, wgen; uint64_t rel_chunks; HvWsTag tag; } HvWsEntry;
-typedef struct { uint64_t t_ns, gpa, rel_t_ns, page, maps_since_rel; uint32_t len, map, mgen, task, ref, rec, inflight, ctx, writer, page_hits, rec_lost; uint64_t gen, execs, gen_at_rel; HvWsTag tag; uint32_t cv, dst_zero, pend; uint64_t cmp_off, probe_ns; uint64_t cmp_len, ndiff, first_diff, last_diff, h_dst, h_src; int head_n; uint8_t head[32]; } HvWsViol;   /* cv: the content probe ran (hv_ws_viol_content); pend: 1 = the probe of this violation is still to come (the report does not print it yet), 2 = done, 3 = skipped; cmp_off/cmp_len: the part of the store that lies on the VIOLATING page; ndiff/first_diff/last_diff/h_dst/h_src: the guest bytes BEFORE the store vs the bytes about to be stored */
+/* what the library knows about the bytes of this store (lagfx_arm64_write_origin): A = the page as it last READ it from the guest, B = the guest's page now, C = the bytes stored. cls: see HV_WO_NAME */
+typedef struct { uint32_t cls, up_n, recreated, page_moved; uint64_t obj_gen, root_pfn, va, up_gpa, wb_gpa, up_ns, gpu_wr, up_hash, cur_hash, src_hash; } HvWsOrigin;
+static const char *const hv_ws_origin_name[7] = { "no_upload", "same", "host_new", "guest_same", "revert", "both", "unmapped_at_upload" };
+typedef struct { uint64_t t_ns, gpa, rel_t_ns, page, maps_since_rel; uint32_t len, map, mgen, task, ref, rec, inflight, ctx, writer, page_hits, rec_lost; uint64_t gen, execs, gen_at_rel; HvWsTag tag; uint32_t cv, dst_zero, pend; uint64_t cmp_off, probe_ns; uint64_t cmp_len, ndiff, first_diff, last_diff, h_dst, h_src; int head_n; uint8_t head[32]; int org_have; HvWsOrigin org; } HvWsViol;   /* cv: the content probe ran (hv_ws_viol_content); pend: 1 = the probe of this violation is still to come (the report does not print it yet), 2 = done, 3 = skipped; cmp_off/cmp_len: the part of the store that lies on the VIOLATING page; ndiff/first_diff/last_diff/h_dst/h_src: the guest bytes BEFORE the store vs the bytes about to be stored */
 typedef struct { uint32_t key, seq; } HvWsSlot;               /* key = page number + 1 (0 = empty), seq = the newest release record that listed the page */
 typedef struct { uint32_t key, seq; } HvWsFifo;               /* an insertion: evicts the page only while the slot still carries this seq (a page released again is younger) */
 typedef struct { uint32_t id, gen; } HvWsIdGen;
@@ -279,6 +284,13 @@ static inline void hv_ws_viol_content(HvWShadow *w, uint32_t viol_id, const void
     v->pend = ok ? 2u : 3u;   /* READY, or SKIPPED (no readable range): the report may print it now */
     hv_ws_unlock(w);
 }
+/* the library's origin record for one violation (call it BEFORE hv_ws_viol_content: that one lets the report print the violation) */
+static inline void hv_ws_viol_origin(HvWShadow *w, uint32_t viol_id, const HvWsOrigin *o) {
+    if (!w || !viol_id || !o) return;
+    hv_ws_lock(w);
+    if (viol_id <= w->nviol) { HvWsViol *v = &w->viol[viol_id - 1u]; v->org = *o, v->org_have = 1; }
+    hv_ws_unlock(w);
+}
 static inline void hv_ws_write(HvWShadow *w, uint64_t now_ns, uint64_t gpa, uint64_t len, const HvWsCtx *c) { hv_ws_write2(w, now_ns, gpa, len, c, NULL); }
 
 /* ---- report ---- */
@@ -355,6 +367,13 @@ static inline size_t hv_ws_report(HvWShadow *w, uint64_t now_ns, char *out, size
                    hv_ws_writer_name[v->writer < HV_WR_N ? v->writer : HV_WR_OTHER], v->tag.task, v->tag.ref, hv_ws_kind_name[v->tag.kind & 3u], (unsigned long long)v->tag.obj, (unsigned long long)v->tag.length, (unsigned long long)v->tag.off,
                    (unsigned long long)(v->page << HV_WS_PAGE_SHIFT), v->page_hits, v->rec_lost ? -1ll : (long long)v->maps_since_rel, later, v->rec_lost,
                    (double)v->t_ns / 1e6, v->cv, v->pend == 1u, (unsigned long long)v->probe_ns, v->dst_zero, (unsigned long long)v->cmp_off, (unsigned long long)v->cmp_len, (unsigned long long)v->ndiff, (unsigned long long)v->first_diff, (unsigned long long)v->last_diff, (unsigned long long)v->h_dst, (unsigned long long)v->h_src, headhex);
+        if (v->org_have) {   /* released_after_upload=0: the library read this page from the guest AFTER the release, so the page already belonged to the object by then (reuse); 1: its copy is older than the release */
+            const HvWsOrigin *o = &v->org; const int up = o->cls != 0 && o->up_ns;
+            hv_ws_emit(w, out, cap, &len, "g7-wshadow-origin: n=%u cls=%s w_task=%u w_ref=%u obj_gen=%llu recreated=%u root_pfn=0x%llx va=0x%llx up_n=%u up_gpa=0x%llx wb_gpa=0x%llx page_moved=%u released_after_upload=%d up_age_ms=%.3f up_minus_release_ms=%.3f gpu_wr=%llu up_mono_ms=%.3f up_hash=%016llx cur_hash=%016llx src_hash=%016llx\n",
+                       w->viol_printed + 1u, hv_ws_origin_name[o->cls < 7u ? o->cls : 0u], v->tag.task, v->tag.ref, (unsigned long long)o->obj_gen, o->recreated, (unsigned long long)o->root_pfn, (unsigned long long)o->va, o->up_n, (unsigned long long)o->up_gpa, (unsigned long long)o->wb_gpa, o->page_moved,
+                       !up || v->rec_lost ? -1 : v->rel_t_ns > o->up_ns, up ? ((double)v->t_ns - (double)o->up_ns) / 1e6 : -1.0, !up || v->rec_lost ? 0.0 : ((double)o->up_ns - (double)v->rel_t_ns) / 1e6, (unsigned long long)o->gpu_wr, (double)o->up_ns / 1e6,
+                       (unsigned long long)o->up_hash, (unsigned long long)o->cur_hash, (unsigned long long)o->src_hash);
+        }
     }
     if (w->ring_n && ((w->nviol && w->ring_dumped == 0) || (final && w->ring_dumped < 2))) {   /* the last 24 ring entries: once at the first violation, once at the end */
         uint64_t n = w->ring_n < 24u ? w->ring_n : 24u;

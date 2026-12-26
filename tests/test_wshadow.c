@@ -114,7 +114,7 @@ int main(void) {
         for (size_t i = 0; i < n; i++) total += b[i] == '\n';
         CHECK(total <= HV_WS_LINES + 1u, "one report never exceeds the line budget");
         for (int k = 0; k < 5; k++) { n = hv_ws_report(w, 99999 + k, b, 65536, 1); for (size_t i = 0; i < n; i++) total += b[i] == '\n'; }
-        CHECK(total <= HV_WS_LINES + 2u && w->lines <= HV_WS_LINES, "all reports together stay within the 190-line budget (+ the truncation line)");
+        CHECK(total <= HV_WS_LINES + 2u && w->lines <= HV_WS_LINES, "all reports together stay within the line budget (+ the truncation line)");
         free(b); hv_ws_free(w);
     }
     /* 6. library event bits are counted */
